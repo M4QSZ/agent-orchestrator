@@ -1,0 +1,408 @@
+//! Comparativa A/B ciega entre 2 modelos conectados con voto ciego (calibra el router)
+//! y botón opcional "Sintetizar ambas" para fusionar lo mejor de ambas respuestas.
+
+use super::*;
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct BlindSide {
+    pub(in crate::app) kind: AgentKind,
+    pub(in crate::app) model_id: String,
+    pub(in crate::app) model_label: String,
+    pub(in crate::app) answer: Option<String>,
+    pub(in crate::app) error: Option<String>,
+    pub(in crate::app) elapsed_ms: Option<u64>,
+    pub(in crate::app) loading: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct BlindCompareState {
+    pub(in crate::app) prompt: String,
+    pub(in crate::app) side_a: BlindSide,
+    pub(in crate::app) side_b: BlindSide,
+    /// `None` = aún ciego; `Some("A" | "B" | "tie")` = votado y revelado.
+    pub(in crate::app) verdict: Option<String>,
+}
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn open_blind_compare_modal(
+        &mut self,
+        initial_prompt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_modal = Some(ActiveModal::BlindCompare);
+        if !initial_prompt.trim().is_empty() {
+            let p = initial_prompt.trim().to_string();
+            self.blind_compare_prompt
+                .update(cx, |i, cx| i.set_value(p.clone(), window, cx));
+            self.start_blind_compare(&p, cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn start_blind_compare(&mut self, prompt: &str, cx: &mut Context<Self>) {
+        let clean = prompt.trim().to_string();
+        if clean.is_empty() {
+            return;
+        }
+        let all = self.available_models();
+        let connected: Vec<ActiveModel> = all
+            .into_iter()
+            .filter(|m| {
+                self.is_model_connected_for_picker(m, true)
+                    && !m.id.starts_with("opencode-go/")
+                    && !m.id.eq_ignore_ascii_case("groq/qwen/qwen3.8-27b")
+            })
+            .collect();
+        if connected.len() < 2 {
+            self.command_result(
+                "Necesitas al menos 2 modelos conectados para Comparativa A/B ciega.".into(),
+                cx,
+            );
+            return;
+        }
+        // Elegir 2 motores distintos si es posible para evitar sesgo del mismo proveedor.
+        let m1 = connected[0].clone();
+        let m2 = connected
+            .iter()
+            .find(|m| m.kind != m1.kind)
+            .cloned()
+            .unwrap_or_else(|| connected[1].clone());
+
+        // Mezcla determinista por timestamp impar/par para que el usuario no sepa cuál es A o B.
+        let swap = (chrono::Utc::now().timestamp_millis() & 1) == 1;
+        let (first, second) = if swap { (m2, m1) } else { (m1, m2) };
+
+        self.blind_compare = Some(BlindCompareState {
+            prompt: clean.clone(),
+            side_a: BlindSide {
+                kind: first.kind,
+                model_id: first.id.clone(),
+                model_label: first.label.to_string(),
+                answer: None,
+                error: None,
+                elapsed_ms: None,
+                loading: true,
+            },
+            side_b: BlindSide {
+                kind: second.kind,
+                model_id: second.id.clone(),
+                model_label: second.label.to_string(),
+                answer: None,
+                error: None,
+                elapsed_ms: None,
+                loading: true,
+            },
+            verdict: None,
+        });
+        cx.notify();
+
+        let cwd = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+
+        for (is_a, model) in [(true, first), (false, second)] {
+            let prompt_run = clean.clone();
+            let dir_run = cwd.clone();
+            let slot = match model.kind {
+                AgentKind::ClaudeCode => 0,
+                AgentKind::CodexCli => 1,
+                AgentKind::Antigravity => 2,
+                AgentKind::OpenCode => 3,
+            };
+            let env = accounts::env_for(model.kind, self.account_choice[slot].as_deref());
+            cx.spawn(async move |weak, cx| {
+                let started = std::time::Instant::now();
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut spec = AgentLaunchSpec {
+                            permission_profile: PermissionProfile::SafeReadOnly,
+                            browser: false,
+                            pc_control: false,
+                            lean_mcp: true,
+                            env,
+                            skills_expanded: true,
+                            ..AgentLaunchSpec::new(model.kind, prompt_run, dir_run)
+                        };
+                        (spec.model, spec.effort) = resolve_active_model(&model, Some("medium"));
+                        orchestrator_runtime::agent_runner::run_delegated_subagent(spec, 90)
+                    })
+                    .await;
+                let elapsed = started.elapsed().as_millis() as u64;
+                let _ = weak.update(cx, |this, cx| {
+                    if let Some(ref mut st) = this.blind_compare {
+                        let side = if is_a { &mut st.side_a } else { &mut st.side_b };
+                        side.loading = false;
+                        side.elapsed_ms = Some(elapsed);
+                        match res {
+                            Ok(del) => {
+                                let txt = del.output.trim().to_string();
+                                if txt.is_empty() {
+                                    side.error = Some("Respuesta vacía.".into());
+                                } else {
+                                    side.answer = Some(txt);
+                                }
+                            }
+                            Err(e) => {
+                                side.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub(in crate::app) fn vote_blind_compare(&mut self, winner: &str, cx: &mut Context<Self>) {
+        let Some(ref mut st) = self.blind_compare else {
+            return;
+        };
+        if st.verdict.is_some() {
+            return;
+        }
+        st.verdict = Some(winner.to_string());
+        let now_ts = chrono::Utc::now().timestamp();
+        let key_a = format!("{} · {}", kind_short(st.side_a.kind), st.side_a.model_label);
+        let key_b = format!("{} · {}", kind_short(st.side_b.kind), st.side_b.model_label);
+        let events = match winner {
+            "A" => vec![
+                orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                    ts_utc: now_ts,
+                    model_key: key_a,
+                    accepted: true,
+                    hunks: 1,
+                },
+                orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                    ts_utc: now_ts,
+                    model_key: key_b,
+                    accepted: false,
+                    hunks: 1,
+                },
+            ],
+            "B" => vec![
+                orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                    ts_utc: now_ts,
+                    model_key: key_a,
+                    accepted: false,
+                    hunks: 1,
+                },
+                orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                    ts_utc: now_ts,
+                    model_key: key_b,
+                    accepted: true,
+                    hunks: 1,
+                },
+            ],
+            _ => Vec::new(),
+        };
+        for ev in events {
+            self.telemetry_events.push(ev.clone());
+            std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&ev));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn synthesize_blind_compare(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(st) = self.blind_compare.clone() else {
+            return;
+        };
+        let ans_a = st.side_a.answer.unwrap_or_else(|| "(sin respuesta)".into());
+        let ans_b = st.side_b.answer.unwrap_or_else(|| "(sin respuesta)".into());
+        let synth_prompt = format!(
+            "[Síntesis de Comparativa A/B]\n\
+             Combina lo mejor de la Respuesta A y la Respuesta B en una sola solución clara, precisa y sin redundancias.\n\n\
+             Pregunta original:\n{}\n\n\
+             --- Respuesta A ---\n{}\n\n\
+             --- Respuesta B ---\n{}",
+            clip_chars(&st.prompt, 1200),
+            clip_chars(&ans_a, 3200),
+            clip_chars(&ans_b, 3200),
+        );
+        self.active_modal = None;
+        self.quick_send(&synth_prompt, window, cx);
+    }
+
+    pub(in crate::app) fn render_blind_compare_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let float_pal = floating_palette(is_dark);
+        let surface = modal_surface_bg(is_dark);
+        let pal = crate::theme::current_palette();
+        let err_col = gpui::rgb_to_hsla(pal.err);
+        let ok_col = gpui::rgb_to_hsla(pal.ok);
+
+        let st_opt = self.blind_compare.clone();
+
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(Input::new(&self.blind_compare_prompt)))
+                    .child(
+                        Button::new("blind-cmp-run")
+                            .small()
+                            .primary()
+                            .label("Comparar A/B")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let p = this.blind_compare_prompt.read(cx).value().to_string();
+                                this.start_blind_compare(&p, cx);
+                            })),
+                    ),
+            )
+            .when(st_opt.is_none(), |col| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("Envía el mismo prompt a 2 modelos conectados en paralelo sin revelar identidades. Tu voto calibra el Auto Router de Cockpit."),
+                )
+            })
+            .when_some(st_opt, |col, st| {
+                let revealed = st.verdict.is_some();
+                let both_done = !st.side_a.loading && !st.side_b.loading;
+                let render_side = |tag: &'static str, side: &BlindSide| {
+                    let title = if revealed {
+                        format!(
+                            "{tag} · {} ({} · {})",
+                            side.model_label,
+                            kind_short(side.kind),
+                            side.model_id
+                        )
+                    } else {
+                        format!("{tag} · Modelo oculto")
+                    };
+                    let latency = side
+                        .elapsed_ms
+                        .map(|ms| format!("{:.1}s", ms as f64 / 1000.0))
+                        .unwrap_or_else(|| if side.loading { "ejecutando…".into() } else { "—".into() });
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .p_3()
+                        .gap_2()
+                        .rounded(px(12.))
+                        .bg(surface)
+                        .border_1()
+                        .border_color(float_pal.hairline)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(title),
+                                )
+                                .child(menu_pill_badge(latency, false, false, is_dark, fg, muted)),
+                        )
+                        .child(
+                            div()
+                                .id(if tag == "Opción A" { "blind-ans-a" } else { "blind-ans-b" })
+                                .w_full()
+                                .max_h(px(340.))
+                                .overflow_y_scroll()
+                                .text_xs()
+                                .text_color(if side.error.is_some() { err_col } else { fg })
+                                .whitespace_normal()
+                                .child(if side.loading {
+                                    "Generando respuesta en paralelo…".to_string()
+                                } else if let Some(ref e) = side.error {
+                                    format!("Error: {e}")
+                                } else {
+                                    side.answer.clone().unwrap_or_default()
+                                }),
+                        )
+                };
+
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_stretch()
+                        .child(render_side("Opción A", &st.side_a))
+                        .child(render_side("Opción B", &st.side_b)),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .when(!revealed && both_done, |row| {
+                                    row.child(
+                                        Button::new("blind-vote-a")
+                                            .small()
+                                            .primary()
+                                            .label("Gana A")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.vote_blind_compare("A", cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("blind-vote-tie")
+                                            .small()
+                                            .outline()
+                                            .label("Empate")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.vote_blind_compare("tie", cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("blind-vote-b")
+                                            .small()
+                                            .primary()
+                                            .label("Gana B")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.vote_blind_compare("B", cx);
+                                            })),
+                                    )
+                                })
+                                .when_some(st.verdict.clone(), |row, v| {
+                                    row.child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(ok_col)
+                                            .child(format!(
+                                                "✓ Voto registrado ({v}) — identidades reveladas y calibración enviada al router."
+                                            )),
+                                    )
+                                }),
+                        )
+                        .when(both_done, |row| {
+                            row.child(
+                                Button::new("blind-synth-btn")
+                                    .small()
+                                    .secondary()
+                                    .label("Sintetizar ambas en el chat")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.synthesize_blind_compare(window, cx);
+                                    })),
+                            )
+                        }),
+                )
+            })
+    }
+}

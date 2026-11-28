@@ -1,0 +1,378 @@
+//! Resolución de alias de modelos, perfiles de permiso, reportes y comandos de verificación.
+
+use super::*;
+
+pub(super) fn collect_live_telemetry_array(proxy: Option<&str>) -> [Option<accounts::AccountTelemetry>; 4] {
+    [
+        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::ClaudeCode, None, proxy)),
+        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::CodexCli, None, None)),
+        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::Antigravity, None, None)),
+        Some(accounts::inspect_account_and_plan(orchestrator_core::AgentKind::OpenCode, None, proxy)),
+    ]
+}
+
+pub(super) fn parse_delegate_target(
+    engine: &str,
+    model_opt: Option<&str>,
+) -> Result<(orchestrator_core::AgentKind, String), String> {
+    use orchestrator_core::AgentKind;
+    let (kind, default_model) = match engine.trim().to_ascii_lowercase().as_str() {
+        "claude" | "claude-code" => (AgentKind::ClaudeCode, "claude-haiku-5-5"),
+        "codex" | "codex-cli" | "gpt" | "openai" => (AgentKind::CodexCli, "gpt-6-luna"),
+        "antigravity" | "agy" | "gemini" | "google" => (AgentKind::Antigravity, "gemini-3.8-flash-medium"),
+        "opencode" => (AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free"),
+        other => return Err(format!("Unknown engine `{other}` (use auto, claude, codex, antigravity, opencode)")),
+    };
+    let model = model_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_model)
+        .to_string();
+    Ok((kind, model))
+}
+
+/// Resolves ergonomic short model aliases (e.g. `hydrogen`, `hydrogen-low`, `neon`, `opus`,
+/// `sol`, `flash`) into `(inferred_engine, canonical_model_id)`. Respects an explicit engine
+/// when provided (e.g. `engine="antigravity"` + `model="opus"` -> `claude-opus-5-5-medium`).
+pub(super) fn resolve_delegate_model_alias(engine_raw: &str, req_model: &str) -> (String, String) {
+    let trimmed = req_model.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let explicit_agy = matches!(
+        engine_raw.trim().to_ascii_lowercase().as_str(),
+        "antigravity" | "agy" | "gemini" | "google"
+    );
+    let is_auto = engine_raw.trim().eq_ignore_ascii_case("auto");
+
+    let split_effort = |prefix: &str| -> Option<Option<&'static str>> {
+        if lower == prefix {
+            return Some(None);
+        }
+        let rest = lower.strip_prefix(prefix)?.strip_prefix('-')?;
+        match rest {
+            "low" => Some(Some("low")),
+            "medium" | "med" => Some(Some("medium")),
+            "high" => Some(Some("high")),
+            "xhigh" | "max" => Some(Some("xhigh")),
+            _ => None,
+        }
+    };
+
+    if let Some(eff) = split_effort("hydrogen") {
+        let model = format!("gemini-4-hydrogen-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
+    if let Some(eff) = split_effort("neon") {
+        let model = format!("gemini-4-neon-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
+    if let Some(eff) = split_effort("argon") {
+        let model = format!("gemini-4-argon-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
+    if let Some(eff) = split_effort("carbon") {
+        let model = format!("gemini-4-carbon-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
+    if let Some(eff) = split_effort("flash") {
+        let model = format!("gemini-3.8-flash-{}", eff.unwrap_or("medium"));
+        let eng = if is_auto { "antigravity" } else { engine_raw };
+        return (eng.to_string(), model);
+    }
+    if let Some(eff) = split_effort("opus") {
+        if explicit_agy || eff.is_some() {
+            let model = format!("claude-opus-5-5-{}", eff.unwrap_or("medium"));
+            let eng = if is_auto { "antigravity" } else { engine_raw };
+            return (eng.to_string(), model);
+        }
+        let eng = if is_auto { "claude" } else { engine_raw };
+        return (eng.to_string(), "claude-opus-5-5".to_string());
+    }
+    if let Some(eff) = split_effort("sonnet") {
+        if explicit_agy || eff.is_some() {
+            let model = format!("claude-sonnet-5-5-{}", eff.unwrap_or("medium"));
+            let eng = if is_auto { "antigravity" } else { engine_raw };
+            return (eng.to_string(), model);
+        }
+        let eng = if is_auto { "claude" } else { engine_raw };
+        return (eng.to_string(), "claude-sonnet-5-5".to_string());
+    }
+    match lower.as_str() {
+        "haiku" => {
+            let eng = if is_auto { "claude" } else { engine_raw };
+            return (eng.to_string(), "claude-haiku-5-5".to_string());
+        }
+        "sol" => {
+            let eng = if is_auto { "codex" } else { engine_raw };
+            return (eng.to_string(), "gpt-6.2-sol".to_string());
+        }
+        "astra" => {
+            let eng = if is_auto { "codex" } else { engine_raw };
+            return (eng.to_string(), "gpt-6.2-astra".to_string());
+        }
+        "luna" => {
+            let eng = if is_auto { "codex" } else { engine_raw };
+            return (eng.to_string(), "gpt-6-luna".to_string());
+        }
+        "terra" => {
+            let eng = if is_auto { "codex" } else { engine_raw };
+            return (eng.to_string(), "gpt-6.1-terra".to_string());
+        }
+        "deepseek" | "deepseek-free" => {
+            let eng = if is_auto { "opencode" } else { engine_raw };
+            return (eng.to_string(), "opencode/deepseek-v4.1-flash-free".to_string());
+        }
+        "pickle" | "big-pickle" => {
+            let eng = if is_auto { "opencode" } else { engine_raw };
+            return (eng.to_string(), "opencode/big-pickle".to_string());
+        }
+        _ => {}
+    }
+
+    let inferred_engine = if is_auto {
+        if lower.contains('/') {
+            "opencode"
+        } else if lower.starts_with("claude-") {
+            if ["-low", "-medium", "-high", "-xhigh"].iter().any(|s| lower.ends_with(s)) {
+                "antigravity"
+            } else {
+                "claude"
+            }
+        } else if lower.starts_with("gpt-") {
+            "codex"
+        } else {
+            "antigravity"
+        }
+    } else {
+        engine_raw
+    };
+    (inferred_engine.to_string(), trimmed.to_string())
+}
+
+pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[models::DiscoveredModel]) -> String {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return "gemini-3.8-flash-medium".to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if ["-low", "-medium", "-high", "-xhigh"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+    {
+        return trimmed.to_string();
+    }
+    if let Some(dm) = discovered.iter().find(|dm| {
+        dm.kind == orchestrator_core::AgentKind::Antigravity
+            && dm.id.eq_ignore_ascii_case(trimmed)
+            && !dm.efforts.is_empty()
+    }) {
+        let suffix = dm
+            .efforts
+            .iter()
+            .find(|e| *e == "medium")
+            .or_else(|| dm.efforts.first())
+            .map(String::as_str)
+            .unwrap_or("medium");
+        return format!("{trimmed}-{suffix}");
+    }
+    if matches!(
+        lower.as_str(),
+        "gemini-4-neon"
+            | "gemini-4-hydrogen"
+            | "gemini-4-argon"
+            | "gemini-4-carbon"
+            | "gemini-3.8-flash"
+            | "claude-opus-5-5"
+            | "claude-sonnet-5-5"
+            | "gpt-oss-120b"
+    ) {
+        return format!("{trimmed}-medium");
+    }
+    trimmed.to_string()
+}
+
+pub(super) fn format_delegated_report(header: &str, read_only: bool, res: &agent_runner::DelegatedResult) -> String {
+    let mut out = String::from(header);
+    for warn in &res.runtime_warnings {
+        out.push('\n');
+        out.push_str(warn);
+    }
+    let body = res.output.trim();
+    if !body.is_empty() {
+        out.push('\n');
+        out.push_str(body);
+    } else if res.exit_code == Some(0) {
+        out.push_str("\n(El subagente completó acciones sin texto final; revisa el reporte de cambios.)");
+    }
+    if !read_only
+        || !res.modified_files.is_empty()
+        || !res.analyzed_files.is_empty()
+        || !res.tool_steps.is_empty()
+    {
+        out.push_str("\n\n[Reporte de cambios del subagente]");
+        if !res.modified_files.is_empty() {
+            out.push_str(&format!(
+                "\n- Archivos modificados ({}): {}",
+                res.modified_files.len(),
+                res.modified_files.join(", ")
+            ));
+        } else if !read_only {
+            out.push_str("\n- Archivos modificados (0): Ninguno");
+        }
+        if let Some(diff) = &res.diff_summary {
+            out.push_str("\n- Resumen diff:\n");
+            out.push_str(diff);
+        }
+        if !res.analyzed_files.is_empty() {
+            // Always preserve capture/screenshot paths (`media_0.jpg`, `.png`, `.webp`) upfront
+            // so the coordinator can visually verify them without re-capturing.
+            let captures: Vec<&str> = res
+                .analyzed_files
+                .iter()
+                .map(String::as_str)
+                .filter(|p| agent_runner::is_capture_media_path(p))
+                .collect();
+            let others: Vec<&str> = res
+                .analyzed_files
+                .iter()
+                .map(String::as_str)
+                .filter(|p| !agent_runner::is_capture_media_path(p))
+                .collect();
+            let mut shown: Vec<&str> = Vec::with_capacity(captures.len() + others.len().min(8));
+            shown.extend(captures.iter().copied());
+            shown.extend(others.iter().take(8).copied());
+            let extra = others.len().saturating_sub(8);
+            out.push_str(&format!(
+                "\n- Archivos revisados ({}): {}",
+                res.analyzed_files.len(),
+                shown.join(", ")
+            ));
+            if extra > 0 {
+                out.push_str(&format!(" (+{extra})"));
+            }
+        }
+        if !res.tool_steps.is_empty() {
+            let shown: Vec<&str> = res.tool_steps.iter().take(6).map(String::as_str).collect();
+            let extra = res.tool_steps.len().saturating_sub(shown.len());
+            out.push_str(&format!(
+                "\n- Acciones ({}): {}",
+                res.tool_steps.len(),
+                shown.join(" | ")
+            ));
+            if extra > 0 {
+                out.push_str(&format!(" (+{extra})"));
+            }
+        }
+    }
+    out
+}
+
+fn strip_windows_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(stripped);
+        }
+    }
+    path
+}
+
+pub(super) fn delegate_project(scope: &std::path::Path, requested: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let project = scope.canonicalize().map_err(|_| "La carpeta activa del Coordinador no está disponible.".to_string())?;
+    if !project.is_dir() { return Err("La carpeta activa del Coordinador no es un directorio.".into()); }
+    if let Some(path) = requested {
+        let candidate = scope.join(path).canonicalize().map_err(|_| "La carpeta solicitada para el subagente no existe.".to_string())?;
+        if !candidate.is_dir() { return Err("La carpeta solicitada para el subagente no es un directorio.".into()); }
+        if !candidate.starts_with(&project) {
+            return Err("El subagente solo puede trabajar en la carpeta activa del Coordinador.".into());
+        }
+        return Ok(if candidate == project {
+            scope.to_path_buf()
+        } else {
+            strip_windows_verbatim_prefix(candidate)
+        });
+    }
+    Ok(scope.to_path_buf())
+}
+
+pub(super) fn resolve_subagent_permission_profile(
+    parent_env: Option<&str>,
+    read_only_flag: bool,
+    requested: Option<&str>,
+) -> orchestrator_core::PermissionProfile {
+    use orchestrator_core::PermissionProfile;
+    let parent_cap = match parent_env.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
+        Some("full" | "full_auto" | "total") => PermissionProfile::FullAutoBypass,
+        _ => PermissionProfile::AcceptEdits,
+    };
+    if read_only_flag || parent_cap == PermissionProfile::SafeReadOnly {
+        return PermissionProfile::SafeReadOnly;
+    }
+    let desired = match requested.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
+        Some("edit" | "accept_edits" | "escritura") => PermissionProfile::AcceptEdits,
+        Some("full" | "full_auto" | "total") => PermissionProfile::FullAutoBypass,
+        _ => parent_cap,
+    };
+    match (parent_cap, desired) {
+        (PermissionProfile::SafeReadOnly, _) | (_, PermissionProfile::SafeReadOnly) => PermissionProfile::SafeReadOnly,
+        (PermissionProfile::AcceptEdits, PermissionProfile::FullAutoBypass) => PermissionProfile::AcceptEdits,
+        (_, other) => other,
+    }
+}
+
+pub(super) fn resolve_uv_binary() -> String {
+    if let Ok(p) = std::env::var("COCKPIT_UV_BIN")
+        && !p.trim().is_empty()
+    {
+        return p;
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let krita_uv = std::path::PathBuf::from(appdata)
+            .join("krita")
+            .join("ai_diffusion")
+            .join("server")
+            .join("uv")
+            .join("uv.exe");
+        if krita_uv.is_file() {
+            return krita_uv.to_string_lossy().into_owned();
+        }
+    }
+    "uv".to_string()
+}
+
+
+pub(super) fn run_verify_cmd_quiet(cwd: &std::path::Path, cmd_str: &str) -> Result<(), String> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", cmd_str]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd_str]);
+        c
+    };
+    cmd.current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("No se pudo ejecutar verify_cmd: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let combined = format!("{}\n{}", stdout.trim(), stderr.trim());
+        let clipped: String = combined.trim().chars().take(900).collect();
+        Err(format!("exit {:?}: {}", out.status.code(), clipped))
+    }
+}

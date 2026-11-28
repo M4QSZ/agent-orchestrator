@@ -1,0 +1,196 @@
+//! Registro de íconos Lucide y logotipos SVG de proveedores y puentes MCP embebidos en el binario de UI.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Result, SharedString};
+use gpui_kit::assets::{Assets as DefaultAssets, icon_assets};
+
+icon_assets!(
+    CockpitExtraAssets,
+    [
+        Shield,
+        ShieldCheck,
+        ShieldAlert,
+        ShieldOff,
+        Sparkles,
+        Plug,
+        Settings,
+        SlidersHorizontal,
+        Clock,
+        Wrench,
+        Square,
+        Database,
+        Lock,
+        MessageSquare,
+        MessageSquarePlus,
+        FolderPlus,
+        QrCode,
+        Zap,
+        LogOut,
+        LogIn,
+        Monitor,
+        Mic,
+        MicOff,
+        Paperclip,
+        Image,
+        Flame,
+        Bug,
+        Copy,
+        List,
+        Minimize2,
+        ExternalLink,
+        Eye,
+        Cpu,
+        Pin,
+        Pencil
+    ]
+);
+
+/// Combina los íconos por defecto de `gpui-kit` con los íconos Lucide adicionales y los SVG
+/// oficiales de proveedores de IA y puentes MCP usados en el chat, selector de modelos y catálogo.
+pub(crate) struct CockpitAssets;
+
+const PROVIDER_SVG_PATHS: &[&str] = &[
+    "providers/claude.svg",
+    "providers/openai.svg",
+    "providers/antigravity.svg",
+    "providers/gemini.svg",
+    "providers/opencode.svg",
+    "providers/copilot.svg",
+    "providers/deepseek.svg",
+    "providers/openrouter.svg",
+    "providers/groq.svg",
+    "providers/nvidia.svg",
+    "providers/qwen.svg",
+    "providers/zhipu.svg",
+    "providers/meta.svg",
+    "providers/mistral.svg",
+    "providers/kimi.svg",
+    "providers/cohere.svg",
+    "providers/baidu.svg",
+    "providers/gemma.svg",
+    "providers/xai.svg",
+];
+
+const BRIDGE_SVG_PATHS: &[&str] = &[
+    "bridges/google.svg",
+    "bridges/google-cli.svg",
+    "bridges/gmail.svg",
+    "bridges/excel.svg",
+    "bridges/word.svg",
+    "bridges/powerpoint.svg",
+    "bridges/pdf.svg",
+    "bridges/markitdown.svg",
+    "bridges/libreoffice.svg",
+    "bridges/microsoft.svg",
+    "bridges/notion.svg",
+    "bridges/canva.svg",
+    "bridges/figma.svg",
+    "bridges/chrome.svg",
+    "bridges/playwright.svg",
+    "bridges/godot.svg",
+    "bridges/roblox.svg",
+    "bridges/blender.svg",
+    "bridges/unity.svg",
+    "bridges/github.svg",
+    "bridges/supabase.svg",
+    "bridges/database.svg",
+    "bridges/sqlite.svg",
+    "bridges/linear.svg",
+    "bridges/files.svg",
+    "bridges/windows.svg",
+    "bridges/davinci.svg",
+    "bridges/remotion.svg",
+    "bridges/reaper.svg",
+    "bridges/flstudio.svg",
+    "bridges/ableton.svg",
+    "bridges/suno.svg",
+    "bridges/supercollider.svg",
+    "bridges/lean.svg",
+    "bridges/pantograph.svg",
+];
+
+impl AssetSource for CockpitAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let embedded: Option<&'static [u8]> = match path {
+            "providers/claude.svg" => Some(include_bytes!("../assets/providers/claude.svg")),
+            "providers/openai.svg" => Some(include_bytes!("../assets/providers/openai.svg")),
+            "providers/antigravity.svg" => {
+                Some(include_bytes!("../assets/providers/antigravity.svg"))
+            }
+            "providers/gemini.svg" => Some(include_bytes!("../assets/providers/gemini.svg")),
+            "providers/opencode.svg" => Some(include_bytes!("../assets/providers/opencode.svg")),
+            "providers/copilot.svg" => Some(include_bytes!("../assets/providers/copilot.svg")),
+            "providers/deepseek.svg" => Some(include_bytes!("../assets/providers/deepseek.svg")),
+            "providers/openrouter.svg" => Some(include_bytes!("../assets/providers/openrouter.svg")),
+            "providers/groq.svg" => Some(include_bytes!("../assets/providers/groq.svg")),
+            "providers/nvidia.svg" => Some(include_bytes!("../assets/providers/nvidia.svg")),
+            "providers/qwen.svg" => Some(include_bytes!("../assets/providers/qwen.svg")),
+            "providers/zhipu.svg" => Some(include_bytes!("../assets/providers/zhipu.svg")),
+            "providers/meta.svg" => Some(include_bytes!("../assets/providers/meta.svg")),
+            "providers/mistral.svg" => Some(include_bytes!("../assets/providers/mistral.svg")),
+            "providers/kimi.svg" => Some(include_bytes!("../assets/providers/kimi.svg")),
+            "providers/cohere.svg" => Some(include_bytes!("../assets/providers/cohere.svg")),
+            "providers/baidu.svg" => Some(include_bytes!("../assets/providers/baidu.svg")),
+            "providers/gemma.svg" => Some(include_bytes!("../assets/providers/gemma.svg")),
+            "providers/xai.svg" => Some(include_bytes!("../assets/providers/xai.svg")),
+            "bridges/google.svg" => Some(include_bytes!("../assets/bridges/google.svg")),
+            "bridges/google-cli.svg" => Some(include_bytes!("../assets/bridges/google-cli.svg")),
+            "bridges/gmail.svg" => Some(include_bytes!("../assets/bridges/gmail.svg")),
+            "bridges/excel.svg" => Some(include_bytes!("../assets/bridges/excel.svg")),
+            "bridges/word.svg" => Some(include_bytes!("../assets/bridges/word.svg")),
+            "bridges/powerpoint.svg" => Some(include_bytes!("../assets/bridges/powerpoint.svg")),
+            "bridges/pdf.svg" => Some(include_bytes!("../assets/bridges/pdf.svg")),
+            "bridges/markitdown.svg" => Some(include_bytes!("../assets/bridges/markitdown.svg")),
+            "bridges/libreoffice.svg" => Some(include_bytes!("../assets/bridges/libreoffice.svg")),
+            "bridges/microsoft.svg" => Some(include_bytes!("../assets/bridges/microsoft.svg")),
+            "bridges/notion.svg" => Some(include_bytes!("../assets/bridges/notion.svg")),
+            "bridges/canva.svg" => Some(include_bytes!("../assets/bridges/canva.svg")),
+            "bridges/figma.svg" => Some(include_bytes!("../assets/bridges/figma.svg")),
+            "bridges/chrome.svg" => Some(include_bytes!("../assets/bridges/chrome.svg")),
+            "bridges/playwright.svg" => Some(include_bytes!("../assets/bridges/playwright.svg")),
+            "bridges/godot.svg" => Some(include_bytes!("../assets/bridges/godot.svg")),
+            "bridges/roblox.svg" => Some(include_bytes!("../assets/bridges/roblox.svg")),
+            "bridges/blender.svg" => Some(include_bytes!("../assets/bridges/blender.svg")),
+            "bridges/unity.svg" => Some(include_bytes!("../assets/bridges/unity.svg")),
+            "bridges/github.svg" => Some(include_bytes!("../assets/bridges/github.svg")),
+            "bridges/supabase.svg" => Some(include_bytes!("../assets/bridges/supabase.svg")),
+            "bridges/database.svg" => Some(include_bytes!("../assets/bridges/database.svg")),
+            "bridges/sqlite.svg" => Some(include_bytes!("../assets/bridges/sqlite.svg")),
+            "bridges/linear.svg" => Some(include_bytes!("../assets/bridges/linear.svg")),
+            "bridges/files.svg" => Some(include_bytes!("../assets/bridges/files.svg")),
+            "bridges/windows.svg" => Some(include_bytes!("../assets/bridges/windows.svg")),
+            "bridges/davinci.svg" => Some(include_bytes!("../assets/bridges/davinci.svg")),
+            "bridges/remotion.svg" => Some(include_bytes!("../assets/bridges/remotion.svg")),
+            "bridges/reaper.svg" => Some(include_bytes!("../assets/bridges/reaper.svg")),
+            "bridges/flstudio.svg" => Some(include_bytes!("../assets/bridges/flstudio.svg")),
+            "bridges/ableton.svg" => Some(include_bytes!("../assets/bridges/ableton.svg")),
+            "bridges/suno.svg" => Some(include_bytes!("../assets/bridges/suno.svg")),
+            "bridges/supercollider.svg" => {
+                Some(include_bytes!("../assets/bridges/supercollider.svg"))
+            }
+            "bridges/lean.svg" => Some(include_bytes!("../assets/bridges/lean.svg")),
+            "bridges/pantograph.svg" => Some(include_bytes!("../assets/bridges/pantograph.svg")),
+            _ => None,
+        };
+        if let Some(bytes) = embedded {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        if let Ok(Some(bytes)) = CockpitExtraAssets.load(path) {
+            return Ok(Some(bytes));
+        }
+        DefaultAssets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut items = CockpitExtraAssets.list(path)?;
+        items.extend(DefaultAssets.list(path)?);
+        if path.is_empty() || path == "providers" {
+            items.extend(PROVIDER_SVG_PATHS.iter().map(|p| SharedString::from(*p)));
+        }
+        if path.is_empty() || path == "bridges" {
+            items.extend(BRIDGE_SVG_PATHS.iter().map(|p| SharedString::from(*p)));
+        }
+        Ok(items)
+    }
+}

@@ -1,0 +1,387 @@
+//! Enrutador HTTP principal, cliente Web PWA embebido (Android/iPhone/Desktop) y endpoints `GET /v1/*`.
+
+use std::net::IpAddr;
+
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::{Method, Request, Response, StatusCode};
+use serde_json::{Value, json};
+
+use crate::skills::app_data_dir;
+
+use super::security::{
+    device, etag_matches, is_allowed_browser_origin, percent_decode_simple, reply,
+};
+use super::types::{DESKTOP_CLIENT, DeviceRequest, DeviceResponse, Remote};
+
+pub(super) const WEB_CLIENT_HTML: &str = include_str!("../web_client.html");
+
+impl Remote {
+    /// Punto de entrada HTTP: valida origen anti-CSRF, sirve la PWA web o despacha la API `/v1/*`.
+    pub(super) async fn route(
+        &self,
+        request: Request<Incoming>,
+        peer_ip: IpAddr,
+    ) -> Response<Full<Bytes>> {
+        let method = request.method().clone();
+        let path = request.uri().path().to_string();
+        let query = request.uri().query().unwrap_or("").to_string();
+        let host = request.headers().get(hyper::header::HOST).and_then(|h| h.to_str().ok());
+        let origin = request.headers().get(hyper::header::ORIGIN).and_then(|h| h.to_str().ok());
+        let sfs = request.headers().get("sec-fetch-site").and_then(|h| h.to_str().ok());
+        if !is_allowed_browser_origin(&method, &path, host, origin, sfs) {
+            return reply(
+                StatusCode::FORBIDDEN,
+                json!({"error":"cross-origin request blocked"}),
+            );
+        }
+        if method == Method::GET && path == "/" {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "text/html; charset=utf-8")
+                .header("cache-control", "no-store")
+                .header("x-content-type-options", "nosniff")
+                .header("x-frame-options", "DENY")
+                .header("referrer-policy", "no-referrer")
+                .header(
+                    "content-security-policy",
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+                )
+                .body(Full::new(Bytes::from_static(WEB_CLIENT_HTML.as_bytes())))
+                .expect("static headers");
+        }
+        if method == Method::POST && path == "/v1/mesh" {
+            let Ok(collected) = Limited::new(request.into_body(), 4_200_000).collect().await else {
+                return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
+            };
+            return self.handle_mesh_envelope(&collected.to_bytes(), peer_ip).await;
+        }
+        let token = request
+            .headers()
+            .get(hyper::header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(str::to_string);
+        let client_etag = request
+            .headers()
+            .get(hyper::header::IF_NONE_MATCH)
+            .and_then(|h| h.to_str().ok())
+            .map(|s| s.trim().to_string());
+        let body_value = if method == Method::POST {
+            let max_body = if path == "/v1/sync/push" { 4_000_000 } else { 36_000 };
+            let Ok(body) = Limited::new(request.into_body(), max_body).collect().await else {
+                return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
+            };
+            let Ok(value) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
+                return reply(StatusCode::BAD_REQUEST, Value::Null);
+            };
+            Some(value)
+        } else {
+            None
+        };
+        self.dispatch_api(
+            method,
+            &path,
+            &query,
+            token.as_deref(),
+            body_value,
+            client_etag.as_deref(),
+            peer_ip,
+        )
+        .await
+    }
+
+    /// Atiende las rutas `GET /v1/*` autenticadas por token Bearer.
+    pub(super) async fn dispatch_get(
+        &self,
+        path: &str,
+        query: &str,
+        token: Option<&str>,
+        client_etag: Option<&str>,
+    ) -> Option<Response<Full<Bytes>>> {
+        if path == "/v1/state" {
+            let state = self.lock_state();
+            if device(&state, token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            let etag = format!("\"rev-{}\"", state.rev);
+            if etag_matches(client_etag, &etag, state.rev) {
+                return Some(
+                    Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .header("etag", &etag)
+                        .header("cache-control", "no-cache")
+                        .header("x-content-type-options", "nosniff")
+                        .body(Full::new(Bytes::new()))
+                        .expect("static headers"),
+                );
+            }
+            return Some(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "application/json; charset=utf-8")
+                    .header("etag", &etag)
+                    .header("cache-control", "no-cache")
+                    .header("x-content-type-options", "nosniff")
+                    .body(Full::new((*state.snapshot).clone()))
+                    .expect("static headers"),
+            );
+        }
+        if path == "/v1/hello" {
+            let state = self.lock_state();
+            return Some(match device(&state, token) {
+                Some(d) => reply(
+                    StatusCode::OK,
+                    json!({"ok":true,"label":d.label,"desktop":d.client == DESKTOP_CLIENT,"trusted":d.trusted,"expires_at":d.expires_at,"mesh":!d.mesh_key_enc.is_empty()}),
+                ),
+                None => reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})),
+            });
+        }
+        if path == "/v1/attachment" {
+            let snapshot_bytes = {
+                let state = self.lock_state();
+                if device(&state, token).is_none() {
+                    return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+                }
+                state.snapshot.clone()
+            };
+            let raw_path = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("path="))
+                .map(percent_decode_simple)
+                .unwrap_or_default();
+            let clean_path = raw_path
+                .trim()
+                .strip_prefix("file:///")
+                .or_else(|| raw_path.trim().strip_prefix("file://"))
+                .unwrap_or(raw_path.trim());
+            let pb = std::path::PathBuf::from(clean_path);
+            if pb.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return Some(reply(StatusCode::FORBIDDEN, json!({"error":"ruta no permitida"})));
+            }
+            let ext = pb
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            let mime = match ext.as_str() {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                _ => return Some(reply(StatusCode::FORBIDDEN, json!({"error":"solo imágenes permitidas"}))),
+            };
+            let Ok(canon) = std::fs::canonicalize(&pb) else {
+                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
+            };
+            let in_allowed_root = [app_data_dir(), std::env::temp_dir()]
+                .into_iter()
+                .filter_map(|root| std::fs::canonicalize(root).ok())
+                .any(|root| canon.starts_with(&root));
+            let referenced_in_chat = !clean_path.is_empty()
+                && std::str::from_utf8(&snapshot_bytes).is_ok_and(|snap| {
+                    let normalized = clean_path.replace('\\', "/");
+                    snap.contains(clean_path) || snap.contains(&normalized)
+                });
+            if !in_allowed_root && !referenced_in_chat {
+                return Some(reply(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"adjunto fuera de los directorios autorizados"}),
+                ));
+            }
+            let Ok(meta) = std::fs::metadata(&canon) else {
+                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
+            };
+            if !meta.is_file() || meta.len() > 10 * 1024 * 1024 {
+                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande"})));
+            }
+            let Ok(bytes) = std::fs::read(&canon) else {
+                return Some(reply(StatusCode::NOT_FOUND, json!({"error":"no se pudo leer"})));
+            };
+            return Some(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", mime)
+                    .header("cache-control", "private, max-age=300")
+                    .header("x-content-type-options", "nosniff")
+                    .body(Full::new(Bytes::from(bytes)))
+                    .expect("static headers"),
+            );
+        }
+        if path == "/v1/diff" {
+            let snapshot_bytes = {
+                let state = self.lock_state();
+                if device(&state, token).is_none() {
+                    return Some(reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    ));
+                }
+                state.snapshot.clone()
+            };
+            let requested_proj = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("project="))
+                .map(percent_decode_simple)
+                .unwrap_or_default();
+            let snap_val: Value =
+                serde_json::from_slice(&snapshot_bytes).unwrap_or_else(|_| json!({}));
+            // Solo permite repositorios ya abiertos en el snapshot actual de Cockpit (sin path traversal).
+            let mut allowed_projects: Vec<String> = Vec::new();
+            if let Some(arr) = snap_val.get("projects").and_then(Value::as_array) {
+                for p in arr {
+                    if let Some(pp) = p.get("path").and_then(Value::as_str) {
+                        allowed_projects.push(pp.to_string());
+                    }
+                }
+            }
+            if let Some(arr) = snap_val.get("threads").and_then(Value::as_array) {
+                for t in arr {
+                    if let Some(pp) = t.get("project_path").and_then(Value::as_str)
+                        && !allowed_projects.iter().any(|x| x == pp)
+                    {
+                        allowed_projects.push(pp.to_string());
+                    }
+                }
+            }
+            let target_dir = if !requested_proj.trim().is_empty() {
+                allowed_projects
+                    .iter()
+                    .find(|p| p.eq_ignore_ascii_case(requested_proj.trim()))
+                    .cloned()
+            } else {
+                let active_id = snap_val
+                    .get("active")
+                    .or_else(|| snap_val.get("active_thread"))
+                    .and_then(Value::as_str);
+                snap_val
+                    .get("threads")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|t| active_id.is_some() && t.get("id").and_then(Value::as_str) == active_id)
+                            .or_else(|| arr.first())
+                    })
+                    .and_then(|t| t.get("project_path").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .or_else(|| allowed_projects.first().cloned())
+            };
+            let Some(dir_str) = target_dir else {
+                return Some(reply(
+                    StatusCode::OK,
+                    json!({"ok":true,"files":[],"hunks":[],"total_additions":0,"total_deletions":0}),
+                ));
+            };
+            let payload = tokio::task::spawn_blocking(move || {
+                let dir = std::path::PathBuf::from(&dir_str);
+                let branch = crate::worktree::current_branch(&dir).unwrap_or_else(|| "HEAD".into());
+                let base_branch = crate::worktree::detect_default_base_branch(&dir);
+                let files = crate::worktree::list_partitioned_status(&dir).unwrap_or_default();
+                let hunks = crate::worktree::load_multibuffer_hunks(&dir, 32).unwrap_or_default();
+                let total_additions: usize = files.iter().map(|f| f.additions).sum();
+                let total_deletions: usize = files.iter().map(|f| f.deletions).sum();
+                json!({
+                    "ok": true,
+                    "project": dir_str,
+                    "branch": branch,
+                    "base_branch": base_branch,
+                    "total_additions": total_additions,
+                    "total_deletions": total_deletions,
+                    "files": files,
+                    "hunks": hunks,
+                })
+            })
+            .await
+            .unwrap_or_else(|_| json!({"ok":false,"error":"diff worker error"}));
+            return Some(reply(StatusCode::OK, payload));
+        }
+        if path == "/v1/peers" {
+            let state = self.lock_state();
+            if device(&state, token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            let peers: Vec<Value> = crate::remote_client::load_peers()
+                .into_iter()
+                .map(|p| json!({"id": p.id, "label": p.label, "origin": p.origin, "trusted": p.trusted}))
+                .collect();
+            return Some(reply(StatusCode::OK, json!({"peers": peers})));
+        }
+        if path == "/v1/stats" {
+            let authed = {
+                let state = self.lock_state();
+                device(&state, token).is_some()
+            };
+            if !authed {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            let snap = tokio::task::spawn_blocking(|| {
+                let events = crate::accounts::load_usage_events();
+                let persisted = crate::accounts::load_usage_stats();
+                let all = crate::accounts::summarize_usage_period(
+                    &events,
+                    &persisted,
+                    crate::accounts::UsagePeriod::All,
+                    chrono::Utc::now().timestamp(),
+                    40.0,
+                );
+                crate::accounts::PeerStatsSnapshot {
+                    host: crate::remote_client::this_device_label(),
+                    total_tokens: all.total_tokens,
+                    turns: all.turns,
+                    api_equivalent_usd: all.api_equivalent_usd,
+                    cache_saved_usd: all.cache_saved_usd,
+                    free_turns: all.free_turns,
+                }
+            })
+            .await
+            .unwrap_or_default();
+            return Some(reply(StatusCode::OK, serde_json::to_value(snap).unwrap_or(Value::Null)));
+        }
+        if path == "/v1/sync/pull" {
+            let caller_id = {
+                let state = self.lock_state();
+                match device(&state, token) {
+                    Some(d) => d.id.to_string(),
+                    None => return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"}))),
+                }
+            };
+            let threads = tokio::task::spawn_blocking(move || {
+                let mut merged = crate::workspace_state::load_workspace_state()
+                    .map(|ws| ws.threads)
+                    .unwrap_or_default();
+                let mirror = crate::workspace_state::load_peer_mirror_in(&app_data_dir(), &caller_id);
+                let _ = crate::workspace_state::merge_workspace_threads(&mut merged, mirror);
+                let mut ws = crate::workspace_state::SavedWorkspaceState {
+                    threads: merged,
+                    ..Default::default()
+                };
+                crate::workspace_state::compact_state_for_disk(&mut ws);
+                ws.threads
+            })
+            .await
+            .unwrap_or_default();
+            return Some(reply(
+                StatusCode::OK,
+                json!({"ok": true, "host": crate::remote_client::this_device_label(), "threads": threads}),
+            ));
+        }
+        if path == "/v1/device/pending" {
+            let state = self.lock_state();
+            if device(&state, token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            let list: Vec<&DeviceRequest> = state.device_requests.iter().collect();
+            return Some(reply(StatusCode::OK, json!({"requests": list})));
+        }
+        if path == "/v1/device/responses" {
+            let state = self.lock_state();
+            if device(&state, token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            let list: Vec<&DeviceResponse> = state.device_responses.iter().collect();
+            return Some(reply(StatusCode::OK, json!({"responses": list})));
+        }
+        None
+    }
+}

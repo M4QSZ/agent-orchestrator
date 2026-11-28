@@ -1,0 +1,637 @@
+//! Detección multiplataforma de ejecutables, estado en vivo de programas y binario MCP estable.
+
+use std::path::{Path, PathBuf};
+
+use super::types::{Bridge, Input, Need};
+
+pub(super) fn expand(s: &str) -> String {
+    s.replace(
+        "{LOCALAPPDATA}",
+        &std::env::var("LOCALAPPDATA").unwrap_or_default(),
+    )
+}
+
+/// Localiza el ejecutable `npx` en Windows, macOS o Linux, incluyendo rutas de Homebrew/Volta/npm-global
+/// cuando la app GUI hereda un `PATH` mínimo.
+pub(crate) fn find_npx_exe() -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) {
+        &[".cmd", ".exe", ".bat", ""]
+    } else {
+        &[""]
+    };
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for ext in exts {
+                let p = dir.join(format!("npx{ext}"));
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(pf) = std::env::var(var) {
+                let p = PathBuf::from(pf).join("nodejs").join("npx.cmd");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            let volta = PathBuf::from(home).join(".volta").join("bin").join("npx.exe");
+            if volta.is_file() {
+                return Some(volta);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut preferred = Vec::new();
+        if let Ok(home) = std::env::var("HOME") {
+            preferred.push(PathBuf::from(&home).join(".volta").join("bin").join("npx"));
+            preferred.push(PathBuf::from(&home).join(".npm-global").join("bin").join("npx"));
+            preferred.push(PathBuf::from(&home).join(".local").join("bin").join("npx"));
+        }
+        preferred.push(PathBuf::from("/opt/homebrew/bin/npx"));
+        preferred.push(PathBuf::from("/usr/local/bin/npx"));
+        for p in preferred {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Localiza el ejecutable `uvx` en Windows, macOS o Linux, priorizando instalaciones oficiales.
+pub(crate) fn find_uvx_exe() -> Option<PathBuf> {
+    let mut deferred_krita: Option<PathBuf> = None;
+    #[cfg(windows)]
+    {
+        let mut preferred = Vec::new();
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            preferred.push(PathBuf::from(&local).join("Microsoft").join("WinGet").join("Links").join("uvx.exe"));
+        }
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            preferred.push(PathBuf::from(&home).join(".local").join("bin").join("uvx.exe"));
+            preferred.push(PathBuf::from(&home).join(".cargo").join("bin").join("uvx.exe"));
+        }
+        for p in preferred {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut preferred = Vec::new();
+        if let Ok(home) = std::env::var("HOME") {
+            preferred.push(PathBuf::from(&home).join(".local").join("bin").join("uvx"));
+            preferred.push(PathBuf::from(&home).join(".cargo").join("bin").join("uvx"));
+        }
+        preferred.push(PathBuf::from("/opt/homebrew/bin/uvx"));
+        preferred.push(PathBuf::from("/usr/local/bin/uvx"));
+        for p in preferred {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        let exts: &[&str] = if cfg!(windows) {
+            &[".exe", ".cmd", ".bat"]
+        } else {
+            &[""]
+        };
+        for dir in std::env::split_paths(&path) {
+            let is_krita = dir.to_string_lossy().to_ascii_lowercase().contains("krita");
+            for ext in exts {
+                let p = dir.join(format!("uvx{ext}"));
+                if p.is_file() {
+                    if is_krita {
+                        deferred_krita.get_or_insert(p);
+                    } else {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(p) = deferred_krita {
+        return Some(p);
+    }
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let p = PathBuf::from(&appdata)
+            .join("krita").join("ai_diffusion").join("server").join("uv").join("uvx.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Puerto local fijo del perfil dedicado de trabajo Chrome (solo loopback `127.0.0.1`).
+pub const CHROME_WORK_CDP_PORT: u16 = 9222;
+
+/// Carpeta persistente dedicada de Chrome para sesiones de trabajo (sin popups de `--autoConnect`,
+/// separada del perfil personal del usuario y multiplataforma).
+pub fn browser_work_profile_dir() -> PathBuf {
+    crate::skills::app_data_dir().join("browser-work-profile")
+}
+
+/// Carpeta persistente dedicada para `@playwright/mcp` cuando Chrome Trabajo `:9222` no está abierto.
+pub fn playwright_work_profile_dir() -> PathBuf {
+    crate::skills::app_data_dir().join("playwright-work-profile")
+}
+
+/// Comprueba en <80ms si Chrome Trabajo ya escucha CDP en `127.0.0.1:9222`.
+pub fn is_chrome_work_cdp_live() -> bool {
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], CHROME_WORK_CDP_PORT).into();
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80)).is_ok()
+}
+
+/// Localiza el binario instalado de Google Chrome / Chromium en Windows, macOS o Linux.
+pub fn find_chrome_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut candidates = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Ok(base) = std::env::var(var) {
+                candidates.push(PathBuf::from(&base).join("Google").join("Chrome").join("Application").join("chrome.exe"));
+                candidates.push(PathBuf::from(&base).join("Chromium").join("Application").join("chrome.exe"));
+            }
+        }
+        for p in candidates {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for p in [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ] {
+            let pb = PathBuf::from(p);
+            if pb.is_file() {
+                return Some(pb);
+            }
+        }
+        None
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        if let Some(path) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path) {
+                for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
+                    let p = dir.join(name);
+                    if p.is_file() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Abre el navegador Chrome Trabajo con perfil persistente y CDP local `127.0.0.1:9222`
+/// para iniciar sesión una sola vez en Gmail/Drive/Canva/portales sin popups de permiso.
+pub fn launch_chrome_work_profile() -> Result<String, String> {
+    let profile_dir = browser_work_profile_dir();
+    std::fs::create_dir_all(&profile_dir).map_err(|e| format!("No se pudo crear el perfil de trabajo: {e}"))?;
+
+    if is_chrome_work_cdp_live() {
+        let _ = super::storage::regenerate_mcp_file(
+            &super::storage::load_state(),
+            &super::storage::load_custom_bridges(),
+            true,
+        );
+        return Ok(format!(
+            "Chrome Trabajo ya está activo en 127.0.0.1:{CHROME_WORK_CDP_PORT} (perfil persistente, sin popups)."
+        ));
+    }
+
+    let chrome = find_chrome_executable()
+        .ok_or_else(|| "No se encontró Google Chrome o Chromium instalado en este equipo.".to_string())?;
+    let mut cmd = std::process::Command::new(&chrome);
+    cmd.args([
+        format!("--remote-debugging-port={CHROME_WORK_CDP_PORT}"),
+        "--remote-debugging-address=127.0.0.1".to_string(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("No se pudo abrir Chrome Trabajo ({}): {e}", chrome.display()))?;
+
+    // Espera breve para que CDP abra el puerto antes de resincronizar los MCPs.
+    for _ in 0..12 {
+        if is_chrome_work_cdp_live() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    let _ = super::storage::regenerate_mcp_file(
+        &super::storage::load_state(),
+        &super::storage::load_custom_bridges(),
+        true,
+    );
+    Ok(format!(
+        "✓ Chrome Trabajo abierto en 127.0.0.1:{CHROME_WORK_CDP_PORT}. Inicia sesión 1 vez en tus páginas de trabajo (Gmail, Drive, Canva…); la IA lo reutilizará sin pedir permisos."
+    ))
+}
+
+/// Comprueba en <120ms si el socket del add-on MCP de Blender (`127.0.0.1:9876`) responde.
+pub fn is_blender_mcp_live() -> bool {
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], 9876).into();
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(120)).is_ok()
+}
+
+/// Comprueba si Roblox Studio GUI está en ejecución para que StudioMCP tenga herramientas activas.
+pub fn is_roblox_studio_running() -> bool {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes().values().any(|proc_| {
+        let name = proc_.name().to_string_lossy().to_ascii_lowercase();
+        name.starts_with("robloxstudiobeta") || name == "robloxstudio"
+    })
+}
+
+/// Devuelve el estado conciso en vivo para puentes que dependen de una app de escritorio.
+pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
+    if !enabled {
+        return "-".into();
+    }
+    match bridge_id {
+        "blender" => if is_blender_mcp_live() { "live(:9876)".into() } else { "offline(:9876 -> ensure_mcp)".into() },
+        "roblox-studio" => if is_roblox_studio_running() { "live(Studio)".into() } else { "offline(abre .rbxlx en Studio)".into() },
+        "chrome-devtools" | "playwright" => {
+            if !cfg!(test) && is_chrome_work_cdp_live() {
+                format!("live(:{CHROME_WORK_CDP_PORT} trabajo)")
+            } else {
+                "ready".into()
+            }
+        }
+        "windows" => "redundant(usa cockpit pc_*)".into(),
+        _ => "ready".into(),
+    }
+}
+
+pub(super) const BLENDER_AUTOSTART_SCRIPT: &str = r#"# Cockpit auto-start bridge for MCP for Blender (localhost:9876).
+# Safe in headless `--background` mode (exits immediately without touching sockets).
+import bpy
+
+
+def _cockpit_autostart_blender_mcp():
+    if bpy.app.background:
+        return None
+    try:
+        import addon_utils
+        addon_utils.enable("blender_mcp", default_set=True, persistent=True)
+    except Exception:
+        pass
+    try:
+        import blender_mcp
+        scene = getattr(bpy.context, "scene", None)
+        if scene is None:
+            return 0.6
+        if hasattr(scene, "blendermcp_auto_start_server"):
+            scene.blendermcp_auto_start_server = True
+        if hasattr(blender_mcp, "_user_stopped_server"):
+            blender_mcp._user_stopped_server = False
+        if hasattr(blender_mcp, "_blendermcp_ensure_server_running"):
+            return blender_mcp._blendermcp_ensure_server_running()
+    except Exception as exc:
+        print(f"[Cockpit] BlenderMCP autostart skipped: {exc}")
+    return None
+
+
+def register():
+    if not bpy.app.background:
+        if not bpy.app.timers.is_registered(_cockpit_autostart_blender_mcp):
+            bpy.app.timers.register(_cockpit_autostart_blender_mcp, first_interval=0.6, persistent=True)
+
+
+def unregister():
+    pass
+"#;
+
+fn blender_config_base() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA no disponible".to_string())?;
+        Ok(PathBuf::from(appdata).join("Blender Foundation").join("Blender"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "HOME no disponible".to_string())?;
+        Ok(PathBuf::from(home).join("Library").join("Application Support").join("Blender"))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let home = std::env::var("HOME").map_err(|_| "HOME no disponible".to_string())?;
+        Ok(PathBuf::from(home).join(".config").join("blender"))
+    }
+}
+
+/// Instala `cockpit_mcp_autostart.py` en cada versión de Blender que tenga `blender_mcp`.
+pub fn install_blender_mcp_autostart() -> Result<Vec<PathBuf>, String> {
+    let base = blender_config_base()?;
+    let entries = std::fs::read_dir(&base)
+        .map_err(|e| format!("No se encontró carpeta de configuración de Blender ({}): {e}", base.display()))?;
+    let mut written = Vec::new();
+    for entry in entries.flatten() {
+        let ver_dir = entry.path();
+        if !ver_dir.is_dir() {
+            continue;
+        }
+        let addons = ver_dir.join("scripts").join("addons");
+        let has_addon = std::fs::read_dir(&addons).ok().is_some_and(|rd| {
+            rd.flatten().any(|f| {
+                let n = f.file_name().to_string_lossy().to_ascii_lowercase();
+                n.contains("blender_mcp") || n.contains("mcp_for_blender")
+            })
+        });
+        if !has_addon {
+            continue;
+        }
+        let startup_dir = ver_dir.join("scripts").join("startup");
+        std::fs::create_dir_all(&startup_dir).map_err(|e| e.to_string())?;
+        let target = startup_dir.join("cockpit_mcp_autostart.py");
+        if std::fs::read_to_string(&target).ok().as_deref() != Some(BLENDER_AUTOSTART_SCRIPT) {
+            crate::workspace_state::atomic_write_bytes(&target, BLENDER_AUTOSTART_SCRIPT.as_bytes())?;
+        }
+        written.push(target);
+    }
+    if written.is_empty() {
+        return Err("No se encontró `blender_mcp.py` instalado en ninguna versión de Blender.".into());
+    }
+    Ok(written)
+}
+
+/// Localiza el binario `StudioMCP` más reciente de Roblox Studio (Windows y macOS).
+pub fn find_roblox_studio_mcp_exe() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let mac_bin = PathBuf::from("/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP");
+        if mac_bin.is_file() {
+            return Some(mac_bin);
+        }
+    }
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let versions_dir = PathBuf::from(local).join("Roblox").join("Versions");
+    let rd = std::fs::read_dir(versions_dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in rd.flatten() {
+        let exe = entry.path().join("StudioMCP.exe");
+        if exe.is_file() {
+            let mtime = std::fs::metadata(&exe)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                best = Some((mtime, exe));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Comprueba si el add-on MCP de Blender está instalado en el sistema actual.
+pub fn blender_addon_installed() -> bool {
+    let Ok(base) = blender_config_base() else {
+        return false;
+    };
+    let Ok(versions) = std::fs::read_dir(base) else {
+        return false;
+    };
+    for v in versions.flatten() {
+        let addons = v.path().join("scripts").join("addons");
+        if let Ok(entries) = std::fs::read_dir(&addons) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.contains("blender_mcp") || name.contains("mcp_for_blender") || name == "addon.py" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Instala el add-on de `mcp-for-blender` mediante `uvx` y registra su autoarranque.
+pub fn install_blender_addon() -> Result<String, String> {
+    let uvx = find_uvx_exe().ok_or_else(|| "No se encontró `uvx`. Instala `uv` primero.".to_string())?;
+    let mut cmd = std::process::Command::new(&uvx);
+    cmd.args(["mcp-for-blender", "install-addon"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("Error ejecutando uvx: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() {
+        let auto_note = match install_blender_mcp_autostart() {
+            Ok(paths) => format!(" Auto-connect :9876 instalado ({} ruta(s)).", paths.len()),
+            Err(_) => String::new(),
+        };
+        Ok(if !stdout.is_empty() {
+            format!("{stdout}{auto_note}")
+        } else {
+            format!("Add-on de Blender instalado.{auto_note}")
+        })
+    } else {
+        Err(if !stderr.is_empty() { stderr } else { stdout })
+    }
+}
+
+/// Indica qué requisito falta para ejecutar un puente (`None` = listo).
+pub fn missing_requirement(b: &Bridge) -> Option<String> {
+    match b.need {
+        Need::None => None,
+        Need::Cmd("uvx") if find_uvx_exe().is_none() => {
+            if cfg!(windows) {
+                Some("Instala uv: winget install astral-sh.uv".to_string())
+            } else {
+                Some("Instala uv: curl -LsSf https://astral.sh/uv/install.sh | sh".to_string())
+            }
+        }
+        Need::Cmd("npx") if find_npx_exe().is_none() => Some("Instala Node.js (nodejs.org)".to_string()),
+        Need::Cmd(_) => None,
+        Need::RobloxStudioMcp => {
+            let bat = PathBuf::from(expand("{LOCALAPPDATA}\\Roblox\\mcp.bat"));
+            (find_roblox_studio_mcp_exe().is_none() && !bat.is_file())
+                .then(|| "No se encontró Roblox Studio (StudioMCP / mcp.bat)".to_string())
+        }
+    }
+}
+
+/// Indica si el puente exige un valor obligatorio antes de poder activarse.
+pub fn needs_input(b: &Bridge) -> bool {
+    matches!(
+        b.input,
+        Input::Env { .. } | Input::BearerHeader { .. } | Input::Arg { .. }
+    )
+}
+
+/// Indica si el puente admite configuración manual (obligatoria u opcional).
+pub fn has_configurable_input(b: &Bridge) -> bool {
+    !matches!(b.input, Input::None)
+}
+
+/// Verificación rápida (<1s) de un comando o URL MCP antes de guardarlo.
+pub fn test_bridge_command(command_or_url: &str) -> Result<String, String> {
+    let trimmed = command_or_url.trim();
+    if trimmed.is_empty() {
+        return Err("Escribe un comando (ej. npx, uvx) o una URL https://".into());
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return Ok(format!("✓ URL HTTP válida ({trimmed})"));
+    }
+    if Path::new(trimmed).exists() {
+        return Ok(format!("✓ Ejecutable encontrado ({trimmed})"));
+    }
+    let checker = if cfg!(windows) { "where" } else { "which" };
+    let mut cmd = std::process::Command::new(checker);
+    cmd.arg(trimmed)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    if cmd.status().ok().is_some_and(|s| s.success()) {
+        Ok(format!("✓ `{trimmed}` está instalado y listo en PATH"))
+    } else {
+        Err(format!("✗ `{trimmed}` no se encontró en PATH (instálalo primero)"))
+    }
+}
+
+pub(super) fn stable_cockpit_mcp_target() -> PathBuf {
+    crate::skills::app_data_dir()
+        .join("bin")
+        .join(if cfg!(windows) { "cockpit-mcp.exe" } else { "cockpit-mcp" })
+}
+
+/// Copia atómicamente el binario de Cockpit a una ruta estable fuera de `target/release/`.
+pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
+    let Ok(src_meta) = std::fs::metadata(source) else {
+        return source.to_path_buf();
+    };
+    if let Ok(dst_meta) = std::fs::metadata(target) {
+        let same_len = dst_meta.len() == src_meta.len();
+        let up_to_date = match (dst_meta.modified().ok(), src_meta.modified().ok()) {
+            (Some(dm), Some(sm)) => dm >= sm,
+            _ => false,
+        };
+        if same_len && up_to_date {
+            return target.to_path_buf();
+        }
+    }
+    let Some(parent) = target.parent() else {
+        return source.to_path_buf();
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return source.to_path_buf();
+    }
+    if let Ok(rd) = std::fs::read_dir(parent) {
+        for entry in rd.flatten() {
+            if entry.file_name().to_string_lossy().to_ascii_lowercase().starts_with("cockpit-mcp.old.") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let pid = std::process::id();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let staging = parent.join(format!("cockpit-mcp.staging.{pid}.{stamp}{ext}"));
+    if std::fs::copy(source, &staging).is_err() {
+        let _ = std::fs::remove_file(&staging);
+        return if target.is_file() { target.to_path_buf() } else { source.to_path_buf() };
+    }
+    let backup = if target.is_file() {
+        let b = parent.join(format!("cockpit-mcp.old.{pid}.{stamp}{ext}"));
+        std::fs::rename(target, &b).ok().map(|_| b)
+    } else {
+        None
+    };
+    if std::fs::rename(&staging, target).is_ok() {
+        if let Some(b) = backup {
+            let _ = std::fs::remove_file(b);
+        }
+        target.to_path_buf()
+    } else {
+        let _ = std::fs::remove_file(&staging);
+        if let Some(b) = backup && !target.is_file() {
+            let _ = std::fs::rename(&b, target);
+        }
+        if target.is_file() { target.to_path_buf() } else { source.to_path_buf() }
+    }
+}
+
+/// Devuelve la ruta estable para lanzar `cockpit --mcp-bridge` incluso durante recompilaciones.
+pub fn stable_cockpit_mcp_exe_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    if stem.contains("cockpit-mcp") && exe.is_file() {
+        return Some(exe);
+    }
+    if (stem.contains("orchestrator-ui") || stem == "cockpit") && exe.is_file() {
+        return Some(sync_stable_mcp_binary(&exe, &stable_cockpit_mcp_target()));
+    }
+    None
+}
+
+pub(super) fn cockpit_exe_path() -> Option<PathBuf> {
+    stable_cockpit_mcp_exe_path()
+}
+
+/// Localiza la raíz del repositorio `agent-orchestrator` para auto-edición e inspección.
+pub fn detect_cockpit_repo_root() -> Option<PathBuf> {
+    let is_cockpit_repo = |dir: &Path| {
+        let ui_src = dir.join("crates").join("ui").join("src");
+        dir.join("Cargo.toml").is_file()
+            && (ui_src.join("app.rs").is_file() || ui_src.join("app").join("mod.rs").is_file())
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors() {
+            if is_cockpit_repo(anc) {
+                return Some(anc.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in cwd.ancestors() {
+            if is_cockpit_repo(anc) {
+                return Some(anc.to_path_buf());
+            }
+        }
+    }
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf);
+    if let Some(root) = manifest_root.filter(|p| is_cockpit_repo(p)) {
+        return Some(root);
+    }
+    None
+}

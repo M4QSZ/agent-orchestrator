@@ -1,0 +1,248 @@
+//! Tareas asíncronas de fondo de `AgentCockpitApp`: puente de eventos, auto-reanudación y cuotas.
+
+use super::*;
+
+pub(in crate::app) fn spawn_app_background_tasks(
+    orchestrator: &OrchestratorHandle,
+    cx: &mut Context<AgentCockpitApp>,
+) -> (Task<()>, Task<()>) {
+        let rx = orchestrator.event_rx.clone();
+        let _event_bridge_task = cx.spawn(async move |weak_self, cx| {
+            while let Ok(first) = rx.recv_async().await {
+                cx.background_executor().timer(std::time::Duration::from_millis(66)).await;
+                let mut batch = Vec::with_capacity(128);
+                batch.push(first);
+                while batch.len() < 512 {
+                    match rx.try_recv() {
+                        Ok(next) => batch.push(next),
+                        Err(_) => break,
+                    }
+                }
+                if weak_self
+                    .update(cx, |this, cx| {
+                        this.apply_runtime_events(batch, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let _auto_resume_task = cx.spawn(async move |weak_self, cx| {
+            // One-time cleanup of stale sessions, orphaned .tmp files, old jobs/checkpoints/attachments off the UI thread.
+            cx.background_executor()
+                .spawn(async {
+                    let _ = orchestrator_runtime::workspace_state::cleanup_app_data();
+                })
+                .await;
+            let mut fast_tick = false;
+            let mut last_quota_refresh = std::time::Instant::now();
+            let mut last_roblox_probe = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(30))
+                .unwrap_or_else(std::time::Instant::now);
+            loop {
+                let hidden_now = crate::tray::is_hidden_in_tray();
+                let agy_active = accounts::agy_login_status().phase.is_active();
+                let delay = if hidden_now {
+                    std::time::Duration::from_secs(5)
+                } else if agy_active {
+                    std::time::Duration::from_millis(700)
+                } else if fast_tick {
+                    std::time::Duration::from_millis(1500)
+                } else {
+                    std::time::Duration::from_secs(3)
+                };
+                cx.background_executor().timer(delay).await;
+                let hidden_after = crate::tray::is_hidden_in_tray();
+                let (
+                    active_ws,
+                    active_tid,
+                    has_auto_resume,
+                    has_running_threads,
+                    rbx_focus,
+                    wants_quota_tick,
+                ) = weak_self
+                    .read_with(cx, |this, _| {
+                        let running = this.threads.iter().any(|t| t.active_run_id.is_some());
+                        if hidden_after {
+                            return (None, None, false, running, false, false);
+                        }
+                        let ws = this
+                            .active_thread_ref()
+                            .map(|t| t.working_dir.clone())
+                            .unwrap_or_else(|| this.working_dir.clone());
+                        let tid = this.active_thread.map(|id| id.to_string());
+                        let scoped_ws = (!is_general_chat_dir(&ws)).then_some(ws);
+                        let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
+                        let rbx_focus = this.right_panel_roblox_open
+                            || this.roblox_explorer.is_roblox_workspace;
+                        let wants_quota = this.quota_dirty
+                            || matches!(
+                                this.active_modal,
+                                Some(ActiveModal::Usage | ActiveModal::Accounts)
+                            );
+                        (scoped_ws, tid, waiting_resume, running, rbx_focus, wants_quota)
+                    })
+                    .unwrap_or((None, None, false, false, false, false));
+                let rbx_interval = if rbx_focus {
+                    std::time::Duration::from_secs(6)
+                } else {
+                    std::time::Duration::from_secs(20)
+                };
+                let probe_roblox = !hidden_after && last_roblox_probe.elapsed() >= rbx_interval;
+                if probe_roblox {
+                    last_roblox_probe = std::time::Instant::now();
+                }
+                let (
+                    recent_delegated,
+                    due_timers,
+                    active_timers,
+                    active_procs,
+                    busy_child_threads,
+                    roblox_probe,
+                ) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let now = chrono::Utc::now().timestamp();
+                        let (due, active) = orchestrator_runtime::timers::poll_timers(now);
+                        let busy_children = if has_running_threads {
+                            orchestrator_runtime::resource_guard::active_threads_with_child_work()
+                        } else {
+                            std::collections::HashSet::new()
+                        };
+                        if hidden_after {
+                            return (None, due, active, None, busy_children, None);
+                        }
+                        let delegated =
+                            orchestrator_runtime::coordination::recent_delegated_sessions(900);
+                        let procs = orchestrator_runtime::resource_guard::active_terminal_processes(
+                            active_ws.as_deref(),
+                            active_tid.as_deref(),
+                        );
+                        let rbx = if probe_roblox {
+                            let ws_is_rbx = active_ws
+                                .as_deref()
+                                .is_some_and(orchestrator_runtime::roblox_loop::is_roblox_project);
+                            let studio_live = orchestrator_runtime::bridges::is_roblox_studio_running();
+                            Some((studio_live, ws_is_rbx))
+                        } else {
+                            None
+                        };
+                        (Some(delegated), due, active, Some(procs), busy_children, rbx)
+                    })
+                    .await;
+                fast_tick = has_auto_resume
+                    || !active_timers.is_empty()
+                    || active_procs.as_ref().is_some_and(|p| !p.is_empty());
+                let should_refresh_quotas = !hidden_after
+                    && wants_quota_tick
+                    && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(600);
+                if should_refresh_quotas {
+                    last_quota_refresh = std::time::Instant::now();
+                }
+                let ok = weak_self
+                    .update(cx, |this, cx| {
+                        if should_refresh_quotas {
+                            this.refresh_all_accounts_telemetry(cx);
+                        }
+                        let procs_changed = if let Some(procs) = active_procs {
+                            let changed = this.active_processes != procs;
+                            this.active_processes = procs;
+                            changed
+                        } else {
+                            false
+                        };
+                        this.tick_auto_resume(cx);
+                        this.tick_long_run_watchdog(&busy_child_threads, cx);
+                        this.tick_remote(cx);
+                        this.tick_peers(cx);
+                        this.tick_cloud_and_telemetry(cx);
+                        this.poll_steer_receipts(cx);
+                        let agy_changed = this.tick_agy_login(cx);
+                        let hidden = crate::tray::is_hidden_in_tray();
+                        let timers_changed = this.agent_timers != active_timers;
+                        this.agent_timers = active_timers;
+                        for timer in due_timers {
+                            this.fire_agent_timer(timer, cx);
+                        }
+                        let subagent_panel_visible =
+                            this.right_panel_open && this.subagent_view.is_some();
+                        let delegated_changed = if let Some(recent_delegated) = recent_delegated {
+                            let changed = this.delegated.len() != recent_delegated.len()
+                                || this
+                                    .delegated
+                                    .iter()
+                                    .zip(recent_delegated.iter())
+                                    .any(|(a, b)| {
+                                        a.run_id != b.run_id
+                                            || a.status != b.status
+                                            || a.activity.len() != b.activity.len()
+                                            || (subagent_panel_visible && a.heartbeat_at != b.heartbeat_at)
+                                    });
+                            if changed {
+                                let active_tid_s = this.active_thread.map(|id| id.to_string());
+                                for session in &recent_delegated {
+                                    let was_known = this.subagent_cache.contains_key(&session.run_id);
+                                    let is_active_sub = !matches!(
+                                        session.status.as_str(),
+                                        "Listo" | "Interrumpido" | "Error"
+                                    );
+                                    this.subagent_cache
+                                        .insert(session.run_id.clone(), session.clone());
+                                    if !was_known
+                                        && is_active_sub
+                                        && active_tid_s.as_deref() == Some(session.thread_id.as_str())
+                                        && !this.right_panel_changes_open
+                                        && !this.right_panel_media_open
+                                        && !this.right_panel_roblox_open
+                                    {
+                                        this.subagent_view = Some(session.run_id.clone());
+                                        this.right_panel_open = true;
+                                    }
+                                }
+                                this.delegated = recent_delegated;
+                            }
+                            changed
+                        } else {
+                            false
+                        };
+                        let roblox_changed = if let Some((studio_live, ws_is_rbx)) = roblox_probe {
+                            let changed = this.roblox_explorer.studio_online != studio_live
+                                || this.roblox_explorer.is_roblox_workspace != ws_is_rbx;
+                            this.roblox_explorer.studio_online = studio_live;
+                            this.roblox_explorer.is_roblox_workspace = ws_is_rbx;
+                            changed
+                        } else {
+                            false
+                        };
+                        if this.right_panel_open
+                            && this.right_panel_roblox_open
+                            && !this.roblox_explorer.fs_loading
+                            && this.roblox_explorer.fs_root != this.explorer_active_workspace()
+                        {
+                            this.explorer_refresh_fs(cx);
+                        }
+                        let active_tid_str = this.active_thread.map(|id| id.to_string());
+                        let active_has_timer = active_tid_str
+                            .as_deref()
+                            .is_some_and(|tid| this.agent_timers.iter().any(|t| t.thread_id == tid));
+                        if !hidden
+                            && (delegated_changed
+                                || roblox_changed
+                                || timers_changed
+                                || procs_changed
+                                || active_has_timer
+                                || agy_changed)
+                        {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        });
+        (_event_bridge_task, _auto_resume_task)
+}

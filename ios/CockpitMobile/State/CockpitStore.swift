@@ -1,0 +1,922 @@
+import Foundation
+import SwiftUI
+import UIKit
+import UserNotifications
+
+struct MobileDiffFile: Identifiable, Hashable {
+    let id: String
+    let path: String
+    let section: String
+    let statusCode: String
+    let additions: Int
+    let deletions: Int
+}
+
+struct MobileDiffHunk: Identifiable, Hashable {
+    let id: String
+    let file: String
+    let header: String
+    let bodyLines: [String]
+}
+
+struct MobileDiffSnapshot {
+    let branch: String
+    let baseBranch: String
+    let totalAdditions: Int
+    let totalDeletions: Int
+    let files: [MobileDiffFile]
+    let hunks: [MobileDiffHunk]
+}
+
+/// Estado central `@MainActor` de Cockpit Mobile iOS: coordina emparejamiento, polling 2.5 s,
+/// cola offline en Keychain, conmutación Wi-Fi ↔ 4G, 18 temas, Sesión Cockpit, Modo Sencillo/Pro
+/// e IA local multi-conversación en el teléfono, en paridad 1:1 con Android.
+@MainActor
+final class CockpitStore: ObservableObject {
+    private static let localChatsKey = "local_ai_chats"
+    private static let forceRelayKey = "force_relay_urls"
+
+    let store = PrivateStore()
+    let transport = CockpitTransport()
+
+    @Published var savedNodes: [Node] = []
+    @Published var node: Node?
+    @Published var snapshot = ParsedSnapshot()
+    @Published var selectedThreadId: String?
+    @Published var selectedProjectFilter: String?
+
+    @Published var isConnected = false
+    @Published var isTrustedDevice: Bool?
+    @Published var activeTransportTag = ""
+    @Published var activeEndpoint = ""
+    @Published var statusBanner: String?
+
+    @Published var proMode = false
+    @Published var localAiMode = false
+    @Published var localChats: [LocalAiChat] = []
+    @Published var activeLocalChatId: String?
+    @Published var localTurns: [LocalAiTurn] = []
+
+    // Apariencia (18 paletas + monocromo + sync Desktop)
+    @Published var themeId: String = "cockpit-graphite"
+    @Published var monochromeAccent: Bool = false
+    @Published var themeSyncWithDesktop: Bool = false
+    @Published var themeRevision: Int = 0
+    @Published var isDarkTheme: Bool = true
+
+    // Sesión Cockpit (Supabase opcional)
+    @Published var cloudEmail: String?
+
+    @Published var selectedModelId: String?
+    @Published var selectedModelLabel: String?
+    @Published var selectedEffort = "auto"
+    @Published var selectedProfile = "SafeReadOnly"
+
+    @Published var composerText = ""
+    @Published var isSending = false
+    @Published var isScanningLan = false
+    @Published var discoveredHosts: [DiscoveredHost] = []
+    @Published var discoveryHint: String?
+
+    // Hojas y alertas activas
+    @Published var showDrawer = false
+    @Published var showNodesSheet = false
+    @Published var showLinkPcsSheet = false
+    @Published var showAiControlsSheet = false
+    @Published var showLocalAiControlSheet = false
+    @Published var showThemePickerSheet = false
+    @Published var showCloudAccountSheet = false
+    @Published var showUsageSheet = false
+    @Published var showModifiedFilesSheet = false
+    @Published var showManualPairingSheet = false
+    @Published var manualPrefillUrl = ""
+    @Published var manualPrefillHost = ""
+    @Published var showQrScanner = false
+    @Published var pendingQrPayload: PairingPayload?
+    @Published var pendingDeviceRequest: DeviceRequest?
+    @Published var showLocalAiKeySheet = false
+    @Published var localAiKeyOpenAfterSave = true
+    @Published var liveDiff: MobileDiffSnapshot?
+    @Published var isLoadingDiff = false
+    @Published var toastMessage: String?
+    @Published var errorAlert: (title: String, message: String)?
+
+    private var shownDeviceReqId: String?
+    private var prevRunning = false
+    private var pushRegisteredFor: String?
+    private var pollingTask: Task<Void, Never>?
+    private var isRefreshing = false
+
+    init() {
+        proMode = store.get("mobile_pro_mode") == "1"
+        themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
+        let savedTheme = store.get("mobile_theme_id") ?? "cockpit-graphite"
+        let savedMono = store.get("mobile_theme_mono") == "1"
+        CockpitTheme.apply(id: savedTheme, mono: savedMono)
+        themeId = CockpitTheme.currentId
+        monochromeAccent = CockpitTheme.monochromeAccent
+        isDarkTheme = CockpitTheme.isDark
+
+        if let rawForce = store.get(Self.forceRelayKey),
+           let data = rawForce.data(using: .utf8),
+           let arr = try? JSONDecoder().decode([String].self, from: data) {
+            transport.forceRelayNodeUrls = Set(arr)
+        }
+
+        localChats = loadLocalChats()
+        refreshCloudEmail()
+
+        savedNodes = store.loadNodes()
+        if let last = savedNodes.last {
+            node = last
+            transport.resetForNode(last)
+            activeTransportTag = transport.activeTransportTag
+            activeEndpoint = transport.activeEndpoint
+        }
+    }
+
+    var isPendingNewThread: Bool {
+        guard let sel = selectedThreadId else { return false }
+        return !snapshot.threads.contains(where: { $0.id == sel })
+    }
+
+    var activeThread: ChatThread? {
+        if isPendingNewThread { return nil }
+        if let sel = selectedThreadId, let found = snapshot.threads.first(where: { $0.id == sel }) {
+            return found
+        }
+        if let n = node, let saved = store.get("last_thread:\(n.url)"),
+           let found = snapshot.threads.first(where: { $0.id == saved }) {
+            return found
+        }
+        if let found = snapshot.threads.first(where: { $0.id == snapshot.activeThreadId }) {
+            return found
+        }
+        return snapshot.threads.first
+    }
+
+    var isRunning: Bool { activeThread?.running == true }
+    var isUsingRelay: Bool { activeEndpoint.hasPrefix("https://") }
+
+    var transportHostName: String {
+        let snapHost = snapshot.host.replacingOccurrences(of: "Cockpit · ", with: "").trimmingCharacters(in: .whitespaces)
+        if !snapHost.isEmpty { return snapHost }
+        if let n = node { return n.displayHost }
+        return "Mi PC"
+    }
+
+    var currentLocalChatTitle: String {
+        if let id = activeLocalChatId,
+           let found = localChats.first(where: { $0.id == id }),
+           !found.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return found.title
+        }
+        return "Nuevo chat local"
+    }
+
+    var headerTitle: String {
+        if localAiMode { return currentLocalChatTitle }
+        if node == nil { return "Cockpit" }
+        if isPendingNewThread { return "Nuevo chat" }
+        let title = activeThread?.title ?? ""
+        return title.isEmpty ? "Cockpit" : title
+    }
+
+    var headerStatusLine: String? {
+        if localAiMode { return statusBanner ?? "IA local · sin PC" }
+        if let statusBanner, !statusBanner.isEmpty { return statusBanner }
+        guard let t = activeThread else { return nil }
+        var parts: [String] = []
+        if proMode && !t.project.isEmpty { parts.append(t.project) }
+        if t.running { parts.append("Trabajando…") }
+        if t.queued > 0 { parts.append("\(t.queued) en fila") }
+        if proMode && !snapshot.resources.isEmpty { parts.append(snapshot.resources) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var localAiProviderLabel: String {
+        let k = store.get("phone_ai_key") ?? ""
+        return k.hasPrefix("sk-or-") ? "OpenRouter" : "Gemini"
+    }
+
+    var activeThreadModifiedFiles: [ModifiedFileInfo] {
+        guard let turns = activeThread?.turns else { return [] }
+        var byPath: [String: ModifiedFileInfo] = [:]
+        var ordered: [ModifiedFileInfo] = []
+        for turn in turns {
+            for f in turn.modifiedFiles where byPath[f.path] == nil {
+                byPath[f.path] = f
+                ordered.append(f)
+            }
+        }
+        return ordered
+    }
+
+    var simplePaceIndex: Int {
+        switch selectedEffort {
+        case "low": return 0
+        case "high", "xhigh", "max": return 2
+        default: return 1
+        }
+    }
+
+    /// Etiqueta principal del chip IA en el compositor (1:1 con `CockpitActivity.updateAiPillUi`).
+    func aiPillLabel(landscape: Bool) -> String {
+        if localAiMode { return localAiProviderLabel }
+        let isAuto = selectedModelId == nil || selectedModelId?.isEmpty == true
+        let activeHint = activeThread?.model ?? ""
+        let shortHint = PairingHelpers.shortModelDisplayName(activeHint)
+        let fullModel = (selectedModelLabel ?? selectedModelId ?? "").isEmpty ? activeHint : (selectedModelLabel ?? selectedModelId ?? "")
+        if landscape {
+            if isAuto {
+                return activeHint.isEmpty ? "Automático" : "Auto · \(activeHint)"
+            }
+            return fullModel.isEmpty ? "Automático" : fullModel
+        } else {
+            if isAuto {
+                return shortHint.isEmpty ? "Auto" : shortHint
+            }
+            let s = PairingHelpers.shortModelDisplayName(selectedModelLabel ?? selectedModelId ?? "")
+            return s.isEmpty ? "Auto" : s
+        }
+    }
+
+    /// Sufijo ritmo/esfuerzo (+ permisos solo en horizontal) sin duplicar "Auto".
+    func aiPillMeta(landscape: Bool) -> String {
+        if localAiMode { return "· Local" }
+        let labelText = aiPillLabel(landscape: landscape)
+        let paceTag: String
+        if proMode {
+            switch selectedEffort {
+            case "low": paceTag = "Bajo"
+            case "medium": paceTag = "Med"
+            case "high": paceTag = "Alto"
+            case "xhigh": paceTag = "XHigh"
+            case "max": paceTag = "Máx"
+            default:
+                let alreadyAuto = labelText.caseInsensitiveCompare("Auto") == .orderedSame || labelText.hasPrefix("Auto ·")
+                paceTag = alreadyAuto ? "" : "Auto"
+            }
+        } else {
+            switch simplePaceIndex {
+            case 0: paceTag = "Rápido"
+            case 2: paceTag = "Profundo"
+            default: paceTag = landscape ? "Equilibrado" : "Equil."
+            }
+        }
+        let permTag: String
+        if landscape {
+            switch selectedProfile {
+            case "AcceptEdits": permTag = "Editar"
+            case "FullAutoBypass": permTag = "Full Auto"
+            default: permTag = "Lectura"
+            }
+        } else {
+            permTag = ""
+        }
+        let parts = [paceTag, permTag].filter { !$0.isEmpty }
+        return parts.isEmpty ? "" : "· \(parts.joined(separator: " · "))"
+    }
+
+    // MARK: - Apariencia (18 temas)
+
+    func applyTheme(id: String, mono: Bool, persistManual: Bool) {
+        let spec = CockpitTheme.findById(id)
+        store.put("mobile_theme_id", value: spec.id)
+        store.put("mobile_theme_mono", value: mono ? "1" : "0")
+        if persistManual {
+            themeSyncWithDesktop = false
+            store.put("mobile_theme_sync", value: "0")
+        }
+        CockpitTheme.apply(id: spec.id, mono: mono)
+        themeId = CockpitTheme.currentId
+        monochromeAccent = CockpitTheme.monochromeAccent
+        isDarkTheme = CockpitTheme.isDark
+        themeRevision &+= 1
+    }
+
+    func toggleThemeSyncWithDesktop() {
+        themeSyncWithDesktop.toggle()
+        store.put("mobile_theme_sync", value: themeSyncWithDesktop ? "1" : "0")
+        if themeSyncWithDesktop, let remote = snapshot.theme {
+            applyTheme(id: remote.id, mono: remote.monochromeAccent, persistManual: false)
+        }
+        showToast(themeSyncWithDesktop ? "Sincronizando tema con tu PC" : "Tema independiente en el teléfono")
+    }
+
+    // MARK: - Sesión Cockpit (Supabase)
+
+    func cloudSupabaseConfig() -> (url: String, key: String)? {
+        CockpitCloudClient.config(from: store)
+    }
+
+    func saveCloudSupabaseConfig(url: String, key: String) {
+        store.put("cloud_sb_url", value: url)
+        store.put("cloud_sb_key", value: key)
+    }
+
+    func refreshCloudEmail() {
+        let em = (store.get("cloud_email") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let tok = (store.get("cloud_access_token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudEmail = (!em.isEmpty && !tok.isEmpty) ? em : nil
+    }
+
+    func signOutCloud() {
+        store.remove("cloud_access_token")
+        store.remove("cloud_refresh_token")
+        store.remove("cloud_email")
+        store.remove("cloud_provider")
+        store.remove("cloud_expires_at")
+        cloudEmail = nil
+        showToast("Sesión cerrada")
+    }
+
+    func handleCloudCallbackUrl(_ url: URL) {
+        guard url.scheme?.lowercased() == "cockpit",
+              url.host?.lowercased() == "auth" else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let qItems = comps?.queryItems ?? []
+        func qParam(_ name: String) -> String? {
+            qItems.first(where: { $0.name == name })?.value
+        }
+        var fragMap: [String: String] = [:]
+        if let frag = comps?.fragment {
+            for part in frag.split(separator: "&") {
+                let kv = part.split(separator: "=", maxSplits: 1)
+                if kv.count == 2 {
+                    let k = String(kv[0]).removingPercentEncoding ?? String(kv[0])
+                    let v = String(kv[1]).removingPercentEncoding ?? String(kv[1])
+                    fragMap[k] = v
+                }
+            }
+        }
+        if let err = qParam("error_description") ?? qParam("error") ?? fragMap["error_description"] ?? fragMap["error"], !err.isEmpty {
+            errorAlert = ("Inicio de sesión cancelado", err)
+            return
+        }
+        guard let cfg = cloudSupabaseConfig() else {
+            showToast("Configura tu proyecto Supabase primero.")
+            return
+        }
+        let code = qParam("code")
+        let implicitToken = qParam("access_token") ?? fragMap["access_token"]
+        let implicitRefresh = qParam("refresh_token") ?? fragMap["refresh_token"] ?? ""
+        let implicitExp = Int64(qParam("expires_in") ?? fragMap["expires_in"] ?? "3600") ?? 3600
+
+        Task {
+            do {
+                let signedEmail: String
+                if let code, !code.isEmpty {
+                    let verifier = store.get("cloud_pkce_verifier") ?? ""
+                    guard !verifier.isEmpty else {
+                        throw CockpitCloudClient.CloudError.message("Sesión OAuth expirada; intenta de nuevo.")
+                    }
+                    store.remove("cloud_pkce_verifier")
+                    let resp = try await CockpitCloudClient.exchangePkce(baseUrl: cfg.url, pubKey: cfg.key, code: code, verifier: verifier)
+                    signedEmail = try CockpitCloudClient.persistAuthJSON(resp, fallbackProvider: "oauth", into: store)
+                } else if let implicitToken, !implicitToken.isEmpty {
+                    let userObj = try await CockpitCloudClient.fetchUser(baseUrl: cfg.url, pubKey: cfg.key, accessToken: implicitToken)
+                    let email = (userObj["email"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Sesión Cockpit"
+                    let prov = ((userObj["app_metadata"] as? [String: Any])?["provider"] as? String) ?? "oauth"
+                    store.put("cloud_access_token", value: implicitToken)
+                    if !implicitRefresh.isEmpty { store.put("cloud_refresh_token", value: implicitRefresh) }
+                    store.put("cloud_email", value: email)
+                    store.put("cloud_provider", value: prov)
+                    store.put("cloud_expires_at", value: String(Int64(Date().timeIntervalSince1970) + implicitExp))
+                    signedEmail = email
+                } else {
+                    throw CockpitCloudClient.CloudError.message("Callback OAuth sin código ni token.")
+                }
+                refreshCloudEmail()
+                showToast("Sesión iniciada: \(signedEmail)")
+                showCloudAccountSheet = true
+            } catch {
+                errorAlert = ("No se pudo iniciar sesión", error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Polling y transporte (Wi-Fi / 4G)
+
+    func isForceRelay(for target: Node) -> Bool {
+        transport.forceRelayNodeUrls.contains(target.url)
+    }
+
+    func setForceRelay(_ force: Bool, for target: Node) {
+        if force {
+            transport.forceRelayNodeUrls.insert(target.url)
+        } else {
+            transport.forceRelayNodeUrls.remove(target.url)
+        }
+        if let data = try? JSONEncoder().encode(Array(transport.forceRelayNodeUrls)),
+           let raw = String(data: data, encoding: .utf8) {
+            store.put(Self.forceRelayKey, value: raw)
+        }
+        if node?.url == target.url {
+            transport.resetForNode(target)
+            activeTransportTag = transport.activeTransportTag
+            activeEndpoint = transport.activeEndpoint
+            Task { await refreshNow() }
+        }
+        showToast(force ? "Forzando 4G Relay" : "Modo Auto (Wi-Fi / 4G)")
+    }
+
+    func startPolling() {
+        stopPolling()
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshNow()
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
+    func toggleProMode() {
+        proMode.toggle()
+        store.put("mobile_pro_mode", value: proMode ? "1" : "0")
+        showToast(proMode ? "Modo Programador activado" : "Modo Sencillo activado")
+    }
+
+    func showToast(_ message: String) {
+        toastMessage = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if toastMessage == message { toastMessage = nil }
+        }
+    }
+
+    func startNewChat(project: String? = nil) {
+        selectedThreadId = UUID().uuidString.lowercased()
+        selectedProjectFilter = project
+        localAiMode = false
+        showDrawer = false
+    }
+
+    func selectThread(_ id: String, project: String? = nil) {
+        selectedThreadId = id
+        selectedProjectFilter = project
+        localAiMode = false
+        showDrawer = false
+        if let n = node { store.put("last_thread:\(n.url)", value: id) }
+    }
+
+    func switchNode(_ next: Node) {
+        node = next
+        localAiMode = false
+        transport.resetForNode(next)
+        activeTransportTag = transport.activeTransportTag
+        activeEndpoint = transport.activeEndpoint
+        shownDeviceReqId = nil
+        selectedThreadId = nil
+        isTrustedDevice = nil
+        snapshot = ParsedSnapshot()
+        isConnected = true
+        statusBanner = nil
+        Task { await refreshNow() }
+    }
+
+    func removeNode(_ target: Node) {
+        savedNodes.removeAll { $0.url == target.url }
+        store.saveNodes(savedNodes)
+        if node?.url == target.url {
+            if let fallback = savedNodes.last {
+                switchNode(fallback)
+            } else {
+                node = nil
+                selectedThreadId = nil
+                snapshot = ParsedSnapshot()
+                isConnected = false
+                activeEndpoint = ""
+                statusBanner = nil
+            }
+        }
+        showToast("Equipo eliminado")
+    }
+
+    func scanLan() {
+        isScanningLan = true
+        discoveryHint = "Buscando PCs con Cockpit en tu Wi-Fi…"
+        discoveredHosts = []
+        Task {
+            let found = await LanDiscovery.scan()
+            isScanningLan = false
+            discoveredHosts = found
+            discoveryHint = found.isEmpty
+                ? "No se detectaron PCs en Wi-Fi. Abre Cockpit en tu PC y verifica el firewall (47823/47824)."
+                : "Equipos encontrados en tu Wi-Fi:"
+        }
+    }
+
+    func openManualPairing(url: String = "", host: String = "") {
+        manualPrefillUrl = url
+        manualPrefillHost = host
+        showManualPairingSheet = true
+    }
+
+    func pair(address: String, otp: String, expectedHost: String? = nil, relayUrl: String? = nil) async -> Result<Node, Error> {
+        statusBanner = "Emparejando equipo…"
+        do {
+            let connected = try await transport.pairNode(
+                address: address,
+                otp: otp,
+                expectedHost: expectedHost,
+                relayUrl: relayUrl,
+                deviceLabel: UIDevice.current.name
+            )
+            savedNodes.removeAll { $0.url == connected.url }
+            savedNodes.append(connected)
+            store.saveNodes(savedNodes)
+            switchNode(connected)
+            statusBanner = nil
+            return .success(connected)
+        } catch {
+            statusBanner = CockpitTransport.friendlyPairError(error)
+            return .failure(error)
+        }
+    }
+
+    func refreshNow() async {
+        guard let target = node, !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            try await flushOutbox(target: target)
+            let hello = try? await transport.callNode(target: target, path: "/v1/hello")
+            let rawState = try await transport.callNode(target: target, path: "/v1/state")
+            let rawPending = try? await transport.callNode(target: target, path: "/v1/device/pending")
+
+            guard node?.url == target.url else { return }
+            isConnected = true
+            activeTransportTag = transport.activeTransportTag
+            activeEndpoint = transport.activeEndpoint
+            statusBanner = nil
+            if let trusted = hello?["trusted"] as? Bool { isTrustedDevice = trusted }
+            let parsed = SnapshotParser.parse(rawState)
+            snapshot = parsed
+
+            if let ca = parsed.cloudAuth {
+                saveCloudSupabaseConfig(url: ca.supabaseUrl, key: ca.supabaseKey)
+            }
+            if themeSyncWithDesktop, let remoteTheme = parsed.theme {
+                if remoteTheme.id != themeId || remoteTheme.monochromeAccent != monochromeAccent {
+                    applyTheme(id: remoteTheme.id, mono: remoteTheme.monochromeAccent, persistManual: false)
+                }
+            }
+
+            if !isPendingNewThread, let resolved = activeThread?.id {
+                selectedThreadId = resolved
+                store.put("last_thread:\(target.url)", value: resolved)
+            }
+            if prevRunning && !isRunning {
+                postLocalNotification(
+                    title: "Turno completado",
+                    body: activeThread?.title ?? "Tu agente en la PC terminó."
+                )
+            }
+            prevRunning = isRunning
+            if pushRegisteredFor != target.url {
+                pushRegisteredFor = target.url
+                requestNotificationPermissionIfNeeded()
+                Task {
+                    _ = try? await transport.callNode(
+                        target: target,
+                        path: "/v1/push/register",
+                        body: ["platform": "ios"]
+                    )
+                }
+            }
+            if let rawPending, let req = SnapshotParser.parseDeviceRequest(rawPending), shownDeviceReqId != req.id {
+                shownDeviceReqId = req.id
+                pendingDeviceRequest = req
+                postLocalNotification(
+                    title: req.title,
+                    body: req.body.isEmpty ? "Un agente en tu PC espera confirmación." : req.body
+                )
+            }
+        } catch {
+            guard node?.url == target.url else { return }
+            isConnected = false
+            statusBanner = CockpitTransport.shortNetError(error)
+        }
+    }
+
+    private func flushOutbox(target: Node) async throws {
+        var queue = store.loadOutbox(for: target.url)
+        var sent = 0
+        while !queue.isEmpty && sent < 4 {
+            let next = queue[0]
+            _ = try await transport.callNode(target: target, path: "/v1/prompt", body: next.toJSONObject())
+            queue.removeFirst()
+            store.saveOutbox(queue, for: target.url)
+            sent += 1
+        }
+    }
+
+    func sendPrompt() {
+        let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if localAiMode {
+            sendLocalAi(text)
+            return
+        }
+        guard let target = node else { return }
+        if text.utf8.count > 24_000 {
+            statusBanner = "El mensaje supera el tamaño permitido."
+            return
+        }
+        let thread = selectedThreadId ?? UUID().uuidString.lowercased()
+        selectedThreadId = thread
+        let item = OutboxPrompt(
+            id: UUID().uuidString.lowercased(),
+            thread: thread,
+            text: text,
+            project: selectedProjectFilter,
+            model: selectedModelId,
+            effort: selectedEffort == "auto" ? nil : selectedEffort,
+            profile: selectedProfile == "SafeReadOnly" ? nil : selectedProfile
+        )
+        var queue = store.loadOutbox(for: target.url)
+        queue.append(item)
+        store.saveOutbox(queue, for: target.url)
+        composerText = ""
+        statusBanner = "Enviando mensaje…"
+        Task { await refreshNow() }
+    }
+
+    func requestNotificationPermissionIfNeeded() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func postLocalNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = String(body.prefix(180))
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    func loadLiveDiff() {
+        guard let target = node else {
+            liveDiff = nil
+            return
+        }
+        isLoadingDiff = true
+        let proj = activeThread?.projectPath ?? ""
+        Task {
+            defer { isLoadingDiff = false }
+            let pathQuery: String
+            if !proj.isEmpty, let enc = proj.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                pathQuery = "/v1/diff?project=\(enc)"
+            } else {
+                pathQuery = "/v1/diff"
+            }
+            guard let raw = try? await transport.callNode(target: target, path: pathQuery) else {
+                liveDiff = nil
+                return
+            }
+            let branch = (raw["branch"] as? String) ?? "HEAD"
+            let baseBranch = (raw["base_branch"] as? String) ?? "main"
+            let totalAdds = (raw["total_additions"] as? Int) ?? 0
+            let totalDels = (raw["total_deletions"] as? Int) ?? 0
+            let rawFiles = (raw["files"] as? [[String: Any]]) ?? []
+            let files: [MobileDiffFile] = rawFiles.enumerated().map { idx, f in
+                let p = (f["path"] as? String) ?? ""
+                return MobileDiffFile(
+                    id: "\(idx)-\(p)",
+                    path: p,
+                    section: (f["section"] as? String) ?? "unstaged",
+                    statusCode: (f["status_code"] as? String) ?? "M",
+                    additions: (f["additions"] as? Int) ?? 0,
+                    deletions: (f["deletions"] as? Int) ?? 0
+                )
+            }
+            let rawHunks = (raw["hunks"] as? [[String: Any]]) ?? []
+            let hunks: [MobileDiffHunk] = rawHunks.prefix(12).enumerated().map { idx, h in
+                MobileDiffHunk(
+                    id: "\(idx)-\((h["file"] as? String) ?? "")",
+                    file: (h["file"] as? String) ?? "",
+                    header: (h["header"] as? String) ?? "",
+                    bodyLines: ((h["body_lines"] as? [String]) ?? []).prefix(24).map { $0 }
+                )
+            }
+            liveDiff = MobileDiffSnapshot(
+                branch: branch,
+                baseBranch: baseBranch,
+                totalAdditions: totalAdds,
+                totalDeletions: totalDels,
+                files: files,
+                hunks: hunks
+            )
+        }
+    }
+
+    func stopRunning() {
+        guard let target = node, let thread = activeThread?.id ?? selectedThreadId else { return }
+        Task {
+            do {
+                _ = try await transport.callNode(target: target, path: "/v1/stop", body: ["thread": thread])
+                statusBanner = "Parada solicitada"
+                await refreshNow()
+            } catch {
+                statusBanner = "El equipo no recibió la solicitud"
+            }
+        }
+    }
+
+    func steerNow() {
+        guard let target = node, let thread = activeThread?.id ?? selectedThreadId else { return }
+        let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            showToast("Escribe primero la guía en la caja de texto")
+            return
+        }
+        Task {
+            do {
+                _ = try await transport.callNode(target: target, path: "/v1/steer", body: ["thread": thread, "text": text])
+                composerText = ""
+                statusBanner = "Guía enviada en vivo al agente"
+            } catch {
+                statusBanner = "Error al guiar: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func respondToDeviceRequest(_ req: DeviceRequest, approved: Bool, replyText: String) {
+        pendingDeviceRequest = nil
+        guard let target = node else { return }
+        Task {
+            _ = try? await transport.callNode(
+                target: target,
+                path: "/v1/device/respond",
+                body: ["request_id": req.id, "approved": approved, "text": replyText]
+            )
+        }
+    }
+
+    // MARK: - IA local multi-conversación (sin PC)
+
+    func loadLocalChats() -> [LocalAiChat] {
+        guard let raw = store.get(Self.localChatsKey),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([LocalAiChat].self, from: data) else {
+            return []
+        }
+        return decoded.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func saveLocalChats(_ chats: [LocalAiChat]) {
+        let capped = Array(chats.prefix(40))
+        localChats = capped
+        if let data = try? JSONEncoder().encode(capped),
+           let raw = String(data: data, encoding: .utf8) {
+            store.put(Self.localChatsKey, value: raw)
+        }
+    }
+
+    func exitLocalAiMode() {
+        localAiMode = false
+        statusBanner = nil
+        showDrawer = false
+    }
+
+    func startNewLocalChat() {
+        activeLocalChatId = UUID().uuidString.lowercased()
+        localTurns = []
+        localAiMode = true
+        statusBanner = nil
+        showDrawer = false
+    }
+
+    func selectLocalChat(_ chatId: String) {
+        localChats = loadLocalChats()
+        activeLocalChatId = chatId
+        localTurns = localChats.first(where: { $0.id == chatId })?.turns ?? []
+        localAiMode = true
+        statusBanner = nil
+        showDrawer = false
+    }
+
+    func deleteLocalChat(_ chatId: String) {
+        let remaining = loadLocalChats().filter { $0.id != chatId }
+        saveLocalChats(remaining)
+        if activeLocalChatId == chatId {
+            if let next = remaining.first {
+                selectLocalChat(next.id)
+            } else {
+                startNewLocalChat()
+            }
+        }
+    }
+
+    private func enterLocalAiView() {
+        localChats = loadLocalChats()
+        let targetId = activeLocalChatId.flatMap { id in localChats.contains(where: { $0.id == id }) ? id : nil }
+            ?? localChats.first?.id
+        if let targetId {
+            selectLocalChat(targetId)
+        } else {
+            startNewLocalChat()
+        }
+    }
+
+    func openLocalAiKeySheet(openAfterSave: Bool = true) {
+        localAiKeyOpenAfterSave = openAfterSave
+        showLocalAiKeySheet = true
+    }
+
+    func openLocalAiChat() {
+        let key = store.get("phone_ai_key") ?? ""
+        if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            openLocalAiKeySheet(openAfterSave: true)
+            return
+        }
+        enterLocalAiView()
+    }
+
+    func saveLocalAiKey(_ raw: String, openAfterSave: Bool? = nil) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.put("phone_ai_key", value: trimmed)
+        showLocalAiKeySheet = false
+        let shouldOpen = openAfterSave ?? localAiKeyOpenAfterSave
+        if shouldOpen {
+            enterLocalAiView()
+        } else {
+            showToast("API key guardada")
+        }
+    }
+
+    private func persistActiveLocalTurns(firstPromptHint: String? = nil) {
+        let id = activeLocalChatId ?? {
+            let newId = UUID().uuidString.lowercased()
+            activeLocalChatId = newId
+            return newId
+        }()
+        let chats = loadLocalChats()
+        let existing = chats.first { $0.id == id }
+        let hintTitle = firstPromptHint?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let firstUser = localTurns.first(where: { $0.isUser })?.text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let title: String
+        if let t = existing?.title, !t.isEmpty {
+            title = t
+        } else if let h = hintTitle, !h.isEmpty {
+            title = String(h.prefix(44))
+        } else if let f = firstUser, !f.isEmpty {
+            title = String(f.prefix(44))
+        } else {
+            title = "Chat local"
+        }
+        let updated = LocalAiChat(
+            id: id,
+            title: title,
+            updatedAt: Date().timeIntervalSince1970,
+            turns: Array(localTurns.suffix(80))
+        )
+        var next = [updated]
+        next.append(contentsOf: chats.filter { $0.id != id })
+        saveLocalChats(next)
+    }
+
+    private func sendLocalAi(_ text: String) {
+        let key = store.get("phone_ai_key") ?? ""
+        guard !key.isEmpty else {
+            openLocalAiKeySheet(openAfterSave: true)
+            return
+        }
+        if activeLocalChatId == nil {
+            activeLocalChatId = UUID().uuidString.lowercased()
+        }
+        let targetChatId = activeLocalChatId!
+        localTurns.append(LocalAiTurn(isUser: true, text: text))
+        persistActiveLocalTurns(firstPromptHint: text)
+        let historySnapshot = Array(localTurns.suffix(12))
+        composerText = ""
+        statusBanner = "Pensando en teléfono…"
+        Task {
+            let reply = await CockpitLocalAi.send(history: historySnapshot, apiKey: key)
+            if activeLocalChatId == targetChatId {
+                localTurns.append(LocalAiTurn(isUser: false, text: reply))
+                persistActiveLocalTurns()
+                statusBanner = "IA local · sin PC"
+            } else {
+                // El usuario cambió de chat local mientras respondía: guardar en el chat original.
+                var chats = loadLocalChats()
+                if let idx = chats.firstIndex(where: { $0.id == targetChatId }) {
+                    chats[idx].turns.append(LocalAiTurn(isUser: false, text: reply))
+                    chats[idx].updatedAt = Date().timeIntervalSince1970
+                    saveLocalChats(chats)
+                }
+            }
+        }
+    }
+}

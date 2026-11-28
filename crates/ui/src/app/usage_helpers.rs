@@ -1,0 +1,538 @@
+//! Cálculo de tooltips de cuotas, burbuja de uso y ranking de valor por modelo.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn find_model_disk_stat(
+        &self,
+        kind: AgentKind,
+        model_id: &str,
+        model_label: &str,
+    ) -> Option<&accounts::ModelTokenStat> {
+        let tel = self.account_telemetry[kind_slot(kind)].as_ref()?;
+        let id_low = model_id.trim().to_ascii_lowercase();
+        let lbl_base = model_label
+            .split(" (")
+            .next()
+            .unwrap_or(model_label)
+            .trim()
+            .to_ascii_lowercase();
+        tel.models_usage.iter().find(|m| {
+            let m_low = m.model.trim().to_ascii_lowercase();
+            (!id_low.is_empty() && m_low == id_low)
+                || m_low == model_label.trim().to_ascii_lowercase()
+                || (!lbl_base.is_empty() && m_low == lbl_base)
+                || (kind == AgentKind::Antigravity
+                    && !id_low.is_empty()
+                    && (m_low == id_low || id_low.starts_with(&m_low)))
+        })
+    }
+
+    pub(in crate::app) fn exact_model_usage_hover(&self, model: &ActiveModel) -> String {
+        let mut s = model_hover_tooltip(model.kind, &model.id, &model.label);
+        let (tier_lbl, _, _) = model_tier_badge(model.kind, &model.id, model.is_free_hint, true);
+        let tel = self.account_telemetry[kind_slot(model.kind)]
+            .clone()
+            .unwrap_or_default();
+        s.push_str(&format!("\n\n— Uso y cuota ({} · {tier_lbl}) —", kind_short(model.kind)));
+        let acct = match (&tel.plan_label, &tel.email) {
+            (Some(p), Some(e)) => format!("{p} ({e})"),
+            (Some(p), None) => p.clone(),
+            (None, Some(e)) => format!("{} ({e})", tel.account_label),
+            (None, None) => {
+                if tel.account_label.is_empty() {
+                    "Sin comprobar".into()
+                } else {
+                    tel.account_label.clone()
+                }
+            }
+        };
+        s.push_str(&format!("\n• Cuenta: {acct}"));
+
+        let windows: Vec<_> = match model.kind {
+            AgentKind::ClaudeCode => {
+                accounts::claude_quota_windows_for_model(&tel.windows, &model.id).collect()
+            }
+            AgentKind::Antigravity => {
+                accounts::agy_quota_windows_for_model(&tel.windows, &model.id).collect()
+            }
+            AgentKind::OpenCode if !model.id.starts_with("github-copilot/") => Vec::new(),
+            _ => tel.windows.iter().collect(),
+        };
+        if windows.is_empty() {
+            let quota_note = match model.kind {
+                AgentKind::ClaudeCode => "Sin ventana OAuth reciente (pulsa Actualizar)",
+                AgentKind::Antigravity => "Cuota de esta ruta sin confirmar",
+                AgentKind::OpenCode if model.id.starts_with("opencode-go/") => {
+                    "OpenCode Go inactivo (requiere suscripción Go)"
+                }
+                AgentKind::OpenCode if model.id.starts_with("groq/") => {
+                    "Groq Free (~7K tok/min; usa modelo corto)"
+                }
+                AgentKind::OpenCode if model.id.starts_with("github-copilot/") => {
+                    "Copilot Free: 200 chat + 2000 comp./mes (0x)"
+                }
+                AgentKind::OpenCode => "OpenCode Free / API según proveedor conectado",
+                AgentKind::CodexCli => "Sin ventana registrada aún (ejecuta 1 turno en Codex)",
+            };
+            s.push_str(&format!("\n• Cuota %: {quota_note}"));
+        } else {
+            for w in windows {
+                let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
+                let reset = w
+                    .reset_label
+                    .as_deref()
+                    .map(|r| format!(" · reinicia {r}"))
+                    .unwrap_or_default();
+                s.push_str(&format!(
+                    "\n• {}: {:.1}% usado · {:.1}% libre{reset}",
+                    w.label, w.used_percent, rem
+                ));
+            }
+        }
+
+        let disk = self.find_model_disk_stat(model.kind, &model.id, &model.label);
+        let sess_key = format!("{} · {}", kind_short(model.kind), model.label);
+        let sess = self.usage_per_model.get(&sess_key);
+
+        let mut showed_any = false;
+        if let Some(d) = disk
+            && (d.input_tokens + d.output_tokens + d.cache_tokens > 0 || d.turns > 0)
+        {
+            showed_any = true;
+            let cost = d
+                .cost_usd
+                .filter(|&c| c > 0.0)
+                .map(|c| format!(" · ${c:.4}"))
+                .unwrap_or_default();
+            let src_name = match model.kind {
+                AgentKind::ClaudeCode => "Logs .claude",
+                AgentKind::CodexCli => "Sesiones .codex",
+                AgentKind::OpenCode => "OpenCode 7d",
+                AgentKind::Antigravity => "Antigravity",
+            };
+            s.push_str(&format!(
+                "\n• {src_name}: {} in · {} out · {} caché ({}t{cost})",
+                fmt_tokens(d.input_tokens),
+                fmt_tokens(d.output_tokens),
+                fmt_tokens(d.cache_tokens),
+                d.turns
+            ));
+        }
+        if let Some(u) = sess
+            && (u.total() > 0 || u.turns > 0)
+        {
+            showed_any = true;
+            let cost = if u.has_cost {
+                format!(" · ${:.4}", u.cost)
+            } else {
+                String::new()
+            };
+            s.push_str(&format!(
+                "\n• Cockpit acumulado: {} in · {} out · {} caché ({}t{cost})",
+                fmt_tokens(u.input),
+                fmt_tokens(u.output),
+                fmt_tokens(u.cache),
+                u.turns
+            ));
+        }
+        if !showed_any {
+            s.push_str("\n• Tokens registrados en este modelo: 0");
+        }
+        s
+    }
+
+    pub(in crate::app) fn exact_engine_hover_summary(&self, kind: AgentKind) -> String {
+        let tel = self.account_telemetry[kind_slot(kind)]
+            .clone()
+            .unwrap_or_default();
+        let prefix = format!("{} · ", kind_short(kind));
+        let mut lines = Vec::new();
+        let acct = match (&tel.plan_label, &tel.email) {
+            (Some(p), Some(e)) => format!("{p} · {e}"),
+            (Some(p), None) => p.clone(),
+            (None, Some(e)) => format!("{} · {e}", tel.account_label),
+            (None, None) => {
+                if tel.account_label.is_empty() {
+                    "Sin sesión comprobada".into()
+                } else {
+                    tel.account_label.clone()
+                }
+            }
+        };
+        lines.push(format!("{} — {acct}", kind.display_name()));
+        if !tel.providers.is_empty() {
+            lines.push(format!(
+                "• APIs: {}",
+                tel.providers
+                    .iter()
+                    .map(|p| pretty_provider_name(p))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if tel.windows.is_empty() {
+            lines.push(match kind {
+                AgentKind::ClaudeCode => "• Cuota %: Sin lectura OAuth (pulsa Actualizar)".into(),
+                AgentKind::Antigravity => "• Cuota por grupo sin confirmar".into(),
+                AgentKind::OpenCode => "• Cuota %: Free/API según proveedor conectado".into(),
+                AgentKind::CodexCli => "• Cuota %: Sin lectura reciente en ~/.codex".into(),
+            });
+        } else {
+            for w in &tel.windows {
+                let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
+                let rst = w
+                    .reset_label
+                    .as_deref()
+                    .map(|r| format!(" · reinicia {r}"))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "• {}: {:.1}% usado ({:.1}% libre{rst})",
+                    w.label, w.used_percent, rem
+                ));
+            }
+        }
+        let disk_used: Vec<&accounts::ModelTokenStat> = tel
+            .models_usage
+            .iter()
+            .filter(|m| m.input_tokens + m.output_tokens + m.cache_tokens > 0 || m.turns > 0)
+            .collect();
+        if !disk_used.is_empty() {
+            for m in disk_used.into_iter().take(4) {
+                let cost = m
+                    .cost_usd
+                    .filter(|&c| c > 0.0)
+                    .map(|c| format!(" · ${c:.4}"))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "  → {}: {} in · {} out · {} caché ({}t{cost})",
+                    compact_model_row_name(&m.model),
+                    fmt_tokens(m.input_tokens),
+                    fmt_tokens(m.output_tokens),
+                    fmt_tokens(m.cache_tokens),
+                    m.turns
+                ));
+            }
+        }
+        let mut sess_rows: Vec<(&str, &UsageTotals)> = self
+            .usage_per_model
+            .iter()
+            .filter_map(|(k, v)| k.strip_prefix(&prefix).map(|m| (m, v)))
+            .collect();
+        sess_rows.sort_by(|a, b| b.1.total().cmp(&a.1.total()));
+        for (m, u) in sess_rows.into_iter().take(4) {
+            lines.push(format!(
+                "  → Cockpit [{m}]: {} in · {} out · {} caché ({}t)",
+                fmt_tokens(u.input),
+                fmt_tokens(u.output),
+                fmt_tokens(u.cache),
+                u.turns
+            ));
+        }
+        if let Some(n) = &tel.note
+            && (n.contains("Console Managed Key") || n.contains("bal"))
+        {
+            lines.push(format!("• Aviso: {n}"));
+        }
+        lines.join("\n")
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::app) fn exact_all_engines_hover_summary(&self) -> String {
+        let mut lines = vec!["Resumen real de usos (clic para abrir):".to_string()];
+        for k in [
+            AgentKind::ClaudeCode,
+            AgentKind::CodexCli,
+            AgentKind::Antigravity,
+            AgentKind::OpenCode,
+        ] {
+            let tel = self.account_telemetry[kind_slot(k)].clone().unwrap_or_default();
+            let prefix = format!("{} · ", kind_short(k));
+            let plan = tel.plan_label.as_deref().unwrap_or(&tel.account_label);
+            let win_summary = if !tel.windows.is_empty() {
+                tel.windows
+                    .iter()
+                    .take(2)
+                    .map(|w| format!("{} {:.0}%", w.label, w.used_percent))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            } else {
+                let tok_sum: u64 = tel
+                    .models_usage
+                    .iter()
+                    .map(|m| m.input_tokens + m.output_tokens + m.cache_tokens)
+                    .sum::<u64>()
+                    + self
+                        .usage_per_model
+                        .iter()
+                        .filter(|(mk, _)| mk.starts_with(&prefix))
+                        .map(|(_, u)| u.total())
+                        .sum::<u64>();
+                if tok_sum > 0 {
+                    format!("{} tokens", fmt_tokens(tok_sum))
+                } else {
+                    "0 tokens aún".into()
+                }
+            };
+            lines.push(format!("• {} ({plan}): {win_summary}", kind_short(k)));
+        }
+        lines.join("\n")
+    }
+
+    pub(in crate::app) fn collect_usage_tips(&self) -> [String; 4] {
+        [
+            self.exact_engine_hover_summary(AgentKind::ClaudeCode),
+            self.exact_engine_hover_summary(AgentKind::CodexCli),
+            self.exact_engine_hover_summary(AgentKind::Antigravity),
+            self.exact_engine_hover_summary(AgentKind::OpenCode),
+        ]
+    }
+
+    pub(in crate::app) fn model_remaining_pct(
+        telemetry: &[Option<accounts::AccountTelemetry>; 4],
+        kind: AgentKind,
+        model_id: &str,
+    ) -> Option<f32> {
+        let t = telemetry[kind_slot(kind)].as_ref()?;
+        match kind {
+            AgentKind::Antigravity => accounts::agy_quota_remaining_for_model(&t.windows, model_id),
+            AgentKind::ClaudeCode => accounts::claude_quota_windows_for_model(&t.windows, model_id)
+                .map(|w| (100. - w.used_percent).clamp(0., 100.))
+                .reduce(f32::min),
+            AgentKind::OpenCode => {
+                if model_id.starts_with("github-copilot/") {
+                    t.windows
+                        .iter()
+                        .map(|w| (100. - w.used_percent).clamp(0., 100.))
+                        .reduce(f32::min)
+                } else {
+                    None
+                }
+            }
+            AgentKind::CodexCli => t
+                .windows
+                .iter()
+                .map(|w| (100. - w.used_percent).clamp(0., 100.))
+                .reduce(f32::min),
+        }
+    }
+
+    pub(in crate::app) fn render_usage_bubble(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let (active_kind, active_model_id) = if self.automatic_model() {
+            let draft_txt = self.prompt_input.read(cx).value().to_string();
+            let has_imgs = self.attachments.iter().any(|a| a.is_image);
+            if let Some(dec) = self.live_routing_preview(&draft_txt, has_imgs) {
+                (dec.kind, dec.model_id)
+            } else {
+                let cur = self.current_model();
+                (cur.kind, cur.id)
+            }
+        } else {
+            let cur = self.current_model();
+            (cur.kind, cur.id)
+        };
+        let min_free_pct: Option<f32> =
+            Self::model_remaining_pct(&self.account_telemetry, active_kind, &active_model_id);
+        let pill_txt = match min_free_pct {
+            Some(p) => format!("{p:.0}%"),
+            None => "Uso".to_string(),
+        };
+
+        let hover_telemetry = self.account_telemetry.clone();
+
+        div()
+            .id("usage-rich-hover")
+            .tooltip(move |w, cx| crate::usage_ring::tooltip(hover_telemetry.clone(), w, cx))
+            .child(
+                Button::new("chat-usage-bubble-trigger")
+                    .xsmall()
+                    .ghost()
+                    .rounded_full()
+                    .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                    .border_1()
+                    .border_color(if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.active_modal == Some(ActiveModal::Usage) {
+                            this.active_modal = None;
+                        } else {
+                            this.active_modal = Some(ActiveModal::Usage);
+                            this.refresh_all_accounts_telemetry(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(crate::usage_ring::mini_ring(min_free_pct, 16.))
+                            .child(pill_txt),
+                    ),
+            )
+    }
+
+    pub(in crate::app) fn render_model_value_ranking(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use router::TaskClass;
+
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let fg = cx.theme().foreground;
+        let selected = self.model_value_task;
+        let muted = cx.theme().muted_foreground;
+        let surface = modal_surface_bg(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
+        let row_hover = pal.row_hover;
+
+        v_flex()
+            .p_3p5()
+            .gap_2p5()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(pal.hairline)
+            .bg(surface)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(modal_section_label("RANKING MODO AUTO", muted))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child("Costo-beneficio por tarea"),
+                            ),
+                    )
+                    .child(
+                        Button::new("toggle-model-value-ranking")
+                            .xsmall()
+                            .outline()
+                            .label(if selected.is_some() { "Ocultar modelos" } else { "Ver todos los modelos" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model_value_task = if this.model_value_task.is_some() {
+                                    None
+                                } else {
+                                    Some(TaskClass::CodingMedium)
+                                };
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when_some(selected, |panel, task| {
+                let budgets = router::compute_engine_budgets(
+                    &self.account_telemetry,
+                    self.current_engine_cooldowns(),
+                );
+                let ranks = router::rank_model_values(
+                    task,
+                    &self.routing_candidates(),
+                    &budgets,
+                    &self.benchmarks,
+                );
+                panel
+                    .child(
+                        h_flex()
+                            .p(px(2.))
+                            .gap(px(2.))
+                            .flex_wrap()
+                            .rounded(px(9.))
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .children(
+                                [
+                                    (TaskClass::Simple, "Lectura y resumen"),
+                                    (TaskClass::CodingMedium, "Código y pruebas"),
+                                    (TaskClass::DeepArchitecture, "Arquitectura"),
+                                    (TaskClass::VisionOrMegaContext, "Visión y contexto"),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, (choice, label))| {
+                                    let active = task == choice;
+                                    div()
+                                        .id(("model-value-task", index))
+                                        .px_2p5()
+                                        .py(px(3.5))
+                                        .rounded(px(7.))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .when(active, |d| {
+                                            d.bg(pal.pill_active_bg)
+                                                .text_color(fg)
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        })
+                                        .when(!active, |d| {
+                                            d.text_color(muted)
+                                                .hover(move |s| s.bg(row_hover).text_color(fg))
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.model_value_task = Some(choice);
+                                            cx.notify();
+                                        }))
+                                        .child(label)
+                                }),
+                            ),
+                    )
+                    .child(
+                        div().text_size(px(11.)).text_color(muted).child(format!(
+                            "{} modelos · Orden del Modo Auto · Las rutas sin puntuación requieren verificación o disponibilidad.",
+                            ranks.len()
+                        )),
+                    )
+                    .child(
+                        v_flex().id("model-value-rows").max_h(px(320.)).overflow_y_scroll().gap_1p5()
+                            .children(ranks.into_iter().map(|row| {
+                                let identity = format!("{} · {}", kind_short(row.kind), row.model_id);
+                                let evidence = if row.measured_runs == 0 {
+                                    "Sin corridas locales".to_owned()
+                                } else {
+                                    format!("{} de {} corridas exitosas", row.pass_runs, row.measured_runs)
+                                };
+                                let tier = row.score.map_or_else(
+                                    || row.tier.tag().to_owned(),
+                                    |score| format!("{} · {score:.0} pts", row.tier.tag()),
+                                );
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .gap_2()
+                                    .items_center()
+                                    .justify_between()
+                                    .rounded(px(9.))
+                                    .bg(tile_bg)
+                                    .border_1()
+                                    .border_color(pal.hairline)
+                                    .child(
+                                        v_flex().flex_1().min_w_0()
+                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(row.label))
+                                            .child(div().text_size(px(10.)).text_color(muted).child(identity))
+                                            .child(div().text_size(px(10.)).text_color(muted).child(format!("{evidence} · {}", row.note))),
+                                    )
+                                    .child(
+                                        v_flex().flex_shrink_0().items_end().gap_0p5()
+                                            .child({
+                                                let (t_fg, t_bg) = tier_badge_colors(row.tier.tag(), is_dark);
+                                                div()
+                                                    .px_2()
+                                                    .py(px(1.5))
+                                                    .rounded_full()
+                                                    .bg(t_bg)
+                                                    .text_size(px(10.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(t_fg)
+                                                    .child(tier)
+                                            })
+                                            .child(div().text_size(px(10.)).text_color(muted).child(row.cost_tier.tag())),
+                                    )
+                            })),
+                    )
+            })
+    }
+
+}

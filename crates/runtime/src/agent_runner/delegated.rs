@@ -1,0 +1,346 @@
+//! Ejecutor síncrono de subagentes delegados con admisión de recursos, cola exclusiva y timeout.
+
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, bail};
+use orchestrator_core::{AgentKind, AgentLaunchSpec, PermissionProfile};
+
+use super::delegated_capture::{
+    OutCapture, finalize_delegated_result, spawn_stderr_capture, spawn_stdout_capture,
+};
+use super::invocation::build_headless_invocation;
+#[cfg(target_os = "windows")]
+use super::proxy::CREATE_NO_WINDOW;
+use super::proxy::{DelegatedResult, inherited_proxy_value, proxy_changes};
+use super::resolve_cli::ensure_cli_installed;
+use super::worktree_diff::snapshot_worktree;
+
+pub(super) const RESULT_PENDING: u8 = 0;
+pub(super) const RESULT_OK: u8 = 1;
+pub(super) const RESULT_ERR: u8 = 2;
+const POST_RESULT_GRACE: std::time::Duration = std::time::Duration::from_millis(2500);
+
+const ACTIVITY_IDLE_CUTOFF_MS: u64 = 30_000;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wait_delegated_child(
+    child: &mut std::process::Child,
+    run_id: &str,
+    timeout_secs: u64,
+    post_result_grace: std::time::Duration,
+    degenerate_abort: &AtomicBool,
+    terminal_result: &AtomicU8,
+    hide_child_consoles: bool,
+    started_at: std::time::Instant,
+    last_activity_ms: &AtomicU64,
+    activity_grace_secs: u64,
+) -> (Option<i32>, bool) {
+    let deadline = started_at + std::time::Duration::from_secs(timeout_secs);
+    let hard_deadline =
+        started_at + std::time::Duration::from_secs(timeout_secs.saturating_add(activity_grace_secs));
+    let mut timed_out = false;
+    let mut result_seen_at: Option<std::time::Instant> = None;
+    let mut beat = std::time::Instant::now();
+    let child_pid = child.id();
+    let mut ignored_consoles = if cfg!(target_os = "windows") && hide_child_consoles {
+        crate::pc_control::snapshot_visible_console_hwnds()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let exit_code = loop {
+        if cfg!(target_os = "windows") && hide_child_consoles && child_pid != 0 {
+            let _ = crate::pc_control::hide_new_console_windows_for_roots(
+                &[child_pid],
+                &mut ignored_consoles,
+            );
+        }
+        if beat.elapsed().as_secs() >= 2 {
+            crate::coordination::heartbeat(run_id);
+            beat = std::time::Instant::now();
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st.code(),
+            Ok(None) => {
+                if degenerate_abort.load(Ordering::Relaxed) {
+                    crate::resource_guard::kill_process_tree(child);
+                    break None;
+                }
+                let term_state = terminal_result.load(Ordering::Acquire);
+                if term_state != RESULT_PENDING {
+                    let seen_at = *result_seen_at.get_or_insert_with(std::time::Instant::now);
+                    if seen_at.elapsed() >= post_result_grace {
+                        crate::resource_guard::kill_process_tree(child);
+                        break Some(if term_state == RESULT_OK { 0 } else { 1 });
+                    }
+                }
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    let elapsed_ms = started_at.elapsed().as_millis() as u64;
+                    let last_ms = last_activity_ms.load(Ordering::Relaxed);
+                    let recently_active = activity_grace_secs > 0
+                        && now < hard_deadline
+                        && last_ms > 0
+                        && elapsed_ms.saturating_sub(last_ms) < ACTIVITY_IDLE_CUTOFF_MS;
+                    if !recently_active {
+                        crate::resource_guard::kill_process_tree(child);
+                        if term_state != RESULT_PENDING {
+                            break Some(if term_state == RESULT_OK { 0 } else { 1 });
+                        }
+                        timed_out = true;
+                        break None;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            Err(_) => break None,
+        }
+    };
+    (exit_code, timed_out)
+}
+
+/// Ejecuta cualquier motor (`Claude`, `Codex`, `Antigravity`, `OpenCode`) de forma síncrona
+/// como subagente delegado (`COCKPIT_DELEGATE_DEPTH=1`), extrayendo respuesta, uso y diffs.
+pub fn run_delegated_subagent(
+    spec: AgentLaunchSpec,
+    timeout_secs: u64,
+) -> Result<DelegatedResult> {
+    ensure_cli_installed(spec.kind)?;
+    crate::resource_guard::start();
+    let read_only = spec.permission_profile == PermissionProfile::SafeReadOnly;
+    let strip_offline_roblox = !cfg!(test) && !crate::bridges::is_roblox_studio_running();
+    let mut exclusive_bridges = crate::resource_guard::exclusive_bridges_for_spec_with_mode(
+        read_only,
+        spec.allowed_bridges.as_deref(),
+        &spec.prompt,
+        spec.lean_mcp,
+    );
+    if strip_offline_roblox {
+        exclusive_bridges.retain(|b| b != "roblox-studio");
+    }
+    let heavy_local = crate::resource_guard::is_heavy_local_task_for_spec(
+        read_only,
+        &exclusive_bridges,
+        &spec.prompt,
+    );
+    let wait_started = std::time::Instant::now();
+    let wait_budget_secs = if heavy_local {
+        timeout_secs.saturating_sub(30).clamp(25, 300)
+    } else {
+        timeout_secs.clamp(15, 120)
+    };
+    let deadline = wait_started + std::time::Duration::from_secs(wait_budget_secs);
+    let ram_deadline = wait_started + std::time::Duration::from_secs(15);
+    let mut last_busy_reason;
+    let permit = loop {
+        match crate::resource_guard::try_subagent_permit_scoped(
+            &spec.working_dir,
+            &exclusive_bridges,
+            heavy_local,
+        ) {
+            crate::resource_guard::SubagentAdmitOutcome::Granted(p) => break p,
+            crate::resource_guard::SubagentAdmitOutcome::CriticalRamBlocked { ram_free_gb } => {
+                if std::time::Instant::now() >= ram_deadline {
+                    bail!(
+                        "RAM libre crítica ({ram_free_gb:.1} GB < {:.1} GB): subagente local pesado limitado temporalmente para evitar OOM/swap. Libera RAM, espera a que termine el render/build actual o delega tareas ligeras de texto/nube.",
+                        crate::resource_guard::CRITICAL_RAM_FREE_GB
+                    );
+                }
+            }
+            crate::resource_guard::SubagentAdmitOutcome::Busy { reason } => {
+                last_busy_reason = reason;
+                if std::time::Instant::now() >= deadline {
+                    bail!("En espera de recursos ({last_busy_reason}).");
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(350));
+    };
+    let mut runtime_warnings = permit.warnings.clone();
+    let waited_ms = wait_started.elapsed().as_millis() as u64;
+    if waited_ms >= 1000 && !exclusive_bridges.is_empty() {
+        runtime_warnings.push(format!(
+            "[Cola exclusiva {}: esperó {:.1}s para evitar conflicto de cámara/hilo]",
+            exclusive_bridges.join("+"),
+            waited_ms as f64 / 1000.0
+        ));
+    } else if waited_ms >= 1000 && heavy_local {
+        runtime_warnings.push(format!(
+            "[Cola 3D/pesada: esperó {:.1}s a que se liberara slot local]",
+            waited_ms as f64 / 1000.0
+        ));
+    }
+    let _permit = permit;
+    let (program, mut args, display_cmd) = build_headless_invocation(&spec)?;
+    let clamped_timeout = timeout_secs.clamp(15, 1200);
+    let activity_grace_secs = if clamped_timeout > 160 {
+        180u64.min(1200u64.saturating_sub(clamped_timeout))
+    } else {
+        0
+    };
+    if spec.kind == AgentKind::Antigravity {
+        crate::bridges::sanitize_antigravity_mcp_config();
+        args.push("--print-timeout".into());
+        args.push(format!("{}s", clamped_timeout.saturating_add(activity_grace_secs)));
+    }
+    let agent_id = spec.id;
+    let kind = spec.kind;
+    let track_git = spec.permission_profile != PermissionProfile::SafeReadOnly;
+    let before_snap = if track_git {
+        snapshot_worktree(&spec.working_dir)
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
+    let cockpit_lean = spec.lean_mcp
+        || spec.allowed_bridges.as_deref().is_some_and(|bridges| {
+            !bridges.is_empty()
+                && !bridges
+                    .iter()
+                    .any(|b| crate::bridges::normalize_bridge_id(b) == "cockpit")
+        });
+
+    let mut cmd = std::process::Command::new(&program);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1")
+        .env("COCKPIT_RUN_ID", spec.id.to_string())
+        .env(
+            "COCKPIT_PERMISSION_PROFILE",
+            match spec.permission_profile {
+                PermissionProfile::SafeReadOnly => "read_only",
+                PermissionProfile::AcceptEdits => "edit",
+                PermissionProfile::FullAutoBypass => "full",
+            },
+        )
+        .env("COCKPIT_DELEGATE_DEPTH", "1")
+        .env("COCKPIT_LEAN_SUBAGENT", if cockpit_lean { "1" } else { "0" });
+
+    if spec.working_dir.exists() {
+        cmd.current_dir(&spec.working_dir);
+    }
+    if kind == AgentKind::OpenCode {
+        let mut servers = crate::bridges::active_servers_filtered(
+            true,
+            false,
+            spec.lean_mcp,
+            spec.allowed_bridges.as_deref(),
+        );
+        if strip_offline_roblox {
+            servers.retain(|s| s.id != "roblox-studio");
+        }
+        if !servers.is_empty() {
+            cmd.env(
+                "OPENCODE_CONFIG_CONTENT",
+                crate::bridges::servers_to_opencode_json(&servers),
+            );
+        }
+    }
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    let base_path = spec
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case("PATH")
+            } else {
+                k == "PATH"
+            }
+        })
+        .map(|(_, v)| std::ffi::OsString::from(v))
+        .or_else(|| std::env::var_os("PATH"));
+    let augmented_path = super::resolve_cli::augment_child_path(base_path.as_deref(), &program);
+    if let Some(shimmed_path) = crate::cli_filter::prepend_cli_shims_to_path(augmented_path.as_deref()) {
+        cmd.env("PATH", shimmed_path);
+    } else if let Some(p) = augmented_path {
+        cmd.env("PATH", p);
+    }
+    for (key, value) in proxy_changes(&spec, |key| inherited_proxy_value(&spec, key)) {
+        if let Some(value) = value {
+            cmd.env(key, value);
+        } else {
+            cmd.env_remove(key);
+        }
+    }
+    if std::env::var_os("RUSTC_WRAPPER").is_none()
+        && let Some(sccache) = crate::offload::detect_sccache_path()
+    {
+        cmd.env("RUSTC_WRAPPER", sccache);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let _sleep_guard = crate::watchdog::SleepGuard::acquire("Cockpit delegated agent");
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("Failed spawning delegated agent `{display_cmd}`"))?;
+    #[cfg(windows)]
+    let job_guard = crate::bridges::run_exec_hidden::attach_kill_on_close_job(&child);
+    crate::coordination::begin_with_pid(&spec, child.id());
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let run_started = std::time::Instant::now();
+    let degenerate_abort = Arc::new(AtomicBool::new(false));
+    let terminal_result = Arc::new(AtomicU8::new(RESULT_PENDING));
+    let last_activity_ms = Arc::new(AtomicU64::new(0));
+    let out_shared = Arc::new(Mutex::new(OutCapture::default()));
+    let err_shared = Arc::new(Mutex::new(Vec::<String>::new()));
+
+    let out_done_rx = spawn_stdout_capture(
+        agent_id,
+        kind,
+        stdout,
+        out_shared.clone(),
+        degenerate_abort.clone(),
+        terminal_result.clone(),
+        run_started,
+        last_activity_ms.clone(),
+    );
+    let err_done_rx = spawn_stderr_capture(stderr, err_shared.clone());
+
+    let (exit_code, timed_out) = wait_delegated_child(
+        &mut child,
+        &agent_id.to_string(),
+        clamped_timeout,
+        POST_RESULT_GRACE,
+        &degenerate_abort,
+        &terminal_result,
+        cfg!(windows),
+        run_started,
+        &last_activity_ms,
+        activity_grace_secs,
+    );
+
+    let _ = out_done_rx.recv_timeout(std::time::Duration::from_secs(2));
+    let _ = err_done_rx.recv_timeout(std::time::Duration::from_millis(1200));
+    #[cfg(windows)]
+    {
+        let _ = crate::resource_guard::kill_pid_tree(child.id());
+        drop(job_guard);
+    }
+    let cap = out_shared.lock().map(|g| g.clone()).unwrap_or_default();
+    let err_lines = err_shared.lock().map(|g| g.clone()).unwrap_or_default();
+
+    Ok(finalize_delegated_result(
+        &spec,
+        cap,
+        err_lines,
+        exit_code,
+        timed_out,
+        degenerate_abort.load(Ordering::Relaxed),
+        track_git,
+        &before_snap,
+        runtime_warnings,
+    ))
+}

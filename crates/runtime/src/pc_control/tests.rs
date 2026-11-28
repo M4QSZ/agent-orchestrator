@@ -1,0 +1,109 @@
+//! Pruebas unitarias de `pc_control` (mapeo de coordenadas, atajos, diff RGB y UIA).
+
+use super::*;
+
+#[test]
+fn maps_scaled_screenshot_coordinates_and_hotkeys() {
+    let (sx, sy) = map_image_to_screen(640.0, 360.0, 1280, 720, 0, 0, 1920, 1080);
+    assert_eq!((sx, sy), (960, 540));
+
+    let vks = parse_hotkey_vks("ctrl+shift+s").unwrap();
+    assert_eq!(vks, vec![0x11, 0x10, b'S' as u16]);
+}
+
+#[test]
+fn computes_rgb_diff_bbox_and_detects_unchanged_frames() {
+    let w = 100u32;
+    let h = 100u32;
+    let prev = vec![20u8; (w * h * 3) as usize];
+    let mut curr = prev.clone();
+
+    let same = compute_rgb_diff_bbox(&prev, &curr, w, h, 18).unwrap();
+    assert_eq!(same.4, 0.0);
+
+    for y in 30..40 {
+        for x in 40..50 {
+            let i = ((y * w + x) * 3) as usize;
+            curr[i] = 240;
+            curr[i + 1] = 240;
+            curr[i + 2] = 240;
+        }
+    }
+    let (bx, by, bw, bh, pct) = compute_rgb_diff_bbox(&prev, &curr, w, h, 18).unwrap();
+    assert!(pct > 0.5 && pct < 5.0, "pct={pct}");
+    assert!(bx <= 40 && by <= 30 && bx + bw >= 50 && by + bh >= 40);
+}
+
+#[test]
+fn semantic_ui_node_resolver_prefers_exact_interactive_match() {
+    let nodes = vec![
+        UiControlNode {
+            id: 1,
+            control_type: "Text".into(),
+            name: "Exportar video".into(),
+            automation_id: "".into(),
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 20,
+            cx: 40,
+            cy: 10,
+        },
+        UiControlNode {
+            id: 2,
+            control_type: "Button".into(),
+            name: "Exportar".into(),
+            automation_id: "btnExport".into(),
+            x: 100,
+            y: 200,
+            width: 120,
+            height: 36,
+            cx: 160,
+            cy: 218,
+        },
+    ];
+    let picked = find_best_ui_node(&nodes, "Exportar", None).expect("match");
+    assert_eq!(picked.id, 2);
+    assert_eq!((picked.cx, picked.cy), (160, 218));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn console_class_matcher_excludes_windows_terminal() {
+    assert!(win_windows::is_console_window_class("ConsoleWindowClass"));
+    assert!(win_windows::is_console_window_class("PseudoConsoleWindow"));
+    assert!(!win_windows::is_console_window_class("CASCADIA_HOSTING_WINDOW_CLASS"));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn console_ownership_requires_a_cockpit_or_explicit_process_root() {
+    let cockpit = std::process::id();
+    let mut pids = (100..).filter(|&pid| pid != cockpit);
+    let [agent, agent_console, explorer, external_cli, external_console] =
+        std::array::from_fn(|_| pids.next().unwrap());
+    let parents = [
+        (agent, cockpit),
+        (agent_console, agent),
+        (explorer, 0),
+        (external_cli, explorer),
+        (external_console, external_cli),
+    ]
+    .into();
+
+    let trusts_parent = |_, _| true;
+    let owns = |pid, roots: &[u32]| {
+        win_windows::is_pid_descendant(pid, roots, &parents, trusts_parent)
+    };
+    assert!(owns(agent_console, &[]));
+    assert!(!owns(external_cli, &[]));
+    assert!(!owns(external_console, &[agent]));
+    assert!(owns(external_console, &[external_cli]));
+    assert!(!owns(0, &[0]));
+    assert!(!win_windows::is_pid_descendant(
+        agent_console,
+        &[],
+        &parents,
+        |_, parent| parent != agent,
+    ));
+}

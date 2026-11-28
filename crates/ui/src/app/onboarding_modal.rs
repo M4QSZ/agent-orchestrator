@@ -1,0 +1,494 @@
+//! Modal de bienvenida inicial sobrio y minimalista para elegir modo y conectar motores en 1 clic.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_onboarding_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let card = cx.theme().sidebar;
+        let surface = modal_surface_bg(is_dark);
+        let card_hover = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff0b) } else { rgba(0x00000006) });
+        let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
+        let sel_border = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff48) } else { rgba(0x00000044) });
+        let simple = self.simple_mode;
+        let p2p = orchestrator_runtime::p2p_iroh::status();
+        let lan_ready = p2p.lan_url.is_some();
+
+        let any_ready = self
+            .account_telemetry
+            .iter()
+            .any(|t| t.as_ref().is_some_and(|acc| acc.logged_in));
+        let connecting_kind = self.onboarding_connecting;
+        let engines: [(&str, &str, &str, AgentKind, bool); 4] = if simple {
+            [
+                (
+                    "IA Gratis (sin crear cuenta)",
+                    "Funciona al instante sin registrarte ni pagar ($0)",
+                    "Activar",
+                    AgentKind::OpenCode,
+                    true,
+                ),
+                (
+                    "Google Gemini",
+                    "Inicia sesión con tu cuenta de Google",
+                    "Conectar",
+                    AgentKind::Antigravity,
+                    false,
+                ),
+                (
+                    "ChatGPT",
+                    "Inicia sesión con tu cuenta de OpenAI",
+                    "Conectar",
+                    AgentKind::CodexCli,
+                    false,
+                ),
+                (
+                    "Claude",
+                    "Inicia sesión con tu cuenta de Anthropic",
+                    "Conectar",
+                    AgentKind::ClaudeCode,
+                    false,
+                ),
+            ]
+        } else {
+            [
+                (
+                    "OpenCode Zen (Gratis)",
+                    "Listo sin cuenta ni suscripción ($0)",
+                    "Activar",
+                    AgentKind::OpenCode,
+                    true,
+                ),
+                (
+                    "Google Gemini (Antigravity)",
+                    "Acceso con tu cuenta de Google",
+                    "Conectar",
+                    AgentKind::Antigravity,
+                    false,
+                ),
+                (
+                    "ChatGPT (Codex)",
+                    "Acceso con tu cuenta de OpenAI",
+                    "Conectar",
+                    AgentKind::CodexCli,
+                    false,
+                ),
+                (
+                    "Claude",
+                    "Acceso con tu cuenta de Anthropic",
+                    "Conectar",
+                    AgentKind::ClaudeCode,
+                    false,
+                ),
+            ]
+        };
+
+        v_flex()
+            .gap_4()
+            // ── 1. Modo de uso (las 2 tarjetas sobrias) ──
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(modal_section_label("1 · MODO DE USO", muted))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2p5()
+                            .flex_wrap()
+                            .child(
+                                v_flex()
+                                    .id("onboard-mode-simple")
+                                    .flex_1()
+                                    .min_w(px(260.))
+                                    .p_3p5()
+                                    .gap_1p5()
+                                    .rounded_xl()
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(if simple { sel_border } else { border })
+                                    .bg(if simple { sel_bg } else { card })
+                                    .hover(move |s| s.bg(if simple { sel_bg } else { card_hover }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_simple_mode(true, cx);
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(Icon::new(LucideIconName::Sparkles).size(px(14.)).text_color(fg))
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .child("Uso diario (Sencillo)"),
+                                                    ),
+                                            )
+                                            .when(simple, |row| {
+                                                row.child(menu_pill_badge("Activo", true, false, is_dark, fg, muted))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .whitespace_normal()
+                                            .child("Interfaz limpia sin jerga técnica. Listo para redactar, leer archivos y ayudarte en tu PC."),
+                                    ),
+                            )
+                            .child(
+                                v_flex()
+                                    .id("onboard-mode-dev")
+                                    .flex_1()
+                                    .min_w(px(260.))
+                                    .p_3p5()
+                                    .gap_1p5()
+                                    .rounded_xl()
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(if !simple { sel_border } else { border })
+                                    .bg(if !simple { sel_bg } else { card })
+                                    .hover(move |s| s.bg(if !simple { sel_bg } else { card_hover }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_simple_mode(false, cx);
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(Icon::new(LucideIconName::SquareTerminal).size(px(14.)).text_color(fg))
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .child("Programador (Completo)"),
+                                                    ),
+                                            )
+                                            .when(!simple, |row| {
+                                                row.child(menu_pill_badge("Activo", true, false, is_dark, fg, muted))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .whitespace_normal()
+                                            .child("Proyectos, diffs, terminal, selector de modelos, cuotas, puentes MCP y herramientas avanzadas."),
+                                    ),
+                            ),
+                    ),
+            )
+            // ── 2. Motores de IA (lista limpia plana con divisores sutiles, sin cajas anidadas) ──
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(modal_section_label("2 · CONECTA UNA IA", muted))
+                            .child(
+                                Button::new("onboard-open-accounts")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Gestionar cuentas")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_modal = Some(ActiveModal::Accounts);
+                                        this.refresh_all_accounts_telemetry(cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .bg(surface)
+                            .overflow_hidden()
+                            .children(engines.into_iter().enumerate().map(|(ix, (label, desc, btn_label, kind, free_zero))| {
+                                let ready = self.account_telemetry[kind_slot(kind)]
+                                    .as_ref()
+                                    .is_some_and(|t| t.logged_in);
+                                let is_busy = connecting_kind == Some(kind);
+                                let brand = crate::usage_ring::brand_accent_for_model(kind, "", is_dark);
+                                let dot_col = if ready { theme_pal.ok } else { rgba(0x71717a99) };
+                                let icon_el = match kind {
+                                    AgentKind::Antigravity => {
+                                        crate::usage_ring::provider_mark_by_slug("gemini", brand, 17.0)
+                                    }
+                                    AgentKind::OpenCode if simple => {
+                                        Icon::new(LucideIconName::Sparkles)
+                                            .size(px(15.5))
+                                            .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                            .into_any_element()
+                                    }
+                                    _ => crate::usage_ring::provider_mark_for_model(kind, "", brand, 17.0),
+                                };
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .gap_3()
+                                    .px_3p5()
+                                    .py_2p5()
+                                    .when(ix > 0, |row| row.border_t_1().border_color(pal.hairline))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                div()
+                                                    .size(px(28.))
+                                                    .rounded(px(8.))
+                                                    .bg(pal.pill_bg)
+                                                    .border_1()
+                                                    .border_color(pal.hairline)
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(icon_el),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(fg)
+                                                                    .child(label),
+                                                            )
+                                                            .child(status_dot(dot_col))
+                                                            .when(ready, |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .text_size(px(10.5))
+                                                                        .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                                                        .child("Listo"),
+                                                                )
+                                                            })
+                                                            .when(!any_ready && free_zero && !ready, |r| {
+                                                                r.child(menu_pill_badge("Más fácil", true, false, is_dark, fg, muted))
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .text_color(muted)
+                                                            .truncate()
+                                                            .child(desc),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new(("onboard-connect-engine", ix))
+                                            .xsmall()
+                                            .loading(is_busy)
+                                            .when(!ready && free_zero && !any_ready, |b| b.primary())
+                                            .when(!ready && !(free_zero && !any_ready), |b| b.outline())
+                                            .when(ready, |b| b.ghost())
+                                            .label(if is_busy {
+                                                "Preparando…"
+                                            } else if ready {
+                                                "Reconectar"
+                                            } else {
+                                                btn_label
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.start_onboarding_engine_connect(kind, free_zero, cx);
+                                            })),
+                                    )
+                            })),
+                    )
+                    .when_some(
+                        self.render_agy_login_assistant("onboard-agy", true, cx),
+                        |col, card| col.child(card),
+                    )
+                    .when_some(self.onboarding_notice.clone(), |col, msg| {
+                        col.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .child(div().flex_1().min_w_0().text_xs().text_color(fg).whitespace_normal().child(msg))
+                                .child(
+                                    div()
+                                        .id("onboard-clear-notice")
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.onboarding_notice = None;
+                                            cx.notify();
+                                        }))
+                                        .child("×"),
+                                ),
+                        )
+                    }),
+            )
+            // ── 3. Extras rápidos (misma estética sobria de 2 tarjetas que arriba) ──
+            .when(!simple, |col| {
+                col.child(
+                    v_flex()
+                        .gap_2()
+                        .child(modal_section_label("3 · CONEXIONES OPCIONALES", muted))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap_2p5()
+                                .flex_wrap()
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w(px(260.))
+                                        .p_3()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .rounded_xl()
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .bg(surface)
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(Icon::new(LucideIconName::Plug).size(px(13.)).text_color(muted))
+                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child("Puentes MCP")),
+                                                )
+                                                .child(div().text_size(px(11.)).text_color(muted).child("Sincroniza herramientas en todos tus motores.")),
+                                        )
+                                        .child(
+                                            Button::new("onboard-sync-mcp")
+                                                .xsmall()
+                                                .outline()
+                                                .label("Sincronizar")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let _ = bridges::regenerate_mcp_file(
+                                                        &this.bridge_state,
+                                                        &this.custom_bridges,
+                                                        this.pc_control,
+                                                    );
+                                                    this.onboarding_notice = Some("Puentes MCP sincronizados.".into());
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w(px(260.))
+                                        .p_3()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .rounded_xl()
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .bg(surface)
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(Icon::new(LucideIconName::QrCode).size(px(13.)).text_color(muted))
+                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child("Teléfono y Laptop")),
+                                                )
+                                                .child(div().text_size(px(11.)).text_color(muted).child(
+                                                    if lan_ready { "Empareja en 1 escaneo por Wi-Fi o 4G." } else { "Vincula tu teléfono con código QR." }
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("onboard-open-qr")
+                                                .xsmall()
+                                                .outline()
+                                                .label("Abrir QR")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.active_modal = Some(ActiveModal::RemotePairing);
+                                                    this.check_pairing(cx);
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
+            })
+            .child(self.render_privacy_transparency_card(true, cx))
+            .child(
+                h_flex()
+                    .pt_1()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(if any_ready {
+                                "Todo listo. Puedes cambiar de modo cuando quieras desde tu perfil."
+                            } else {
+                                "Activa la IA Gratis arriba en 1 clic o conecta tu cuenta favorita."
+                            }),
+                    )
+                    .child(
+                        Button::new("onboard-finish")
+                            .small()
+                            .primary()
+                            .label(if any_ready { "Empezar a chatear" } else { "Empezar" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
+                                let _ = orchestrator_runtime::workspace_state::atomic_write_bytes(&done, b"true");
+                                let _ = bridges::regenerate_mcp_file(
+                                    &this.bridge_state,
+                                    &this.custom_bridges,
+                                    this.pc_control,
+                                );
+                                this.save_workspace_snapshot();
+                                this.active_modal = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+}

@@ -1,0 +1,424 @@
+//! Barra superior de cabecera con acciones rápidas, paneles y barra de arrastre.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_header(
+        &self,
+        is_fullscreen: bool,
+        left_traffic_inset: bool,
+        suppress_titlebar_controls: bool,
+        chat_area_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let thread = self.active_thread_ref();
+        let cur_proj = self.current_project();
+        let project_name = if is_general_chat_dir(&cur_proj) {
+            "Sin proyecto".to_string()
+        } else {
+            short_file_label(&cur_proj.to_string_lossy())
+        };
+        let view = cx.entity().clone();
+        let active_wt = thread.and_then(|t| t.worktree.as_ref()).cloned();
+        let media_count = thread.map(|t| t.cached_images.len()).unwrap_or(0);
+        let user_turns = thread.map(|t| t.turns.iter().filter(|tu| tu.is_user).count()).unwrap_or(0);
+        let has_turns = thread.is_some_and(|t| !t.turns.is_empty());
+        let is_split = self.split_thread.is_some();
+        let any_right_active = self.right_panel_open
+            || self.chat_timeline_open
+            || self.worktree_diff_open
+            || self.isolate_next_chat_worktree
+            || is_split;
+        let changes_active = self.right_panel_open && self.right_panel_changes_open;
+        let media_active = self.right_panel_open && self.right_panel_media_open;
+        let roblox_active = self.right_panel_open && self.right_panel_roblox_open;
+        let show_roblox_explorer = self.roblox_explorer.should_show_header_pill();
+        let roblox_studio_live = self.roblox_explorer.studio_online;
+        let subagent_active = self.right_panel_open && self.subagent_view.is_some();
+        let account_active = self.right_panel_open
+            && !self.right_panel_changes_open
+            && !self.right_panel_media_open
+            && !self.right_panel_roblox_open
+            && self.subagent_view.is_none();
+        let active_tid_s = self.active_thread.map(|id| id.to_string());
+        let latest_subagent_id: Option<String> = self
+            .delegated
+            .iter()
+            .rev()
+            .find(|s| active_tid_s.as_deref().is_none_or(|tid| s.thread_id == tid))
+            .or_else(|| self.delegated.last())
+            .map(|s| s.run_id.clone());
+        let subagent_count = self.delegated.len();
+        let timeline_open = self.chat_timeline_open;
+        let wt_isolate = self.isolate_next_chat_worktree;
+        let wt_drawer_open = self.worktree_diff_open;
+
+        let is_dark = cx.theme().is_dark();
+        let active_chat_title = thread
+            .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
+            .filter(|t| !t.trim().is_empty() && t != "Nuevo chat");
+        let pill_bg = if is_dark { rgba(0xffffff09) } else { rgba(0x00000007) };
+        let pill_border = if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) };
+
+        let left_inset = if !self.sidebar_open && left_traffic_inset {
+            px(76.)
+        } else if self.sidebar_open {
+            px(16.)
+        } else {
+            px(10.)
+        };
+        let closed_sep_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
+        let new_chat_tip = if cfg!(target_os = "macos") {
+            "Nuevo chat (⌘N)"
+        } else {
+            "Nuevo chat (Ctrl+N)"
+        };
+
+        let header_content = h_flex()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .justify_between()
+            .pl(left_inset)
+            .pr_2()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_start()
+                    .gap_2()
+                    .when(!self.sidebar_open, |row| {
+                        row.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1()
+                                .when(left_traffic_inset, |r| {
+                                    r.pl_2().border_l_1().border_color(closed_sep_color)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(
+                                    Icon::empty()
+                                        .data(COCKPIT_LOGO_SVG)
+                                        .size(px(14.))
+                                        .text_color(cx.theme().foreground),
+                                )
+                                .child(
+                                    Button::new("toggle-sidebar-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .tooltip("Mostrar panel de chats")
+                                        .child(
+                                            Icon::empty()
+                                                .data(PANEL_LEFT_CLOSED_SVG)
+                                                .size(px(14.5))
+                                                .text_color(muted),
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.sidebar_open = true;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("header-new-chat")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Plus)
+                                        .tooltip(new_chat_tip)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.new_chat(window, cx);
+                                        })),
+                                ),
+                        )
+                    })
+                        .child({
+                            // Keep breadcrumb strictly inside the left margin outside the centered
+                            // 780px chat column so long titles never collide with chat messages.
+                            let left_gutter = ((chat_area_w - 780.0) * 0.5).max(0.0);
+                            let nav_reserved = if !self.sidebar_open {
+                                if left_traffic_inset { 164.0 } else { 96.0 }
+                            } else {
+                                24.0
+                            };
+                            let breadcrumb_cap = if left_gutter >= 170.0 {
+                                (left_gutter - nav_reserved).clamp(110.0, 260.0)
+                            } else {
+                                (chat_area_w * 0.36).clamp(120.0, 220.0)
+                            };
+                            h_flex()
+                                .min_w_0()
+                                .max_w(px(breadcrumb_cap))
+                                .overflow_hidden()
+                                .items_center()
+                                .gap_1p5()
+                                .text_size(px(11.5))
+                                .when(!self.simple_mode, |row| {
+                                    row.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(115.))
+                                            .truncate()
+                                            .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                            .child(project_name),
+                                    )
+                                })
+                                .when_some(active_chat_title, |row, title| {
+                                    row.when(!self.simple_mode, |r| {
+                                        r.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_color(gpui::Hsla { alpha: 0.35, ..muted })
+                                                .child("/"),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(gpui::Hsla { alpha: 0.78, ..cx.theme().foreground })
+                                            .child(title),
+                                    )
+                                })
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_end()
+                        .gap_1p5()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
+                            let total_bugs = self.bug_logs.len();
+                            let unseen = self.unseen_bug_count;
+                            let icon_col: gpui::Hsla = if unseen > 0 {
+                                gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) })
+                            } else {
+                                muted
+                            };
+                            let count_col = if unseen > 0 {
+                                cx.theme().foreground
+                            } else {
+                                muted
+                            };
+                            let err_shortcut = if cfg!(target_os = "macos") { "⌘⇧E" } else { "Ctrl+Shift+E" };
+                            let tip = if unseen > 0 {
+                                format!(
+                                    "{total_bugs} error(es) técnicos ({unseen} nuevo(s))\nClic o {err_shortcut} para abrir el visor de errores"
+                                )
+                            } else {
+                                format!(
+                                    "{total_bugs} error(es) técnicos registrados\nClic o {err_shortcut} para revisar o copiar"
+                                )
+                            };
+                            row.child(
+                                Button::new("header-errors-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .rounded_full()
+                                    .bg(pill_bg)
+                                    .border_1()
+                                    .border_color(pill_border)
+                                    .tooltip(tip)
+                                    .child(
+                                        h_flex()
+                                            .px_1()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(Icon::new(LucideIconName::Bug).size(px(11.)).text_color(icon_col))
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .font_weight(if unseen > 0 {
+                                                        gpui::FontWeight::MEDIUM
+                                                    } else {
+                                                        gpui::FontWeight::NORMAL
+                                                    })
+                                                    .text_color(count_col)
+                                                    .child(format!("{total_bugs}")),
+                                            ),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_bug_detector(cx);
+                                    })),
+                            )
+                        })
+                        .when_some(
+                            (!self.simple_mode).then(|| {
+                                self.active_thread_ref().and_then(|t| {
+                                    let total: u64 = t.turns.iter().map(|turn| turn.usage.total_for(turn.kind)).sum();
+                                    let (api_usd, _) = thread_api_cost_breakdown(t);
+                                    (total > 0).then_some((total, api_usd))
+                                })
+                            }).flatten(),
+                            |row, (chat_tokens, api_usd)| {
+                                let tip = if api_usd > 0.0005 {
+                                    format!(
+                                        "{} tok · ~${api_usd:.2} equivalente API\nClic para abrir Usos y ahorro",
+                                        fmt_tokens(chat_tokens)
+                                    )
+                                } else {
+                                    format!(
+                                        "{} tok en este chat\nClic para abrir Usos",
+                                        fmt_tokens(chat_tokens)
+                                    )
+                                };
+                                row.child(
+                                    Button::new("header-chat-tokens-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .bg(pill_bg)
+                                        .border_1()
+                                        .border_color(pill_border)
+                                        .tooltip(tip)
+                                        .child(
+                                            div()
+                                                .px_1p5()
+                                                .text_size(px(10.5))
+                                                .text_color(muted)
+                                                .child(format!("{} tok", fmt_tokens_short(chat_tokens))),
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.active_modal = Some(ActiveModal::Usage);
+                                            this.refresh_all_accounts_telemetry(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            },
+                        )
+                        .when(!self.simple_mode, |row| {
+                            row.child(
+                                attach_header_panel_menu(
+                                style_menu_popover(
+                                    Popover::new("header-right-panels-popover")
+                                        .anchor(Anchor::TopRight),
+                                    is_dark,
+                                )
+                                    .trigger(
+                                        Button::new("header-right-panels-btn")
+                                            .xsmall()
+                                            .ghost()
+                                            .tooltip("Paneles y vistas (Diff, Explorador de archivos, Línea temporal, Subagentes, Cuenta, Worktree)")
+                                            .child(
+                                                div()
+                                                    .relative()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        Icon::empty()
+                                                        .data(if self.right_panel_open {
+                                                            PANEL_RIGHT_OPEN_SVG
+                                                        } else {
+                                                            PANEL_RIGHT_CLOSED_SVG
+                                                        })
+                                                        .size(px(14.5))
+                                                        .text_color(if any_right_active {
+                                                            cx.theme().foreground
+                                                        } else {
+                                                            muted
+                                                        }),
+                                                )
+                                                .when(any_right_active, |r| {
+                                                    r.child(
+                                                        div()
+                                                            .absolute()
+                                                            .top(px(-2.))
+                                                            .right(px(-3.))
+                                                            .size(px(4.5))
+                                                            .rounded_full()
+                                                            .bg(cx.theme().foreground)
+                                                            .opacity(0.85),
+                                                    )
+                                                }),
+                                        ),
+                                )
+                                    ,
+                                    HeaderPanelMenuCtx {
+                                        view,
+                                        active_wt,
+                                        latest_subagent_id,
+                                        changes_active,
+                                        media_active,
+                                        media_count,
+                                        show_roblox_explorer,
+                                        roblox_active,
+                                        roblox_studio_live,
+                                        subagent_active,
+                                        subagent_count,
+                                        account_active,
+                                        timeline_open,
+                                        user_turns,
+                                        has_turns,
+                                        is_split,
+                                        wt_isolate,
+                                        wt_drawer_open,
+                                        is_fullscreen,
+                                    },
+                                ),
+                            )
+                        }),
+                );
+
+        if suppress_titlebar_controls {
+            // Custom 34px transparent floating drag titlebar for macOS-themed Linux CSD.
+            h_flex()
+                .id("custom-macos-titlebar")
+                .w_full()
+                .h(px(34.))
+                .flex_shrink_0()
+                .items_center()
+                .bg(rgba(0x00000000))
+                .window_control_area(gpui::WindowControlArea::Drag)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
+                        if ev.click_count >= 2 {
+                            this.titlebar_drag_armed = false;
+                            window.zoom_window();
+                        } else {
+                            this.titlebar_drag_armed = true;
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        this.titlebar_drag_armed = false;
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        this.titlebar_drag_armed = false;
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, _| {
+                    if this.titlebar_drag_armed {
+                        this.titlebar_drag_armed = false;
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            window.start_window_move();
+                        }
+                    }
+                }))
+                .on_mouse_down(MouseButton::Right, |ev, window, _| {
+                    window.show_window_menu(ev.position);
+                })
+                .child(header_content)
+                .into_any_element()
+        } else {
+            TitleBar::new()
+                .bg(rgba(0x00000000))
+                .border_b_0()
+                .pl_0()
+                .child(header_content)
+                .into_any_element()
+        }
+    }
+
+}

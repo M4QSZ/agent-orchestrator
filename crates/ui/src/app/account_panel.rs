@@ -1,0 +1,276 @@
+//! Panel lateral de cuentas conectadas, estado de sesión y cuotas rápidas.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_account_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let muted = cx.theme().muted_foreground;
+        let kind = self.account_tab;
+        let slot = kind_slot(kind);
+        let telemetry = self.account_telemetry[slot].clone().unwrap_or_default();
+        let thread = self.active_thread_ref();
+        let u = thread.map(|t| t.usage.clone()).unwrap_or_default();
+        let chat_total = thread.map_or(0, ChatThread::reported_total);
+        let latest = thread.and_then(|thread| thread.turns.iter().rev().find(|turn| !turn.is_user));
+        let (input, output) = latest.map_or((0, 0), |turn| (turn.usage.input, turn.usage.output));
+        let reported = input.saturating_add(output).max(1);
+        let draft = self.prompt_input.read(cx).value().to_string();
+        let estimate = router::estimate_prompt(&draft, self.attachments.iter().any(|attachment| attachment.is_image));
+        let (_all_tokens, all_cost, has_cost) = self.threads.iter().fold(
+            (0, 0., false),
+            |(tokens, cost, has_cost), thread| {
+                (tokens + thread.reported_total(), cost + thread.usage.cost, has_cost || thread.usage.has_cost)
+            },
+        );
+
+        let (chat_api_usd, chat_by_model) = thread
+            .map(thread_api_cost_breakdown)
+            .unwrap_or_else(|| (0.0, Vec::new()));
+        let (all_tokens, all_api_usd) = self.threads.iter().fold((0u64, 0.0f64), |(tok, usd), t| {
+            let (t_usd, _) = thread_api_cost_breakdown(t);
+            (tok + t.reported_total(), usd + t_usd)
+        });
+        let _ = (all_cost, has_cost);
+
+        let rp_card_bg = if is_dark { rgba(0xffffff06) } else { rgba(0x00000004) };
+        let rp_card_border = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
+
+        let pal = floating_palette(is_dark);
+
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2p5()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(Icon::new(LucideIconName::User).size(px(13.5)).text_color(muted))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Cuenta · Tokens · Plan"),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(
+                                Button::new("rp-refresh-all")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .tooltip("Actualizar cuentas y cuotas")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_all_accounts_telemetry_force(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("rp-account-close")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Close)
+                                    .tooltip("Cerrar panel derecho")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.right_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("right-panel-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .p_2p5()
+                    .child(
+                        v_flex()
+                            .gap_2p5()
+                            // --- CARD 2: TOKENS & API EQUIVALENT COST ---
+                            .child(
+                                v_flex()
+                                    .p_2p5()
+                                    .gap_1p5()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(rp_card_border)
+                                    .bg(rp_card_bg)
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .child("Tokens y Valor API (este chat)"),
+                                            )
+                                            .when(chat_api_usd > 0.0005, |r| {
+                                                r.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(if is_dark {
+                                                            rgb(0x34d399)
+                                                        } else {
+                                                            rgb(0x047857)
+                                                        })
+                                                        .child(format!("~${chat_api_usd:.2} API")),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .child(format!("{} tok", fmt_tokens(chat_total))),
+                                    )
+                                    .child(metric_row("Entrada", fmt_tokens(u.input), muted))
+                                    .child(metric_row("Salida", fmt_tokens(u.output), muted))
+                                    .child(metric_row("Caché informada", fmt_tokens(u.cache), muted))
+                                    .when(u.thinking > 0, |c| {
+                                        c.child(metric_row("Razonamiento", fmt_tokens(u.thinking), muted))
+                                    })
+                                    .when(!chat_by_model.is_empty(), |card| {
+                                        card.child(
+                                            div()
+                                                .pt_1()
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child("Gasto API por modelo en esta sesión"),
+                                        )
+                                        .children(chat_by_model.into_iter().take(5).map(|(m, tok, usd, is_free)| {
+                                            metric_row(
+                                                &m,
+                                                if is_free {
+                                                    format!("{} · $0 (val ${usd:.2})", fmt_tokens(tok))
+                                                } else {
+                                                    format!("{} · ~${usd:.2}", fmt_tokens(tok))
+                                                },
+                                                muted,
+                                            )
+                                        }))
+                                    })
+                                    .when(latest.is_some(), |card| {
+                                        card.child(div().pt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Último turno"))
+                                            .when(input > 0 || output > 0, |card| {
+                                                card.child(h_flex().w_full().h(px(7.)).rounded_full().overflow_hidden()
+                                                    .child(div().h_full().w(gpui::relative(input as f32 / reported as f32)).bg(cx.theme().primary))
+                                                    .child(div().h_full().w(gpui::relative(output as f32 / reported as f32)).bg(rgb(0x0d9488))))
+                                                    .child(metric_row("Entrada / salida", format!("{} / {}", fmt_tokens(input), fmt_tokens(output)), muted))
+                                            })
+                                            .when(input == 0 && output == 0, |card| card.child(div().text_xs().text_color(muted).child("El motor aún no informó tokens.")))
+                                    })
+                                    .child(
+                                        div()
+                                            .pt_1()
+                                            .mt_0p5()
+                                            .border_t_1()
+                                            .border_color(cx.theme().border)
+                                            .child(metric_row(
+                                                "Total sesión (todos)",
+                                                format!("{} · ~${all_api_usd:.2} API", fmt_tokens(all_tokens)),
+                                                muted,
+                                            )),
+                                    ),
+                            )
+                            .when(estimate.score > 0, |column| {
+                                column.child(v_flex().p_2p5().gap_1().rounded_xl().border_1().border_color(rp_card_border).bg(rp_card_bg)
+                                    .child(metric_row("Complejidad estimada", format!("{}/100", estimate.score), muted))
+                                    .child(div().h(px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
+                                        .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
+                                    .child(div().text_xs().text_color(muted).child(estimate.reason)))
+                            })
+                            .child(
+                                v_flex()
+                                    .p_2p5()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(rp_card_border)
+                                    .bg(rp_card_bg)
+                                    .child(self.render_account_switcher_body("rp-acc", true, cx)),
+                            )
+                            // --- CARD 3: PLAN QUOTA / REMAINING BARS ---
+                            .child(
+                                v_flex()
+                                    .p_2p5()
+                                    .gap_2()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(rp_card_border)
+                                    .bg(rp_card_bg)
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .child("Cuota del Plan"),
+                                            )
+                                            .when_some(telemetry.plan_label.clone(), |r, plan| {
+                                                r.child(
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(1.5))
+                                                        .rounded_full()
+                                                        .bg(pal.pill_bg)
+                                                        .text_size(px(9.5))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(muted)
+                                                        .child(plan),
+                                                )
+                                            }),
+                                    )
+                                    .when(telemetry.windows.is_empty(), |col| {
+                                        col.child(div().text_xs().text_color(muted).child("Cuota sin datos"))
+                                    })
+                                    .children(render_quota_bars(
+                                        "account-quota",
+                                        &telemetry.windows,
+                                        cx.theme().muted,
+                                        muted,
+                                    ))
+                                    .when_some(thread.and_then(|t| t.quota.clone()), |col, q| {
+                                        col.child(
+                                            div()
+                                                .p_1p5()
+                                                .rounded_md()
+                                                .bg(cx.theme().sidebar)
+                                                .text_size(px(11.))
+                                                .child(format!("Límite vivo: {q}")),
+                                        )
+                                    })
+                                    .when_some(telemetry.note.clone(), |col, note| {
+                                        col.child(div().text_size(px(10.)).text_color(muted).child(note))
+                                    }),
+                            )
+                            .when_some(self.github_user.clone(), |col, gh| {
+                                col.child(
+                                    v_flex()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_xl()
+                                        .border_1()
+                                        .border_color(rp_card_border)
+                                        .bg(rp_card_bg)
+                                        .child(metric_row("GitHub CLI", format!("@{gh}"), muted)),
+                                )
+                            }),
+                    ),
+            )
+    }
+}

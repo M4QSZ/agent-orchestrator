@@ -1,0 +1,375 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use chrono::Utc;
+use flume::Receiver;
+use orchestrator_core::{
+    AgentEvent, AgentId, AgentLaunchSpec, AgentStatus, RuntimeEvent, VpnEvent, VpnGuardDecision,
+    VpnGuardPolicy, VpnTunnelInfo, evaluate_vpn_guard,
+};
+use tokio::sync::{RwLock, mpsc};
+use tracing::{info, warn};
+
+use crate::agent_runner::{AgentInputCommand, RunningAgent, spawn_agent_headless, uses_cockpit_proxy};
+use crate::proton_vpn::ProtonVpnManager;
+
+/// Commands sent asynchronously from the GPUI thread to the Tokio orchestrator loop.
+#[derive(Debug)]
+pub enum OrchestratorCommand {
+    LaunchAgent(AgentLaunchSpec),
+    SendAgentInput { agent_id: AgentId, line: String },
+    InterruptAgent { agent_id: AgentId },
+    StopAgent { agent_id: AgentId },
+    VpnConnect { server_or_country: Option<String> },
+    VpnDisconnect,
+    VpnRefresh,
+    VpnScanDownloads,
+    VpnOpenDesktop,
+    ImportVpnProfile { source_path: PathBuf },
+    SetVpnGuardPolicy(VpnGuardPolicy),
+}
+
+/// Non-blocking handle held by the GPUI root entity to dispatch runtime commands
+/// and receive normalized events over a `flume` channel.
+#[derive(Clone)]
+pub struct OrchestratorHandle {
+    pub command_tx: mpsc::UnboundedSender<OrchestratorCommand>,
+    pub event_rx: Receiver<RuntimeEvent>,
+}
+
+impl OrchestratorHandle {
+    pub fn launch_agent(&self, spec: AgentLaunchSpec) {
+        let _ = self.command_tx.send(OrchestratorCommand::LaunchAgent(spec));
+    }
+
+    pub fn send_input(&self, agent_id: AgentId, line: impl Into<String>) {
+        let _ = self.command_tx.send(OrchestratorCommand::SendAgentInput {
+            agent_id,
+            line: line.into(),
+        });
+    }
+
+    pub fn stop_agent(&self, agent_id: AgentId) {
+        let _ = self
+            .command_tx
+            .send(OrchestratorCommand::StopAgent { agent_id });
+    }
+
+    pub fn interrupt_agent(&self, agent_id: AgentId) {
+        let _ = self.command_tx.send(OrchestratorCommand::InterruptAgent { agent_id });
+    }
+
+    pub fn vpn_connect(&self, server_or_country: Option<String>) {
+        let _ = self
+            .command_tx
+            .send(OrchestratorCommand::VpnConnect { server_or_country });
+    }
+
+    pub fn vpn_disconnect(&self) {
+        let _ = self.command_tx.send(OrchestratorCommand::VpnDisconnect);
+    }
+
+    pub fn vpn_refresh(&self) {
+        let _ = self.command_tx.send(OrchestratorCommand::VpnRefresh);
+    }
+
+    pub fn vpn_scan_downloads(&self) {
+        let _ = self.command_tx.send(OrchestratorCommand::VpnScanDownloads);
+    }
+
+    pub fn vpn_open_desktop(&self) {
+        let _ = self.command_tx.send(OrchestratorCommand::VpnOpenDesktop);
+    }
+
+    pub fn import_vpn_profile(&self, source_path: PathBuf) {
+        let _ = self
+            .command_tx
+            .send(OrchestratorCommand::ImportVpnProfile { source_path });
+    }
+
+    pub fn set_vpn_guard_policy(&self, policy: VpnGuardPolicy) {
+        let _ = self
+            .command_tx
+            .send(OrchestratorCommand::SetVpnGuardPolicy(policy));
+    }
+}
+
+/// Owns the multi-threaded Tokio runtime driving all agents and the embedded WireGuard VPN monitor.
+pub struct OrchestratorRuntime {
+    tokio_rt: tokio::runtime::Runtime,
+    vpn_manager: ProtonVpnManager,
+    handle: OrchestratorHandle,
+}
+
+impl Drop for OrchestratorRuntime {
+    fn drop(&mut self) {
+        crate::roblox_explorer::shutdown();
+        self.tokio_rt.block_on(async {
+            let _ = self.vpn_manager.disconnect().await;
+        });
+    }
+}
+
+impl OrchestratorRuntime {
+    pub fn start() -> Result<Self> {
+        crate::resource_guard::start();
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .thread_name("orchestrator-tokio")
+            .enable_all()
+            .build()?;
+
+        let (command_tx, mut command_rx) = mpsc::unbounded_channel::<OrchestratorCommand>();
+        let (event_tx, event_rx) = flume::unbounded::<RuntimeEvent>();
+
+        let vpn_manager = ProtonVpnManager::new();
+        let guard_policy = Arc::new(RwLock::new(VpnGuardPolicy::default()));
+
+        tokio_rt.spawn({
+            let vpn_manager = vpn_manager.clone();
+            let event_tx = event_tx.clone();
+            let guard_policy = guard_policy.clone();
+            async move {
+                // Start real-time VPN monitor (every 2 seconds).
+                vpn_manager.spawn_monitor(Duration::from_secs(2), event_tx.clone());
+
+                // Auto-connect built-in WireGuard tunnel on launch ONLY when `.conf` exists
+                // and no Proton VPN tunnel is already active on Windows.
+                let initial = vpn_manager.refresh_status().await;
+                if initial.state != orchestrator_core::VpnConnectionState::Connected
+                    && !initial.service_status.available_profiles.is_empty()
+                {
+                    let (ok, msg) = vpn_manager.connect(None).await;
+                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::ControlFeedback {
+                        success: ok,
+                        message: msg,
+                        timestamp: Utc::now(),
+                    }));
+                    let refreshed = vpn_manager.refresh_status().await;
+                    let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(refreshed)));
+                }
+
+                let mut active_agents: HashMap<AgentId, RunningAgent> = HashMap::new();
+
+                while let Some(cmd) = command_rx.recv().await {
+                    match cmd {
+                        OrchestratorCommand::LaunchAgent(mut spec) => {
+                            let vpn_snapshot: VpnTunnelInfo =
+                                vpn_manager.cached_snapshot().await;
+                            let policy = *guard_policy.read().await;
+
+                            let use_cockpit_proxy = uses_cockpit_proxy(spec.kind);
+                            match evaluate_vpn_guard(policy, &vpn_snapshot, spec.requires_network && use_cockpit_proxy) {
+                                VpnGuardDecision::Blocked { reason } => {
+                                    warn!(agent = %spec.name, %reason, "Agent launch blocked by VPN guard");
+                                    let _ = event_tx.send(RuntimeEvent::Vpn(
+                                        VpnEvent::AgentGuardTriggered {
+                                            agent_name: spec.name.clone(),
+                                            agent_kind: spec.kind,
+                                            blocked: true,
+                                            reason: reason.clone(),
+                                            timestamp: Utc::now(),
+                                        },
+                                    ));
+                                    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                                        agent_id: spec.id,
+                                        message: format!("Blocked by Proton VPN Guard: {reason}"),
+                                        timestamp: Utc::now(),
+                                    }));
+                                    continue;
+                                }
+                                VpnGuardDecision::Warn { reason } => {
+                                    let _ = event_tx.send(RuntimeEvent::Vpn(
+                                        VpnEvent::AgentGuardTriggered {
+                                            agent_name: spec.name.clone(),
+                                            agent_kind: spec.kind,
+                                            blocked: false,
+                                            reason,
+                                            timestamp: Utc::now(),
+                                        },
+                                    ));
+                                }
+                                VpnGuardDecision::Allowed => {}
+                            }
+
+                            if !use_cockpit_proxy {
+                                spec.proxy_url = None;
+                            } else if let Some(proxy_url) = vpn_snapshot.proxy_url.clone() {
+                                spec.proxy_url = Some(proxy_url);
+                            }
+
+                            let agent_id = spec.id;
+                            match spawn_agent_headless(spec, event_tx.clone()) {
+                                Ok(running) => {
+                                    active_agents.insert(agent_id, running);
+                                }
+                                Err(err) => {
+                                    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                                        agent_id,
+                                        message: err.to_string(),
+                                        timestamp: Utc::now(),
+                                    }));
+                                }
+                            }
+                        }
+                        OrchestratorCommand::SendAgentInput { agent_id, line } => {
+                            if let Some(agent) = active_agents.get(&agent_id) {
+                                let _ = agent.input_tx.send(AgentInputCommand::SendLine(line)).await;
+                                let _ = event_tx.send(RuntimeEvent::Agent(
+                                    AgentEvent::StatusChanged {
+                                        agent_id,
+                                        status: AgentStatus::Thinking,
+                                        reason: Some("Prompt sent".into()),
+                                        timestamp: Utc::now(),
+                                    },
+                                ));
+                            }
+                        }
+                        OrchestratorCommand::InterruptAgent { agent_id } => {
+                            if let Some(agent) = active_agents.remove(&agent_id) {
+                                let _ = agent.input_tx.send(AgentInputCommand::Interrupt).await;
+                            }
+                        }
+                        OrchestratorCommand::StopAgent { agent_id } => {
+                            if let Some(agent) = active_agents.remove(&agent_id) {
+                                let _ = agent.input_tx.send(AgentInputCommand::Kill).await;
+                                let _ = event_tx.send(RuntimeEvent::Agent(
+                                    AgentEvent::StatusChanged {
+                                        agent_id,
+                                        status: AgentStatus::Idle,
+                                        reason: Some("Stopped by user".into()),
+                                        timestamp: Utc::now(),
+                                    },
+                                ));
+                            }
+                        }
+                        OrchestratorCommand::VpnConnect { server_or_country } => {
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                let (success, message) = vpn_mgr.connect(server_or_country).await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::ControlFeedback {
+                                    success,
+                                    message,
+                                    timestamp: Utc::now(),
+                                }));
+                                let info = vpn_mgr.refresh_status().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                            });
+                        }
+                        OrchestratorCommand::VpnDisconnect => {
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                let (success, message) = vpn_mgr.disconnect().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::ControlFeedback {
+                                    success,
+                                    message,
+                                    timestamp: Utc::now(),
+                                }));
+                                let info = vpn_mgr.refresh_status().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                            });
+                        }
+                        OrchestratorCommand::ImportVpnProfile { source_path } => {
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                match vpn_mgr.import_profile(&source_path).await {
+                                    Ok(profile_name) => {
+                                        let (success, message) =
+                                            vpn_mgr.connect(Some(profile_name)).await;
+                                        let _ = tx.send(RuntimeEvent::Vpn(
+                                            VpnEvent::ControlFeedback {
+                                                success,
+                                                message,
+                                                timestamp: Utc::now(),
+                                            },
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(RuntimeEvent::Vpn(
+                                            VpnEvent::ControlFeedback {
+                                                success: false,
+                                                message: err,
+                                                timestamp: Utc::now(),
+                                            },
+                                        ));
+                                    }
+                                }
+                                let info = vpn_mgr.refresh_status().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                            });
+                        }
+                        OrchestratorCommand::VpnRefresh => {
+                            let info = vpn_manager.refresh_status().await;
+                            let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                        }
+                        OrchestratorCommand::VpnScanDownloads => {
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                match vpn_mgr.scan_and_import_downloads().await {
+                                    Ok(profile_name) => {
+                                        let (success, message) =
+                                            vpn_mgr.connect(Some(profile_name)).await;
+                                        let _ = tx.send(RuntimeEvent::Vpn(
+                                            VpnEvent::ControlFeedback {
+                                                success,
+                                                message,
+                                                timestamp: Utc::now(),
+                                            },
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(RuntimeEvent::Vpn(
+                                            VpnEvent::ControlFeedback {
+                                                success: false,
+                                                message: err,
+                                                timestamp: Utc::now(),
+                                            },
+                                        ));
+                                    }
+                                }
+                                let info = vpn_mgr.refresh_status().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(info)));
+                            });
+                        }
+                        OrchestratorCommand::VpnOpenDesktop => {
+                            let vpn_mgr = vpn_manager.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                let (success, message) = vpn_mgr.open_proton_desktop().await;
+                                let _ = tx.send(RuntimeEvent::Vpn(VpnEvent::ControlFeedback {
+                                    success,
+                                    message,
+                                    timestamp: Utc::now(),
+                                }));
+                            });
+                        }
+                        OrchestratorCommand::SetVpnGuardPolicy(policy) => {
+                            info!(?policy, "Updated Proton VPN guard policy");
+                            *guard_policy.write().await = policy;
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            tokio_rt,
+            vpn_manager,
+            handle: OrchestratorHandle {
+                command_tx,
+                event_rx,
+            },
+        })
+    }
+
+    pub fn handle(&self) -> OrchestratorHandle {
+        self.handle.clone()
+    }
+}

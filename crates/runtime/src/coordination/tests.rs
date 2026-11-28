@@ -1,0 +1,89 @@
+//! Pruebas unitarias para sesiones activas, locks por archivo y mensajería inter-hilo.
+
+use orchestrator_core::{AgentEvent, AgentLaunchSpec};
+
+use super::sessions::session_path;
+use super::*;
+
+#[test]
+fn separate_run_records_and_file_conflicts() {
+    let mut spec = AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::CodexCli,
+        "task",
+        std::env::temp_dir(),
+    );
+    spec.env
+        .push(("COCKPIT_THREAD_ID".into(), spec.id.to_string()));
+    begin(&spec);
+    let p = std::env::temp_dir().join(format!("file-{}.rs", spec.id));
+    observe(&AgentEvent::FileTouched {
+        agent_id: spec.id,
+        path: p.to_string_lossy().into(),
+        modified: true,
+        snippet: None,
+        timestamp: chrono::Utc::now(),
+    });
+    assert!(conflict(&p, "other").is_some());
+    assert!(conflict(&p, &spec.id.to_string()).is_none());
+    finish(&spec.id.to_string(), true);
+    assert!(conflict(&p, "other").is_none());
+    let _ = std::fs::remove_file(session_path(&spec.id.to_string()));
+}
+
+#[test]
+fn record_file_touch_updates_active_and_modified_lists() {
+    let spec = AgentLaunchSpec::new(
+        orchestrator_core::AgentKind::Antigravity,
+        "task",
+        std::env::temp_dir(),
+    );
+    let id = spec.id.to_string();
+    begin(&spec);
+    let read_path = std::env::temp_dir().join(format!("read-{}.rs", spec.id));
+    let edit_path = std::env::temp_dir().join(format!("edit-{}.rs", spec.id));
+    record_file_touch(&id, &read_path, false);
+    record_file_touch(&id, &edit_path, true);
+    record_file_touch(&id, &edit_path, true);
+    let sess = session(&id).expect("session must exist");
+    assert_eq!(sess.active_files.len(), 2);
+    assert_eq!(sess.modified_files.len(), 1);
+    assert!(sess.modified_files[0].contains(&format!("edit-{}", spec.id)));
+    let _ = std::fs::remove_file(session_path(&id));
+}
+
+#[test]
+fn exclusive_file_lock_blocks_other_thread_unless_overridden_or_released() {
+    let f = std::env::temp_dir().join(format!("lock-test-{}.rs", std::process::id()));
+    let t1 = format!("thread-a-{}", std::process::id());
+    let t2 = format!("thread-b-{}", std::process::id());
+    assert!(acquire_file_lock(&f, &t1, "run1", "codex", 60, false).is_ok());
+    assert!(acquire_file_lock(&f, &t1, "run1", "codex", 60, false).is_ok());
+    let blocked = acquire_file_lock(&f, &t2, "run2", "claude", 60, false);
+    assert!(blocked.is_err());
+    assert_eq!(blocked.unwrap_err().owner_thread, t1);
+    assert!(acquire_file_lock(&f, &t2, "run2", "claude", 60, true).is_ok());
+    release_file_lock(&f, &t2);
+    assert!(acquire_file_lock(&f, &t1, "run1", "codex", 60, false).is_ok());
+    release_all_locks_for_thread(&t1);
+}
+
+#[test]
+fn peer_messages_roundtrip_and_consume() {
+    let target = format!("peer-inbox-test-{}", std::process::id());
+    let _ = read_peer_messages(&target, true);
+    let sent =
+        send_peer_message("sender-1", &target, "handoff", "API ready in router.rs").unwrap();
+    assert_eq!(sent.to_thread, target);
+    let peeked = read_peer_messages(&target, false);
+    assert_eq!(peeked.len(), 1);
+    assert_eq!(peeked[0].body, "API ready in router.rs");
+    let consumed = read_peer_messages(&target, true);
+    assert_eq!(consumed.len(), 1);
+    assert!(read_peer_messages(&target, false).is_empty());
+
+    mark_steer_seen(&target, "MCP · fs_patch", 1);
+    let receipt = take_steer_receipt(&target).expect("must return steer receipt");
+    assert_eq!(receipt.via, "MCP · fs_patch");
+    assert_eq!(receipt.count, 1);
+    assert!(take_steer_receipt(&target).is_none());
+}

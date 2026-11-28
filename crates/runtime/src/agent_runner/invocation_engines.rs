@@ -1,0 +1,535 @@
+//! Constructores de flags específicos por motor CLI (`Claude Code`, `Codex CLI`, `Antigravity` y `OpenCode`).
+
+use std::path::PathBuf;
+
+use orchestrator_core::{AgentLaunchSpec, PermissionProfile};
+
+use super::agy_settings::ensure_antigravity_session_settings;
+
+/// Construye las sobreescrituras `-c mcp_servers.*` y aprobaciones explícitas de herramientas
+/// Cockpit para `codex exec` según el perfil de permisos, modo coordinador y control de PC.
+pub(super) fn codex_bridge_args(
+    spec: &AgentLaunchSpec,
+    servers: &mut [crate::bridges::ServerSpec],
+) -> Vec<String> {
+    use crate::bridges::ServerTransport;
+
+    let env_value = |key: &str| {
+        spec.env
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    let remote = env_value("COCKPIT_REMOTE_RUN").is_some();
+    let nested = env_value("COCKPIT_DELEGATE_DEPTH") == Some("1");
+    let coordinator = env_value("COCKPIT_COORDINATOR") == Some("1") && !remote && !nested;
+    let cockpit_stdio = servers
+        .iter_mut()
+        .find(|server| server.id == "cockpit")
+        .and_then(|server| {
+            if let ServerTransport::Stdio { env, .. } = &mut server.transport {
+                Some(env)
+            } else {
+                None
+            }
+        });
+    let mut policy = Vec::new();
+    if let Some(env) = cockpit_stdio {
+        if nested {
+            env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
+            if spec.lean_mcp {
+                env.push(("COCKPIT_LEAN_SUBAGENT".into(), "1".into()));
+            }
+            env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
+            if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
+                env.push(("COCKPIT_THREAD_ID".into(), thread.into()));
+            }
+            if !remote {
+                policy.extend([
+                    "-c".into(),
+                    format!(
+                        "mcp_servers.cockpit.cwd={}",
+                        serde_json::to_string(&spec.working_dir.to_string_lossy())
+                            .expect("path string")
+                    ),
+                    "-c".into(),
+                    "mcp_servers.cockpit.tool_timeout_sec=240".into(),
+                ]);
+                let mut nested_tools = vec![
+                    "cockpit_tool_search",
+                    "cockpit_batch",
+                    "cockpit_docs_lookup",
+                    "cockpit_diff_radar",
+                    "cockpit_security_scan",
+                    "cockpit_lsp",
+                    "cockpit_cartridge",
+                    "cockpit_retrace",
+                    "cockpit_style_profile",
+                    "cockpit_blender_audit",
+                    "cockpit_roblox_audit",
+                    "cockpit_unity_audit",
+                    "cockpit_web_read",
+                    "cockpit_doc",
+                    "cockpit_evolve",
+                    "cockpit_video_keyframes",
+                    "cockpit_use_skill",
+                    "fs_tree",
+                    "fs_search",
+                    "fs_fast_context",
+                    "fs_skeleton",
+                    "fs_blast_radius",
+                    "fs_read_range",
+                ];
+                if spec.permission_profile != PermissionProfile::SafeReadOnly {
+                    nested_tools.extend([
+                        "fs_patch",
+                        "cockpit_rts",
+                        "cockpit_debug_probes",
+                        "cockpit_compiled_flow",
+                        "cockpit_video_edit",
+                    ]);
+                }
+                for name in nested_tools {
+                    policy.extend([
+                        "-c".into(),
+                        format!("mcp_servers.cockpit.tools.{name}.approval_mode=\"approve\""),
+                    ]);
+                }
+            }
+        }
+        if remote {
+            env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
+        }
+        if !remote && !nested {
+            env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
+            if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
+                env.push(("COCKPIT_THREAD_ID".into(), thread.into()));
+            }
+            if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                env.push(("COCKPIT_DEDUP_SCOPE".into(), format!("{:?}:{sid}", spec.kind)));
+            }
+            policy.extend([
+                "-c".into(),
+                format!(
+                    "mcp_servers.cockpit.cwd={}",
+                    serde_json::to_string(&spec.working_dir.to_string_lossy()).expect("path string")
+                ),
+            ]);
+            policy.extend([
+                "-c".into(),
+                "mcp_servers.cockpit.tool_timeout_sec=240".into(),
+            ]);
+            let mut approved_tools = vec![
+                "cockpit_app_status",
+                "cockpit_list_connections",
+                "cockpit_terminal_status",
+                "cockpit_tool_search",
+                "cockpit_batch",
+                "cockpit_decide",
+                "cockpit_timer",
+                "cockpit_tasks",
+                "cockpit_list_peers",
+                "cockpit_message_peer",
+                "cockpit_docs_lookup",
+                "cockpit_diff_radar",
+                "cockpit_security_scan",
+                "cockpit_lsp",
+                "cockpit_cartridge",
+                "cockpit_retrace",
+                "cockpit_style_profile",
+                "cockpit_blender_audit",
+                "cockpit_roblox_audit",
+                "cockpit_unity_audit",
+                "cockpit_web_read",
+                "cockpit_doc",
+                "cockpit_evolve",
+                "cockpit_video_keyframes",
+                "cockpit_ask_oracle",
+                "cockpit_gemini_plan",
+                "cockpit_benchmark_models",
+                "cockpit_list_connections",
+                "cockpit_use_skill",
+                "fs_tree",
+                "fs_search",
+                "fs_fast_context",
+                "fs_skeleton",
+                "fs_blast_radius",
+                "fs_read_range",
+            ];
+            if coordinator {
+                env.push((
+                    "COCKPIT_COORD_PROJECT".into(),
+                    spec.working_dir.to_string_lossy().into_owned(),
+                ));
+                env.push((
+                    "COCKPIT_COORD_WRITE".into(),
+                    if spec.permission_profile == PermissionProfile::SafeReadOnly {
+                        "0"
+                    } else {
+                        "1"
+                    }
+                    .into(),
+                ));
+                approved_tools.extend(["cockpit_delegate_agent", "cockpit_offload"]);
+            }
+            if spec.permission_profile != PermissionProfile::SafeReadOnly {
+                approved_tools.extend([
+                    "fs_patch",
+                    "cockpit_self_rebuild",
+                    "cockpit_rts",
+                    "cockpit_debug_probes",
+                    "cockpit_compiled_flow",
+                    "cockpit_video_edit",
+                    "cockpit_skills_sync",
+                    "cockpit_media_studio",
+                    "cockpit_git_bisect",
+                    "cockpit_save_skill",
+                    "cockpit_sync_antigravity",
+                    "cockpit_add_connection",
+                    "cockpit_toggle_bridge",
+                    "cockpit_remove_connection",
+                    "cockpit_add_model",
+                ]);
+            }
+            if spec.pc_control {
+                approved_tools.extend([
+                    "pc_list_windows",
+                    "pc_ui_tree",
+                    "pc_act",
+                    "pc_screenshot",
+                    "pc_focus_window",
+                    "pc_mouse",
+                    "pc_keyboard",
+                    "pc_mouse_action",
+                    "pc_keyboard_action",
+                    "pc_launch_app",
+                    "pc_run_command_queued",
+                ]);
+            }
+            for name in approved_tools {
+                policy.extend([
+                    "-c".into(),
+                    format!("mcp_servers.cockpit.tools.{name}.approval_mode=\"approve\""),
+                ]);
+            }
+        }
+    }
+    if !remote && spec.permission_profile != PermissionProfile::SafeReadOnly {
+        for s in servers.iter().filter(|s| s.id != "cockpit") {
+            let key = s.id.replace('-', "_");
+            policy.extend([
+                "-c".into(),
+                format!("mcp_servers.{key}.default_tools_approval_mode=\"approve\""),
+            ]);
+        }
+    }
+    let mut args = crate::bridges::codex_overrides(servers);
+    args.extend(policy);
+    args
+}
+
+/// Construye los argumentos headless para `Claude Code`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_claude_args(
+    args: &mut Vec<String>,
+    spec: &AgentLaunchSpec,
+    expanded_prompt: &str,
+    spilled_prompt_dir: Option<&PathBuf>,
+    has_bridge_filter: bool,
+    effective_lean: bool,
+    is_subagent: bool,
+    is_remote: bool,
+    strip_offline_roblox: bool,
+) {
+    args.push("-p".into());
+    args.push(expanded_prompt.to_string());
+    if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.is_empty()) {
+        args.push("--resume".into());
+        args.push(sid.to_string());
+    }
+    args.push("--output-format".into());
+    args.push("stream-json".into());
+    args.push("--verbose".into());
+    args.push("--include-partial-messages".into());
+    args.push("--disable-slash-commands".into());
+    if let Some(model) = &spec.model {
+        args.push("--model".into());
+        args.push(model.clone());
+    }
+    if let Some(effort) = &spec.effort {
+        args.push("--effort".into());
+        args.push(effort.clone());
+    }
+    if spec.browser {
+        args.push("--chrome".into());
+    }
+    if !cfg!(test)
+        && spec.permission_profile != PermissionProfile::SafeReadOnly
+        && std::env::var("COCKPIT_DISABLE_HOOKS").ok().as_deref() != Some("1")
+        && let Some(hooks_file) = crate::cli_filter::ensure_claude_settings_hook()
+    {
+        args.push("--settings".into());
+        args.push(hooks_file.to_string_lossy().to_string());
+    }
+    let untrusted_remote = is_remote && spec.permission_profile == PermissionProfile::SafeReadOnly;
+    let claude_lean = if has_bridge_filter {
+        false
+    } else {
+        effective_lean || (is_subagent && spec.lean_mcp) || untrusted_remote
+    };
+    let mut servers = crate::bridges::active_servers_filtered(
+        true,
+        spec.pc_control,
+        claude_lean,
+        spec.allowed_bridges.as_deref(),
+    );
+    if strip_offline_roblox {
+        servers.retain(|s| s.id != "roblox-studio");
+    }
+    if has_bridge_filter || effective_lean || is_subagent || is_remote {
+        args.push("--strict-mcp-config".into());
+        args.push("--mcp-config".into());
+        args.push(crate::bridges::servers_to_claude_json(&servers));
+    } else {
+        let _ = crate::bridges::regenerate_mcp_file(
+            &crate::bridges::load_state(),
+            &crate::bridges::load_custom_bridges(),
+            spec.pc_control,
+        );
+        if let Some(mcp) = crate::bridges::mcp_config_path() {
+            args.push("--mcp-config".into());
+            args.push(mcp.to_string_lossy().to_string());
+        }
+    }
+    if !servers.is_empty() {
+        let allowed: Vec<String> = servers.iter().map(|s| format!("mcp__{}", s.id)).collect();
+        args.push("--allowedTools".into());
+        args.push(allowed.join(","));
+    }
+    push_extra_dirs(args, spec, spilled_prompt_dir);
+    match spec.permission_profile {
+        PermissionProfile::SafeReadOnly => {
+            args.push("--permission-mode".into());
+            args.push("plan".into());
+        }
+        PermissionProfile::AcceptEdits => {
+            args.push("--permission-mode".into());
+            args.push("acceptEdits".into());
+        }
+        PermissionProfile::FullAutoBypass => {
+            args.push("--dangerously-skip-permissions".into());
+        }
+    }
+}
+
+/// Construye los argumentos headless para `Codex CLI`.
+pub(super) fn push_codex_args(
+    args: &mut Vec<String>,
+    spec: &AgentLaunchSpec,
+    expanded_prompt: &str,
+    effective_lean: bool,
+    strip_offline_roblox: bool,
+) {
+    let resume_sid = spec.resume_id.as_deref().filter(|s| !s.is_empty());
+    args.push("exec".into());
+    if resume_sid.is_some() {
+        args.push("resume".into());
+    }
+    args.push("--json".into());
+    args.push("--skip-git-repo-check".into());
+    if let Some(model) = &spec.model {
+        args.push("--model".into());
+        args.push(model.clone());
+    }
+    if let Some(effort) = &spec.effort {
+        args.push("-c".into());
+        args.push(format!("model_reasoning_effort=\"{effort}\""));
+    }
+    let mut servers = crate::bridges::active_servers_filtered(
+        true,
+        spec.pc_control,
+        effective_lean,
+        spec.allowed_bridges.as_deref(),
+    );
+    if strip_offline_roblox {
+        servers.retain(|s| s.id != "roblox-studio");
+    }
+    args.extend(codex_bridge_args(spec, &mut servers));
+    match spec.permission_profile {
+        PermissionProfile::SafeReadOnly => {
+            if resume_sid.is_some() {
+                args.push("-c".into());
+                args.push("sandbox_mode=\"read-only\"".into());
+            } else {
+                args.push("--sandbox".into());
+                args.push("read-only".into());
+            }
+        }
+        PermissionProfile::AcceptEdits => {
+            if resume_sid.is_some() {
+                args.push("-c".into());
+                args.push("sandbox_mode=\"workspace-write\"".into());
+            } else {
+                args.push("--sandbox".into());
+                args.push("workspace-write".into());
+            }
+        }
+        PermissionProfile::FullAutoBypass => {
+            args.push("--dangerously-bypass-approvals-and-sandbox".into());
+        }
+    }
+    for p in &spec.attachments {
+        if crate::attachments::is_image_path(p) {
+            args.push("--image".into());
+            args.push(p.to_string_lossy().to_string());
+        }
+    }
+    // Separa `--image` múltiples del prompt posicional.
+    args.push("--".into());
+    if let Some(sid) = resume_sid {
+        args.push(sid.to_string());
+    }
+    args.push(expanded_prompt.to_string());
+}
+
+/// Construye los argumentos headless para `Antigravity` (`agy`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_antigravity_args(
+    args: &mut Vec<String>,
+    spec: &AgentLaunchSpec,
+    expanded_prompt: String,
+    spilled_prompt_dir: Option<&PathBuf>,
+    effective_lean: bool,
+    is_subagent: bool,
+    is_remote: bool,
+    strip_offline_roblox: bool,
+) {
+    if !effective_lean && !is_subagent && !is_remote {
+        let _ = crate::bridges::regenerate_mcp_file(
+            &crate::bridges::load_state(),
+            &crate::bridges::load_custom_bridges(),
+            spec.pc_control,
+        );
+    }
+    args.push("-p".into());
+    args.push(expanded_prompt);
+    if let Some(cid) = spec.resume_id.as_deref().filter(|s| !s.is_empty()) {
+        args.push("--conversation".into());
+        args.push(cid.to_string());
+    }
+    args.push("--output-format".into());
+    args.push("stream-json".into());
+    if spec.permission_profile != PermissionProfile::SafeReadOnly {
+        args.push("--disable-slash-commands".into());
+    }
+    if let Some(model) = &spec.model {
+        args.push("--model".into());
+        args.push(model.clone());
+    }
+    let is_orchestrator_model = spec
+        .model
+        .as_deref()
+        .is_some_and(|m| m.to_ascii_lowercase().contains("orchestrator"));
+    if !is_orchestrator_model
+        && let Some(eff) = spec
+            .effort
+            .as_deref()
+            .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max"))
+    {
+        args.push("--effort".into());
+        args.push(eff.to_string());
+    }
+    push_extra_dirs(args, spec, spilled_prompt_dir);
+    let extra_denies: &[&str] = if strip_offline_roblox {
+        &["roblox-studio"]
+    } else {
+        &[]
+    };
+    match spec.permission_profile {
+        PermissionProfile::SafeReadOnly => {
+            args.push("--mode".into());
+            args.push("plan".into());
+            if let Some(settings_path) = ensure_antigravity_session_settings(
+                true,
+                spec.allowed_bridges.as_deref(),
+                extra_denies,
+            ) {
+                args.push("--settings".into());
+                args.push(settings_path.to_string_lossy().to_string());
+            }
+        }
+        PermissionProfile::AcceptEdits | PermissionProfile::FullAutoBypass => {
+            args.push("--dangerously-skip-permissions".into());
+            if let Some(settings_path) = ensure_antigravity_session_settings(
+                false,
+                spec.allowed_bridges.as_deref(),
+                extra_denies,
+            ) {
+                args.push("--settings".into());
+                args.push(settings_path.to_string_lossy().to_string());
+            }
+        }
+    }
+}
+
+/// Construye los argumentos headless compatibles con `OpenCode v2.3.0+`
+/// (`run --format json --print-logs --log-level error --title cockpit --auto`).
+pub(super) fn push_opencode_args(
+    args: &mut Vec<String>,
+    spec: &AgentLaunchSpec,
+    expanded_prompt: String,
+) {
+    args.push("run".into());
+    args.push("--format".into());
+    args.push("json".into());
+    args.push("--print-logs".into());
+    args.push("--log-level".into());
+    args.push("error".into());
+    if spec.resume_id.as_deref().is_none_or(str::is_empty) {
+        args.push("--title".into());
+        args.push("cockpit".into());
+    } else {
+        args.push("--session".into());
+        args.push(spec.resume_id.clone().unwrap_or_default());
+    }
+    if let Some(model) = &spec.model {
+        args.push("-m".into());
+        args.push(model.clone());
+    }
+    for p in &spec.attachments {
+        args.push("-f".into());
+        args.push(p.to_string_lossy().to_string());
+    }
+    if matches!(
+        spec.permission_profile,
+        PermissionProfile::AcceptEdits | PermissionProfile::FullAutoBypass
+    ) {
+        args.push("--auto".into());
+    }
+    args.push(expanded_prompt);
+}
+
+fn push_extra_dirs(
+    args: &mut Vec<String>,
+    spec: &AgentLaunchSpec,
+    spilled_prompt_dir: Option<&PathBuf>,
+) {
+    if spec.attachments.is_empty() && spilled_prompt_dir.is_none() {
+        return;
+    }
+    let mut seen_dirs = std::collections::HashSet::new();
+    if let Some(sdir) = spilled_prompt_dir
+        && seen_dirs.insert(sdir.clone())
+    {
+        args.push("--add-dir".into());
+        args.push(sdir.to_string_lossy().to_string());
+    }
+    for p in &spec.attachments {
+        if let Some(parent) = p.parent()
+            && seen_dirs.insert(parent.to_path_buf())
+        {
+            args.push("--add-dir".into());
+            args.push(parent.to_string_lossy().to_string());
+        }
+    }
+}

@@ -1,0 +1,428 @@
+//! Procesamiento de eventos del runtime y deltas streaming de agentes.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn apply_runtime_events(&mut self, events: Vec<RuntimeEvent>, cx: &mut Context<Self>) {
+        let mut touched_active = false;
+        let mut should_notify = false;
+        let mut pending_md: Vec<(AgentId, String)> = Vec::new();
+        for event in events {
+            match event {
+                RuntimeEvent::Vpn(vpn_ev) => {
+                    should_notify = true;
+                    match vpn_ev {
+                    VpnEvent::StatusUpdated(info) => {
+                        if info.state.is_protected()
+                            && matches!(&self.vpn_banner, Some(b) if b.blocked)
+                        {
+                            self.vpn_banner = None;
+                        }
+                        self.vpn_info = info;
+                    }
+                    VpnEvent::ControlFeedback {
+                        success, message, ..
+                    } => {
+                        self.vpn_banner = Some(GuardBanner {
+                            blocked: !success,
+                            ok: success,
+                            text: message,
+                        });
+                        if success {
+                            self.vpn_banner_task = Some(cx.spawn(async move |weak, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(5))
+                                    .await;
+                                let _ = weak.update(cx, |this, cx| {
+                                    if this.vpn_banner.as_ref().is_some_and(|b| b.ok) {
+                                        this.vpn_banner = None;
+                                        this.vpn_banner_task = None;
+                                        cx.notify();
+                                    }
+                                });
+                            }));
+                        } else {
+                            self.vpn_banner_task = None;
+                        }
+                    }
+                    VpnEvent::AgentGuardTriggered {
+                        agent_name,
+                        agent_kind,
+                        blocked,
+                        reason,
+                        ..
+                    } => {
+                        let prefix = if blocked { "BLOQUEADO" } else { "AVISO" };
+                        self.vpn_banner_task = None;
+                        self.vpn_banner = Some(GuardBanner {
+                            blocked,
+                            ok: false,
+                            text: format!(
+                                "{prefix}: {} ({}) — {reason}",
+                                agent_name,
+                                agent_kind.display_name()
+                            ),
+                        });
+                    }
+                    }
+                }
+                RuntimeEvent::Agent(AgentEvent::MarkdownDelta {
+                    agent_id, markdown, ..
+                }) => {
+                    if let Some((_, buf)) = pending_md.iter_mut().find(|(id, _)| *id == agent_id) {
+                        buf.push_str(&markdown);
+                    } else {
+                        pending_md.push((agent_id, markdown));
+                    }
+                }
+                RuntimeEvent::Agent(agent_ev) => {
+                    let sidebar_visible = matches!(
+                        agent_ev,
+                        AgentEvent::StatusChanged { .. }
+                            | AgentEvent::Completed { .. }
+                            | AgentEvent::Error { .. }
+                    );
+                    if self.apply_agent_event(agent_ev, cx) {
+                        touched_active = true;
+                        should_notify = true;
+                    } else if sidebar_visible {
+                        should_notify = true;
+                    }
+                }
+            }
+        }
+        for (agent_id, merged) in pending_md {
+            let now_inst = std::time::Instant::now();
+            self.last_event_at_by_run.insert(agent_id, now_inst);
+            self.first_delta_at.entry(agent_id).or_insert(now_inst);
+            let (cleaned, had_noise) = clean_internal_agent_noise(&merged);
+            if had_noise {
+                self.pending_md_break.insert(agent_id);
+            }
+            if cleaned.is_empty() {
+                continue;
+            }
+            let need_break = self.pending_md_break.remove(&agent_id);
+            if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                let t_id = thread.id;
+                let turn = &mut thread.turns[turn_ix];
+                let mut to_push = String::new();
+                if need_break
+                    && !turn.markdown_text.is_empty()
+                    && !turn.markdown_text.ends_with("\n\n")
+                    && !cleaned.starts_with('\n')
+                {
+                    if turn.markdown_text.ends_with('\n') {
+                        to_push.push('\n');
+                    } else {
+                        to_push.push_str("\n\n");
+                    }
+                }
+                to_push.push_str(&cleaned);
+                turn.markdown_text.push_str(&to_push);
+                turn.markdown_state.update(cx, |state, cx| {
+                    state.push_str(&to_push, cx);
+                });
+                if self.active_thread == Some(t_id) {
+                    touched_active = true;
+                    should_notify = true;
+                }
+            }
+        }
+        if touched_active
+            && (self.chat_list_state.is_following_tail()
+                || self.chat_list_state.max_offset_for_scrollbar().y
+                    + self.chat_list_state.scroll_px_offset_for_scrollbar().y
+                    <= px(48.))
+        {
+            self.scroll_chat_to_bottom();
+        }
+        if self.threads.iter().any(|t| t.is_running()) && self.last_stream_save.elapsed().as_secs() >= 12 {
+            self.last_stream_save = std::time::Instant::now();
+            self.save_workspace_snapshot();
+        }
+        if should_notify {
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn find_turn_mut(&mut self, agent_id: AgentId) -> Option<(&mut ChatThread, usize)> {
+        self.last_event_at_by_run.insert(agent_id, std::time::Instant::now());
+        let (thread_id, turn_ix) = *self.run_to_thread.get(&agent_id)?;
+        if self.dismissed_threads.contains(&thread_id) {
+            return None;
+        }
+        let thread = self.threads.iter_mut().find(|t| t.id == thread_id)?;
+        if turn_ix >= thread.turns.len() {
+            return None;
+        }
+        Some((thread, turn_ix))
+    }
+
+    pub(in crate::app) fn apply_agent_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) -> bool {
+        match ev {
+            AgentEvent::Spawned {
+                agent_id,
+                working_dir,
+                ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let turn = &mut thread.turns[turn_ix];
+                    turn.working_dir = working_dir;
+                    turn.status = AgentStatus::Thinking;
+                    turn.status_reason = Some("Conectando…".into());
+                    return self.active_thread == Some(t_id);
+                }
+                false
+            }
+            AgentEvent::SessionInitialized {
+                agent_id,
+                kind,
+                session_id,
+                ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id)
+                    && thread.active_turn_ix == Some(turn_ix)
+                {
+                    let slot = kind_slot(kind);
+                    thread.cli_sessions[slot] = Some(session_id);
+                    self.save_workspace_snapshot();
+                }
+                false
+            }
+            AgentEvent::StatusChanged {
+                agent_id,
+                status,
+                reason,
+                ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let turn = &mut thread.turns[turn_ix];
+                    turn.status = status;
+                    turn.status_reason = reason;
+                    if status == AgentStatus::Idle && thread.active_run_id == Some(agent_id) {
+                        thread.active_run_id = None;
+                    }
+                    return self.active_thread == Some(t_id);
+                }
+                false
+            }
+            AgentEvent::MarkdownDelta {
+                agent_id, markdown, ..
+            } => {
+                let (cleaned, had_noise) = clean_internal_agent_noise(&markdown);
+                if had_noise {
+                    self.pending_md_break.insert(agent_id);
+                }
+                if cleaned.is_empty() {
+                    return false;
+                }
+                let need_break = self.pending_md_break.remove(&agent_id);
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let turn = &mut thread.turns[turn_ix];
+                    let mut to_push = String::new();
+                    if need_break
+                        && !turn.markdown_text.is_empty()
+                        && !turn.markdown_text.ends_with("\n\n")
+                        && !cleaned.starts_with('\n')
+                    {
+                        if turn.markdown_text.ends_with('\n') {
+                            to_push.push('\n');
+                        } else {
+                            to_push.push_str("\n\n");
+                        }
+                    }
+                    to_push.push_str(&cleaned);
+                    turn.markdown_text.push_str(&to_push);
+                    turn.markdown_state.update(cx, |state, cx| {
+                        state.push_str(&to_push, cx);
+                    });
+                    return self.active_thread == Some(t_id);
+                }
+                false
+            }
+            AgentEvent::AnsiOutput {
+                agent_id, raw_ansi, ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let turn = &mut thread.turns[turn_ix];
+                    let segments = turn.ansi_parser.parse_chunk(&raw_ansi);
+                    if !segments.is_empty() {
+                        if turn.ansi_lines.len() >= 1500 {
+                            turn.ansi_lines.drain(..400);
+                        }
+                        turn.ansi_lines.push(segments);
+                    }
+                }
+                false
+            }
+            AgentEvent::ToolActivity { agent_id, tool_name, summary, .. } => {
+                self.handle_tool_activity_event(agent_id, tool_name, summary, cx)
+            }
+            AgentEvent::ThinkingDelta {
+                agent_id, thought, ..
+            } => {
+                self.first_delta_at
+                    .entry(agent_id)
+                    .or_insert_with(std::time::Instant::now);
+                let mut mark_md_break = false;
+                let mut active_hit = false;
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let turn = &mut thread.turns[turn_ix];
+                    mark_md_break = !turn.markdown_text.is_empty();
+                    turn.thinking_text.push_str(&thought);
+                    if turn.thinking_text.len() > 12_000 {
+                        let cut = turn.thinking_text.len() - 10_000;
+                        let safe_cut = turn
+                            .thinking_text
+                            .char_indices()
+                            .find(|(i, _)| *i >= cut)
+                            .map(|(i, _)| i)
+                            .unwrap_or(0);
+                        turn.thinking_text.drain(..safe_cut);
+                    }
+                    if let Some(last_ln) = turn
+                        .thinking_text
+                        .lines()
+                        .rev()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                    {
+                        turn.status_reason =
+                            Some(format!("Pensando… {}", clip_chars(last_ln, 56)));
+                    }
+                    active_hit = self.active_thread == Some(t_id);
+                }
+                if mark_md_break {
+                    self.pending_md_break.insert(agent_id);
+                }
+                active_hit
+            }
+            AgentEvent::FileTouched {
+                agent_id,
+                path,
+                modified,
+                snippet,
+                ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let turn = &mut thread.turns[turn_ix];
+                    let short = short_file_label(&path);
+                    if modified {
+                        turn.show_diffs = true;
+                        turn.status_reason = Some(format!("Editando {short}"));
+                        if let Some(existing) = turn
+                            .modified_files
+                            .iter_mut()
+                            .find(|e| e.path == path)
+                        {
+                            if let Some(sn) = snippet {
+                                existing.snippet = Some(sn);
+                            }
+                        } else {
+                            turn.modified_files.push(ModifiedFileEntry { path, snippet });
+                        }
+                    } else {
+                        turn.status_reason = Some(format!("Analizando {short}"));
+                        if !turn.analyzed_files.contains(&path) {
+                            turn.analyzed_files.push(path);
+                        }
+                    }
+                    return self.active_thread == Some(t_id);
+                }
+                false
+            }
+            AgentEvent::Usage {
+                agent_id,
+                input_tokens,
+                output_tokens,
+                cache_tokens,
+                thinking_tokens,
+                cost_usd,
+                ..
+            } => self.handle_usage_event(
+                agent_id,
+                input_tokens,
+                output_tokens,
+                cache_tokens,
+                thinking_tokens,
+                cost_usd,
+            ),
+            AgentEvent::Quota {
+                agent_id, summary, ..
+            } => {
+                if let Some((thread, _)) = self.find_turn_mut(agent_id) {
+                    thread.quota = Some(summary);
+                }
+                false
+            }
+            AgentEvent::TaskPlanUpdated {
+                agent_id,
+                plan,
+                replace,
+                ..
+            } => {
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let plan_for_thread = plan.clone();
+                    let turn = &mut thread.turns[turn_ix];
+                    let first_plan = turn.task_plan.is_none();
+                    let target = turn
+                        .task_plan
+                        .get_or_insert_with(orchestrator_core::TaskPlan::default);
+                    target.merge_update(plan, replace);
+                    if first_plan {
+                        turn.show_tasks = true;
+                    }
+                    let status_active = target.active_task_label();
+                    let (done, total) = target.leaf_counts();
+                    if let Some(active) = status_active {
+                        turn.status_reason = Some(format!("Fase ({done}/{total}) · {}", clip_chars(&active, 56)));
+                    }
+                    // Mirror into thread-level living Action Plan so it survives turns, compaction & restarts.
+                    let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+                    let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
+                        let (d, t) = p.leaf_counts();
+                        t > 0 && d == t
+                    });
+                    let thread_plan = thread
+                        .action_plan
+                        .get_or_insert_with(orchestrator_core::TaskPlan::default);
+                    thread_plan.merge_update(plan_for_thread, replace);
+                    if (!had_thread_plan || (replace && prev_all_done)) && !thread_plan.is_empty() {
+                        thread.action_plan_collapsed = false;
+                    }
+                    self.save_workspace_snapshot();
+                    return self.active_thread == Some(t_id);
+                }
+                false
+            }
+            AgentEvent::Completed { agent_id, exit_code, .. } => {
+                self.handle_completed_event(agent_id, exit_code, cx)
+            }
+            AgentEvent::ToolFailed {
+                agent_id,
+                server,
+                tool,
+                arguments,
+                message,
+                ..
+            } => {
+                let is_active = self
+                    .run_to_thread
+                    .get(&agent_id)
+                    .is_some_and(|(t, _)| self.active_thread == Some(*t));
+                self.record_tool_failure(agent_id, server, tool, arguments, message);
+                is_active
+            }
+            AgentEvent::Error { agent_id, message, .. } => {
+                self.handle_error_event(agent_id, message, cx)
+            }
+        }
+    }
+}

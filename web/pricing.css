@@ -1,0 +1,228 @@
+/* ==========================================================================
+   Cockpit Optional Plans & Venezuela-Compatible Payment Panel
+   ========================================================================== */
+
+.pricing-billing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.pricing-guarantee {
+  margin: 0;
+  font-size: 13px;
+  color: var(--page-muted);
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  background: var(--page-surface);
+  border: 1px solid var(--page-border);
+  border-radius: 14px;
+  min-width: 0;
+}
+
+.plan-card.featured {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.06), rgba(17, 18, 22, 1) 42%);
+}
+
+.plan-phase {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--page-dim);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.plan-card.featured .plan-phase {
+  color: var(--page-accent);
+}
+
+.plan-card h3 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -0.015em;
+}
+
+.plan-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.plan-price {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-unit {
+  font-size: 12.5px;
+  color: var(--page-muted);
+}
+
+.plan-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--page-muted);
+}
+
+.plan-list {
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  color: #cfd2de;
+}
+
+.plan-list li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.plan-list li::before {
+  content: "—";
+  color: var(--page-accent);
+  flex-shrink: 0;
+}
+
+.plan-cta {
+  margin-top: auto;
+  width: 100%;
+}
+
+/* ---------- Payment Rail Panel (flat, single layer) ---------- */
+.checkout-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 24px;
+  padding: 24px;
+  background: var(--page-surface);
+  border: 1px solid var(--page-border);
+  border-radius: 14px;
+}
+
+.checkout-panel h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  letter-spacing: -0.015em;
+}
+
+.checkout-sub {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  color: var(--page-muted);
+}
+
+.rail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.rail-tab {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--page-border);
+  background: transparent;
+  color: var(--page-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rail-tab[aria-selected="true"] {
+  background: var(--pc-primary);
+  color: var(--pc-primary-fg);
+  border-color: transparent;
+}
+
+.rail-details {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #0c0d11;
+  border: 1px solid var(--page-border);
+  font-size: 13px;
+  color: #d6d9e5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rail-details strong {
+  color: var(--page-ink);
+  font-size: 13.5px;
+}
+
+.rail-meta {
+  font-size: 12px;
+  color: var(--page-muted);
+}
+
+.checkout-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checkout-form label {
+  font-size: 12.5px;
+  color: var(--page-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.checkout-form label[hidden] {
+  display: none;
+}
+
+.checkout-form input,
+.checkout-form select {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--page-border);
+  background: #0c0d11;
+  color: var(--page-ink);
+  font-size: 13.5px;
+}
+
+.checkout-feedback {
+  font-size: 12.5px;
+  min-height: 20px;
+  line-height: 1.45;
+}
+
+.checkout-feedback.ok { color: var(--page-accent); }
+.checkout-feedback.err { color: #f87171; }
+
+@media (max-width: 1060px) {
+  .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .checkout-panel { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .pricing-grid { grid-template-columns: minmax(0, 1fr); }
+}

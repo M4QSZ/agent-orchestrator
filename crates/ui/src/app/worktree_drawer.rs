@@ -1,0 +1,267 @@
+//! Cajón inferior de inspección y fusión de diffs de Git worktrees aislados.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn refresh_active_worktree_diff(&mut self) {
+        if let Some(wt) = self.active_thread_ref().and_then(|t| t.worktree.as_ref()).cloned() {
+            match orchestrator_runtime::worktree::diff_summary(&wt.worktree_path, &wt.base_branch) {
+                Ok(sum) => {
+                    self.worktree_diff_summary = Some(sum);
+                    self.worktree_status_msg = None;
+                }
+                Err(e) => {
+                    self.worktree_status_msg = Some(format!("Error diff: {e}"));
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn render_worktree_diff_drawer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.worktree_diff_open {
+            return None;
+        }
+        let wt = self.active_thread_ref()?.worktree.clone()?;
+        let summary = self.worktree_diff_summary.clone();
+        let notice = self.worktree_status_msg.clone();
+        let border = cx.theme().border;
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+        let wt_merge = wt.clone();
+        let wt_pr = wt.clone();
+        let wt_clean = wt.clone();
+        let title_for_pr = self
+            .active_thread_ref()
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| wt.branch.clone());
+
+        let file_rows: Vec<gpui::AnyElement> = summary
+            .as_ref()
+            .map(|s| {
+                s.files
+                    .iter()
+                    .take(40)
+                    .map(|f| {
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .border_b_1()
+                            .border_color(border)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(fg)
+                                    .child(format!("[{}] {}", f.status, f.path)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(format!("+{} / -{}", f.additions, f.deletions)),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let excerpt = summary
+            .as_ref()
+            .map(|s| s.diff_excerpt.clone())
+            .unwrap_or_default();
+        let totals_label = summary
+            .as_ref()
+            .map(|s| format!("{} archivos · +{} / -{}", s.files.len(), s.total_additions, s.total_deletions))
+            .unwrap_or_else(|| "Sin cambios detectados".into());
+
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+
+        Some(
+            div()
+                .id("worktree-diff-drawer")
+                .occlude()
+                .absolute()
+                .top(px(46.))
+                .right(px(16.))
+                .bottom(px(16.))
+                .w(px(460.))
+                .rounded(px(15.))
+                .bg(pal.card_bg)
+                .border_1()
+                .border_color(pal.border)
+                .shadow(floating_card_shadow(is_dark, true))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .p_4()
+                .gap_2p5()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(format!("Worktree · {}", wt.branch)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(format!("Base: {} · {}", wt.base_branch, totals_label)),
+                                ),
+                        )
+                        .child(
+                            Button::new("wt-drawer-close")
+                                .xsmall()
+                                .ghost()
+                                .label("Cerrar")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.worktree_diff_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .flex_wrap()
+                        .child(
+                            Button::new("wt-refresh-btn")
+                                .xsmall()
+                                .ghost()
+                                .label("Actualizar")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_active_worktree_diff();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("wt-gate-btn")
+                                .xsmall()
+                                .secondary()
+                                .label("Verificar gate")
+                                .tooltip("Ejecuta cargo check / tsc / npm build / pytest en el worktree antes de mezclar")
+                                .on_click(cx.listener({
+                                    let wt_gate_path = wt.worktree_path.clone();
+                                    move |this, _, _, cx| {
+                                        this.worktree_status_msg = Some("Ejecutando quality gate…".into());
+                                        cx.notify();
+                                        let path = wt_gate_path.clone();
+                                        cx.spawn(async move |weak, cx| {
+                                            let res = cx
+                                                .background_executor()
+                                                .spawn(async move {
+                                                    orchestrator_runtime::worktree::run_quality_gate(&path)
+                                                })
+                                                .await;
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.worktree_status_msg = Some(match res {
+                                                    Ok(msg) => msg,
+                                                    Err(err) => err,
+                                                });
+                                                cx.notify();
+                                            });
+                                        })
+                                        .detach();
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("wt-merge-btn")
+                                .xsmall()
+                                .primary()
+                                .label("Merge a rama base")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    match orchestrator_runtime::worktree::merge_into_base(&wt_merge) {
+                                        Ok(msg) => this.worktree_status_msg = Some(msg),
+                                        Err(e) => this.worktree_status_msg = Some(format!("Error merge: {e}")),
+                                    }
+                                    this.refresh_active_worktree_diff();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("wt-pr-btn")
+                                .xsmall()
+                                .secondary()
+                                .label("Crear PR (gh)")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    match orchestrator_runtime::worktree::create_pr_with_gh(&wt_pr, &title_for_pr) {
+                                        Ok(url) => this.worktree_status_msg = Some(format!("PR creado: {url}")),
+                                        Err(e) => this.worktree_status_msg = Some(format!("Error PR: {e}")),
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("wt-clean-btn")
+                                .xsmall()
+                                .danger()
+                                .label("Limpiar worktree")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let _ = orchestrator_runtime::worktree::remove_worktree(&wt_clean, false);
+                                    if let Some(th) = this.active_thread_mut() {
+                                        th.working_dir = wt_clean.repo_root.clone();
+                                        th.worktree = None;
+                                    }
+                                    this.worktree_diff_open = false;
+                                    this.worktree_diff_summary = None;
+                                    this.worktree_status_msg = Some("Worktree eliminado.".into());
+                                    this.save_workspace_snapshot();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when_some(notice, |d, msg| {
+                    d.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(border)
+                            .text_xs()
+                            .text_color(fg)
+                            .child(msg),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .id("wt-files-scroll")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .children(file_rows),
+                )
+                .child(
+                    div()
+                        .id("wt-diff-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(border)
+                        .text_size(px(11.))
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_color(muted)
+                        .child(if excerpt.is_empty() {
+                            "Sin diferencias en el worktree todavía.".to_string()
+                        } else {
+                            excerpt
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+}

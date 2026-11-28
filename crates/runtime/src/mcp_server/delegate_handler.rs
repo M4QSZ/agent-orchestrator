@@ -1,0 +1,361 @@
+//! Manejadores MCP de delegación de subagentes (`cockpit_delegate_agent`) y benchmarks reales.
+
+use super::*;
+
+pub(super) fn handle_delegate_agent(args: &Value) -> Value {
+    let Some(task) = args.get("task").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
+        return err_text("Missing `task`".into());
+    };
+    let requested = args.get("working_dir").and_then(Value::as_str).filter(|path| !path.trim().is_empty());
+    let scoped = std::env::var_os("COCKPIT_COORD_PROJECT").map(std::path::PathBuf::from);
+    let cwd = if let Some(scope) = &scoped {
+        match delegate_project(scope, requested) { Ok(cwd) => cwd, Err(error) => return err_text(error) }
+    } else { resolve_fs_path(requested) };
+    let parent_profile = std::env::var("COCKPIT_PERMISSION_PROFILE").ok();
+    let requested_profile = args.get("permission_profile").and_then(Value::as_str);
+    let mut subagent_profile = resolve_subagent_permission_profile(
+        parent_profile.as_deref(),
+        args["read_only"].as_bool().unwrap_or(false),
+        requested_profile,
+    );
+    if scoped.is_some() && std::env::var("COCKPIT_COORD_WRITE").as_deref() != Ok("1") {
+        subagent_profile = orchestrator_core::PermissionProfile::SafeReadOnly;
+    }
+    let read_only = subagent_profile == orchestrator_core::PermissionProfile::SafeReadOnly;
+
+    let engine_raw = args
+        .get("engine")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto");
+    let proxy = router::detect_live_proxy_url();
+
+    let explicit_model = args
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (kind, model, auto_reason) = if let Some(req_model) = explicit_model {
+        // Explicit model (or short alias like `hydrogen`, `hydrogen-low`, `neon`, `opus`, `sol`)
+        // ALWAYS has priority, even when engine == "auto".
+        let (inferred_engine, expanded_model) = resolve_delegate_model_alias(engine_raw, req_model);
+        match parse_delegate_target(&inferred_engine, Some(&expanded_model)) {
+            Ok((k, m)) => {
+                let normalized = if k == orchestrator_core::AgentKind::Antigravity {
+                    normalize_antigravity_delegate_model(&m, &models::load_discovered_models())
+                } else {
+                    m
+                };
+                let intent = router::classify_delegate_intent(task, read_only);
+                let note = format!(
+                    "Categoría: {} · Regla: modelo explícito solicitado ({normalized})",
+                    intent.label_es()
+                );
+                (k, normalized, Some(note))
+            }
+            Err(e) => return err_text(e),
+        }
+    } else if engine_raw.eq_ignore_ascii_case("auto") {
+        let tel = collect_live_telemetry_array(proxy.as_deref());
+        let bench = router::load_benchmarks();
+        let disc = models::load_discovered_models();
+        let Some((k, m, why)) = router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc) else { return err_text("No hay modelos disponibles con cuota sana y login activo.".into()); };
+        (k, m, Some(why))
+    } else {
+        match parse_delegate_target(engine_raw, None) {
+            Ok((k, m)) => {
+                let normalized = if k == orchestrator_core::AgentKind::Antigravity {
+                    normalize_antigravity_delegate_model(&m, &models::load_discovered_models())
+                } else {
+                    m
+                };
+                (k, normalized, None)
+            }
+            Err(e) => return err_text(e),
+        }
+    };
+
+    let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
+    let concise = args.get("concise").and_then(|v| v.as_bool()).unwrap_or(true);
+    // Sync calls cap at 160s (20s below Antigravity's 180s MCP RPC cutoff) so partial/final
+    // reports never vanish on `timed out after 3m0s`. Background calls run up to 1200s.
+    let (default_timeout, max_timeout) = if background {
+        (if read_only { 180 } else { 300 }, 1200)
+    } else {
+        (if read_only { 120 } else { 155 }, 160)
+    };
+    let timeout_secs = args
+        .get("timeout_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(default_timeout)
+        .clamp(15, max_timeout);
+
+    let explicit_empty_bridges = args
+        .get("bridges")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.is_empty());
+    let allowed_bridges: Option<Vec<String>> = args
+        .get("bridges")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            let mut out = Vec::new();
+            for item in arr.iter().filter_map(Value::as_str) {
+                let norm = bridges::normalize_bridge_id(item);
+                if !norm.is_empty() && !out.contains(&norm) {
+                    out.push(norm);
+                }
+            }
+            out
+        })
+        .filter(|v| !v.is_empty());
+    if !cfg!(test)
+        && allowed_bridges
+            .as_deref()
+            .is_some_and(|list| list.iter().any(|b| b == "roblox-studio"))
+        && !bridges::is_roblox_studio_running()
+    {
+        return err_text(
+            "Roblox Studio está cerrado (StudioMCP offline). Abre el .rbxlx en Roblox Studio antes de delegar con `bridges: [\"roblox-studio\"]`, o delega con `lean: true` / `bridges: []` si solo trabajarás archivos en disco."
+                .into(),
+        );
+    }
+
+    let mode = match subagent_profile {
+        orchestrator_core::PermissionProfile::SafeReadOnly => "Solo lectura",
+        orchestrator_core::PermissionProfile::AcceptEdits => "Edición",
+        orchestrator_core::PermissionProfile::FullAutoBypass => "Acceso total",
+    };
+    let scope = if scoped.is_some() { " · proyecto activo" } else { "" };
+    let bridge_tag = allowed_bridges
+        .as_deref()
+        .map(|b| format!(" · bridges: {}", b.join(",")))
+        .unwrap_or_default();
+    let format = match (concise, read_only) {
+        (true, true) => " Si no se indica un formato, responde breve.",
+        (true, false) => " Resume archivos, pruebas y bloqueos.",
+        _ => "",
+    };
+    let isolate_worktree = !read_only
+        && args
+            .get("isolate_worktree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let mut active_worktree: Option<crate::worktree::WorktreeInfo> = None;
+    let exec_cwd = if isolate_worktree {
+        if let Some(repo_root) = crate::worktree::is_git_repo(&cwd) {
+            match crate::worktree::create_worktree(&repo_root, task) {
+                Ok(info) => {
+                    let wt_path = info.worktree_path.clone();
+                    active_worktree = Some(info);
+                    wt_path
+                }
+                Err(e) => return err_text(format!("Cannot create isolated worktree: {e}")),
+            }
+        } else {
+            cwd.clone()
+        }
+    } else {
+        cwd.clone()
+    };
+
+    let ro_fs_hint = if read_only {
+        " No llames run_command; para archivos usa solo read_file/fs_tree/fs_search/fs_read_range."
+    } else {
+        ""
+    };
+    let final_task = format!("[{mode}{scope}{bridge_tag}]{format}{ro_fs_hint}\n\n{}", task.trim());
+    let mut spec = orchestrator_core::AgentLaunchSpec::new(kind, final_task, exec_cwd);
+    spec.lean_mcp = if explicit_empty_bridges {
+        true
+    } else if allowed_bridges.is_some() {
+        false
+    } else {
+        args.get("lean").and_then(Value::as_bool).unwrap_or(read_only)
+    };
+    spec.allowed_bridges = allowed_bridges;
+    spec.model = Some(model.clone());
+    if let Ok(parent) = std::env::var("COCKPIT_RUN_ID") { spec.env.push(("COCKPIT_PARENT_RUN".into(), parent)); }
+    spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
+    if let Ok(thread) = std::env::var("COCKPIT_THREAD_ID") { spec.env.push(("COCKPIT_THREAD_ID".into(), thread)); }
+    if let Some(wt) = &active_worktree
+        && let Some(target_dir) = &wt.shared_cargo_target
+    {
+        spec.env.push(("CARGO_TARGET_DIR".into(), target_dir.to_string_lossy().into_owned()));
+    }
+    spec.permission_profile = subagent_profile;
+    spec.pc_control = false;
+    spec.proxy_url = proxy;
+
+    let delegate_task_class = router::classify_prompt(task, false);
+    let cascade_enabled = explicit_model.is_none()
+        && engine_raw.eq_ignore_ascii_case("auto")
+        && args
+            .get("cascade")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| std::env::var("COCKPIT_RLM_CASCADE").as_deref() == Ok("1"));
+    let verify_cmd = args
+        .get("verify_cmd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let run_params = DelegateRunParams {
+        spec,
+        kind,
+        model: model.clone(),
+        auto_reason,
+        read_only,
+        timeout_secs,
+        background,
+        task_text: task.to_string(),
+        delegate_task_class,
+        cascade_enabled,
+        verify_cmd,
+        active_worktree,
+    };
+
+    if background {
+        let short_id: String = orchestrator_core::AgentId::new().short().chars().take(8).collect();
+        let task_id = format!("bg-{short_id}");
+        let initial_job = BackgroundDelegateJob {
+            task_id: task_id.clone(),
+            status: "running".into(),
+            engine: kind.display_name().to_string(),
+            model: model.clone(),
+            mode: if read_only { "solo lectura".into() } else { "edición".into() },
+            working_dir: cwd.to_string_lossy().to_string(),
+            task_preview: task.trim().chars().take(140).collect(),
+            started_at_utc: chrono::Utc::now().timestamp(),
+            finished_at_utc: None,
+            elapsed_ms: None,
+            timeout_secs,
+            ok: None,
+            report: None,
+            modified_files: Vec::new(),
+            analyzed_files: Vec::new(),
+            tool_steps: Vec::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            owner_pid: Some(std::process::id()),
+        };
+        save_bg_delegate_job(&initial_job);
+        let mut job_bg = initial_job.clone();
+        std::thread::spawn(move || {
+            let outcome = execute_delegate_run(run_params);
+            job_bg.status = if outcome.ok {
+                "completed".into()
+            } else if outcome.timed_out {
+                "timed_out".into()
+            } else {
+                "error".into()
+            };
+            job_bg.finished_at_utc = Some(chrono::Utc::now().timestamp());
+            job_bg.elapsed_ms = Some(outcome.elapsed_ms);
+            job_bg.ok = Some(outcome.ok);
+            job_bg.report = Some(outcome.report);
+            job_bg.modified_files = outcome.modified_files;
+            job_bg.analyzed_files = outcome.analyzed_files;
+            job_bg.tool_steps = outcome.tool_steps;
+            job_bg.input_tokens = outcome.input_tokens;
+            job_bg.output_tokens = outcome.output_tokens;
+            save_bg_delegate_job(&job_bg);
+        });
+        return ok_text(
+            json!({
+                "ok": true,
+                "background": true,
+                "task_id": task_id,
+                "status": "running",
+                "engine": initial_job.engine,
+                "model": initial_job.model,
+                "mode": initial_job.mode,
+                "timeout_secs": timeout_secs,
+                "hint": format!("Consulta progreso/resultado con cockpit_tasks(action:'get', id:'{}') o cockpit_tasks(action:'delegate_status', id:'{}', wait_secs:30).", initial_job.task_id, initial_job.task_id),
+            })
+            .to_string(),
+        );
+    }
+
+    let outcome = execute_delegate_run(run_params);
+    if outcome.ok {
+        ok_text(outcome.report)
+    } else {
+        err_text(outcome.report)
+    }
+}
+
+pub(super) fn handle_benchmark_models(args: &Value, depth: u32) -> Value {
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("status");
+    let proxy = router::detect_live_proxy_url();
+
+    if action == "traces" {
+        let traces = crate::telemetry::load_trajectory_traces();
+        let report = crate::telemetry::analyze_behavioral_fingerprints(&traces);
+        return ok_text(serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
+    }
+    if action == "run" {
+        if depth > 0 {
+            return err_text("Benchmark run blocked in nested subagent (COCKPIT_DELEGATE_DEPTH > 0).".into());
+        }
+        let custom_targets: Vec<(orchestrator_core::AgentKind, String, String)> = args
+            .get("models")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter_map(|s| {
+                        let (eng, mod_id) = s.split_once('/')?;
+                        let (kind, model) = parse_delegate_target(eng, Some(mod_id)).ok()?;
+                        Some((kind, model.clone(), model))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let targets = if !custom_targets.is_empty() {
+            custom_targets
+        } else {
+            vec![
+                (orchestrator_core::AgentKind::OpenCode, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(), "Nemotron 3 Ultra 550B Free".into()),
+                (orchestrator_core::AgentKind::Antigravity, "gemini-4-hydrogen-medium".into(), "Gemini 4 Hydrogen".into()),
+                (orchestrator_core::AgentKind::Antigravity, "gemini-3.8-flash-medium".into(), "Gemini 3.8 Flash".into()),
+                (orchestrator_core::AgentKind::CodexCli, "gpt-6.1-sol".into(), "GPT-6.1 Sol".into()),
+                (orchestrator_core::AgentKind::ClaudeCode, "claude-haiku-5-5".into(), "Haiku 5.5".into()),
+            ]
+        };
+        let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+        let outcomes = router::run_live_benchmark_suite(targets, cwd, 30, proxy.clone());
+        return ok_text(
+            serde_json::to_string(&json!({
+                "benchmark_outcomes": outcomes,
+                "benchmarks_file": router::benchmarks_path().display().to_string(),
+            }))
+            .unwrap_or_default(),
+        );
+    }
+
+    let tel = collect_live_telemetry_array(proxy.as_deref());
+    let bench = router::load_benchmarks();
+    let disc = models::load_discovered_models();
+    let ranking = router::recommend_subagent_matrix(&tel, &bench, &disc);
+    let empirical: Vec<&router::ModelBenchmarkEntry> = bench
+        .entries
+        .values()
+        .filter(|e| e.is_empirical)
+        .collect();
+    ok_text(
+        serde_json::to_string(&json!({
+            "subagent_budget_ranking": ranking,
+            "empirical_models": empirical,
+            "discovered_models_count": disc.len(),
+        }))
+        .unwrap_or_default(),
+    )
+}
+

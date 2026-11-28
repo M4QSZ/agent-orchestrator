@@ -1,0 +1,539 @@
+//! Barra de copiado rápido por turno y tarjeta de diagnóstico de fallos.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_copy_bar(&self, turn: &ChatTurn, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+        let chip_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) };
+        let chip_border = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
+        let hover_bg = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
+        let turn_id = turn.id;
+        let copied = self.copied_turn.is_some_and(|(id, at)| id == turn_id && at.elapsed() < std::time::Duration::from_secs(2));
+        let parts = self.cached_copy_parts(turn_id, &turn.markdown_text);
+        let total_parts = parts.len();
+        let show_parts_popover = total_parts >= 2;
+        let verifiable_files: Vec<String> = turn
+            .modified_files
+            .iter()
+            .map(|f| f.path.clone())
+            .filter(|p| {
+                p.ends_with(".rs") || p.ends_with(".ts") || p.ends_with(".tsx") || p.ends_with(".py")
+            })
+            .collect();
+        let can_verify = !turn.is_user && !verifiable_files.is_empty();
+        let check_state = self.turn_checks.get(&turn_id).cloned();
+        let check_cwd = turn.working_dir.clone();
+        let view_more = cx.entity().clone();
+        let files_for_menu = verifiable_files.clone();
+        let cwd_for_menu = check_cwd.clone();
+        let show_verify_in_menu = can_verify && check_state.is_none();
+
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .pt_1()
+            .child(
+                h_flex()
+                    .id(("copy-answer", turn_id))
+                    .px_1p5()
+                    .py(px(2.))
+                    .rounded_md()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(if copied { fg } else { muted })
+                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(full) = this
+                            .active_thread_ref()
+                            .and_then(|t| t.turns.iter().find(|tu| tu.id == turn_id))
+                            .map(|tu| tu.markdown_text.trim().to_string())
+                        {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(full));
+                            this.copied_turn = Some((turn_id, std::time::Instant::now()));
+                            cx.notify();
+                        }
+                    }))
+                    .child(Icon::new(if copied { LucideIconName::Check } else { LucideIconName::Copy }).size(px(11.5)))
+                    .child(if copied { "Copiado" } else { "Copiar" }),
+            )
+            .when(show_parts_popover, |row| {
+                row.child(render_copy_parts_popover(
+                    ("copy-parts-pop", turn_id),
+                    ("copy-parts-btn", turn_id),
+                    ("copy-parts-scroll", turn_id),
+                    "copy-part-pop",
+                    turn_id,
+                    Anchor::BottomLeft,
+                    format!("Apartados ({total_parts})"),
+                    "Ver y copiar apartados específicos de la respuesta",
+                    parts.clone(),
+                    cx.theme().is_dark(),
+                ))
+            })
+            .when(!self.simple_mode, |row| {
+                row.child(
+                    // Compact overflow menu grouping secondary turn actions (Fork / 2da opinión / Verificar)
+                    style_menu_popover(
+                        Popover::new(("turn-more-pop", turn_id))
+                            .anchor(Anchor::BottomLeft),
+                        cx.theme().is_dark(),
+                    )
+                        .trigger(
+                            Button::new(("turn-more-btn", turn_id))
+                                .xsmall()
+                                .ghost()
+                                .label("···")
+                                .tooltip("Más acciones (Fork, 2da opinión, Verificar)"),
+                        )
+                        .content(move |_, _, pop_cx| {
+                            let dark_now = pop_cx.theme().is_dark();
+                            let pal = floating_palette(dark_now);
+                            let p_fg = pop_cx.theme().foreground;
+                            let p_muted = pop_cx.theme().muted_foreground;
+                            let p_hover = pal.row_hover;
+                            let v_fork = view_more.clone();
+                            let v_op = view_more.clone();
+                            let v_ver = view_more.clone();
+                            let ver_files = files_for_menu.clone();
+                            let ver_cwd = cwd_for_menu.clone();
+
+                            v_flex()
+                                .w(px(210.))
+                                .gap(px(2.))
+                                .child(menu_section_header("ACCIONES", p_muted))
+                                .child(
+                                    h_flex()
+                                        .id(("fork-turn", turn_id))
+                                        .w_full()
+                                        .px_2p5()
+                                        .py(px(6.5))
+                                        .rounded(px(9.))
+                                        .items_center()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p_hover))
+                                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                            v_fork.update(cx, |this, cx| this.fork_thread_at_turn(turn_id, window, cx));
+                                            pop.dismiss(window, cx);
+                                        }))
+                                        .child(Icon::new(LucideIconName::Plus).size(px(13.)).text_color(p_muted))
+                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Bifurcar desde aquí")),
+                                )
+                                .child(
+                                    h_flex()
+                                        .id(("second-opinion-turn", turn_id))
+                                        .w_full()
+                                        .px_2p5()
+                                        .py(px(6.5))
+                                        .rounded(px(9.))
+                                        .items_center()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p_hover))
+                                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                            v_op.update(cx, |this, cx| this.request_second_opinion(turn_id, window, cx));
+                                            pop.dismiss(window, cx);
+                                        }))
+                                        .child(Icon::new(LucideIconName::Sparkles).size(px(13.)).text_color(p_muted))
+                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Pedir 2da opinión")),
+                                )
+                                .when(show_verify_in_menu, |menu| {
+                                    menu.child(
+                                        h_flex()
+                                            .id(("verify-turn", turn_id))
+                                            .w_full()
+                                            .px_2p5()
+                                            .py(px(6.5))
+                                            .rounded(px(9.))
+                                            .items_center()
+                                            .gap_2()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p_hover))
+                                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                v_ver.update(cx, |this, cx| {
+                                                    this.run_turn_verification(
+                                                        turn_id,
+                                                        ver_cwd.clone(),
+                                                        ver_files.clone(),
+                                                        cx,
+                                                    );
+                                                });
+                                                pop.dismiss(window, cx);
+                                            }))
+                                            .child(Icon::new(LucideIconName::Check).size(px(13.)).text_color(p_muted))
+                                            .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Verificar compilación")),
+                                    )
+                                })
+                        }),
+                )
+            })
+            .when(turn.status == AgentStatus::Error || turn.error_text.is_some(), |bar| {
+                bar.child(
+                    Button::new(("resume-cut-turn", turn_id))
+                        .xsmall()
+                        .outline()
+                        .label("Continuar donde quedó")
+                        .tooltip("Reanudar desde el texto/código parcial guardado sin perder progreso")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.continue_from_partial_turn(turn_id, window, cx);
+                        })),
+                )
+            })
+            .when(!self.simple_mode && can_verify, |bar| {
+                match check_state {
+                    None => bar,
+                    Some(TurnCheckState::Running) => bar.child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .bg(chip_bg)
+                            .border_1()
+                            .border_color(chip_border)
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child("Verificando…"),
+                    ),
+                    Some(TurnCheckState::Passed) => bar.child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .bg(chip_bg)
+                            .border_1()
+                            .border_color(chip_border)
+                            .text_size(px(11.))
+                            .text_color(fg)
+                            .child("✓ Compila OK"),
+                    ),
+                    Some(TurnCheckState::Failed(err)) => {
+                        let tip = clip_chars(&err, 240);
+                        let fix_prompt = format!(
+                            "Corrige este error de verificación:\n```text\n{err}\n```"
+                        );
+                        bar.child(
+                            Button::new(("autofix-turn", turn_id))
+                                .xsmall()
+                                .danger()
+                                .label("✗ Error · Auto-reparar")
+                                .tooltip(tip)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.prompt_input.update(cx, |i, cx| {
+                                        i.set_value(fix_prompt.clone(), window, cx);
+                                        i.focus(window, cx);
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                    }
+                }
+            })
+            .when(!self.simple_mode && turn.usage.total() > 0, |row| {
+                let short = format!("{} tok", fmt_tokens(turn.usage.total_for(turn.kind)));
+                let mut tip = format!(
+                    "Tokens del turno\nEntrada: {}\nSalida: {}",
+                    fmt_tokens(turn.usage.input),
+                    fmt_tokens(turn.usage.output),
+                );
+                if turn.usage.cache > 0 {
+                    tip.push_str(&format!("\nCaché: {}", fmt_tokens(turn.usage.cache)));
+                }
+                if turn.usage.has_cost {
+                    tip.push_str(&format!("\nCosto estimado: ${:.4}", turn.usage.cost));
+                }
+                row.child(
+                    div()
+                        .id(("turn-tok-pill", turn_id))
+                        .ml_auto()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_md()
+                        .bg(chip_bg)
+                        .border_1()
+                        .border_color(chip_border)
+                        .text_size(px(10.))
+                        .text_color(muted)
+                        .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                        .child(short),
+                )
+            })
+    }
+
+    pub(in crate::app) fn render_failure_card(&self, turn: &ChatTurn, error: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let turn_id = turn.id;
+        let kind = classify_failure(error);
+        let (tag, title, help) = match kind {
+            FailureKind::Quota => ("Cuota", "Límite temporal de uso", "Espera el reinicio de la cuota o elige otro modelo disponible."),
+            FailureKind::Credits => ("Saldo", "Sin saldo o cuota del plan", "Revisa el plan y los créditos en Usos, o elige otro modelo."),
+            FailureKind::Context => ("Contexto", "Contexto demasiado grande", "Acorta el mensaje o usa /compact si el problema es el historial."),
+            FailureKind::Region => ("Red / VPN", "Acceso limitado por región o red", "Revisa la disponibilidad del proveedor o activa Proton VPN Solo App."),
+            FailureKind::Access => ("Sesión", "Acceso rechazado", "Revisa la cuenta y los permisos del proveedor en Cuentas."),
+            FailureKind::Interrupted => ("Pausa", "Respuesta interrumpida", "Puedes continuar el turno sin perder el historial."),
+            FailureKind::Other => ("Fallo", "La respuesta no se completó", "Expande el detalle para ver el error exacto y la salida de consola."),
+        };
+        let is_interrupted = matches!(kind, FailureKind::Interrupted);
+        let is_warn = matches!(kind, FailureKind::Quota | FailureKind::Credits | FailureKind::Context);
+        let is_error = !is_interrupted && !is_warn;
+        let expanded = self.expanded_failures.contains(&turn_id);
+        let is_dark = cx.theme().is_dark();
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+        let card_bg = if is_dark { rgba(0xffffff06) } else { rgba(0x00000004) };
+        let card_border = if is_dark { rgba(0xffffff14) } else { rgba(0x00000012) };
+        let tag_bg = if is_dark { rgba(0xffffff0f) } else { rgba(0x0000000c) };
+        let (icon_name, icon_color): (LucideIconName, gpui::Hsla) = if is_interrupted {
+            (LucideIconName::Square, muted)
+        } else if is_warn {
+            (
+                LucideIconName::TriangleAlert,
+                gpui::rgb_to_hsla(if is_dark { rgb(0xfbbf24) } else { rgb(0xd97706) }),
+            )
+        } else {
+            (
+                LucideIconName::TriangleAlert,
+                gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) }),
+            )
+        };
+        let redacted_err = orchestrator_runtime::diagnostics::redact_secrets(error);
+        let first_line = redacted_err
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(|l| clip_chars(l, 130))
+            .unwrap_or_default();
+        let inline_summary = if !first_line.is_empty() {
+            first_line.clone()
+        } else {
+            help.to_string()
+        };
+        let console_tail: Vec<String> = collect_turn_ansi_tail(&turn.ansi_lines, 18)
+            .into_iter()
+            .map(|l| orchestrator_runtime::diagnostics::redact_secrets(&l))
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let full_copy = if console_tail.is_empty() {
+            redacted_err.clone()
+        } else {
+            format!(
+                "[{} · {}]\n{}\n\n--- Consola (últimas {} líneas) ---\n{}",
+                kind_short(turn.kind),
+                turn.model_label,
+                redacted_err,
+                console_tail.len(),
+                console_tail.join("\n")
+            )
+        };
+        let detail_bg = if is_dark { rgba(0x00000028) } else { rgba(0x00000006) };
+        let detail_border = if is_dark { rgba(0xffffff0e) } else { rgba(0x0000000e) };
+
+        v_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_1p5()
+            .rounded_xl()
+            .border_1()
+            .border_color(card_border)
+            .bg(card_bg)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .id(("turn-error-hdr-toggle", turn_id))
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.expanded_failures.remove(&turn_id) {
+                                    this.expanded_failures.insert(turn_id);
+                                }
+                                cx.notify();
+                            }))
+                            .child(if is_interrupted {
+                                render_interrupted_glyph(is_dark).into_any_element()
+                            } else {
+                                Icon::new(icon_name)
+                                    .size(px(13.))
+                                    .text_color(icon_color)
+                                    .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px_1p5()
+                                    .py(px(0.5))
+                                    .rounded_md()
+                                    .bg(tag_bg)
+                                    .text_size(px(9.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .child(tag),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(title),
+                            )
+                            .when(!expanded && !inline_summary.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(11.))
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(format!("· {inline_summary}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new(("turn-error-retry", turn_id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(if is_interrupted { "Continuar" } else { "Reintentar" })
+                                    .tooltip("Reanudar o reintentar desde donde quedó")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.continue_from_partial_turn(turn_id, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("turn-error-toggle", turn_id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if expanded {
+                                        LucideIconName::ChevronUp
+                                    } else {
+                                        LucideIconName::ChevronDown
+                                    })
+                                    .label(if expanded { "Ocultar" } else { "Detalle" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.expanded_failures.remove(&turn_id) {
+                                            this.expanded_failures.insert(turn_id);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(!full_copy.trim().is_empty(), |row| {
+                                row.child(
+                                    gpui_kit::component::clipboard::Clipboard::new(("turn-error-copy", turn_id))
+                                        .xsmall()
+                                        .tooltip("Copiar error y últimas líneas de consola")
+                                        .value(full_copy),
+                                )
+                            })
+                            .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
+                                row.child(
+                                    Button::new(("turn-error-open-bugs", turn_id))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Bug)
+                                        .tooltip("Abrir el visor completo de errores (Ctrl+Shift+E)")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_bug_detector(cx);
+                                        })),
+                                )
+                            }),
+                    ),
+            )
+            .when(expanded, |card| {
+                let preview = clip_chars(&redacted_err, 8_000);
+                let line_col: gpui::Hsla = if is_error {
+                    gpui::Hsla { alpha: 0.90, ..fg }
+                } else {
+                    gpui::Hsla { alpha: 0.82, ..fg }
+                };
+                card.child(
+                    div()
+                        .text_size(px(11.))
+                        .whitespace_normal()
+                        .text_color(muted)
+                        .child(format!("Qué hacer: {help}")),
+                )
+                .when(!preview.trim().is_empty(), |c| {
+                    c.child(
+                        div()
+                            .id(("turn-error-text", turn_id))
+                            .w_full()
+                            .max_h(px(240.))
+                            .overflow_y_scroll()
+                            .px_2p5()
+                            .py_2()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(detail_border)
+                            .bg(detail_bg)
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.))
+                            .whitespace_normal()
+                            .children(preview.lines().map(move |line| {
+                                div().text_color(line_col).child(line.to_owned())
+                            })),
+                    )
+                })
+                .when(!console_tail.is_empty(), |c| {
+                    c.child(
+                        v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .child(format!("Salida de consola ({} líneas)", console_tail.len())),
+                            )
+                            .child(
+                                div()
+                                    .id(("turn-error-console-tail", turn_id))
+                                    .w_full()
+                                    .max_h(px(160.))
+                                    .overflow_y_scroll()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(detail_border)
+                                    .bg(detail_bg)
+                                    .font_family(crate::theme::MONO_FONT)
+                                    .text_size(px(10.5))
+                                    .whitespace_normal()
+                                    .children(console_tail.into_iter().map(move |line| {
+                                        div().text_color(muted).child(line)
+                                    })),
+                            ),
+                    )
+                })
+                .when(preview != redacted_err, |c| {
+                    c.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(muted)
+                            .child("Vista parcial. Copiar conserva el texto completo."),
+                    )
+                })
+            })
+    }
+
+}

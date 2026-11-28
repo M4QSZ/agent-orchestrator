@@ -1,0 +1,332 @@
+//! Consulta de modelos disponibles y cuotas por familia en Antigravity (`agy`).
+
+use std::collections::HashMap;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local};
+use orchestrator_core::AgentKind;
+
+use super::profiles::env_for;
+use super::types::{ModelTokenStat, PlanQuotaWindow};
+
+/// Caché en memoria con singleflight para evitar que `agy -p /usage` arranque todos los servidores
+/// MCP en cada tick/clic cuando los datos de cuota o modelos siguen frescos.
+const AGY_MODELS_TTL: Duration = Duration::from_secs(900);
+const AGY_QUOTA_TTL: Duration = Duration::from_secs(180);
+
+static AGY_MODELS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<ModelTokenStat>)>>> =
+    OnceLock::new();
+static AGY_QUOTA_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<PlanQuotaWindow>)>>> =
+    OnceLock::new();
+
+fn cache_key(profile: Option<&str>) -> String {
+    profile.unwrap_or("default").to_string()
+}
+
+/// Invalida los modelos y cuotas asociados con la sesión de Antigravity.
+pub fn invalidate_agy_quota_cache() {
+    if let Some(quota) = AGY_QUOTA_CACHE.get() {
+        quota.lock().unwrap_or_else(|err| err.into_inner()).clear();
+    }
+    if let Some(models) = AGY_MODELS_CACHE.get() {
+        models.lock().unwrap_or_else(|err| err.into_inner()).clear();
+    }
+}
+
+pub(super) fn agy_invocation(args: &[&str]) -> (String, Vec<String>) {
+    let args_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    let (program, args) = crate::agent_runner::resolve_executable_for_pty("agy", &args_vec);
+    #[cfg(unix)]
+    if program == "agy"
+        && let Some(bin) = std::env::var_os("HOME")
+            .map(|home| std::path::PathBuf::from(home).join(".agy/bin/agy"))
+            .filter(|bin| bin.is_file())
+        && !std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("agy").is_file()))
+    {
+        return (bin.to_string_lossy().into_owned(), args);
+    }
+    (program, args)
+}
+
+pub(super) fn agy_env(profile: Option<&str>, proxy: Option<&str>) -> Vec<(String, String)> {
+    let mut env = env_for(AgentKind::Antigravity, profile);
+    env.push(("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS".into(), "1".into()));
+    if let Some(p) = proxy {
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            env.push((k.into(), p.into()));
+        }
+        env.push(("NO_PROXY".into(), "localhost,127.0.0.1,::1".into()));
+    }
+    env
+}
+
+pub(super) fn direct_agy_command(
+    args: &[&str],
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) -> Command {
+    let (program, args) = agy_invocation(args);
+    let mut cmd = Command::new(program);
+    cmd.args(args).envs(agy_env(profile, proxy));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+pub(super) fn read_agy_available_models(
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) -> Vec<ModelTokenStat> {
+    let key = cache_key(profile);
+    let cache = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = match cache.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some((at, cached)) = guard.get(&key)
+        && at.elapsed() < AGY_MODELS_TTL
+        && !cached.is_empty()
+    {
+        return cached.clone();
+    }
+    let mut cmd = direct_agy_command(&["models"], profile, proxy);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let Ok(out) = cmd.output() else {
+        return guard.get(&key).map(|(_, v)| v.clone()).unwrap_or_default();
+    };
+    let list: Vec<_> = if out.status.success() {
+        let txt = orchestrator_core::AnsiParser::strip_ansi(&String::from_utf8_lossy(&out.stdout));
+        crate::models::parse_agy_models_output(&txt)
+            .into_iter()
+            .filter(|model| !model.id.contains(':'))
+            .map(|model| ModelTokenStat {
+                model: model.id,
+                ..Default::default()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if list.is_empty() {
+        guard.remove(&key);
+    } else {
+        guard.insert(key, (Instant::now(), list.clone()));
+    }
+    list
+}
+
+pub(super) fn parse_iso_reset_epoch(iso: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .ok()
+        .map(|dt| dt.timestamp())
+}
+
+fn parse_window_minutes_hint(label: &str) -> Option<u32> {
+    let lower = label.trim().to_ascii_lowercase();
+    if let Some(h) = lower
+        .strip_suffix('h')
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        return h.checked_mul(60);
+    }
+    if let Some(d) = lower
+        .strip_suffix('d')
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        return d.checked_mul(24 * 60);
+    }
+    if let Some(m) = lower
+        .strip_suffix('m')
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        return (m > 0).then_some(m);
+    }
+    if lower.contains("daily") || lower.contains("24h") {
+        return Some(24 * 60);
+    }
+    if lower.contains("weekly") || lower.contains("7d") {
+        return Some(7 * 24 * 60);
+    }
+    None
+}
+
+pub(super) fn format_iso_reset_local(iso: &str) -> Option<String> {
+    let dt_utc = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let dt_local: DateTime<Local> = dt_utc.with_timezone(&Local);
+    Some(dt_local.format("%d/%m %H:%M").to_string())
+}
+
+pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<PlanQuotaWindow> {
+    let key = cache_key(profile);
+    let cache = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = match cache.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some((at, cached)) = guard.get(&key)
+        && at.elapsed() < AGY_QUOTA_TTL
+    {
+        return cached.clone();
+    }
+    let mut cmd = direct_agy_command(
+        &[
+            "-p",
+            "/usage",
+            "--output-format",
+            "text",
+            "--print-timeout",
+            "15s",
+        ],
+        profile,
+        proxy,
+    );
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    let parsed = cmd
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map_or_else(Vec::new, |out| {
+            parse_agy_quota(&String::from_utf8_lossy(&out.stdout))
+        });
+    if !parsed.is_empty() {
+        guard.insert(key, (Instant::now(), parsed.clone()));
+        return parsed;
+    }
+    // Si falló temporalmente pero teníamos una lectura previa, devolverla y aplicar backoff breve.
+    if let Some((at, prev)) = guard.get_mut(&key) {
+        *at = Instant::now();
+        return prev.clone();
+    }
+    guard.insert(key, (Instant::now(), Vec::new()));
+    Vec::new()
+}
+
+pub(super) fn parse_agy_quota(raw: &str) -> Vec<PlanQuotaWindow> {
+    raw.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split('\t').map(str::trim).collect();
+            if parts.len() < 3 {
+                return None;
+            }
+            let (group, window, remaining_raw) = (parts[0], parts[1], parts[2]);
+            if group.is_empty() || window.is_empty() {
+                return None;
+            }
+            let reset = parts.get(3).copied().unwrap_or("");
+            let remaining = remaining_raw
+                .strip_suffix('%')?
+                .trim()
+                .trim_start_matches('<')
+                .parse::<f32>()
+                .ok()?;
+            if !(0.0..=100.0).contains(&remaining) {
+                return None;
+            }
+            Some(PlanQuotaWindow {
+                label: format!("{group} · {window}"),
+                used_percent: 100.0 - remaining,
+                reset_label: if reset.is_empty() {
+                    None
+                } else {
+                    format_iso_reset_local(reset)
+                },
+                reset_at_epoch: if reset.is_empty() {
+                    None
+                } else {
+                    parse_iso_reset_epoch(reset)
+                },
+                window_minutes: parse_window_minutes_hint(window),
+            })
+        })
+        .collect()
+}
+
+/// Filtra las ventanas de cuota de Antigravity aplicables a un modelo concreto (o todas si `""`).
+pub fn agy_quota_windows_for_model<'a>(
+    windows: &'a [PlanQuotaWindow],
+    model: &str,
+) -> impl Iterator<Item = &'a PlanQuotaWindow> {
+    let lower = model.trim().to_ascii_lowercase();
+    let is_auto = lower.is_empty();
+    let is_argon =
+        lower.starts_with("gemini-4-argon") || lower.contains("argon") || lower.contains("g1-pro");
+    let is_gemini = lower.starts_with("gemini-") && !is_argon;
+    let is_claude_or_gpt = lower.starts_with("claude-")
+        || lower.starts_with("gpt-")
+        || lower.contains("opus")
+        || lower.contains("sonnet")
+        || lower.contains("haiku");
+    windows.iter().filter(move |window| {
+        let Some((group, _)) = window.label.split_once(" · ") else {
+            return false;
+        };
+        if is_auto {
+            return true;
+        }
+        let g = group.to_ascii_lowercase();
+        if g.contains("argon") {
+            is_argon
+        } else if g.contains("gemini") {
+            is_gemini
+        } else if g.contains("claude") || g.contains("gpt") {
+            is_claude_or_gpt
+        } else {
+            false
+        }
+    })
+}
+
+/// Calcula el porcentaje de cuota restante (`0..=100`) para un modelo de Antigravity.
+/// Para modelos concretos devuelve el mínimo entre sus ventanas; para `""` (Auto) devuelve
+/// el mejor cuello de botella entre grupos disponibles.
+pub fn agy_quota_remaining_for_model(windows: &[PlanQuotaWindow], model: &str) -> Option<f32> {
+    let trimmed = model.trim();
+    if !trimmed.is_empty() {
+        return agy_quota_windows_for_model(windows, trimmed)
+            .map(|w| (100.0 - w.used_percent).clamp(0.0, 100.0))
+            .reduce(f32::min);
+    }
+    let mut group_mins: std::collections::HashMap<&str, f32> = std::collections::HashMap::new();
+    for w in windows {
+        let group = w
+            .label
+            .split_once(" · ")
+            .map_or(w.label.as_str(), |(g, _)| g);
+        let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
+        group_mins
+            .entry(group)
+            .and_modify(|prev| *prev = prev.min(rem))
+            .or_insert(rem);
+    }
+    group_mins.into_values().reduce(f32::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalidating_agy_quota_also_clears_models() {
+        let key = "invalidate-agy-cache-test";
+        let quota = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let models = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        quota.lock().unwrap().insert(key.into(), (Instant::now(), Vec::new()));
+        models
+            .lock()
+            .unwrap()
+            .insert(key.into(), (Instant::now(), vec![ModelTokenStat::default()]));
+
+        invalidate_agy_quota_cache();
+
+        assert!(!quota.lock().unwrap().contains_key(key));
+        assert!(!models.lock().unwrap().contains_key(key));
+    }
+}

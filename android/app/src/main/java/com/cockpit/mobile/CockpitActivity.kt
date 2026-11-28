@@ -1,0 +1,685 @@
+package com.cockpit.mobile
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognizerIntent
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.net.URI
+import java.util.UUID
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Actividad principal de Cockpit Mobile para Android.
+ *
+ * Coordina el ciclo de vida, la vista principal (cabecera, pantalla de bienvenida,
+ * conversación y barra compositora) y delega los flujos modulares en los archivos
+ * hermanos del paquete `com.cockpit.mobile`.
+ */
+class CockpitActivity : Activity() {
+    internal val ui = Handler(Looper.getMainLooper())
+    internal val worker = Executors.newSingleThreadExecutor()
+    internal lateinit var store: PrivateStore
+
+    // Barra superior
+    internal lateinit var topBar: LinearLayout
+    internal lateinit var menuBtn: LinearLayout
+    internal lateinit var menuBtnIcon: ImageView
+    internal lateinit var hostTitle: TextView
+    internal lateinit var statusLine: TextView
+    internal lateinit var devicePill: LinearLayout
+    internal lateinit var deviceTransportIcon: ImageView
+    internal lateinit var devicePillLabel: TextView
+    internal lateinit var headerDiffBtn: LinearLayout
+
+    // Áreas principales de contenido (emparejamiento vs chat)
+    internal lateinit var pairingScroll: ScrollView
+    internal lateinit var discoveryContainer: LinearLayout
+    internal lateinit var discoveryHint: TextView
+    internal lateinit var chatScroll: ScrollView
+    internal lateinit var messages: LinearLayout
+    internal var showingInbox = false
+    internal var localAiMode = false
+    internal var proMode = false
+    internal var themeSyncWithDesktop = true
+    internal var selectedProjectFilter: String? = null
+    internal var activeLocalChatId: String? = null
+    internal val localTurns = mutableListOf<Pair<Boolean, String>>()
+
+    // Compositor flotante inferior
+    internal lateinit var dockContainer: LinearLayout
+    internal lateinit var aiPill: LinearLayout
+    internal lateinit var aiPillIcon: ImageView
+    internal lateinit var aiPillLabel: TextView
+    internal lateinit var aiPillPace: TextView
+    internal lateinit var steerChip: LinearLayout
+    internal lateinit var steerChipIcon: ImageView
+    internal lateinit var steerChipLabel: TextView
+    internal lateinit var input: EditText
+    internal lateinit var voiceBtn: ImageView
+    internal lateinit var sendBtn: ImageView
+
+    internal var selectedModelId: String? = null
+    internal var selectedModelLabel: String? = null
+    internal var selectedEffort = "auto"
+    internal var selectedProfile = "SafeReadOnly"
+    internal var isTrustedDevice: Boolean? = null
+
+    internal var node: Node? = null
+    internal var activeEndpoint: String = ""
+    internal var activeTransportTag: String = ""
+    internal var lastLanProbeMs: Long = 0L
+    internal var shownDeviceReqId: String? = null
+    internal var selected: String? = null
+    internal var snapshot = JSONObject()
+    internal var visibleTranscript = ""
+    internal var visibleThread: String? = null
+    internal var isConnected = false
+    internal var isRunning = false
+    private var prevRunning = false
+    private var pushRegisteredFor: String? = null
+    private var started = false
+    private var loading = false
+    private val refreshTick = Runnable { refresh() }
+
+    internal fun postLocalAlert(title: String, body: String, notifId: Int) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channelId = "cockpit_alerts"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(channelId, "Alertas de Cockpit", NotificationManager.IMPORTANCE_HIGH)
+                nm.createNotificationChannel(ch)
+            }
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, channelId)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notif = builder
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(body.take(180))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(notifId, notif)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = PrivateStore(this)
+        proMode = store.get("mobile_pro_mode") == "1"
+        themeSyncWithDesktop = store.get("mobile_theme_sync") == "1"
+        val savedThemeId = store.get("mobile_theme_id") ?: "cockpit-graphite"
+        val savedThemeMono = store.get("mobile_theme_mono") == "1"
+        CockpitTheme.apply(savedThemeId, savedThemeMono)
+
+        node = runCatching { nodes().lastOrNull() }.getOrNull()
+        buildMainContent()
+        applySystemBarAppearance()
+        updateAiPillUi()
+        updateLayoutForConnection()
+        handleCloudAuthIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCloudAuthIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyOrientationLayout()
+    }
+
+    internal fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    internal fun applyOrientationLayout() {
+        updateTransportIndicator()
+        updateSendStopUi()
+        updateAiPillUi()
+    }
+
+    internal fun applySystemBarAppearance() {
+        runCatching {
+            val decor = window.decorView
+            window.statusBarColor = CockpitTheme.bg
+            window.navigationBarColor = CockpitTheme.bg
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val flags = if (CockpitTheme.isDark) 0 else {
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                }
+                val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                val ctrl = decor.windowInsetsController ?: window.insetsController
+                if (ctrl != null) {
+                    ctrl.setSystemBarsAppearance(flags, mask)
+                } else {
+                    decor.post {
+                        runCatching {
+                            (decor.windowInsetsController ?: window.insetsController)
+                                ?.setSystemBarsAppearance(flags, mask)
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val vis = decor.systemUiVisibility
+                @Suppress("DEPRECATION")
+                val lightBits = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+                @Suppress("DEPRECATION")
+                decor.systemUiVisibility = if (CockpitTheme.isDark) vis and lightBits.inv() else vis or lightBits
+            }
+        }
+    }
+
+    private fun buildMainContent(savedDraft: String = "") {
+        val root = column().apply { setBackgroundColor(CockpitTheme.bg) }
+        root.addView(buildTopBar())
+        root.addView(buildPairingView(), LinearLayout.LayoutParams(-1, 0, 1f))
+
+        messages = column().apply { setPadding(dp(16), dp(6), dp(16), dp(18)) }
+        chatScroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(messages)
+        }
+        root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(buildComposerDock())
+        if (savedDraft.isNotEmpty()) {
+            input.setText(savedDraft)
+            input.setSelection(savedDraft.length)
+        }
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sys = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout() or
+                        android.view.WindowInsets.Type.ime(),
+                )
+                v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom,
+                )
+            }
+            insets
+        }
+        setContentView(root)
+        root.requestApplyInsets()
+    }
+
+    internal fun applyThemeAndRebuild(presetId: String, mono: Boolean, persistManual: Boolean) {
+        val targetSpec = CockpitTheme.findById(presetId)
+        val changed = targetSpec.id != CockpitTheme.currentId || mono != CockpitTheme.monochromeAccent
+        store.put("mobile_theme_id", targetSpec.id)
+        store.put("mobile_theme_mono", if (mono) "1" else "0")
+        if (persistManual) {
+            themeSyncWithDesktop = false
+            store.put("mobile_theme_sync", "0")
+        }
+        if (!changed) return
+        val draft = if (::input.isInitialized) input.text?.toString().orEmpty() else ""
+        CockpitTheme.apply(targetSpec.id, mono)
+        applySystemBarAppearance()
+        buildMainContent(draft)
+        visibleTranscript = ""
+        updateAiPillUi()
+        updateLayoutForConnection()
+        renderState()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        refresh()
+    }
+
+    override fun onStop() {
+        started = false
+        ui.removeCallbacks(refreshTick)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        if (input.hasFocus()) {
+            imm?.hideSoftInputFromWindow(input.windowToken, 0)
+            input.clearFocus()
+            return
+        }
+        if (localAiMode) {
+            exitLocalAiMode()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7041 && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (spoken.isNotBlank()) {
+                val cur = input.text.toString()
+                input.setText(if (cur.isBlank()) spoken else "$cur $spoken")
+                input.setSelection(input.text.length)
+            }
+        } else if (requestCode == REQUEST_QR_SCAN && resultCode == RESULT_OK) {
+            val raw = data?.getStringExtra(QrScannerActivity.EXTRA_QR_TEXT).orEmpty()
+            if (raw.isNotBlank()) {
+                handleQrScanResult(raw)
+            }
+        }
+    }
+
+    internal fun simplePaceIndex(): Int = when (selectedEffort) {
+        "low" -> 0
+        "high", "xhigh", "max" -> 2
+        else -> 1
+    }
+
+    internal fun shortModelDisplayName(raw: String): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return ""
+        if (s.contains('/')) s = s.substringAfterLast('/')
+        s = s.replace(Regex(":free$", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("\\s*\\((?:low|medium|high|xhigh|max|free)\\)$", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("-(?:xhigh|high|medium|low|free)$", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("^(?:gemini[\\s-]*(?:\\d+(?:\\.\\d+)?)?[\\s-]*)", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("^(?:claude[\\s-]*)", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("^(?:gpt[\\s-]*(?:\\d+(?:\\.\\d+)?)?[\\s-]*)", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("^(?:deepseek[\\s-]*)", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("^(?:nvidia[\\s-]*|qwen[\\s-]*|openai[\\s-]*|anthropic[\\s-]*|google[\\s-]*)", RegexOption.IGNORE_CASE), "")
+        s = s.trim('-', '_', ' ')
+        if (s.isEmpty()) return raw.substringAfterLast('/').take(12)
+        // Formateo limpio: "sonnet-5-5" -> "Sonnet 5.5", "neon" -> "Neon"
+        s = s.replace(Regex("(\\d)-(\\d)"), "$1.$2").replace('-', ' ')
+        val words = s.split(Regex("\\s+")).filter { it.isNotBlank() }.map { w ->
+            if (w.first().isDigit()) w else w.replaceFirstChar { it.uppercaseChar() }
+        }
+        return words.joinToString(" ").take(13)
+    }
+
+    internal fun updateTransportIndicator() {
+        if (!::devicePill.isInitialized) return
+        val landscape = isLandscape()
+        val isData = activeEndpoint.startsWith("https://")
+        val icon = when {
+            localAiMode -> CockpitIcon.CLOSE
+            node == null -> CockpitIcon.MONITOR
+            !isConnected -> CockpitIcon.WIFI_OFF
+            isData -> CockpitIcon.SIGNAL
+            else -> CockpitIcon.WIFI
+        }
+        val iconColor = if (isConnected || localAiMode) CockpitTheme.ink else CockpitTheme.muted
+        val iconSizeDp = if (landscape) 16 else 18
+        deviceTransportIcon.setImageDrawable(CockpitIcons.drawable(icon, dp(iconSizeDp), iconColor))
+        deviceTransportIcon.layoutParams = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
+
+        val hostName = snapshot.optString("host").removePrefix("Cockpit · ").takeIf { it.isNotBlank() }
+            ?: node?.host?.removePrefix("Cockpit · ")?.takeIf { it.isNotBlank() }
+            ?: "Mi PC"
+        devicePillLabel.text = when {
+            localAiMode -> "Salir"
+            node == null -> "Sin PC"
+            !isConnected -> "Sin conexión"
+            isData -> "Datos · $hostName"
+            else -> "Wi-Fi · $hostName"
+        }
+        devicePillLabel.setTextColor(iconColor)
+        devicePillLabel.visibility = if (landscape) View.VISIBLE else View.GONE
+
+        if (landscape) {
+            devicePill.gravity = Gravity.CENTER_VERTICAL
+            devicePill.background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 16)
+            devicePill.setPadding(dp(10), 0, dp(10), 0)
+            devicePill.layoutParams = LinearLayout.LayoutParams(-2, dp(32))
+        } else {
+            devicePill.gravity = Gravity.CENTER
+            devicePill.background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 18)
+            devicePill.setPadding(0, 0, 0, 0)
+            devicePill.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+        }
+    }
+
+    internal fun updateSendStopUi() {
+        if (!::sendBtn.isInitialized) return
+        val landscape = isLandscape()
+        val hasText = ::input.isInitialized && !input.text.isNullOrBlank()
+        val showStop = isRunning && !hasText && !localAiMode
+        val showSteer = isRunning && hasText && !localAiMode
+        if (::steerChip.isInitialized) {
+            steerChip.visibility = if (showSteer) View.VISIBLE else View.GONE
+            steerChipIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.COMPASS, dp(16), CockpitTheme.ink))
+            steerChipLabel.visibility = if (landscape) View.VISIBLE else View.GONE
+            if (landscape) {
+                steerChip.setPadding(dp(11), 0, dp(12), 0)
+                steerChip.layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { rightMargin = dp(6) }
+            } else {
+                steerChip.setPadding(0, 0, 0, 0)
+                steerChip.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) }
+            }
+        }
+        if (showStop) {
+            sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.STOP, dp(16), CockpitTheme.dangerRed))
+            sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(CockpitTheme.dangerTint)
+                setStroke(maxOf(1, dp(1)), CockpitTheme.dangerRed)
+            }
+            sendBtn.isEnabled = true
+            sendBtn.alpha = 1f
+            sendBtn.setOnClickListener { stop() }
+        } else {
+            val canSend = localAiMode || node != null
+            sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.ARROW_UP, dp(18), CockpitTheme.primaryFg))
+            sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(CockpitTheme.primaryBg)
+            }
+            sendBtn.isEnabled = canSend
+            sendBtn.alpha = if (canSend) 1f else 0.35f
+            sendBtn.setOnClickListener { send() }
+        }
+    }
+
+    internal fun updateAiPillUi() {
+        if (!::aiPill.isInitialized) return
+        val landscape = isLandscape()
+        val isAuto = selectedModelId.isNullOrBlank()
+        aiPill.background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
+        aiPillIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.SPARKLES, dp(13), if (isAuto) CockpitTheme.ink else CockpitTheme.muted))
+        if (localAiMode) {
+            val k = store.get("phone_ai_key").orEmpty()
+            aiPillLabel.text = if (k.startsWith("sk-or-")) "OpenRouter" else "Gemini"
+            aiPillPace.text = "· Local"
+            aiPillPace.visibility = View.VISIBLE
+            input.hint = "Escribe en modo sin PC…"
+            updateSendStopUi()
+            return
+        }
+        val activeModelHint = threads().find { it.optString("id") == selected }?.optString("model").orEmpty()
+        val shortHint = shortModelDisplayName(activeModelHint)
+        val fullModel = (selectedModelLabel ?: selectedModelId.orEmpty()).ifBlank { activeModelHint }
+        val labelText = if (landscape) {
+            if (isAuto) {
+                if (activeModelHint.isNotBlank()) "Auto · $activeModelHint" else "Automático"
+            } else {
+                fullModel.ifBlank { "Automático" }
+            }
+        } else {
+            if (isAuto) {
+                if (shortHint.isNotBlank()) shortHint else "Auto"
+            } else {
+                shortModelDisplayName(selectedModelLabel ?: selectedModelId.orEmpty()).ifBlank { "Auto" }
+            }
+        }
+        aiPillLabel.text = labelText
+        val paceTag = if (proMode) {
+            when (selectedEffort) {
+                "low" -> "Bajo"
+                "medium" -> "Med"
+                "high" -> "Alto"
+                "xhigh" -> "XHigh"
+                "max" -> "Máx"
+                else -> if (labelText.equals("Auto", ignoreCase = true) || labelText.startsWith("Auto ·")) "" else "Auto"
+            }
+        } else {
+            when (simplePaceIndex()) {
+                0 -> "Rápido"
+                2 -> "Profundo"
+                else -> if (landscape) "Equilibrado" else "Equil."
+            }
+        }
+        val permTag = if (landscape && !localAiMode) {
+            when (selectedProfile) {
+                "AcceptEdits" -> "Editar"
+                "FullAutoBypass" -> "Full Auto"
+                else -> "Lectura"
+            }
+        } else {
+            ""
+        }
+        val metaParts = listOf(paceTag, permTag).filter { it.isNotBlank() }
+        aiPillPace.text = if (metaParts.isNotEmpty()) "· ${metaParts.joinToString(" · ")}" else ""
+        aiPillPace.visibility = if (metaParts.isNotEmpty()) View.VISIBLE else View.GONE
+        input.hint = when {
+            localAiMode -> "Escribe en modo teléfono…"
+            proMode -> "Escribe o guía al agente…"
+            else -> "Escribe un mensaje…"
+        }
+        updateSendStopUi()
+    }
+
+    internal fun updateLayoutForConnection() {
+        val hasNode = node != null
+        val inLocalAi = localAiMode
+        topBar.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
+        pairingScroll.visibility = if (hasNode || inLocalAi) View.GONE else View.VISIBLE
+        chatScroll.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
+        dockContainer.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
+        menuBtn.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.INVISIBLE
+        if (::menuBtnIcon.isInitialized) {
+            menuBtnIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MENU, dp(20), CockpitTheme.ink))
+        }
+        updateAiPillUi()
+        updateTransportIndicator()
+        if (!hasNode && !inLocalAi) {
+            hostTitle.text = "Cockpit"
+            statusLine.visibility = View.GONE
+            headerDiffBtn.visibility = View.GONE
+        } else if (inLocalAi) {
+            hostTitle.text = currentLocalChatTitle()
+            statusLine.text = "IA local · sin PC"
+            statusLine.visibility = View.VISIBLE
+            headerDiffBtn.visibility = View.GONE
+        }
+    }
+
+    internal fun refresh() {
+        val target = node ?: run {
+            updateLayoutForConnection()
+            return
+        }
+        if (!started || loading) return
+        loading = true
+        worker.execute {
+            val result = runCatching {
+                flush(target)
+                val hello = runCatching { callNode(target, "/v1/hello") }.getOrNull()
+                val state = callNode(target, "/v1/state")
+                val pendingReq = runCatching {
+                    callNode(target, "/v1/device/pending").optJSONArray("requests")?.optJSONObject(0)
+                }.getOrNull()
+                Triple(state, hello?.optBoolean("trusted"), pendingReq)
+            }
+            ui.post {
+                loading = false
+                if (node == target && !isDestroyed) {
+                    result.onSuccess { (state, trusted, pendingReq) ->
+                        isConnected = true
+                        if (trusted != null) isTrustedDevice = trusted
+                        snapshot = state
+                        cacheCloudConfigFromDesktop(state)
+                        if (themeSyncWithDesktop) {
+                            val remoteTheme = state.optJSONObject("theme")
+                            val rid = remoteTheme?.optString("id")?.takeIf { it.isNotBlank() }
+                            val rmono = remoteTheme?.optBoolean("monochrome_accent", false) ?: false
+                            if (rid != null && (rid != CockpitTheme.currentId || rmono != CockpitTheme.monochromeAccent)) {
+                                applyThemeAndRebuild(rid, rmono, persistManual = false)
+                            }
+                        }
+                        renderState()
+                        if (prevRunning && !isRunning) {
+                            val title = threads().find { it.optString("id") == selected }?.optString("title").orEmpty().ifBlank { "Cockpit" }
+                            postLocalAlert("Turno completado", title, 9011)
+                        }
+                        prevRunning = isRunning
+                        if (pushRegisteredFor != target.url) {
+                            pushRegisteredFor = target.url
+                            worker.execute {
+                                runCatching {
+                                    callNode(
+                                        target,
+                                        "/v1/push/register",
+                                        JSONObject().put("platform", "android"),
+                                    )
+                                }
+                            }
+                        }
+                        if (pendingReq != null) {
+                            val reqId = pendingReq.optString("id")
+                            if (reqId.isNotBlank() && reqId != shownDeviceReqId) {
+                                postLocalAlert(
+                                    pendingReq.optString("title", "Aprobación requerida"),
+                                    pendingReq.optString("body", "Un agente en tu PC espera confirmación."),
+                                    9012,
+                                )
+                            }
+                            handleDeviceRequest(target, pendingReq)
+                        }
+                    }.onFailure { err ->
+                        isConnected = false
+                        updateTransportIndicator()
+                        statusLine.text = shortNetError(err)
+                        statusLine.visibility = View.VISIBLE
+                    }
+                }
+                ui.removeCallbacks(refreshTick)
+                if (started && !isDestroyed) ui.postDelayed(refreshTick, 2_500)
+            }
+        }
+    }
+
+    internal fun threads(): List<JSONObject> {
+        val array = snapshot.optJSONArray("threads") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    }
+
+    internal fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        if (localAiMode) {
+            sendLocalAi(text)
+            return
+        }
+        val target = node ?: return
+        val thread = selected ?: UUID.randomUUID().toString().also { selected = it }
+        if (text.toByteArray().size > 24_000) {
+            statusLine.text = "El mensaje supera el tamaño permitido."
+            statusLine.visibility = View.VISIBLE
+            return
+        }
+        val prompt = JSONObject().put("id", UUID.randomUUID().toString()).put("thread", thread).put("text", text)
+        selectedProjectFilter?.let { prompt.put("project", it) }
+        selectedModelId?.let { prompt.put("model", it) }
+        if (selectedEffort != "auto") prompt.put("effort", selectedEffort)
+        if (selectedProfile != "SafeReadOnly") prompt.put("profile", selectedProfile)
+        sendBtn.isEnabled = false
+        worker.execute {
+            val stored = runCatching {
+                val name = "outbox:${target.url}"
+                val pending = JSONArray(store.get(name) ?: "[]").put(prompt)
+                store.put(name, pending.toString())
+            }
+            ui.post {
+                if (stored.isSuccess && input.text.toString().trim() == text) input.setText("")
+                statusLine.text = if (stored.isSuccess) "Enviando…" else "No se pudo guardar el mensaje"
+                statusLine.visibility = View.VISIBLE
+                updateSendStopUi()
+                refresh()
+            }
+        }
+    }
+
+    private fun flush(target: Node) {
+        val name = "outbox:${target.url}"
+        val array = JSONArray(store.get(name) ?: "[]")
+        for (i in 0 until minOf(4, array.length())) {
+            callNode(target, "/v1/prompt", array.getJSONObject(i))
+            val remaining = JSONArray()
+            for (j in i + 1 until array.length()) remaining.put(array.getJSONObject(j))
+            store.put(name, remaining.toString())
+        }
+    }
+
+    internal fun stop() {
+        val target = node ?: return
+        val thread = selected ?: return
+        worker.execute {
+            val sent = runCatching { callNode(target, "/v1/stop", JSONObject().put("thread", thread)) }.isSuccess
+            ui.post {
+                statusLine.text = if (sent) "Parada solicitada" else "El equipo no recibió la solicitud"
+                refresh()
+            }
+        }
+    }
+
+    internal fun steerNow() {
+        val target = node ?: return
+        val thread = selected ?: return
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Escribe primero la guía en la caja de texto", Toast.LENGTH_SHORT).show()
+            return
+        }
+        worker.execute {
+            val res = runCatching { callNode(target, "/v1/steer", JSONObject().put("thread", thread).put("text", text)) }
+            ui.post {
+                if (res.isSuccess) {
+                    input.setText("")
+                    statusLine.text = "Guía enviada en vivo al agente"
+                } else {
+                    statusLine.text = "Error al guiar: ${res.exceptionOrNull()?.message ?: "red"}"
+                }
+            }
+        }
+    }
+
+    internal fun startVoice() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla tu instrucción para Cockpit")
+        }
+        runCatching { startActivityForResult(intent, 7041) }
+            .onFailure { statusLine.text = "Dictado de voz no disponible en este equipo" }
+    }
+}

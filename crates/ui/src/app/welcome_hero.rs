@@ -1,0 +1,384 @@
+//! Pantalla inicial de bienvenida con accesos rápidos y sugerencias.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_welcome_hero(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let project = if is_general_chat_dir(&self.working_dir) {
+            "Sin proyecto".to_string()
+        } else {
+            short_file_label(&self.working_dir.to_string_lossy())
+        };
+
+        let pal = crate::theme::current_palette();
+        let all_avail = self.available_models();
+        let tile_bg = pal.card;
+        let tile_border = pal.border;
+        let tile_fg = pal.fg;
+        let pill_bg = pal.pill_bg;
+        let pill_border = pal.border;
+        let card_bg = pal.row_hover;
+        let card_selected_bg = pal.pill_active_bg;
+        let card_hover_bg = pal.row_active;
+        let card_border = pal.border;
+        let card_selected_border = pal.row_active_border;
+        let kbd_bg = pal.pill_bg;
+
+        let simple = self.simple_mode;
+        let mode_badge = if self.game_mode {
+            "Modo Juego · Remoto".to_string()
+        } else if self.automatic_model() {
+            "Modo Automático".to_string()
+        } else {
+            self.current_model().label.to_string()
+        };
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .min_h(px(440.))
+            .overflow_x_hidden()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .py_10()
+            .gap_7()
+            .child(
+                // Hero brand mark + headline + quiet workspace context
+                v_flex()
+                    .items_center()
+                    .gap_3p5()
+                    .child(
+                        div()
+                            .w(px(58.))
+                            .h(px(58.))
+                            .rounded_2xl()
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(tile_border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::empty()
+                                    .data(COCKPIT_LOGO_SVG)
+                                    .size(px(30.))
+                                    .text_color(tile_fg),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(28.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .text_center()
+                                    .whitespace_normal()
+                                    .child(if simple {
+                                        "¿En qué te ayudo hoy?"
+                                    } else {
+                                        "¿En qué trabajamos?"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .text_center()
+                                    .whitespace_normal()
+                                    .child(if simple {
+                                        "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC."
+                                    } else {
+                                        "Un solo lugar para coordinar Claude, Codex, Antigravity y OpenCode."
+                                    }),
+                            ),
+                    )
+                    .when(!simple, |hero| {
+                        hero.child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .justify_center()
+                                .items_center()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(pill_bg)
+                                        .border_1()
+                                        .border_color(pill_border)
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(Icon::new(LucideIconName::FolderOpen).xsmall().text_color(muted))
+                                        .child(project),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(pill_bg)
+                                        .border_1()
+                                        .border_color(pill_border)
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted))
+                                        .child(mode_badge),
+                                ),
+                        )
+                    }),
+            )
+            .when(!simple, |root| {
+                root.child(
+                    // Quick 1-click engine cards with real brand SVGs + role subtitle
+                    h_flex()
+                        .w_full()
+                        .max_w(px(720.))
+                        .gap_2()
+                        .flex_wrap()
+                        .justify_center()
+                        .children(
+                            [
+                                ("Opus 5.5", "Arquitectura", &["claude-opus-5-5", "claude-sonnet-5-5"][..], AgentKind::ClaudeCode),
+                                ("GPT-6.2 Sol", "Código diario", &["gpt-6.2-sol", "gpt-6.1-sol"][..], AgentKind::CodexCli),
+                                ("Gemini 4 Neon", "Multimodal", &["gemini-4-neon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
+                                ("DeepSeek V4.1", "Gratis $0", &["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"][..], AgentKind::OpenCode),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, (title, role, preferred_ids, kind))| {
+                                let target_ix = preferred_ids
+                                    .iter()
+                                    .find_map(|pid| all_avail.iter().position(|m| m.kind == kind && m.id == *pid))
+                                    .or_else(|| all_avail.iter().position(|m| m.kind == kind))
+                                    .unwrap_or(0);
+                                let model_hint = all_avail
+                                    .get(target_ix)
+                                    .map(|m| format!("{} {}", m.id, m.label))
+                                    .unwrap_or_else(|| title.to_string());
+                                let tip = all_avail
+                                    .get(target_ix)
+                                    .map(|m| self.exact_model_usage_hover(m))
+                                    .unwrap_or_default();
+                                let selected = !self.automatic_model() && self.selected_model_ix == target_ix;
+                                let brand_color = crate::usage_ring::brand_accent_for_model(kind, &model_hint, is_dark);
+
+                                div()
+                                    .id(("hero-model", ix))
+                                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                    .min_w(px(160.))
+                                    .px_3()
+                                    .py_2p5()
+                                    .rounded_xl()
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(if selected {
+                                        card_selected_border
+                                    } else {
+                                        card_border
+                                    })
+                                    .bg(if selected {
+                                        card_selected_bg
+                                    } else {
+                                        card_bg
+                                    })
+                                    .hover(move |s| s.bg(card_hover_bg))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.set_model_selection(Some(target_ix), false, None);
+                                        this.prompt_input.update(cx, |i, cx| i.focus(window, cx));
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(crate::usage_ring::provider_mark_for_model(
+                                                kind,
+                                                &model_hint,
+                                                brand_color,
+                                                16.0,
+                                            ))
+                                            .child(
+                                                v_flex()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(if selected {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::MEDIUM
+                                                            })
+                                                            .text_color(fg)
+                                                            .child(title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .text_color(muted)
+                                                            .child(role),
+                                                    ),
+                                            ),
+                                    )
+                            }),
+                        ),
+                )
+            })
+            .child(
+                // 3 clean starter action cards
+                h_flex()
+                    .w_full()
+                    .max_w(px(720.))
+                    .gap_2p5()
+                    .flex_wrap()
+                    .justify_center()
+                    .children(
+                        (if simple {
+                            [
+                                (
+                                    LucideIconName::Sparkles,
+                                    "Redactar o mejorar texto",
+                                    "Correos, cartas, mensajes o informes claros",
+                                    "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
+                                ),
+                                (
+                                    LucideIconName::FileText,
+                                    "Resumir archivo o PDF",
+                                    "Adjunta un documento o imagen y te lo explico",
+                                    "__ATTACH__",
+                                ),
+                                (
+                                    LucideIconName::Monitor,
+                                    "Ayudarme en mi PC",
+                                    "Ve mi pantalla y me ayuda con mi trabajo",
+                                    "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
+                                ),
+                            ]
+                        } else {
+                            [
+                                (
+                                    LucideIconName::Search,
+                                    "Explorar proyecto",
+                                    "Resume arquitectura y archivos clave",
+                                    "Analiza el proyecto en @./ y explícame la estructura principal.",
+                                ),
+                                (
+                                    LucideIconName::Bug,
+                                    "Buscar y corregir bugs",
+                                    "Audita errores y riesgos en el código",
+                                    "Revisa el código de @./ en busca de errores o problemas potenciales.",
+                                ),
+                                (
+                                    LucideIconName::MessageSquarePlus,
+                                    "Traer conversación",
+                                    "Importa historial de Claude, Codex o AGY",
+                                    "__IMPORT__",
+                                ),
+                            ]
+                        })
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, (icon, label, subtitle, prompt))| {
+                            div()
+                                .id(("hero-starter", ix))
+                                .flex_1()
+                                .min_w(px(210.))
+                                .px_3p5()
+                                .py_3()
+                                .rounded_xl()
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(card_border)
+                                .bg(card_bg)
+                                .hover(move |s| s.bg(card_hover_bg).border_color(card_selected_border))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if prompt == "__IMPORT__" {
+                                        this.open_import_history(cx);
+                                    } else if prompt == "__ATTACH__" {
+                                        this.attach_files_dialog(cx);
+                                    } else {
+                                        this.quick_send(prompt, window, cx);
+                                    }
+                                }))
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(Icon::new(icon).xsmall().text_color(fg))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(fg)
+                                                        .child(label),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(muted)
+                                                .child(subtitle),
+                                        ),
+                                )
+                        }),
+                    ),
+            )
+            .when(!simple, |root| {
+                root.child(
+                    // Quiet keyboard shortcuts strip
+                    h_flex()
+                        .gap_3()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .children(
+                            [
+                                ("Enter", "enviar"),
+                                ("/", "comandos"),
+                                ("@", "archivos"),
+                                ("Ctrl+K", "paleta"),
+                            ]
+                            .into_iter()
+                            .map(|(key, action)| {
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded_md()
+                                            .bg(kbd_bg)
+                                            .border_1()
+                                            .border_color(pill_border)
+                                            .text_size(px(10.))
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_color(fg)
+                                            .child(key),
+                                    )
+                                    .child(action)
+                            }),
+                        ),
+                )
+            })
+    }
+
+}

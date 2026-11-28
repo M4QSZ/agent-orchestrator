@@ -1,0 +1,444 @@
+//! Etapa 2 del selector avanzado de modelos: buscador, pestañas por proveedor y catálogo.
+
+use super::*;
+
+pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    view_add: Entity<AgentCockpitApp>,
+    view_cmp: Entity<AgentCockpitApp>,
+    view_sync: Entity<AgentCockpitApp>,
+    view_back: Entity<AgentCockpitApp>,
+    search_input: Entity<InputState>,
+    search_q: String,
+    models_list: Vec<ActiveModel>,
+    selected_ix: Option<usize>,
+    model_tips: Vec<String>,
+    telemetry_snap: [Option<accounts::AccountTelemetry>; 4],
+    active_provider: Option<&'static str>,
+    active_filter: Option<&'static str>,
+    auto_mode: bool,
+    models_syncing: bool,
+    discovered_count: usize,
+    is_dark: bool,
+    muted: gpui::Hsla,
+    fg: gpui::Hsla,
+    hairline: gpui::Rgba,
+    hairline_strong: gpui::Rgba,
+    surface_subtle: gpui::Rgba,
+    surface_elevated: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    rail_bg: gpui::Rgba,
+    dismiss: fn(&mut V, &mut Window, &mut Context<V>),
+    pop_cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let _ = (models_syncing, discovered_count);
+    let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
+    let _ = &tint;
+    let col_ctx = ModelColCtx {
+        view: &view,
+        selected_ix,
+        auto_mode,
+        model_tips: &model_tips,
+        telemetry_snap: &telemetry_snap,
+        is_dark,
+        muted,
+        fg,
+        hairline,
+        hairline_strong,
+        surface_subtle,
+        surface_elevated,
+        hover_bg,
+        rail_bg,
+        dismiss,
+    };
+                let _ = active_filter;
+                let matches_query = |m: &ActiveModel| -> bool {
+                    if search_q.is_empty() {
+                        return true;
+                    }
+                    let (tier, spec, keywords) =
+                        model_specialty_profile(m.kind, &m.id, &m.label, m.is_free_hint);
+                    let hay = format!(
+                        "{} {} {} {} {} {} {}",
+                        m.label,
+                        m.id,
+                        m.hint,
+                        kind_short(m.kind),
+                        tier,
+                        spec,
+                        keywords
+                    )
+                    .to_ascii_lowercase();
+                    search_q.split_whitespace().all(|tok| hay.contains(tok))
+                };
+
+                let by_kind = |k: AgentKind| -> Vec<(usize, ActiveModel)> {
+                    models_list
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.kind == k && matches_query(m))
+                        .map(|(ix, m)| (ix, m.clone()))
+                        .collect()
+                };
+
+                let oc_zen_free: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.kind == AgentKind::OpenCode && m.id.starts_with("opencode/") && matches_query(m))
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let oc_openrouter: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.kind == AgentKind::OpenCode && m.id.starts_with("openrouter/") && matches_query(m))
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let oc_copilot: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.kind == AgentKind::OpenCode && m.id.starts_with("github-copilot/") && matches_query(m))
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let oc_groq: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.kind == AgentKind::OpenCode && m.id.starts_with("groq/") && matches_query(m))
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let oc_other_active: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        m.kind == AgentKind::OpenCode
+                            && !m.id.starts_with("opencode/")
+                            && !m.id.starts_with("opencode-go/")
+                            && !m.id.starts_with("openrouter/")
+                            && !m.id.starts_with("github-copilot/")
+                            && !m.id.starts_with("groq/")
+                            && matches_query(m)
+                    })
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let oc_go_inactive: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.kind == AgentKind::OpenCode && m.id.starts_with("opencode-go/") && matches_query(m))
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let search_input_ui = search_input.clone();
+                let search_input_clear = search_input.clone();
+                let has_search = !search_q.is_empty();
+                let provider_tabs: [(Option<&'static str>, &'static str, Option<&'static str>, Option<gpui::Rgba>); 5] = [
+                    (None, "Todos", None, None),
+                    (Some("claude"), "Claude", Some("claude"), Some(kind_accent(AgentKind::ClaudeCode, is_dark))),
+                    (Some("codex"), "Codex", Some("openai"), Some(kind_accent(AgentKind::CodexCli, is_dark))),
+                    (Some("agy"), "AGY", Some("gemini"), Some(kind_accent(AgentKind::Antigravity, is_dark))),
+                    (Some("free"), "Gratis", Some("free"), Some(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) })),
+                ];
+                let show_claude = matches!(active_provider, None | Some("claude"));
+                let show_codex = matches!(active_provider, None | Some("codex"));
+                let show_agy = matches!(active_provider, None | Some("agy"));
+                let show_free = matches!(active_provider, None | Some("free"));
+
+                let claude_items = by_kind(AgentKind::ClaudeCode);
+                let codex_items = by_kind(AgentKind::CodexCli);
+                let agy_items = by_kind(AgentKind::Antigravity);
+                let has_any_visible = (show_claude && !claude_items.is_empty())
+                    || (show_codex && !codex_items.is_empty())
+                    || (show_agy && !agy_items.is_empty())
+                    || (show_free
+                        && (!oc_zen_free.is_empty()
+                            || !oc_openrouter.is_empty()
+                            || !oc_copilot.is_empty()
+                            || !oc_groq.is_empty()
+                            || !oc_other_active.is_empty()
+                            || !oc_go_inactive.is_empty()));
+
+                // Stage 2: Linear/Raycast minimal drill-down model selector (316px, matches Stage 1)
+                v_flex()
+                    .w(px(320.))
+                    .max_h(px(476.))
+                    .p(px(2.))
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id("model-stage2-back")
+                                                    .size(px(24.))
+                                                    .rounded(px(8.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(move |s| s.bg(hover_bg))
+                                                    .tooltip(|w, cx| make_wrapped_tooltip("Volver a ajustes del modelo".into(), w, cx))
+                                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                        view_back.update(cx, |this, cx| {
+                                                            this.model_picker_browse = false;
+                                                            cx.notify();
+                                                        });
+                                                    }))
+                                                    .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.)).text_color(muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child("Modelos"),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("pop-open-bench-btn")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded(px(8.))
+                                            .items_center()
+                                            .gap_1()
+                                            .cursor_pointer()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                view_cmp.update(cx, |this, cx| {
+                                                    this.model_picker_browse = false;
+                                                    this.active_modal = Some(ActiveModal::Usage);
+                                                    this.refresh_all_accounts_telemetry(cx);
+                                                    cx.notify();
+                                                });
+                                                dismiss(pop, window, cx);
+                                            }))
+                                            .child("Comparativa")
+                                            .child(Icon::new(LucideIconName::ExternalLink).size(px(10.5))),
+                                    ),
+                            )
+                            .child(
+                                // Integrated search pill (icon + borderless input + clear inside one frame)
+                                h_flex()
+                                    .w_full()
+                                    .h(px(30.))
+                                    .px_2p5()
+                                    .rounded(px(10.))
+                                    .bg(surface_subtle)
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(Input::new(&search_input_ui).xsmall().appearance(false)),
+                                    )
+                                    .when(has_search, |bar| {
+                                        bar.child(
+                                            div()
+                                                .id("clear-model-search")
+                                                .size(px(18.))
+                                                .rounded_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .on_click(pop_cx.listener(move |_, _, window, cx| {
+                                                    search_input_clear.update(cx, |i, cx| i.set_value("", window, cx));
+                                                }))
+                                                .child(Icon::new(LucideIconName::Close).size(px(11.)).text_color(muted)),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                // Segmented provider pill bar
+                                h_flex()
+                                    .w_full()
+                                    .p(px(2.))
+                                    .rounded(px(10.))
+                                    .bg(surface_subtle)
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .children(provider_tabs.into_iter().enumerate().map(|(pi, (pkey, plabel, pslug, pdot))| {
+                                        let is_on = active_provider == pkey;
+                                        let vp = view.clone();
+                                        let icon_col = pdot.unwrap_or(if is_dark { rgb(0xe4e4e7) } else { rgb(0x27272a) });
+                                        h_flex()
+                                            .id(("model-prov-tab", pi))
+                                            .flex_1()
+                                            .py(px(3.5))
+                                            .rounded(px(8.))
+                                            .border_1()
+                                            .border_color(if is_on { hairline_strong } else { rgba(0x00000000) })
+                                            .bg(if is_on { surface_elevated } else { rgba(0x00000000) })
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_1()
+                                            .cursor_pointer()
+                                            .when(!is_on, |d| d.hover(move |s| s.bg(hover_bg)))
+                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                vp.update(cx, |this, cx| {
+                                                    this.model_provider_tab = pkey;
+                                                    cx.notify();
+                                                });
+                                            }))
+                                            .when_some(pslug, |tab, slug| {
+                                                let mark = if slug == "free" {
+                                                    Icon::new(LucideIconName::Sparkles)
+                                                        .size(px(11.))
+                                                        .text_color(gpui::rgb_to_hsla(icon_col))
+                                                        .into_any_element()
+                                                } else {
+                                                    crate::usage_ring::provider_mark_by_slug(slug, icon_col, 11.)
+                                                };
+                                                tab.child(mark)
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .font_weight(if is_on {
+                                                        gpui::FontWeight::SEMIBOLD
+                                                    } else {
+                                                        gpui::FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if is_on { fg } else { muted })
+                                                    .child(plabel),
+                                            )
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("model-pop-scroll")
+                            .w_full()
+                            .max_h(px(310.))
+                            .overflow_y_scroll()
+                            .pr_1()
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .when(!has_any_visible, |col| {
+                                        col.child(
+                                            div()
+                                                .w_full()
+                                                .py_6()
+                                                .text_center()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child("Sin modelos que coincidan"),
+                                        )
+                                    })
+                                    .when(show_claude && !claude_items.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Claude Code", "Anthropic · CLI", "claude", kind_accent(AgentKind::ClaudeCode, is_dark), claude_items, pop_cx))
+                                    })
+                                    .when(show_codex && !codex_items.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Codex CLI", "OpenAI · CLI", "openai", kind_accent(AgentKind::CodexCli, is_dark), codex_items, pop_cx))
+                                    })
+                                    .when(show_agy && !agy_items.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Antigravity", "Cuenta Google · Gemini", "antigravity", kind_accent(AgentKind::Antigravity, is_dark), agy_items, pop_cx))
+                                    })
+                                    .when(show_free && !oc_zen_free.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", "Gratis ($0 · opencode/*)", "opencode", if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))
+                                    })
+                                    .when(show_free && !oc_openrouter.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "OpenRouter", "Gratis :free / API", "openrouter", if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
+                                    })
+                                    .when(show_free && !oc_copilot.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", "Free 0x · github-copilot/*", "copilot", if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
+                                    })
+                                    .when(show_free && !oc_groq.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Groq", "Inferencia rápida · groq/*", "groq", if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
+                                    })
+                                    .when(show_free && !oc_other_active.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Google API / Otros", "google/* y rutas custom", "gemini", if is_dark { rgb(0x77a7ff) } else { rgb(0x2563eb) }, oc_other_active, pop_cx))
+                                    })
+                                    .when(show_free && !oc_go_inactive.is_empty(), |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Go (opcional)", "Requiere plan OpenCode Go", "opencode", rgb(0xf59e0b), oc_go_inactive, pop_cx))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        // Quiet minimal footer actions
+                        h_flex()
+                            .pt_1p5()
+                            .border_t_1()
+                            .border_color(hairline)
+                            .justify_between()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .id("pop-sync-live-btn")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(8.))
+                                    .items_center()
+                                    .gap_1p5()
+                                    .cursor_pointer()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                    .tooltip(|w, cx| {
+                                        make_wrapped_tooltip(
+                                            "Detecta modelos nuevos automáticamente desde agy models, Codex cache, OpenCode y Claude".into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                        view_sync.update(cx, |this, cx| {
+                                            this.sync_discovered_models_async(cx);
+                                        });
+                                    }))
+                                    .child(Icon::new(LucideIconName::RefreshCw).size(px(11.5)))
+                                    .child(if models_syncing {
+                                        "Sincronizando…".to_string()
+                                    } else {
+                                        format!("Sync ({discovered_count})")
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .id("pop-add-model-btn")
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(8.))
+                                    .items_center()
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                        view_add.update(cx, |this, cx| {
+                                            this.model_picker_browse = false;
+                                            this.active_modal = Some(ActiveModal::Models);
+                                            cx.notify();
+                                        });
+                                        dismiss(pop, window, cx);
+                                    }))
+                                    .child(Icon::new(LucideIconName::Plus).size(px(11.5)))
+                                    .child("Añadir modelo"),
+                            ),
+                    )
+                    .into_any_element()
+}

@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cockpit — Orquestador Nativo Multi-IA para Escritorio y Móvil</title>
+  <meta name="description" content="Unifica Claude Code, Codex CLI, Antigravity y OpenCode en una sola app nativa Rust/GPUI con apps nativas para iOS y Android." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/mockups.css" />
+  <link rel="stylesheet" href="/pricing.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
+          <path d="M8 8H44L56 20H20V36L8 24Z" />
+          <path d="M56 56H20L8 44H44V28L56 40Z" />
+        </svg>
+        <span>Cockpit</span>
+      </a>
+
+      <nav class="topnav" aria-label="Navegación principal">
+        <a href="#vista-real">Vista real</a>
+        <a href="#capacidades">Capacidades</a>
+        <a href="#telemetria">Telemetría</a>
+        <a href="#planes">Planes</a>
+        <a href="#descargar">Descargar</a>
+      </nav>
+
+      <a class="btn-primary" href="#descargar">Descargar</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="hero-kicker">Windows · macOS · Linux · Android · iOS</p>
+          <h1>Un solo espacio nativo para todas tus IAs de ingeniería y creación.</h1>
+          <p class="hero-sub">
+            Cockpit reúne Claude Code, Codex CLI, Antigravity y OpenCode en una app de escritorio Rust + GPUI sin Electron, sincronizada con cifrado AES-256-GCM en tu iPhone y Android.
+          </p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="#descargar">Descargar para tu sistema</a>
+            <a class="btn-secondary" href="#vista-real">Probar vista real PC y móvil</a>
+          </div>
+        </div>
+
+        <div class="hero-meta-strip" aria-label="Datos técnicos verificables">
+          <div class="hero-stat">
+            <strong class="tabular">4 motores</strong>
+            <span>Claude · Codex · AGY · OpenCode</span>
+          </div>
+          <div class="hero-stat">
+            <strong class="tabular">5 plataformas</strong>
+            <span>Win · Mac · Linux · Kotlin · SwiftUI</span>
+          </div>
+          <div class="hero-stat">
+            <strong class="tabular">AES-256-GCM</strong>
+            <span>Wi-Fi local + failover 4G cifrado</span>
+          </div>
+          <div class="hero-stat">
+            <strong class="tabular">100% local</strong>
+            <span>Telemetría y estado en tu equipo</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="vista-real" class="showcase-section" aria-label="Vista real interactiva de Cockpit en PC y teléfono">
+      <div class="container">
+        <div class="showcase-bar">
+          <div class="seg-group" role="group" aria-label="Cambiar dispositivo visible">
+            <button type="button" class="seg-btn" data-view-btn="both" aria-pressed="true">PC + Teléfono</button>
+            <button type="button" class="seg-btn" data-view-btn="pc" aria-pressed="false">Solo PC</button>
+            <button type="button" class="seg-btn" data-view-btn="mobile" aria-pressed="false">Solo Teléfono</button>
+          </div>
+
+          <div class="seg-group" role="group" aria-label="Elegir flujo de demostración">
+            <button type="button" class="seg-btn" data-scenario-btn="code" aria-pressed="true">Código Multi-IA</button>
+            <button type="button" class="seg-btn" data-scenario-btn="roblox" aria-pressed="false">Roblox Studio</button>
+            <button type="button" class="seg-btn" data-scenario-btn="blender" aria-pressed="false">Blender 3D</button>
+            <button type="button" class="seg-btn" data-scenario-btn="lab" aria-pressed="false">Mate y Música</button>
+          </div>
+
+          <div class="seg-group" role="group" aria-label="Alternar modo real de Cockpit">
+            <button type="button" class="seg-btn" data-mode-btn="pro" aria-pressed="true">Modo Pro</button>
+            <button type="button" class="seg-btn" data-mode-btn="simple" aria-pressed="false">Modo Sencillo</button>
+          </div>
+        </div>
+
+        <div id="stage-grid" class="stage-grid" data-view="both">
+          <!-- REAL PC DESKTOP MOCKUP (Exact crates/ui/src/theme.rs + sidebar + header + composer) -->
+          <div class="pc-window" aria-label="Vista real de Cockpit en escritorio">
+            <aside id="pc-sidebar" class="pc-sidebar">
+              <div class="pc-sb-top">
+                <div class="pc-sb-brand">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
+                    <path d="M8 8H44L56 20H20V36L8 24Z" />
+                    <path d="M56 56H20L8 44H44V28L56 40Z" />
+                  </svg>
+                  <span>Cockpit</span>
+                </div>
+                <button type="button" id="pc-sidebar-collapse" class="pc-icon-btn" aria-label="Ocultar barra lateral del PC">◧</button>
+              </div>
+
+              <button type="button" class="pc-new-chat" data-scenario-thread="code">
+                <span>+ Chat nuevo</span>
+                <kbd data-pc-pro-only>Ctrl+N</kbd>
+              </button>
+
+              <div class="pc-sb-scroll">
+                <div>
+                  <div class="pc-sb-label">Fijados</div>
+                  <button type="button" class="pc-thread-btn active" data-scenario-thread="code">Optimizar servidor remoto E2EE</button>
+                </div>
+
+                <div data-pc-pro-only>
+                  <div class="pc-sb-label">Proyectos</div>
+                  <div class="pc-folder">▾ agent-orchestrator</div>
+                  <button type="button" class="pc-thread-btn" data-scenario-thread="roblox">Auditar RemoteEvent + Playtest</button>
+                  <div class="pc-folder">▾ cyber-props-3d</div>
+                  <button type="button" class="pc-thread-btn" data-scenario-thread="blender">Generar + optimizar mascota &lt;10k</button>
+                </div>
+
+                <div>
+                  <div class="pc-sb-label">Recientes</div>
+                  <button type="button" class="pc-thread-btn" data-scenario-thread="lab">Lean 4 + análisis LUFS y acordes</button>
+                </div>
+              </div>
+
+              <div class="pc-sb-footer">
+                <div class="pc-account-row">
+                  <div class="pc-avatar">U</div>
+                  <div class="pc-account-meta">
+                    <strong>Usuario · Cuentas</strong>
+                    <span id="pc-account-sub">Codex CLI · Conectado</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            <div class="pc-main">
+              <div class="pc-header">
+                <div class="pc-breadcrumb">
+                  <span id="pc-breadcrumb-proj" class="proj" data-pc-pro-only>agent-orchestrator</span>
+                  <span class="sep" data-pc-pro-only>/</span>
+                  <span id="pc-breadcrumb-title" class="title">Optimizar servidor remoto E2EE</span>
+                </div>
+                <div class="pc-header-right">
+                  <span id="pc-header-tokens" class="pc-hdr-pill tabular" data-pc-pro-only>48.2k tok</span>
+                  <button type="button" id="pc-explorer-toggle" class="pc-hdr-pill" data-pc-pro-only aria-pressed="false" hidden>
+                    <span class="pc-live-dot" aria-hidden="true"></span>
+                    <span>Explorer</span>
+                  </button>
+                  <div class="pc-panels-wrap" data-pc-pro-only>
+                    <button type="button" id="pc-panels-btn" class="pc-hdr-icon-btn" aria-label="Paneles y vistas" aria-expanded="false" title="Paneles y vistas (Diff, Línea temporal, Subagentes, Cuenta)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><line x1="15" y1="3" x2="15" y2="21" /></svg>
+                      <span id="pc-panels-dot" class="pc-panels-dot" aria-hidden="true"></span>
+                    </button>
+                    <div id="pc-panels-menu" class="pc-popover-menu" role="menu" hidden>
+                      <div class="pc-pop-head">PANELES Y VISTAS</div>
+                      <button type="button" class="pc-pop-item" id="pc-menu-timeline" role="menuitem"><span>Línea temporal</span><span id="pc-menu-timeline-badge" class="pc-pop-badge on">Activo</span></button>
+                      <button type="button" class="pc-pop-item" id="pc-menu-explorer" role="menuitem"><span>Roblox Explorer</span><span id="pc-menu-explorer-badge" class="pc-pop-badge">Off</span></button>
+                      <div class="pc-pop-sep"></div>
+                      <div class="pc-pop-item muted" role="menuitem"><span>Revisión de código (Diff)</span><span class="pc-pop-badge">+38 -11</span></div>
+                      <div class="pc-pop-item muted" role="menuitem"><span>Cuenta y cuotas</span><span id="pc-menu-quota-badge" class="pc-pop-badge">78%</span></div>
+                      <div class="pc-pop-item muted" role="menuitem"><span>Vista dividida (Bifurcar)</span><span class="pc-pop-badge">⌘\</span></div>
+                    </div>
+                  </div>
+                  <button type="button" id="pc-fullscreen-btn" class="pc-hdr-icon-btn" aria-label="Pantalla completa (F11)" title="Pantalla completa (F11)">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pc-body-split">
+                <nav id="pc-timeline-rail" class="pc-timeline-rail" aria-label="Línea temporal del chat" data-pc-pro-only></nav>
+
+                <div class="pc-chat-col">
+                  <div id="pc-feed" class="pc-feed" aria-live="polite"></div>
+
+                  <form id="pc-composer-form" class="pc-composer">
+                    <label for="pc-composer-input" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;">Escribir mensaje en Cockpit PC</label>
+                    <input id="pc-composer-input" class="pc-composer-input" type="text" placeholder="Escribe un prompt para probar la sincronización PC ↔ Teléfono…" />
+                    <div class="pc-composer-bar">
+                      <div class="pc-comp-left">
+                        <button type="button" id="pc-model-pill" class="pc-pill-auto" title="Modo Automático ON: elige el mejor modelo según cuotas reales">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" class="pc-auto-spark" aria-hidden="true"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></svg>
+                          <span id="pc-model-label" class="pc-model-name">Auto · gpt-6-luna</span>
+                          <span class="pc-effort-tag">Medio</span>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="pc-chev" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+                        </button>
+                        <button type="button" id="pc-perm-btn" class="pc-pill-ghost" data-pc-pro-only title="Cambiar permisos: Editar / Lectura / Turbo">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
+                          <span id="pc-perm-label">Editar</span>
+                        </button>
+                        <button type="button" id="pc-extras-btn" class="pc-pill-ghost pc-pill-settings" data-pc-pro-only title="Ajustes de sesión: Caveman ON · MCP ligero ON">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" /></svg>
+                          <span class="pc-extras-count tabular">2</span>
+                        </button>
+                        <button type="button" id="pc-gamemode-btn" class="pc-pill-flat" data-pc-pro-only aria-pressed="false" title="Offload 1-clic a tu Laptop para dejar la PC libre">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></svg>
+                          <span id="pc-gamemode-label">Modo Juego</span>
+                        </button>
+                      </div>
+                      <div class="pc-comp-right">
+                        <button type="button" class="pc-comp-icon-btn" aria-label="Adjuntar archivo o imagen" title="Adjuntar fotos, PDFs o archivos">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+                        </button>
+                        <button type="button" id="pc-voice-btn" class="pc-comp-icon-btn" aria-label="Nota de voz (Whisper)" title="Nota de voz con Whisper">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
+                        </button>
+                        <button type="button" id="pc-usage-btn" class="pc-usage-pill" data-pc-pro-only title="Cuota restante real en tus cuentas conectadas">
+                          <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2.2" /><circle id="pc-usage-arc" cx="10" cy="10" r="7" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="44" stroke-dashoffset="10" transform="rotate(-90 10 10)" /></svg>
+                          <span id="pc-usage-pct" class="tabular">78%</span>
+                        </button>
+                        <button type="submit" class="pc-send-circle" aria-label="Enviar mensaje desde PC">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+
+                <aside id="pc-explorer-panel" class="pc-explorer" hidden aria-label="Roblox Studio Explorer en vivo">
+                  <div class="pc-exp-head">
+                    <span>Roblox Explorer</span>
+                    <span class="mono" style="font-size:10px;color:#4ade80;">Edit · $0</span>
+                  </div>
+                  <div class="pc-exp-tree">
+                    <button type="button" class="pc-exp-node" data-roblox-ref="`game.Workspace [Workspace]`">▾ Workspace</button>
+                    <button type="button" class="pc-exp-node child" data-roblox-ref="`game.Workspace.Lobby [Model]`">Lobby [Model]</button>
+                    <button type="button" class="pc-exp-node" data-roblox-ref="`game.ServerScriptService [ServerScriptService]`">▾ ServerScriptService</button>
+                    <button type="button" class="pc-exp-node child" data-roblox-ref="`game.ServerScriptService.ShopHandler [Script]`">ShopHandler [Script]</button>
+                    <button type="button" class="pc-exp-node" data-roblox-ref="`game.ReplicatedStorage.Remotes [Folder]`">▾ ReplicatedStorage</button>
+                    <button type="button" class="pc-exp-node child" data-roblox-ref="`game.ReplicatedStorage.Remotes.BuyItem [RemoteEvent]`">BuyItem [RemoteEvent]</button>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </div>
+
+          <!-- REAL MOBILE PHONE MOCKUP (Exact ios/CockpitMobile & android/ dark graphite UI) -->
+          <div class="phone-wrap">
+            <div class="phone-frame" aria-label="Vista real de Cockpit en iPhone y Android">
+              <div class="phone-notch" aria-hidden="true"><span></span></div>
+
+              <div class="mob-topbar">
+                <button type="button" id="mob-drawer-open" class="mob-icon-btn" aria-label="Abrir menú lateral del teléfono">☰</button>
+                <div class="mob-title-block">
+                  <strong id="mob-title">Optimizar servidor remoto E2EE</strong>
+                  <span id="mob-sub">Mi PC · Wi-Fi local</span>
+                </div>
+                <div class="mob-node-pill">
+                  <span class="mob-green-dot" aria-hidden="true"></span>
+                  <span>Mi PC</span>
+                </div>
+              </div>
+
+              <div id="mob-chat" class="mob-chat" aria-live="polite"></div>
+
+              <div class="mob-dock">
+                <form id="mob-composer-form" class="mob-composer-card">
+                  <label for="mob-input" style="position:absolute;width:1px;height:1px;overflow:hidden;">Escribir mensaje en Cockpit móvil</label>
+                  <input id="mob-input" class="mob-input" type="text" placeholder="Guiar en vivo o escribir prompt…" />
+                  <div class="mob-hairline"></div>
+                  <div class="mob-dock-row">
+                    <div class="mob-pills">
+                      <span class="mob-auto-pill"><span class="spark">✦</span> Auto · Medio ▾</span>
+                      <span id="mob-perm-pill" class="mob-perm-pill">Editar</span>
+                    </div>
+                    <div class="mob-actions">
+                      <button type="button" class="mob-mic-btn" aria-label="Dictar nota de voz en el teléfono">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                          <line x1="12" y1="19" x2="12" y2="22" />
+                        </svg>
+                      </button>
+                      <button type="submit" class="mob-send-btn" aria-label="Enviar mensaje desde el teléfono">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <line x1="12" y1="19" x2="12" y2="5" />
+                          <polyline points="5 12 12 5 19 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+
+              <div id="mob-drawer-backdrop" class="mob-drawer-backdrop" hidden>
+                <div class="mob-drawer" role="dialog" aria-label="Menú de Cockpit Mobile">
+                  <div class="mob-drawer-head">
+                    <span>Cockpit Mobile</span>
+                    <button type="button" id="mob-drawer-close" class="mob-icon-btn" aria-label="Cerrar menú móvil">✕</button>
+                  </div>
+                  <button type="button" class="mob-drawer-item active" data-scenario-thread="code">Optimizar servidor remoto E2EE</button>
+                  <button type="button" class="mob-drawer-item" data-scenario-thread="roblox">Auditar RemoteEvent + Playtest</button>
+                  <button type="button" class="mob-drawer-item" data-scenario-thread="blender">Generar + optimizar mascota &lt;10k</button>
+                  <button type="button" class="mob-drawer-item" data-scenario-thread="lab">Lean 4 + análisis LUFS y acordes</button>
+                  <div class="mob-hairline" style="margin-top:auto;"></div>
+                  <button type="button" id="mob-drawer-mode" class="mob-drawer-item">Cambiar a Modo Sencillo</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="capacidades" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Seis verticales integrados a $0 en herramientas locales</p>
+          <h2>Orquestación multi-IA diseñada para ahorrar tokens y trabajar en herramientas reales.</h2>
+          <p>Desde código y pruebas formales hasta escenas 3D, juegos de Roblox, producción musical y edición audiovisual por MCP.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card wide">
+            <span class="bento-num">01. Multi-IA, IA Local y Ahorro de Tokens</span>
+            <h3>CLIs, IA Local (Ollama / LM Studio / llama.cpp), cualquier API y 9 lenguajes</h3>
+            <p>Auto-detecta modelos locales a $0, conecta cualquier API (OpenRouter, DeepSeek, Groq, Anthropic con prompt caching, Gemini o endpoints propios) y edita por símbolo con LSP en Rust, Python, TypeScript, Go, Swift, Kotlin, Luau, C/C++ y C# ahorrando hasta 65% de tokens.</p>
+            <div class="bento-meta">Ollama · LM Studio · llama.cpp · OpenAI-Compat · 9 LSPs · Edición por símbolo</div>
+          </article>
+
+          <article class="bento-card narrow">
+            <span class="bento-num">02. Roblox Studio y Blender 3D</span>
+            <h3>Explorer en vivo a $0 y pipeline 3D listo para juego</h3>
+            <p>Navega Workspace y ServerScriptService directo desde el panel derecho, audita 14 reglas de seguridad Luau y optimiza mallas 3D bajo 10k triángulos con LODs y Cage Atlas Y+.</p>
+            <div class="bento-meta">StudioMCP · Auditor 14 reglas · Quadriflow · LOD0/1/2</div>
+          </article>
+
+          <article class="bento-card narrow">
+            <span class="bento-num">03. Matemáticas y Demostración Formal</span>
+            <h3>Lean 4 + Pantograph RPC, Z3, SymPy y Radar de Novedad</h3>
+            <p>Consulta OEIS, arXiv y Mathlib Loogle en paralelo, verifica pruebas sin sorry ni axiomas espurios y combina solvers simbólicos y SAT/DRAT en un solo laboratorio.</p>
+            <div class="bento-meta">lean-lsp-mcp · Pantograph · Z3 · CaDiCaL195 · PySR</div>
+          </article>
+
+          <article class="bento-card wide">
+            <span class="bento-num">04. Música, Audio AI y Video Studio</span>
+            <h3>DAWs por MCP, análisis ITU-R BS.1770-4 y edición con DaVinci y Remotion</h3>
+            <p>Conecta REAPER, FL Studio, Ableton y DaVinci Resolve Studio en un clic. Integra análisis LUFS/True Peak, audio a MIDI, stems BS-Roformer, TTS Kokoro, clonación F5-TTS y video programático en Remotion.</p>
+            <div class="bento-meta">DaVinci Resolve MCP · Remotion · Kokoro · BS-Roformer · ACE-Step</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="telemetria" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Telemetría 100% local-first (cero prompts ni código enviados a terceros)</p>
+          <h2>Mide velocidad real, ahorro de cuota y salud de cada herramienta.</h2>
+          <p>Cockpit registra eventos estructurados en tu máquina para detectar cuellos de botella, fallos de red móvil y regresiones automáticamente.</p>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="tel-card">
+            <strong class="mono">TTFT + p95</strong>
+            <div class="tel-title">Latencia y tok/s por modelo</div>
+            <p>Registra tiempo al primer token, velocidad real de generación y porcentaje de acierto de KV-cache.</p>
+          </div>
+          <div class="tel-card">
+            <strong class="mono">Diffs &amp; Evals</strong>
+            <div class="tel-title">Aceptación y auto-estilo</div>
+            <p>Calcula cuántos hunks aceptas sin deshacer y destila reglas concretas en .cockpit/rules/style.md.</p>
+          </div>
+          <div class="tel-card">
+            <strong class="mono">LAN ↔ 4G</strong>
+            <div class="tel-title">Salud móvil y E2EE</div>
+            <p>Mide RTT local vs Relay 4G, cantidad de failovers automáticos y verificación de sobres AES-256-GCM.</p>
+          </div>
+          <div class="tel-card">
+            <strong class="mono">6 Verticales</strong>
+            <div class="tel-title">Éxito y crashes locales</div>
+            <p>Rastrea tasa de éxito por dominio (Blender, Roblox, Audio, Mate, Música, Video) y cierres recuperables.</p>
+          </div>
+        </div>
+
+        <a class="btn-secondary" href="/observatory">Abrir Observatorio completo de telemetría</a>
+      </div>
+    </section>
+
+    <section id="planes" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Modelo comunitario · 100% Opcional · Cero reventa de tokens</p>
+          <h2>Gratis para siempre en tu PC y Wi-Fi; paga solo si quieres nube 4G o GPU.</h2>
+          <p>Nunca bloqueamos tus CLIs, tus API keys ni tus modelos locales. Los planes financian exclusivamente el Relay 4G cifrado, GPU 3D/Audio bajo demanda y herramientas de equipo.</p>
+        </div>
+        <div id="pricing-app" class="pricing-shell"></div>
+      </div>
+    </section>
+
+    <section id="descargar" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Descarga directa y compilación reproducible</p>
+          <h2>Instala Cockpit en tu PC y enlaza tu teléfono en menos de 2 minutos.</h2>
+          <p>Selecciona tu plataforma para obtener el paquete más reciente o el comando de instalación nativa.</p>
+        </div>
+
+        <div class="download-shell">
+          <div class="download-panel">
+            <div class="os-tabs" role="tablist" aria-label="Plataformas soportadas">
+              <button type="button" class="os-tab" role="tab" data-os-tab="windows" aria-selected="true">Windows</button>
+              <button type="button" class="os-tab" role="tab" data-os-tab="macos" aria-selected="false">macOS</button>
+              <button type="button" class="os-tab" role="tab" data-os-tab="linux" aria-selected="false">Linux</button>
+              <button type="button" class="os-tab" role="tab" data-os-tab="android" aria-selected="false">Android</button>
+              <button type="button" class="os-tab" role="tab" data-os-tab="ios" aria-selected="false">iOS</button>
+            </div>
+
+            <h3 id="dl-platform-title" style="margin:0 0 4px;font-size:20px;">Cockpit para Windows</h3>
+            <p id="dl-platform-sub" style="margin:0;color:var(--page-muted);font-size:13.5px;">Windows 10 / 11 (x64) · Binario nativo Rust + GPUI</p>
+
+            <div class="dl-cmd-box">
+              <code id="dl-command"></code>
+              <button type="button" id="dl-copy-cmd" class="btn-secondary" style="padding:6px 12px;font-size:12px;">Copiar comando</button>
+            </div>
+
+            <ul id="dl-notes" class="dl-notes"></ul>
+
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">
+              <a id="dl-primary-link" class="btn-primary" href="https://github.com/M4QSZ/agent-orchestrator/releases/latest" target="_blank" rel="noreferrer">Descargar Cockpit-windows-x86_64.zip</a>
+              <span id="dl-artifact" class="mono" style="font-size:12.5px;color:var(--page-dim);">Cockpit-windows-x86_64.zip</span>
+            </div>
+          </div>
+
+          <div class="beta-box">
+            <h3>Acceso a Beta Cerrada</h3>
+            <p>Deja tu correo para recibir las builds firmadas (Authenticode, Apple Developer ID y TestFlight) cuando estén listas.</p>
+            <form id="beta-form" class="beta-form" novalidate>
+              <label for="beta-email">Correo electrónico</label>
+              <input id="beta-email" type="email" autocomplete="email" placeholder="tu@correo.com" required />
+              <button type="submit" class="btn-primary">Solicitar acceso Beta</button>
+              <div id="beta-feedback" class="beta-feedback" aria-live="polite"></div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Cockpit (agent-orchestrator) · Rust + GPUI · Kotlin · SwiftUI</span>
+      <div class="footer-links">
+        <a href="#vista-real">Vista real</a>
+        <a href="#planes">Planes</a>
+        <a href="/observatory">Observatorio</a>
+        <a href="#descargar">Descargas</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+  <script type="module" src="/pricing.js"></script>
+</body>
+</html>

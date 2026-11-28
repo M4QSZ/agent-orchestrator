@@ -1,0 +1,445 @@
+//! Contenedor principal del chat, vista dividida y navegación de turnos visibles.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn fork_active_thread(&mut self, cx: &mut Context<Self>) {
+        let Some(orig_id) = self.active_thread else {
+            return;
+        };
+        let Some(orig_ix) = self.threads.iter().position(|t| t.id == orig_id) else {
+            return;
+        };
+        let fork_id = AgentId::new();
+        let mut cloned_turns = Vec::with_capacity(self.threads[orig_ix].turns.len());
+        for t in &self.threads[orig_ix].turns {
+            self.next_turn_uid += 1;
+            cloned_turns.push(ChatTurn {
+                id: self.next_turn_uid,
+                is_user: t.is_user,
+                user_text: t.user_text.clone(),
+                attachments: t.attachments.clone(),
+                kind: t.kind,
+                model_label: t.model_label.clone(),
+                working_dir: t.working_dir.clone(),
+                status: if matches!(t.status, AgentStatus::Completed | AgentStatus::Error | AgentStatus::Idle) {
+                    t.status
+                } else {
+                    AgentStatus::Completed
+                },
+                status_reason: t.status_reason.clone(),
+                thinking_text: t.thinking_text.clone(),
+                show_thinking: false,
+                analyzed_files: t.analyzed_files.clone(),
+                show_analyzed: false,
+                modified_files: t.modified_files.clone(),
+                show_diffs: false,
+                markdown_text: t.markdown_text.clone(),
+                frozen_markdown: t.frozen_markdown.clone(),
+                markdown_state: t.markdown_state.clone(),
+                ansi_parser: AnsiParser::new(),
+                ansi_lines: Vec::new(),
+                show_raw: false,
+                tools: t.tools.clone(),
+                show_tools: false,
+                usage: t.usage.clone(),
+                error_text: t.error_text.clone(),
+                cached_image_paths: t.cached_image_paths.clone(),
+                task_plan: t.task_plan.clone(),
+                show_tasks: false,
+                compacted_note: t.compacted_note.clone(),
+            });
+        }
+        let orig = &self.threads[orig_ix];
+        let base_title = orig.title.trim_end_matches(" · Rama").trim();
+        let fork_title = format!("{base_title} · Rama");
+        let forked = ChatThread {
+            id: fork_id,
+            title: fork_title,
+            working_dir: orig.working_dir.clone(),
+            turns: cloned_turns,
+            active_run_id: None,
+            active_turn_ix: None,
+            interrupting: false,
+            last_kind: orig.last_kind,
+            last_model_label: orig.last_model_label.clone(),
+            model_selection: orig.model_selection.clone(),
+            permission_profile: orig.permission_profile,
+            cli_sessions: [None, None, None, None],
+            cli_synced_turns: [0, 0, 0, 0],
+            cli_epoch_start: [0, 0, 0, 0],
+            cli_epoch_lean: [false; 4],
+            compact_pending: false,
+            draft_text: String::new(),
+            draft_attachments: Vec::new(),
+            cached_images: orig.cached_images.clone(),
+            queue_paused: false,
+            queued_prompts: Vec::new(),
+            auto_resume_at: None,
+            auto_resume_prompt: None,
+            usage: UsageTotals::default(),
+            quota: None,
+            pinned: false,
+            worktree: None,
+            needs_attention: None,
+            action_plan: None,
+            action_plan_collapsed: false,
+        };
+        self.threads.insert(orig_ix + 1, forked);
+        self.split_thread = Some(orig_id);
+        self.active_thread = Some(fork_id);
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn render_split_companion_pane(&self, thread: &ChatThread, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let peer_id = thread.id;
+        let title = thread.title.clone();
+        let model_lbl = format!("{} · {}", kind_short(thread.last_kind), thread.last_model_label);
+        let turns_preview: Vec<(bool, String, String)> = thread
+            .turns
+            .iter()
+            .rev()
+            .take(18)
+            .rev()
+            .map(|t| {
+                let text = if t.is_user {
+                    t.user_text.clone()
+                } else if !t.markdown_text.is_empty() {
+                    t.markdown_text.clone()
+                } else {
+                    t.error_text.clone().unwrap_or_default()
+                };
+                let label = if t.is_user {
+                    "Tú".to_string()
+                } else {
+                    format!("{} · {}", kind_short(t.kind), t.model_label)
+                };
+                (t.is_user, label, text)
+            })
+            .collect();
+
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .border_r_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .bg(cx.theme().sidebar)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .truncate()
+                                    .child(format!("Ventana 1 · {title}")),
+                            )
+                            .child(div().text_size(px(10.)).text_color(muted).truncate().child(model_lbl)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(
+                                Button::new("split-focus-left-btn")
+                                    .xsmall()
+                                    .primary()
+                                    .label("Escribir aquí")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let prev = this.active_thread;
+                                        this.active_thread = Some(peer_id);
+                                        this.split_thread = prev.filter(|&id| id != peer_id);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("split-close-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Close)
+                                    .tooltip("Cerrar vista dividida (los 2 chats siguen guardados)")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.split_thread = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("split-companion-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .children(turns_preview.into_iter().map(|(is_user, who, body)| {
+                                v_flex()
+                                    .p_2p5()
+                                    .gap_1()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(border)
+                                    .bg(if is_user { cx.theme().accent } else { cx.theme().sidebar })
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(muted)
+                                            .child(who),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .whitespace_normal()
+                                            .child(clip_chars(&body, 1400)),
+                                    )
+                            })),
+                    ),
+            )
+    }
+
+    // =========================================================================
+    // Rendering: Main Chat Feed + Hero + Floating Composer + Full-Height Timeline
+    // =========================================================================
+    pub(in crate::app) fn render_main_chat(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.active_thread_ref();
+        let split_peer = self
+            .split_thread
+            .filter(|&sid| Some(sid) != self.active_thread)
+            .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
+
+        let show_timeline = if split_peer.is_some() {
+            None
+        } else {
+            active.filter(|thread| {
+                self.chat_timeline_open
+                    && thread.turns.iter().filter(|t| t.is_user).count() >= 2
+            })
+        };
+
+        h_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .items_stretch()
+            .when(split_peer.is_some(), |row| row.pt(px(34.)))
+            .when_some(show_timeline, |row, thread| {
+                row.child(self.render_chat_timeline(thread, cx))
+            })
+            .when_some(split_peer, |row, peer| {
+                row.child(self.render_split_companion_pane(peer, cx))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .h_full()
+                    .when(split_peer.is_some(), |col| {
+                        let active_title = active.map(|t| t.title.clone()).unwrap_or_else(|| "Chat activo".into());
+                        col.child(
+                            h_flex()
+                                .px_3()
+                                .py_1p5()
+                                .border_b_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().sidebar)
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .truncate()
+                                        .child(format!("Ventana 2 (Activa) · {active_title}")),
+                                ),
+                        )
+                    })
+                    .child({
+                        let bg_solid = cx.theme().background;
+                        let bottom_fade = gpui::linear_gradient(
+                            180.,
+                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
+                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.92, ..bg_solid }, 1.0),
+                        );
+                        v_flex()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_x_hidden()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
+                                        self.render_messages_feed(thread, cx).into_any_element()
+                                    } else {
+                                        div()
+                                            .id("chat-welcome-scroll")
+                                            .flex_1()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .pt(px(34.))
+                                            .pb_6()
+                                            .overflow_y_scroll()
+                                            .overflow_x_hidden()
+                                            .child(self.render_welcome_hero(cx))
+                                            .into_any_element()
+                                    })
+                                    .when(active.is_some_and(|thread| !thread.turns.is_empty()), |view| {
+                                        view.child(
+                                            Scrollbar::vertical(&self.chat_list_state)
+                                                .id("chat-scrollbar")
+                                                .mode(ScrollbarMode::Hover),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .bottom_0()
+                                            .h(px(14.))
+                                            .bg(bottom_fade),
+                                    )
+                                    .when_some(self.render_autocomplete_popup(cx), |view, popup| {
+                                        view.child(
+                                            v_flex()
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .bottom_0()
+                                                .w_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .px_4()
+                                                .pb_2()
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .max_w(px(780.))
+                                                        .child(popup),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_shrink_0()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .px_4()
+                                    .pb_5()
+                                    .pt_1p5()
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .max_w(px(780.))
+                                            .gap_0()
+                                            .when_some(self.render_continuity(cx), |dock, tray| {
+                                                dock.child(tray)
+                                            })
+                                            .child(self.render_composer_card(cx)),
+                                    ),
+                            )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    pub(in crate::app) fn sync_chat_list_state(&mut self) {
+        let desired = self
+            .active_thread
+            .and_then(|tid| self.threads.iter().find(|t| t.id == tid))
+            .map(|t| (t.id, t.turns.len()));
+        let current_count = self.chat_list_state.item_count();
+        match (self.chat_list_key, desired) {
+            (Some((prev_tid, prev_len)), Some((tid, new_len)))
+                if prev_tid == tid && prev_len == current_count =>
+            {
+                if new_len > prev_len {
+                    self.chat_list_state
+                        .splice(prev_len..prev_len, new_len - prev_len);
+                    self.chat_list_key = Some((tid, new_len));
+                } else if new_len < prev_len {
+                    self.chat_list_state.splice(new_len..prev_len, 0);
+                    self.chat_list_key = Some((tid, new_len));
+                }
+            }
+            (_, Some((tid, new_len))) => {
+                self.chat_list_state
+                    .reset_with_uniform_height(new_len, px(160.));
+                self.chat_list_state.set_follow_mode(gpui::FollowMode::Tail);
+                self.chat_list_key = Some((tid, new_len));
+            }
+            (Some(_), None) => {
+                self.chat_list_state.reset(0);
+                self.chat_list_key = None;
+            }
+            (None, None) => {
+                if current_count != 0 {
+                    self.chat_list_state.reset(0);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn scroll_chat_to_bottom(&mut self) {
+        self.sync_chat_list_state();
+        self.chat_list_state.set_follow_mode(gpui::FollowMode::Tail);
+        self.chat_list_state.scroll_to_end();
+    }
+
+    pub(in crate::app) fn jump_to_turn(&mut self, turn_ix: usize, cx: &mut Context<Self>) {
+        let Some(thread_id) = self.active_thread else {
+            return;
+        };
+        let Some(total_turns) = self
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .map(|t| t.turns.len())
+        else {
+            return;
+        };
+        if total_turns == 0 {
+            return;
+        }
+        self.sync_chat_list_state();
+        let target_ix = turn_ix.min(total_turns - 1);
+        self.chat_list_state.scroll_to(gpui::ListOffset {
+            item_ix: target_ix,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    }
+
+}

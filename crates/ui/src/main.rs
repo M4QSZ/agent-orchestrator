@@ -1,0 +1,207 @@
+//! Punto de entrada de Cockpit Desktop (`orchestrator-ui`) para Windows, macOS y Linux.
+//!
+//! Soporta ejecución directa en modo puente MCP (`--mcp-bridge`), hooks de filtrado CLI
+//! (`--claude-hook`, `--filter-exec`), sondas rápidas (`--probe-turn`, `--probe-coordinator`)
+//! y la interfaz nativa acelerada por GPU sobre GPUI CE 0.3.0.
+
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+// Sugiere GPU dedicada en portátiles Windows híbridos (NVIDIA Optimus / AMD Switchable).
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static NvOptimusEnablement: u32 = 1;
+
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+
+mod app;
+mod assets;
+mod bridge_icons;
+mod catalog;
+mod markdown_table;
+mod pairing;
+mod probe;
+mod stream_viewer;
+mod theme;
+mod tray;
+mod usage_ring;
+mod vpn_badge;
+#[cfg(target_os = "windows")]
+mod windows_shell;
+
+use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use orchestrator_runtime::OrchestratorRuntime;
+
+use crate::app::AgentCockpitApp;
+use crate::assets::CockpitAssets;
+pub(crate) use crate::theme::{apply_codex_dark_theme, hex_hsla};
+
+/// Instala un hook global de pánico que guarda backtraces en `crash.log` dentro de `app_data_dir()`.
+fn install_panic_logger() {
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let log_path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
+        let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let thread_name = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_string();
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".into()
+        };
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "\n=== PANIC {ts} [thread: {thread_name}] ===\nLocation: {loc}\nMessage: {payload}\nBacktrace:\n{bt}\n"
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            use std::io::Write as _;
+            let _ = f.write_all(entry.as_bytes());
+        }
+        orchestrator_runtime::telemetry::record_session_crash("ui_panic", 101, false);
+        prev_hook(info);
+    }));
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--exec-hidden") {
+        std::process::exit(orchestrator_runtime::bridges::run_exec_hidden(
+            &args[pos + 1..],
+        ));
+    }
+    if args.iter().any(|a| a == "--mcp-bridge") {
+        let allow_pc = args.iter().any(|a| a == "--pc-control");
+        orchestrator_runtime::mcp_server::run_stdio(allow_pc);
+        std::process::exit(0);
+    }
+    if args.iter().any(|a| a == "--claude-hook") {
+        std::process::exit(orchestrator_runtime::cli_filter::run_claude_pre_tool_hook());
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--filter-exec") {
+        std::process::exit(orchestrator_runtime::cli_filter::run_cli_filter_exec(
+            &args[pos + 1..],
+        ));
+    }
+    if let Some(pos) = args
+        .iter()
+        .position(|a| matches!(a.as_str(), "--probe-turn" | "--probe-coordinator"))
+    {
+        std::process::exit(probe::run_probe_turn(
+            &args[pos + 1..],
+            args[pos] == "--probe-coordinator",
+        ));
+    }
+
+    install_panic_logger();
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "orchestrator_runtime=info,orchestrator_ui=info".into()),
+        )
+        .init();
+
+    if !tray::acquire_single_instance_or_activate_existing() {
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows_shell::set_windows_app_user_model_id();
+        orchestrator_runtime::pc_control::start_windows_console_suppressor();
+    }
+
+    let runtime =
+        OrchestratorRuntime::start().expect("Failed to start Tokio orchestrator runtime");
+    let handle = runtime.handle();
+
+    let app = gpui_kit::application().with_assets(CockpitAssets);
+
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        apply_codex_dark_theme(cx);
+
+        let init_size = cx
+            .primary_display()
+            .map(|d| {
+                let b = d.bounds().size;
+                let w = (b.width.as_f32() - 48.0).clamp(720.0, 1440.0);
+                let h = (b.height.as_f32() - 72.0).clamp(520.0, 900.0);
+                size(px(w), px(h))
+            })
+            .unwrap_or_else(|| size(px(1280.), px(820.)));
+        let bounds = Bounds::centered(None, init_size, cx);
+        let mut options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(680.), px(480.))),
+            ..TitleBar::window_options()
+        };
+        if let Some(tb) = options.titlebar.as_mut() {
+            tb.title = Some("Cockpit".into());
+        }
+
+        gpui_kit::open_window(options, cx, |window, cx| {
+            window.set_window_title("Cockpit");
+            let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
+            let app_for_close = app_entity.clone();
+            window.on_window_should_close(cx, move |_window, cx| {
+                app_for_close.read(cx).save_workspace_on_close(cx);
+                #[cfg(target_os = "windows")]
+                {
+                    if tray::allow_close_now() {
+                        tray::remove_tray_icon();
+                        true
+                    } else {
+                        let hwnd = windows_shell::apply_windows_taskbar_icon();
+                        tray::init_tray(hwnd);
+                        tray::hide_to_tray(hwnd);
+                        false
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    true
+                }
+            });
+            app_entity
+        })
+        .expect("Failed to open main window");
+
+        cx.activate(true);
+        #[cfg(target_os = "windows")]
+        {
+            let hwnd = windows_shell::apply_windows_taskbar_icon();
+            tray::init_tray(hwnd);
+            cx.spawn(async move |cx| {
+                for delay_ms in [250u64, 900u64] {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(delay_ms))
+                        .await;
+                    let _ = cx.update(|_| {
+                        let hwnd = windows_shell::apply_windows_taskbar_icon();
+                        tray::init_tray(hwnd);
+                    });
+                }
+            })
+            .detach();
+        }
+    });
+
+    #[cfg(target_os = "windows")]
+    tray::remove_tray_icon();
+}

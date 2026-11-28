@@ -1,0 +1,145 @@
+//! Tarjeta desplegable de copiado por secciones y reporte compacto de subagentes.
+
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct CopyPart {
+    pub(in crate::app) label: String,
+    pub(in crate::app) preview: String,
+    pub(in crate::app) content: String,
+}
+
+pub(in crate::app) fn format_subagent_session_report(
+    session: &orchestrator_runtime::coordination::ActiveSession,
+) -> String {
+    let mut out = format!(
+        "Subagente: {}\nMotor: {} · {}\nEstado: {}\nTokens: {} entrada / {} salida\nCarpeta: {}",
+        session.title,
+        session.engine,
+        session.model,
+        session.status,
+        session.input_tokens,
+        session.output_tokens,
+        session.working_dir.display()
+    );
+    out.push_str(&format!("\n\nArchivos modificados ({}):", session.modified_files.len()));
+    if session.modified_files.is_empty() {
+        out.push_str("\n- Ninguno");
+    } else {
+        for f in &session.modified_files {
+            out.push_str(&format!("\n- {f}"));
+        }
+    }
+    out.push_str(&format!("\n\nArchivos revisados ({}):", session.active_files.len()));
+    if session.active_files.is_empty() {
+        out.push_str("\n- Ninguno");
+    } else {
+        for f in &session.active_files {
+            out.push_str(&format!("\n- {f}"));
+        }
+    }
+    out.push_str(&format!("\n\nActividad ({}):", session.activity.len()));
+    if session.activity.is_empty() {
+        out.push_str("\n- Sin actividad registrada");
+    } else {
+        for act in &session.activity {
+            out.push_str(&format!("\n- {act}"));
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn render_copy_parts_popover(
+    pop_id: (&'static str, usize),
+    btn_id: (&'static str, usize),
+    scroll_id: (&'static str, usize),
+    item_prefix: &'static str,
+    turn_id: usize,
+    anchor: Anchor,
+    label: String,
+    tooltip: &'static str,
+    parts: std::sync::Arc<Vec<CopyPart>>,
+    is_dark: bool,
+) -> impl IntoElement {
+    style_menu_popover(
+        Popover::new(pop_id)
+            .anchor(anchor),
+        is_dark,
+    )
+        .trigger(
+            Button::new(btn_id)
+                .xsmall()
+                .outline()
+                .icon(LucideIconName::Copy)
+                .label(label)
+                .tooltip(tooltip),
+        )
+        .content(move |_, _, pop_cx| {
+            let dark_now = pop_cx.theme().is_dark();
+            let pal = floating_palette(dark_now);
+            let pop_fg = pop_cx.theme().foreground;
+            let pop_muted = pop_cx.theme().muted_foreground;
+            let card_bg = if dark_now { rgba(0xffffff06) } else { rgba(0x00000004) };
+            let row_hover = pal.row_hover;
+            v_flex()
+                .w(px(380.))
+                .gap(px(4.))
+                .child(menu_section_header("APARTADOS PARA COPIAR", pop_muted))
+                .child(
+                    div()
+                        .id(scroll_id)
+                        .w_full()
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .pr_1()
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap(px(4.))
+                                .children(parts.iter().enumerate().map(|(ix, part)| {
+                                    let preview_txt = clip_chars(&part.content, 160);
+                                    h_flex()
+                                        .w_full()
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .px_2p5()
+                                        .py_2()
+                                        .rounded(px(10.))
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .bg(card_bg)
+                                        .hover(move |s| s.bg(row_hover))
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(px(2.))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(gpui::Hsla { alpha: 0.92, ..pop_fg })
+                                                        .child(part.label.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(gpui::Hsla { alpha: 0.78, ..pop_muted })
+                                                        .whitespace_normal()
+                                                        .child(preview_txt),
+                                                ),
+                                        )
+                                        .child(
+                                            gpui_kit::component::clipboard::Clipboard::new((item_prefix, turn_id * 32 + ix))
+                                                .xsmall()
+                                                .tooltip("Copiar este apartado")
+                                                .value(part.content.clone()),
+                                        )
+                                })),
+                        ),
+                )
+        })
+}
+

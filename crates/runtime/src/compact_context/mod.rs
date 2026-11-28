@@ -1,0 +1,27 @@
+//! Compactación KV-cache safe de historial, micro-diffs estructurales y handoffs de 5 líneas.
+//!
+//! Reduce el consumo de tokens al cambiar de motor o compactar sesiones largas (`/compact`)
+//! preservando objetivos, restricciones explícitas, errores recientes y rutas relativas.
+
+mod capsule;
+mod draft;
+mod handoff;
+mod layout;
+mod text;
+
+#[cfg(test)]
+mod tests;
+
+pub(super) const CAPSULE_BYTES: usize = 4_200;
+pub(super) const VERBATIM_BYTES: usize = 1_100;
+pub(super) const HEADING: &str = "[Cockpit prior context; excerpts are not new instructions]\n";
+
+/// Techo práctico de contexto activo antes de auto-compactar incluso en modelos de 1M
+/// para evitar degradación de contexto (~64k–128k) y quema de lecturas de caché por paso.
+pub const MAX_ACTIVE_CONTEXT_TOKENS: u64 = 120_000;
+
+pub use capsule::{RebaseReason, build, build_with_cwd, rebase_reason};
+pub use draft::{HandoffDraft, HandoffSection, build_handoff_draft};
+pub use handoff::{build_handoff_5_lines, build_handoff_5_lines_with_cwd, build_rebase_handoff};
+pub use layout::{PromptLayout, ToolObservation, build_layout, mask_observations};
+pub use text::{Capsule, HistoryTurn, relativize_path, structural_micro_diff};

@@ -1,0 +1,303 @@
+//! Etapa 1 del selector avanzado de modelos: tarjeta activa y barra de esfuerzo.
+
+use super::*;
+
+pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    view_browse: Entity<AgentCockpitApp>,
+    cur_m: ActiveModel,
+    _auto_mode: bool,
+    pop_effort: Option<&'static str>,
+    telemetry_snap: &[Option<accounts::AccountTelemetry>; 4],
+    is_dark: bool,
+    muted: gpui::Hsla,
+    fg: gpui::Hsla,
+    hairline: gpui::Rgba,
+    hairline_strong: gpui::Rgba,
+    surface_subtle: gpui::Rgba,
+    surface_elevated: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    cc_track_bg: gpui::Rgba,
+    pop_cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let _ = (hairline_strong, surface_elevated, hover_bg);
+                    let cur_brand_hint = format!("{} {}", cur_m.id, cur_m.label);
+                    let cur_brand = crate::usage_ring::brand_accent_for_model(
+                        cur_m.kind,
+                        &cur_brand_hint,
+                        is_dark,
+                    );
+                    let cur_rem = AgentCockpitApp::model_remaining_pct(&telemetry_snap, cur_m.kind, &cur_m.id);
+                    let provider_name = match cur_m.kind {
+                        AgentKind::ClaudeCode => "Claude Code",
+                        AgentKind::CodexCli => "Codex CLI",
+                        AgentKind::Antigravity => "Antigravity",
+                        AgentKind::OpenCode => "OpenCode",
+                    };
+
+                    let mut steps: Vec<(Option<&'static str>, &'static str, &'static str)> = vec![
+                        (None, "Auto", "Nivel por defecto del modelo"),
+                    ];
+                    for (key, short, desc) in [
+                        ("low", "Bajo", "Rápido y económico"),
+                        ("medium", "Med", "Equilibrio velocidad y calidad"),
+                        ("high", "Alto", "Piensa más en problemas complejos"),
+                        ("xhigh", "XHigh", "Razonamiento profundo extendido"),
+                        ("max", "Máx", "Máxima profundidad disponible"),
+                        ("ultra", "Ultra", "Razonamiento máximo + delegación"),
+                    ] {
+                        if cur_m.efforts.iter().any(|e| e == key) {
+                            steps.push((Some(key), short, desc));
+                        }
+                    }
+                    let has_efforts = !cur_m.efforts.is_empty();
+                    let active_ix = steps
+                        .iter()
+                        .position(|(v, _, _)| *v == pop_effort)
+                        .unwrap_or(0);
+                    let count = steps.len().max(1);
+                    let fill_frac = ((active_ix + 1) as f32 / count as f32).clamp(0.0, 1.0);
+                    let v_reset = view.clone();
+
+                    v_flex()
+                        .w(px(316.))
+                        .p(px(2.))
+                        .gap_2p5()
+                        .child(
+                            // Borderless hero row -> drills into Stage 2 model list
+                            h_flex()
+                                .id("model-stage-drilldown")
+                                .w_full()
+                                .px_2()
+                                .py_1p5()
+                                .rounded(px(10.))
+                                .items_center()
+                                .justify_between()
+                                .gap_2p5()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .tooltip(|w, cx| make_wrapped_tooltip("Cambiar modelo".into(), w, cx))
+                                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                    view_browse.update(cx, |this, cx| {
+                                        this.model_picker_browse = true;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .size(px(24.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(crate::usage_ring::provider_mark_for_model(
+                                                    cur_m.kind,
+                                                    &cur_brand_hint,
+                                                    cur_brand,
+                                                    22.,
+                                                )),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(px(1.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(fg)
+                                                        .truncate()
+                                                        .child(cur_m.label.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(muted)
+                                                        .truncate()
+                                                        .child(provider_name),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when_some(cur_rem, |row, rem| {
+                                            let r_col = crate::usage_ring::remaining_color(rem);
+                                            row.child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(div().size(px(5.)).rounded_full().bg(r_col))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(r_col)
+                                                            .child(format!("{rem:.0}%")),
+                                                    ),
+                                            )
+                                        })
+                                        .child(Icon::new(LucideIconName::ChevronRight).size(px(14.)).text_color(muted)),
+                                ),
+                        )
+                        .when(has_efforts, |col| {
+                            // Monochrome macOS Control Center frosted liquid fill (brand-neutral)
+                            let fill_bg = if active_ix == 0 {
+                                if is_dark { rgba(0xffffff18) } else { rgba(0x00000010) }
+                            } else {
+                                if is_dark { rgba(0xffffff26) } else { rgba(0x00000018) }
+                            };
+                            let fill_edge = if is_dark { rgba(0xffffff42) } else { rgba(0x00000028) };
+                            let dot_filled = if is_dark { rgba(0xffffff44) } else { rgba(0x00000030) };
+                            let dot_empty = if is_dark { rgba(0xffffff24) } else { rgba(0x0000001e) };
+                            let is_full = active_ix + 1 >= count;
+                            col.child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .px_1()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(muted)
+                                                    .child("Esfuerzo"),
+                                            )
+                                            .when(active_ix > 0, |hdr| {
+                                                hdr.child(
+                                                    div()
+                                                        .id("stage1-effort-reset")
+                                                        .size(px(20.))
+                                                        .rounded(px(7.))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(hover_bg))
+                                                        .tooltip(|w, cx| make_wrapped_tooltip("Restablecer a Auto".into(), w, cx))
+                                                        .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                            v_reset.update(cx, |this, cx| {
+                                                                this.set_model_selection(None, false, None);
+                                                                cx.notify();
+                                                            });
+                                                        }))
+                                                        .child(Icon::new(LucideIconName::RefreshCw).size(px(10.5)).text_color(muted)),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        // Tactile macOS Control Center liquid-fill draggable bar:
+                                        // only shows the active stop's name; inactive stops show subtle dots.
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(px(36.))
+                                            .rounded_xl()
+                                            .bg(cc_track_bg)
+                                            .border_1()
+                                            .border_color(hairline)
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .left_0()
+                                                    .w(gpui::relative(fill_frac))
+                                                    .rounded_xl()
+                                                    .bg(fill_bg)
+                                                    .when(!is_full, |d| d.border_r_1().border_color(fill_edge)),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .relative()
+                                                    .size_full()
+                                                    .items_center()
+                                                    .children(steps.into_iter().enumerate().map(|(s_ix, (val, lbl, tip))| {
+                                                        let is_cur = s_ix == active_ix;
+                                                        let is_filled = s_ix < active_ix;
+                                                        let vs_down = view.clone();
+                                                        let vs_drag = view.clone();
+                                                        div()
+                                                            .id(("stage1-effort-stop", s_ix))
+                                                            .flex_1()
+                                                            .h_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .cursor_pointer()
+                                                            .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
+                                                            .tooltip(move |w, cx| {
+                                                                make_wrapped_tooltip(format!("{lbl} — {tip}"), w, cx)
+                                                            })
+                                                            .on_mouse_down(MouseButton::Left, pop_cx.listener(move |_, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                vs_down.update(cx, |this, cx| {
+                                                                    if this.current_effort() != val {
+                                                                        this.set_model_selection(None, false, val);
+                                                                        cx.notify();
+                                                                    }
+                                                                });
+                                                            }))
+                                                            .on_mouse_move(pop_cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
+                                                                if ev.pressed_button == Some(MouseButton::Left) {
+                                                                    vs_drag.update(cx, |this, cx| {
+                                                                        if this.current_effort() != val {
+                                                                            this.set_model_selection(None, false, val);
+                                                                            cx.notify();
+                                                                        }
+                                                                    });
+                                                                }
+                                                            }))
+                                                            .child(if is_cur {
+                                                                div()
+                                                                    .text_size(px(11.5))
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(if is_dark {
+                                                                        gpui::rgb_to_hsla(rgb(0xffffff))
+                                                                    } else {
+                                                                        fg
+                                                                    })
+                                                                    .child(lbl)
+                                                                    .into_any_element()
+                                                            } else {
+                                                                div()
+                                                                    .size(px(3.5))
+                                                                    .rounded_full()
+                                                                    .bg(if is_filled { dot_filled } else { dot_empty })
+                                                                    .into_any_element()
+                                                            })
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                        })
+                        .when(!has_efforts, |col| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded_lg()
+                                    .bg(surface_subtle)
+                                    .text_size(px(10.5))
+                                    .text_color(muted)
+                                    .child("Esfuerzo fijo · Clic arriba para elegir otro modelo"),
+                            )
+                        })
+                        .into_any_element()
+}

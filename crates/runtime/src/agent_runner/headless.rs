@@ -1,0 +1,460 @@
+//! Lanzamiento headless asíncrono de agentes mediante tuberías Tokio sin ventanas de consola.
+
+use std::process::Stdio;
+
+use anyhow::Result;
+use chrono::Utc;
+use flume::Sender;
+use orchestrator_core::{
+    AgentEvent, AgentKind, AgentLaunchSpec, AgentStatus, AnsiParser, PermissionProfile,
+    RuntimeEvent, StreamChannel, agent::StreamParseState,
+};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
+
+use super::invocation::build_headless_invocation;
+#[cfg(target_os = "windows")]
+use super::proxy::CREATE_NO_WINDOW;
+use super::proxy::{AgentInputCommand, RunningAgent, inherited_proxy_value, proxy_changes};
+use super::pty::emit_normalized_line;
+use super::resolve_cli::ensure_cli_installed;
+use super::stream_meta::terminal_headless_result_ok;
+
+/// Lanza un agente headless (`Claude Code`, `Codex CLI`, `Antigravity` u `OpenCode`)
+/// con `stdin` cerrado (`Stdio::null()`), consola oculta en Windows y streaming NDJSON asíncrono.
+pub fn spawn_agent_headless(
+    spec: AgentLaunchSpec,
+    event_tx: Sender<RuntimeEvent>,
+) -> Result<RunningAgent> {
+    ensure_cli_installed(spec.kind)?;
+
+    let agent_id = spec.id;
+    let kind = spec.kind;
+    let (input_tx, mut input_rx) = mpsc::channel::<AgentInputCommand>(32);
+
+    let (program, args, display_cmd) = build_headless_invocation(&spec)?;
+    if kind == AgentKind::Antigravity {
+        crate::bridges::sanitize_antigravity_mcp_config();
+    }
+    info!(%agent_id, ?kind, cmd = %display_cmd, "Launching headless agent via Tokio pipe");
+
+    let mut cmd = Command::new(&program);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    configure_headless_env(&mut cmd, &spec);
+
+    let thread_id_for_cp = spec
+        .env
+        .iter()
+        .find(|(k, _)| k == "COCKPIT_THREAD_ID")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    let cp_task_class = crate::router::classify_prompt(&spec.prompt, !spec.attachments.is_empty());
+    let checkpoint = match crate::checkpoints::begin_with_meta(
+        &spec.working_dir,
+        &spec.id.to_string(),
+        &thread_id_for_cp,
+        Some(spec.kind),
+        spec.model.clone(),
+        Some(cp_task_class),
+    ) {
+        Ok(cp) => Some(cp),
+        Err(e) => {
+            let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::ToolActivity {
+                agent_id,
+                tool_name: "checkpoint".into(),
+                summary: format!("Sin checkpoint Git: {e}"),
+                timestamp: Utc::now(),
+            }));
+            None
+        }
+    };
+    let mut ignored_consoles = if cfg!(target_os = "windows") {
+        crate::pc_control::snapshot_visible_console_hwnds()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(first_err) if cfg!(target_os = "windows") && first_err.raw_os_error() == Some(32) => {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            cmd.spawn().map_err(|e| {
+                let short_cmd: String = display_cmd.chars().take(120).collect();
+                anyhow::anyhow!("Failed to spawn `{program}`: {e} (cmd: `{short_cmd}`)")
+            })?
+        }
+        Err(e) => {
+            let short_cmd: String = display_cmd.chars().take(120).collect();
+            return Err(anyhow::anyhow!(
+                "Failed to spawn `{program}`: {e} (cmd: `{short_cmd}`)"
+            ));
+        }
+    };
+
+    #[cfg(windows)]
+    let job_guard = child
+        .raw_handle()
+        .and_then(crate::bridges::run_exec_hidden::attach_kill_on_close_job_raw_handle);
+    #[cfg(windows)]
+    let child_handle = child.raw_handle().and_then(|handle| {
+        // SAFETY: Tokio still owns the process handle at this point.
+        unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(handle) }
+            .try_clone_to_owned()
+            .ok()
+    });
+    let child_pid = child.id().unwrap_or(0);
+    crate::coordination::begin_with_pid(
+        &spec,
+        if child_pid != 0 {
+            child_pid
+        } else {
+            std::process::id()
+        },
+    );
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Spawned {
+        agent_id,
+        name: spec.name.clone(),
+        kind,
+        working_dir: spec.working_dir.clone(),
+        command_line: display_cmd,
+        timestamp: Utc::now(),
+    }));
+    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
+        agent_id,
+        status: AgentStatus::Thinking,
+        reason: Some("Running headless…".into()),
+        timestamp: Utc::now(),
+    }));
+
+    let (terminal_tx, mut terminal_rx) = tokio::sync::oneshot::channel::<bool>();
+    let stdout_task = stdout.map(|out| {
+        let tx = event_tx.clone();
+        let mut terminal_tx = Some(terminal_tx);
+        tokio::spawn(async move {
+            let mut parse_state = StreamParseState::default();
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let cleaned = AnsiParser::strip_ansi(&line);
+                let term_ok = terminal_headless_result_ok(kind, &cleaned);
+                emit_normalized_line(
+                    agent_id,
+                    kind,
+                    StreamChannel::Stdout,
+                    &line,
+                    &mut parse_state,
+                    &tx,
+                );
+                if let Some(ok) = term_ok {
+                    if let Some(done_tx) = terminal_tx.take() {
+                        let _ = done_tx.send(ok);
+                    }
+                    break;
+                }
+            }
+        })
+    });
+
+    let stderr_task = stderr.map(|err| {
+        let tx = event_tx.clone();
+        let kill_tx = input_tx.clone();
+        tokio::spawn(async move {
+            let mut parse_state = StreamParseState::default();
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let fatal_limit = kind == AgentKind::OpenCode
+                    && line.contains("level=ERROR")
+                    && (line.contains("Free usage limit reached")
+                        || line.contains("Request too large for model")
+                        || line.contains("rate_limit_exceeded")
+                        || line.contains("api_key_expired")
+                        || line.contains("Invalid or expired API key")
+                        || line.contains("Access denied. Please check your network settings"));
+                emit_normalized_line(
+                    agent_id,
+                    kind,
+                    StreamChannel::Stderr,
+                    &line,
+                    &mut parse_state,
+                    &tx,
+                );
+                if fatal_limit {
+                    let _ = kill_tx.send(AgentInputCommand::Kill).await;
+                    break;
+                }
+            }
+        })
+    });
+
+    let wait_tx = event_tx;
+    tokio::spawn(async move {
+        let mut hb_tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        let mut hide_tick = tokio::time::interval(std::time::Duration::from_millis(40));
+        let hide_child_consoles = cfg!(target_os = "windows") && child_pid != 0;
+        #[cfg(windows)]
+        let reap_child_tree = move |root_handle_live: bool| {
+            // Tokio releases its process handle on wait. A duplicate keeps the Windows
+            // PID reserved while taskkill looks up any remaining descendants.
+            if (root_handle_live || child_handle.is_some()) && child_pid != 0 {
+                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+            }
+            drop(job_guard);
+        };
+        #[cfg(not(windows))]
+        let reap_child_tree = |root_handle_live: bool| {
+            if root_handle_live && child_pid != 0 {
+                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+            }
+        };
+        let mut terminal_rx_done = stdout_task.is_none();
+        let mut post_result_ok: Option<bool> = None;
+        let mut post_result_deadline: Option<tokio::time::Instant> = None;
+        loop {
+            tokio::select! {
+                _ = hb_tick.tick() => { crate::coordination::heartbeat(&agent_id.to_string()); }
+                _ = hide_tick.tick(), if hide_child_consoles => {
+                    let _ = crate::pc_control::hide_new_console_windows_for_roots(
+                        &[child_pid],
+                        &mut ignored_consoles,
+                    );
+                }
+                res = &mut terminal_rx, if !terminal_rx_done => {
+                    terminal_rx_done = true;
+                    if let Ok(ok) = res {
+                        post_result_ok = Some(ok);
+                        post_result_deadline = Some(
+                            tokio::time::Instant::now() + std::time::Duration::from_secs(3),
+                        );
+                    }
+                }
+                _ = async {
+                    if let Some(dl) = post_result_deadline {
+                        tokio::time::sleep_until(dl).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                }, if post_result_deadline.is_some() => {
+                    reap_child_tree(child.id().is_some());
+                    let _ = child.kill().await;
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), child.wait()).await;
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+                        for reader in [stdout_task, stderr_task].into_iter().flatten() {
+                            let _ = reader.await;
+                        }
+                    }).await;
+                    if let Some(cp) = checkpoint.clone()
+                        && let Err(e) = crate::checkpoints::finish(cp)
+                    {
+                        warn!(%e, "Checkpoint final no disponible");
+                    }
+                    let ok = post_result_ok.unwrap_or(true);
+                    crate::coordination::finish(&agent_id.to_string(), ok);
+                    let code = Some(if ok { 0 } else { 1 });
+                    let final_status = if ok { AgentStatus::Completed } else { AgentStatus::Error };
+                    let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
+                        agent_id,
+                        status: final_status,
+                        reason: Some("Completed (cleaned up lingering MCP child)".into()),
+                        timestamp: Utc::now(),
+                    }));
+                    let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
+                        agent_id,
+                        exit_code: code,
+                        timestamp: Utc::now(),
+                    }));
+                    break;
+                }
+                cmd = input_rx.recv() => {
+                    if matches!(cmd, Some(AgentInputCommand::Interrupt)) {
+                        reap_child_tree(child.id().is_some());
+                        let _ = child.kill().await;
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                            for reader in [stdout_task, stderr_task].into_iter().flatten() {
+                                let _ = reader.await;
+                            }
+                        }).await;
+                        if let Some(cp) = checkpoint
+                            && let Err(e) = crate::checkpoints::finish(cp)
+                        {
+                            warn!(%e, "Checkpoint final no disponible");
+                        }
+                        crate::coordination::finish(&agent_id.to_string(), false);
+                        let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
+                            agent_id,
+                            exit_code: None,
+                            timestamp: Utc::now(),
+                        }));
+                        break;
+                    }
+                    if let Some(AgentInputCommand::Kill) = cmd {
+                        reap_child_tree(child.id().is_some());
+                        let _ = child.kill().await;
+                        crate::coordination::finish(&agent_id.to_string(), false);
+                        break;
+                    }
+                }
+                status = child.wait() => {
+                    reap_child_tree(child.id().is_some());
+                    match status {
+                        Ok(exit) => {
+                            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                                for reader in [stdout_task, stderr_task].into_iter().flatten() {
+                                    let _ = reader.await;
+                                }
+                            }).await;
+                            if let Some(cp) = checkpoint.clone()
+                                && let Err(e) = crate::checkpoints::finish(cp)
+                            {
+                                warn!(%e, "Checkpoint final no disponible");
+                            }
+                            crate::coordination::finish(&agent_id.to_string(), exit.success());
+                            let code = exit.code();
+                            let final_status = if exit.success() {
+                                AgentStatus::Completed
+                            } else {
+                                AgentStatus::Error
+                            };
+                            let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
+                                agent_id,
+                                status: final_status,
+                                reason: Some(format!("Exited with code {:?}", code)),
+                                timestamp: Utc::now(),
+                            }));
+                            let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
+                                agent_id,
+                                exit_code: code,
+                                timestamp: Utc::now(),
+                            }));
+                        }
+                        Err(err) => {
+                            error!(%agent_id, %err, "Failed waiting on headless agent");
+                            let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                                agent_id,
+                                message: format!("Process wait error: {err}"),
+                                timestamp: Utc::now(),
+                            }));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    });
+
+    Ok(RunningAgent {
+        id: agent_id,
+        kind,
+        input_tx,
+    })
+}
+
+fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec) {
+    if spec.working_dir.exists() {
+        cmd.current_dir(&spec.working_dir);
+    }
+    cmd.env("NO_COLOR", "1");
+    cmd.env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1");
+    cmd.env("COCKPIT_RUN_ID", spec.id.to_string());
+    cmd.env(
+        "COCKPIT_PERMISSION_PROFILE",
+        match spec.permission_profile {
+            PermissionProfile::SafeReadOnly => "read_only",
+            PermissionProfile::AcceptEdits => "edit",
+            PermissionProfile::FullAutoBypass => "full",
+        },
+    );
+    let is_subagent = spec
+        .env
+        .iter()
+        .any(|(key, value)| key == "COCKPIT_DELEGATE_DEPTH" && value != "0" && !value.is_empty());
+    if is_subagent {
+        cmd.env_remove("COCKPIT_DEDUP_SCOPE");
+    } else {
+        let dedup_scope = spec
+            .resume_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|sid| format!("{:?}:{sid}", spec.kind))
+            .unwrap_or_else(|| format!("turn:{}", spec.id));
+        cmd.env("COCKPIT_DEDUP_SCOPE", dedup_scope);
+    }
+    let coordinator = spec
+        .env
+        .iter()
+        .any(|(key, value)| key == "COCKPIT_COORDINATOR" && value == "1");
+    let remote = spec.env.iter().any(|(key, _)| key == "COCKPIT_REMOTE_RUN");
+    if coordinator && !remote {
+        cmd.env("COCKPIT_COORD_PROJECT", &spec.working_dir);
+        cmd.env(
+            "COCKPIT_COORD_WRITE",
+            if spec.permission_profile == PermissionProfile::SafeReadOnly {
+                "0"
+            } else {
+                "1"
+            },
+        );
+    }
+    if spec.kind == AgentKind::OpenCode {
+        let servers = if remote {
+            Vec::new()
+        } else {
+            crate::bridges::active_servers_filtered(
+                true,
+                spec.pc_control,
+                spec.lean_mcp,
+                spec.allowed_bridges.as_deref(),
+            )
+        };
+        if !servers.is_empty() {
+            cmd.env(
+                "OPENCODE_CONFIG_CONTENT",
+                crate::bridges::servers_to_opencode_json(&servers),
+            );
+        }
+    }
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    let base_path = spec
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case("PATH")
+            } else {
+                k == "PATH"
+            }
+        })
+        .map(|(_, v)| std::ffi::OsString::from(v))
+        .or_else(|| std::env::var_os("PATH"));
+    let prog_str = cmd.as_std().get_program().to_string_lossy().to_string();
+    let augmented_path = super::resolve_cli::augment_child_path(base_path.as_deref(), &prog_str);
+    if let Some(shimmed_path) = crate::cli_filter::prepend_cli_shims_to_path(augmented_path.as_deref()) {
+        cmd.env("PATH", shimmed_path);
+    } else if let Some(p) = augmented_path {
+        cmd.env("PATH", p);
+    }
+    for (key, value) in proxy_changes(spec, |key| inherited_proxy_value(spec, key)) {
+        if let Some(value) = value {
+            cmd.env(key, value);
+        } else {
+            cmd.env_remove(key);
+        }
+    }
+    if std::env::var_os("RUSTC_WRAPPER").is_none()
+        && let Some(sccache) = crate::offload::detect_sccache_path()
+    {
+        cmd.env("RUSTC_WRAPPER", sccache);
+    }
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}

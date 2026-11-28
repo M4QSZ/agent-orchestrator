@@ -1,0 +1,11 @@
+category,case_name,baseline_bytes,optimized_bytes,baseline_est_tokens,optimized_est_tokens,reduction_pct,latency_us,notes
+code_intel_skeleton,crates/ui/src/app.rs,1019063,29833,254567,7459,97.07,39258,"20419 raw lines -> 301 skeleton lines"
+code_intel_skeleton,crates/runtime/src/mcp_server.rs,157594,8247,39386,2062,94.76,6075,"3662 raw lines -> 92 skeleton lines"
+code_intel_skeleton,crates/core/src/agent.rs,95315,5897,23824,1475,93.81,3708,"2356 raw lines -> 80 skeleton lines"
+code_intel_skeleton,crates/runtime/src/router.rs,88257,8055,22040,2014,90.86,3677,"2221 raw lines -> 92 skeleton lines"
+cli_filter,cargo_test_123_pass,8822,277,2206,70,96.83,727,"8822 -> 277 bytes"
+cli_filter,rust_45_frame_stacktrace,6355,2423,1589,606,61.86,2175,"6355 -> 2423 bytes"
+cli_filter,repetitive_80_log_lines,8568,336,2142,83,96.13,1922,"8568 -> 336 bytes"
+context_compaction,18_turn_session_to_capsule,13071,1525,3268,381,88.34,151,"turns=18"
+context_compaction,18_turn_session_to_5line_handoff,13071,351,3268,88,97.31,11,"handoff_lines=5"
+observation_masking,12_tool_observations_masked,16069,4907,4018,1225,69.51,19,"Retains active edited file & recent outputs; masks stale reads"

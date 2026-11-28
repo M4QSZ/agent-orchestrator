@@ -1,0 +1,391 @@
+//! Renderizado de burbuja de mensaje del usuario con adjuntos, vista previa y acciones.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_feed_user_turn(
+        &self,
+        thread_id: ThreadId,
+        thread_interrupting: bool,
+        _turn_ix: usize,
+        is_last_user_turn: bool,
+        turn: &ChatTurn,
+        is_dark: bool,
+        muted: gpui::Hsla,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+                            let shown_text = attachments::split_attachment_summary(&turn.user_text)
+                                .filter(|(_, summary)| {
+                                    !turn.attachments.is_empty()
+                                        && *summary == turn.attachments.iter().map(|att| {
+                                            format!("{} ({})", att.name, attachments::fmt_bytes(att.size_bytes))
+                                        }).collect::<Vec<_>>().join(", ")
+                                })
+                                .map_or(turn.user_text.as_str(), |(message, _)| message)
+                                .to_owned();
+                            let preview = user_message_preview(&shown_text);
+                            let expanded = self.expanded_user_turns.contains(&turn.id);
+                            let displayed_text = if expanded { shown_text.as_str() } else { preview.unwrap_or(&shown_text) };
+                            let user_parts = if preview.is_some() && !expanded {
+                                std::sync::Arc::new(Vec::new())
+                            } else {
+                                self.cached_copy_parts(turn.id, &shown_text)
+                            };
+                            let turn_id = turn.id;
+                            let has_user_parts = user_parts.len() >= 2
+                                || (user_parts.len() == 1 && user_parts[0].content.trim() != shown_text.trim());
+                            let steer_status = turn
+                                .status_reason
+                                .as_deref()
+                                .filter(|s| s.starts_with("Guiar"))
+                                .map(str::to_string);
+                            let steer_seen = steer_status
+                                .as_deref()
+                                .is_some_and(|s| s.contains("✓✓"));
+                            let pal = crate::theme::current_palette();
+                            let bubble_border = if steer_status.is_some() {
+                                pal.row_active_border
+                            } else {
+                                pal.border
+                            };
+                            let bubble_bg: gpui::Hsla = if pal.preset == crate::theme::ThemePreset::CockpitGraphite {
+                                crate::hex_hsla(if steer_status.is_some() { 0x202028 } else { 0x1c1c22 }, 1.0)
+                            } else if steer_status.is_some() {
+                                cx.theme().accent
+                            } else {
+                                cx.theme().secondary
+                            };
+                            let uturn_id = turn.id;
+                            let is_user_hovered = self.hovered_user_turn == Some(uturn_id);
+                            v_flex()
+                                .id(("user-turn", uturn_id))
+                                .w_full()
+                                .min_w_0()
+                                .px_1()
+                                .pb_1()
+                                .items_end()
+                                .gap_1()
+                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    let next = if *hovered {
+                                        Some(uturn_id)
+                                    } else if this.hovered_user_turn == Some(uturn_id) {
+                                        None
+                                    } else {
+                                        this.hovered_user_turn
+                                    };
+                                    if this.hovered_user_turn != next {
+                                        this.hovered_user_turn = next;
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(
+                                    v_flex()
+                                        .max_w(px(640.))
+                                        .min_w_0()
+                                        .items_end()
+                                        .gap_1()
+                                        .child(
+                                            v_flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .overflow_x_hidden()
+                                                .px_4()
+                                                .py_2p5()
+                                                .gap_2()
+                                                .rounded_2xl()
+                                                .border_1()
+                                                .border_color(bubble_border)
+                                                .bg(bubble_bg)
+                                                .shadow(user_bubble_shadow(is_dark))
+                                                .text_sm()
+                                                .when(!turn.attachments.is_empty(), |bubble| {
+                                                    bubble.child(h_flex().flex_wrap().gap_2()
+                                                        .children(turn.attachments.iter().enumerate().map(|(index, att)| {
+                                                            let attachment = att.clone();
+                                                            let open_path = att.path.clone();
+                                                            let panel_path = att.path.clone();
+                                                            let caption = if att.name.starts_with("captura-") {
+                                                                format!("Captura {}", index + 1)
+                                                            } else {
+                                                                att.name.clone()
+                                                            };
+                                                            v_flex()
+                                                                .id(("sent-attachment", turn.id * 100 + index))
+                                                                .gap_1()
+                                                                .w(px(220.))
+                                                                .max_w_full()
+                                                                .p_1p5()
+                                                                .rounded_lg()
+                                                                .border_1()
+                                                                .border_color(if is_dark { rgba(0xffffff18) } else { rgba(0x00000014) })
+                                                                .when(att.is_image, |card| card.child(
+                                                                    div()
+                                                                        .id(("sent-att-img", turn.id * 100 + index))
+                                                                        .w_full()
+                                                                        .cursor_pointer()
+                                                                        .rounded_lg()
+                                                                        .overflow_hidden()
+                                                                        .tooltip(|window, cx| make_wrapped_tooltip("Clic para abrir en el visor del sistema (Windows / Linux)".into(), window, cx))
+                                                                        .on_click(move |_, _, _| {
+                                                                            if open_path.is_file() {
+                                                                                open_path_in_system(&open_path);
+                                                                            }
+                                                                        })
+                                                                        .child(
+                                                                            gpui::img(att.path.clone())
+                                                                                .w_full()
+                                                                                .h(px(124.))
+                                                                                .rounded_lg(),
+                                                                        ),
+                                                                ))
+                                                                .child(
+                                                                    h_flex()
+                                                                        .w_full()
+                                                                        .items_center()
+                                                                        .justify_between()
+                                                                        .gap_1()
+                                                                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(caption))
+                                                                        .when(att.is_image, |row| {
+                                                                            row.child(
+                                                                                Button::new(("sent-att-panel", turn.id * 100 + index))
+                                                                                    .xsmall()
+                                                                                    .ghost()
+                                                                                    .icon(LucideIconName::Eye)
+                                                                                    .tooltip("Ver en el panel derecho")
+                                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                                        this.open_image_in_right_panel(panel_path.clone(), cx);
+                                                                                    })),
+                                                                            )
+                                                                        })
+                                                                        .child(
+                                                                            Button::new(("sent-att-reattach", turn.id * 100 + index))
+                                                                                .xsmall()
+                                                                                .ghost()
+                                                                                .icon(LucideIconName::Paperclip)
+                                                                                .tooltip("Volver a adjuntar al borrador")
+                                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                    if !attachment.path.is_file() {
+                                                                                        this.attach_notice = Some(format!("Archivo no disponible: {}", attachment.name));
+                                                                                    } else {
+                                                                                        if !this.attachments.iter().any(|item| item.path == attachment.path) {
+                                                                                            this.attachments.push(attachment.clone());
+                                                                                        }
+                                                                                        this.attach_notice = None;
+                                                                                        this.prompt_input.update(cx, |input, cx| input.focus(window, cx));
+                                                                                    }
+                                                                                    cx.notify();
+                                                                                })),
+                                                                        ),
+                                                                )
+                                                        })))
+                                                })
+                                                .when(!displayed_text.is_empty(), |bubble| {
+                                                    if expanded && displayed_text.len() > 8_000 {
+                                                        let capped = clip_chars(displayed_text, 8_000);
+                                                        bubble.child(
+                                                            v_flex()
+                                                                .w_full()
+                                                                .min_w_0()
+                                                                .gap_1()
+                                                                .child(
+                                                                    div()
+                                                                        .id(("user-msg-exp-scroll", turn_id))
+                                                                        .w_full()
+                                                                        .min_w_0()
+                                                                        .max_h(px(360.))
+                                                                        .overflow_y_scroll()
+                                                                        .whitespace_normal()
+                                                                        .child(soft_wrap_long_tokens(&capped)),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(10.))
+                                                                        .text_color(muted)
+                                                                        .child("Vista acotada a 8k caracteres para fluidez · usa Copiar para el texto completo."),
+                                                                ),
+                                                        )
+                                                    } else {
+                                                        bubble.child(
+                                                            div()
+                                                                .w_full()
+                                                                .min_w_0()
+                                                                .whitespace_normal()
+                                                                .child(soft_wrap_long_tokens(displayed_text)),
+                                                        )
+                                                    }
+                                                })
+                                                .when(preview.is_some(), |bubble| bubble.child(
+                                                    h_flex()
+                                                        .w_full()
+                                                        .items_center()
+                                                        .justify_start()
+                                                        .gap_2()
+                                                        .child(
+                                                            Button::new(("toggle-user-message", turn_id))
+                                                                .xsmall()
+                                                                .ghost()
+                                                                .label(if expanded { "Ver menos" } else { "Ver mensaje completo" })
+                                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    if !this.expanded_user_turns.remove(&turn_id) {
+                                                                        this.expanded_user_turns.insert(turn_id);
+                                                                    }
+                                                                    cx.notify();
+                                                                })),
+                                                        ),
+                                                )),
+                                        )
+                                        .when_some(steer_status, |col, status_txt| {
+                                            let display_status = if steer_seen {
+                                                status_txt
+                                            } else {
+                                                status_txt.replace("⏳ ", "")
+                                            };
+                                            let can_send_steer_now = !steer_seen && !thread_interrupting;
+                                            let send_bg = if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) };
+                                            let send_border = if is_dark { rgba(0xffffff22) } else { rgba(0x00000018) };
+                                            let send_hover_bg = if is_dark { rgb(0xececf1) } else { rgb(0x18181c) };
+                                            let send_hover_fg = if is_dark { rgb(0x121215) } else { rgb(0xffffff) };
+                                            let fg_col = cx.theme().foreground;
+                                            col.child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .px_2()
+                                                            .py_0p5()
+                                                            .rounded_full()
+                                                            .border_1()
+                                                            .border_color(if is_dark { rgba(0xffffff18) } else { rgba(0x00000014) })
+                                                            .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                            .child(if steer_seen {
+                                                                Icon::new(LucideIconName::Check)
+                                                                    .size(px(10.5))
+                                                                    .text_color(muted)
+                                                                    .into_any_element()
+                                                            } else {
+                                                                crate::usage_ring::orbital_arc(
+                                                                    ("steer-user-arc", uturn_id),
+                                                                    10.5,
+                                                                    muted,
+                                                                    is_dark,
+                                                                )
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(10.))
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_color(muted)
+                                                                    .child(display_status),
+                                                            ),
+                                                    )
+                                                    .when(can_send_steer_now && is_user_hovered, |row| {
+                                                        row.child(
+                                                            h_flex()
+                                                                .id(("steer-send-now", uturn_id))
+                                                                .h(px(20.))
+                                                                .px(px(8.))
+                                                                .gap(px(4.))
+                                                                .rounded_full()
+                                                                .border_1()
+                                                                .border_color(send_border)
+                                                                .bg(send_bg)
+                                                                .items_center()
+                                                                .cursor_pointer()
+                                                                .text_color(gpui::Hsla { alpha: 0.92, ..fg_col })
+                                                                .hover(move |s| {
+                                                                    s.bg(send_hover_bg)
+                                                                        .text_color(send_hover_fg)
+                                                                        .border_color(gpui::transparent_black())
+                                                                })
+                                                                .tooltip(|w, cx| {
+                                                                    make_wrapped_tooltip(
+                                                                        "Interrumpir el turno actual y enviar este mensaje de una vez".into(),
+                                                                        w,
+                                                                        cx,
+                                                                    )
+                                                                })
+                                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    this.send_pending_steer_now(thread_id, uturn_id, cx);
+                                                                }))
+                                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(10.5)))
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(10.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .child("Enviar de una vez"),
+                                                                ),
+                                                        )
+                                                    }),
+                                            )
+                                        })
+                                        .when(has_user_parts, |col| {
+                                            if user_parts.len() == 1 {
+                                                let part = &user_parts[0];
+                                                col.child(
+                                                    h_flex()
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .pl_2()
+                                                        .pr_0p5()
+                                                        .rounded_lg()
+                                                        .border_1()
+                                                        .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) })
+                                                        .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                        .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).text_color(muted).child(part.label.clone()))
+                                                        .child(
+                                                            gpui_kit::component::clipboard::Clipboard::new(("user-part-single", turn.id))
+                                                                .xsmall()
+                                                                .tooltip("Copiar este apartado")
+                                                                .value(part.content.clone()),
+                                                        ),
+                                                )
+                                            } else {
+                                                col.child(render_copy_parts_popover(
+                                                    ("user-parts-pop", turn.id),
+                                                    ("user-parts-btn", turn.id),
+                                                    ("user-parts-scroll", turn.id),
+                                                    "user-part-pop",
+                                                    turn.id,
+                                                    Anchor::BottomRight,
+                                                    format!("Copiar apartado ({})", user_parts.len()),
+                                                    "Copiar un apartado específico de tu mensaje",
+                                                    user_parts.clone(),
+                                                    is_dark,
+                                                ))
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .justify_end()
+                                        .items_center()
+                                        .gap_1()
+                                        .opacity(if is_user_hovered { 0.85 } else { 0.0 })
+                                        .hover(|s| s.opacity(1.0))
+                                        .when(is_last_user_turn, |row| {
+                                            row.child(
+                                                Button::new(("user-turn-rollback-edit", turn.id))
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .label("Deshacer y editar")
+                                                    .tooltip("Restaurar checkpoint Git y devolver este prompt + adjuntos al composer")
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.rollback_and_edit_last_turn(window, cx);
+                                                    })),
+                                            )
+                                        })
+                                        .child(
+                                            gpui_kit::component::clipboard::Clipboard::new(("user-turn-copy", turn.id))
+                                                .xsmall()
+                                                .tooltip("Copiar prompt")
+                                                .value(shown_text.clone()),
+                                        ),
+                                )
+                                .into_any_element()
+    }
+}

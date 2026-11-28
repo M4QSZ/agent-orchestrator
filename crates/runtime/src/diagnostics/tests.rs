@@ -1,0 +1,206 @@
+//! Pruebas unitarias del módulo de diagnósticos.
+
+use super::store::{delete_from, save_entries};
+use super::*;
+
+#[test]
+fn separates_usage_context_and_region_without_guessing_from_403() {
+    assert_eq!(classify_failure("API Error HTTP 403: network_edge_blocked"), FailureKind::Region);
+    assert_eq!(classify_failure("unexpected status 403 Forbidden"), FailureKind::Access);
+    assert_eq!(classify_failure("HTTP 429: insufficient_quota"), FailureKind::Credits);
+    assert_eq!(
+        classify_failure("ITPM limit reached. Request too large: reduce your message size"),
+        FailureKind::Context
+    );
+    assert_eq!(classify_failure("Rate limit reached on OTPM"), FailureKind::Quota);
+    assert_eq!(classify_failure("falló la prueba en archivo.rs:429"), FailureKind::Other);
+}
+
+#[test]
+fn keeps_specific_raw_failure_instead_of_a_generic_exit_or_retry() {
+    let quota = "Usage limit reached · resets at 17:00";
+    let regional = "HTTP 403: network_edge_blocked · unsupported region";
+    assert_eq!(prefer_failure_text(None, ["connection dropped", quota]), Some(quota));
+    assert_eq!(prefer_failure_text(Some("HTTP 403 Forbidden"), [regional]), Some(regional));
+    assert_eq!(prefer_failure_text(Some(regional), ["connection dropped", quota]), Some(regional));
+}
+
+#[test]
+fn classifies_delegation_and_supabase_separately() {
+    let blocked = "MCP tool call requires approval, but approval policy is never";
+    assert_eq!(classify("cockpit", "cockpit_delegate_agent", blocked), Some(Category::Delegation));
+    assert_eq!(classify("codex", "mcp", blocked), Some(Category::Delegation));
+    assert_eq!(classify("supabase", "execute_sql", "Unauthorized"), Some(Category::Supabase));
+    assert_eq!(
+        classify(
+            "cockpit",
+            "cockpit_delegate_agent",
+            "[Subagente: Antigravity (gemini-4-neon-medium)] Hallazgos en puentes npx (supabase, github)\n[Timeout tras 150s]"
+        ),
+        Some(Category::Delegation)
+    );
+    assert_eq!(
+        classify(
+            "agy",
+            "call_mcp_tool",
+            "[Subagente: Antigravity (gemini-4-neon-medium)] Mentioned supabase in audit"
+        ),
+        Some(Category::Delegation)
+    );
+    assert_eq!(classify("claude", "Bash", "This command requires approval"), Some(Category::Permission));
+    assert_eq!(
+        classify("claude", "PowerShell", "Command contains subexpressions $()"),
+        Some(Category::Permission)
+    );
+    assert_eq!(
+        classify("claude", "Bash", "Exit code 1\ntail: option used in invalid context -- 6"),
+        None
+    );
+    assert_eq!(classify("blender", "execute_blender_code", "Blender not connected"), Some(Category::Agent));
+}
+
+fn sample_entry() -> Entry {
+    Entry {
+        timestamp: "2026-11-17T10:00:00".into(),
+        category: Category::Delegation,
+        engine: "Codex".into(),
+        model: "gpt-6-luna".into(),
+        mode: "Coordinador · Editar".into(),
+        project: "/workspace/proj".into(),
+        tool: Some("cockpit/cockpit_delegate_agent".into()),
+        arguments: Some("{\"task\":\"hola\"}".into()),
+        message: "MCP tool call requires approval, but approval policy is never".into(),
+        turn_prompt: "Usa Hydrogen para responder hola".into(),
+        exit_code: None,
+        raw_tail: vec![],
+    }
+}
+
+#[test]
+fn entry_roundtrips_as_one_json_line() {
+    let entry = sample_entry();
+    let line = serde_json::to_string(&entry).unwrap();
+    assert!(!line.contains('\n'));
+    assert_eq!(serde_json::from_str::<Entry>(&line).unwrap(), entry);
+}
+
+#[test]
+fn deletes_one_legacy_entry_without_erasing_others() {
+    let file = std::env::temp_dir().join(format!(
+        "cockpit-diagnostics-{}.jsonl",
+        orchestrator_core::AgentId::new()
+    ));
+    let selected = sample_entry();
+    let legacy = Entry { category: Category::Agent, ..selected.clone() };
+    let other = Entry { timestamp: "2026-11-18T10:00:00".into(), ..selected.clone() };
+    save_entries(&file, &[legacy, other.clone()]).unwrap();
+    delete_from(&file, &selected).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(serde_json::from_str::<Entry>(text.trim()).unwrap(), other);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn humanizes_and_compacts_duplicate_html_errors() {
+    let mut e1 = sample_entry();
+    e1.category = Category::Agent;
+    e1.tool = None;
+    e1.message =
+        "unexpected status 403 Forbidden: <!DOCTYPE html><html><body>Cloudflare block</body></html>".into();
+    e1.raw_tail = vec![
+        e1.message.clone(),
+        "retry 1/5".into(),
+        "retry 1/5".into(),
+        "retry 2/5".into(),
+    ];
+    let summary = humanize_entry(&e1);
+    assert_eq!(summary.tag, "403 / Bloqueo");
+    assert!(summary.title.contains("403"));
+
+    let report = format_compact_report(&[e1.clone(), e1]);
+    assert!(report.contains("1 únicos / 2 totales"));
+    assert!(report.contains("x2 ·"));
+    assert!(report.contains("[HTML omitido]"));
+    assert!(!report.contains("<body>"));
+}
+
+#[test]
+fn redact_secrets_masks_keys_jwts_bearer_and_dsn_passwords() {
+    let raw = "err Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def key=sk-ant-1234567890abcdef1234 dsn=postgres://admin:supersecret99@db.local:5432/app api_key=mysecretvalue123";
+    let clean = redact_secrets(raw);
+    assert!(!clean.contains("supersecret99"), "dsn password leaked: {clean}");
+    assert!(!clean.contains("1234567890abcdef1234"), "sk-ant leaked: {clean}");
+    assert!(!clean.contains("mysecretvalue123"), "api_key leaked: {clean}");
+    assert!(!clean.contains("OiJIUzI1NiIsInR5cCI6IkpXVCJ9"), "jwt leaked: {clean}");
+    assert!(clean.contains("[REDACTED]"));
+    assert!(clean.contains("db.local:5432/app"));
+}
+
+#[test]
+fn classifies_antigravity_ai_credits_balance_too_low_as_credits() {
+    assert_eq!(
+        classify_failure("Your AI credits balance is too low to continue."),
+        FailureKind::Credits
+    );
+}
+
+#[test]
+fn delegation_snippet_and_summary_surface_trailing_timeout_and_quota() {
+    let long_prose = "Revisaré el generador, el plano maestro y las reglas del repositorio. ".repeat(8);
+    let timeout_msg = format!(
+        "[Subagente: Codex CLI (gpt-6.2-astra) · modo: edición · 155566ms]\n{long_prose}\n[Timeout tras 155s — usa background: true]"
+    );
+    let snippet = sanitize_error_snippet(&timeout_msg, 220);
+    assert!(snippet.contains("[Timeout tras 155s"), "snippet={snippet}");
+
+    let mut e_timeout = sample_entry();
+    e_timeout.message = timeout_msg;
+    assert_eq!(humanize_entry(&e_timeout).tag, "Delegación · Timeout");
+
+    let quota_msg = format!(
+        "[Subagente: Codex CLI (gpt-6.2-astra) · modo: edición · 378583ms]\n{long_prose}\n[Error: You've hit your usage limit. Try again at 6:25 PM.]"
+    );
+    let q_snip = sanitize_error_snippet(&quota_msg, 220);
+    assert!(q_snip.contains("usage limit"), "q_snip={q_snip}");
+
+    let mut e_quota = sample_entry();
+    e_quota.message = quota_msg;
+    assert_eq!(humanize_entry(&e_quota).tag, "Delegación · Cuota");
+}
+
+#[test]
+fn filters_ordinary_roblox_luau_script_errors_but_keeps_bridge_and_play_mode_issues() {
+    let luau_member = "sabuiltin_Assistant.rbxm.Assistant.Packages._Index.AssistantUI.AssistantUI.Tools.ExecuteLuauTool:101: sabuiltin_Assistant.rbxm.Assistant.Packages._Index.AssistantUI.AssistantUI.Util.CommandExecution:54: 'Name' is not a valid member";
+    let luau_http403 = "sabuiltin_Assistant.rbxm.Assistant.Packages._Index.AssistantUI.AssistantUI.Tools.ExecuteLuauTool:101: CommandExecution:54: HTTP 403 (Forbidden)";
+    let script_missing = "sabuiltin_Assistant.rbxm.Assistant.Packages._Index.AssistantUI.AssistantUI.Tools.ReadFileTool:55: Script not found at path: ServerScriptService.InitTerreno_B66_Server";
+    assert_eq!(classify("roblox-studio", "execute_luau", luau_member), None);
+    assert_eq!(classify("roblox-studio", "execute_luau", luau_http403), None);
+    assert_eq!(classify("roblox_studio", "script_read", script_missing), None);
+
+    assert_eq!(
+        classify(
+            "roblox-studio",
+            "execute_luau",
+            "Edit datamodel is not available in Play mode"
+        ),
+        Some(Category::Agent)
+    );
+    assert_eq!(
+        classify(
+            "roblox-studio",
+            "screen_capture",
+            "Missing required argument: capture_id"
+        ),
+        Some(Category::Agent)
+    );
+    let disconnected = "The requested `studio_id` is not connected — call `list_roblox_studios`";
+    assert_eq!(
+        classify("roblox-studio", "get_console_output", disconnected),
+        Some(Category::Agent)
+    );
+    let mut entry = sample_entry();
+    entry.category = Category::Agent;
+    entry.tool = Some("roblox-studio/get_console_output".into());
+    entry.message = disconnected.into();
+    assert_eq!(humanize_entry(&entry).tag, "Roblox · Sesión");
+}

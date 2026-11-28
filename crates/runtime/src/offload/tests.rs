@@ -1,0 +1,70 @@
+//! Pruebas unitarias para el módulo `offload`.
+
+use crate::remote_client::Peer;
+use crate::resource_guard::Resources;
+
+use super::*;
+
+#[test]
+fn offloads_when_saturated_or_forced_or_game_mode_or_multi_chat_ram() {
+    let peer = Peer {
+        id: "remote-node".into(),
+        label: "Remote Worker".into(),
+        origin: "http://192.0.2.10:47823".into(),
+        relay_origin: None,
+        token: "tok".into(),
+        trusted: true,
+        expires_at: 0,
+        transport: crate::remote_client::PeerTransport::Auto,
+    };
+    let calm = Resources {
+        sampled_at: 100,
+        cpu_pct: 22.0,
+        ram_used_pct: 48.0,
+        ..Default::default()
+    };
+    assert!(matches!(
+        evaluate_offload_with("fix typo", &calm, &[peer.clone()], false),
+        OffloadDecision::RunLocal { .. }
+    ));
+    assert!(matches!(
+        evaluate_offload_with("render ffmpeg 9:16", &calm, &[peer.clone()], true),
+        OffloadDecision::OffloadToPeer { peer_id, .. } if peer_id == "remote-node"
+    ));
+    // Modo Juego deriva incluso tareas pequeñas al equipo remoto.
+    assert!(matches!(
+        evaluate_offload_detailed("fix typo", &calm, &[peer.clone()], true, 0, false),
+        OffloadDecision::OffloadToPeer { ref reason, .. } if reason.contains("Modo Juego")
+    ));
+    // Balanceo automático por RAM en multi-chat se dispara con >=72% RAM y >=2 chats activos.
+    let ram_tight = Resources {
+        sampled_at: 100,
+        cpu_pct: 30.0,
+        ram_used_pct: 75.0,
+        ..Default::default()
+    };
+    assert!(matches!(
+        evaluate_offload_detailed("refactor ui", &ram_tight, &[peer.clone()], false, 2, false),
+        OffloadDecision::OffloadToPeer { ref reason, .. } if reason.contains("balanceando")
+    ));
+
+    let hot = Resources {
+        sampled_at: 100,
+        cpu_pct: 91.0,
+        ram_used_pct: 86.0,
+        ..Default::default()
+    };
+    assert!(matches!(
+        evaluate_offload_with("cargo build --release", &hot, &[peer], false),
+        OffloadDecision::OffloadToPeer { .. }
+    ));
+}
+
+#[test]
+fn parses_ram_pct_from_remote_resources_label() {
+    assert_eq!(
+        parse_resources_ram_pct("CPU 18% · RAM 42% (3.2 GB) · Disco 90.0 GB libres"),
+        Some(42.0)
+    );
+    assert_eq!(parse_resources_ram_pct("Midiendo recursos…"), None);
+}

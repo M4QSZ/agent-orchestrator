@@ -1,0 +1,777 @@
+//! Sincronización de servidores MCP con Antigravity (`agy`) y OpenCode (`opencode.jsonc`),
+//! más saneamiento en Windows para evitar ventanas visibles de `cmd.exe`.
+
+use std::path::PathBuf;
+
+use super::catalog::CATALOG;
+use super::servers::{active_servers, servers_to_opencode_json};
+#[cfg(windows)]
+use super::tools::{
+    CHROME_WORK_CDP_PORT, browser_work_profile_dir, find_roblox_studio_mcp_exe,
+    is_chrome_work_cdp_live, stable_cockpit_mcp_target,
+};
+use super::types::{ServerSpec, ServerTransport, State};
+
+/// Mantiene `~/.gemini/config/mcp_config.json` sincronizado con Cockpit y puentes activos,
+/// eliminando cualquier BOM UTF-8 (`\u{feff}`) porque el parser Go de `agy` lo rechaza.
+pub(super) fn sync_antigravity_config_mcp(state: &State, servers: &[ServerSpec]) {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return;
+    };
+    let cfg_dir = PathBuf::from(home).join(".gemini").join("config");
+    let cfg_path = cfg_dir.join("mcp_config.json");
+
+    let mut root = match std::fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).ok())
+    {
+        Some(serde_json::Value::Object(obj)) => serde_json::Value::Object(obj),
+        _ => serde_json::json!({ "mcpServers": {} }),
+    };
+
+    let Some(root_obj) = root.as_object_mut() else {
+        return;
+    };
+    let entry = root_obj
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}));
+    if !entry.is_object() {
+        *entry = serde_json::json!({});
+    }
+    let Some(map) = entry.as_object_mut() else {
+        return;
+    };
+
+    for b in CATALOG {
+        let enabled = state.get(b.id).is_some_and(|s| s.enabled);
+        if !enabled {
+            map.remove(b.id);
+        }
+    }
+
+    for s in servers {
+        let val = match &s.transport {
+            ServerTransport::Stdio { command, args, env } => {
+                #[cfg(windows)]
+                let (eff_cmd, eff_args) = {
+                    let shim = stable_cockpit_mcp_target();
+                    if !s.id.eq_ignore_ascii_case("cockpit")
+                        && let Some((wrapped_cmd, wrapped_args)) =
+                            wrap_windows_stdio_hidden(command, args, &shim)
+                    {
+                        (wrapped_cmd, wrapped_args)
+                    } else {
+                        (command.clone(), args.clone())
+                    }
+                };
+                #[cfg(not(windows))]
+                let (eff_cmd, eff_args) = (command.clone(), args.clone());
+
+                let mut obj = serde_json::Map::new();
+                obj.insert("command".into(), serde_json::json!(eff_cmd));
+                obj.insert("args".into(), serde_json::json!(eff_args));
+                if !env.is_empty() {
+                    let env_map: serde_json::Map<String, serde_json::Value> = env
+                        .iter()
+                        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                        .collect();
+                    obj.insert("env".into(), serde_json::Value::Object(env_map));
+                }
+                serde_json::Value::Object(obj)
+            }
+            ServerTransport::Http { url, headers } => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("serverUrl".into(), serde_json::json!(url));
+                if !headers.is_empty() {
+                    let hmap: serde_json::Map<String, serde_json::Value> = headers
+                        .iter()
+                        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                        .collect();
+                    obj.insert("headers".into(), serde_json::Value::Object(hmap));
+                }
+                serde_json::Value::Object(obj)
+            }
+        };
+        map.insert(s.id.clone(), val);
+    }
+
+    if map.contains_key("roblox-studio") {
+        map.remove("Roblox_Studio");
+    }
+
+    let _ = std::fs::create_dir_all(&cfg_dir);
+    if let Ok(pretty) = serde_json::to_string_pretty(&root) {
+        let _ = std::fs::write(&cfg_path, pretty);
+    }
+}
+
+/// Mantiene `~/.config/opencode/opencode.jsonc` (`mcp.servers`) sincronizado con OpenCode v2.3.0+.
+pub(super) fn sync_opencode_config_mcp(servers: &[ServerSpec]) {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return;
+    };
+    let cfg_dir = PathBuf::from(home).join(".config").join("opencode");
+    let cfg_path = cfg_dir.join("opencode.jsonc");
+    let Ok(oc_val) = serde_json::from_str::<serde_json::Value>(&servers_to_opencode_json(servers)) else {
+        return;
+    };
+    let Some(new_servers) = oc_val.get("mcp").and_then(|m| m.get("servers")).cloned() else {
+        return;
+    };
+
+    let mut root = match std::fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    {
+        Some(serde_json::Value::Object(obj)) => serde_json::Value::Object(obj),
+        _ => serde_json::json!({ "$schema": "https://opencode.ai/config.json" }),
+    };
+
+    if let Some(root_obj) = root.as_object_mut() {
+        let mcp_entry = root_obj
+            .entry("mcp")
+            .or_insert_with(|| serde_json::json!({}));
+        if !mcp_entry.is_object() {
+            *mcp_entry = serde_json::json!({});
+        }
+        if let Some(mcp_obj) = mcp_entry.as_object_mut() {
+            mcp_obj.insert("servers".to_string(), new_servers);
+        }
+    }
+    let _ = std::fs::create_dir_all(&cfg_dir);
+    if let Ok(pretty) = serde_json::to_string_pretty(&root) {
+        let _ = std::fs::write(&cfg_path, pretty);
+    }
+}
+
+/// En Windows, reescribe entradas `npx.cmd`/`cmd.exe` en los `mcp_config.json` de Antigravity
+/// para invocar `node.exe` directamente y evitar ventanas de consola visibles en cada turno.
+pub fn sanitize_antigravity_mcp_config() {
+    #[cfg(windows)]
+    {
+        let Ok(home) = std::env::var("USERPROFILE") else {
+            return;
+        };
+        let paths = [
+            PathBuf::from(&home).join(".gemini").join("config").join("mcp_config.json"),
+            PathBuf::from(&home).join(".gemini").join("antigravity").join("mcp_config.json"),
+        ];
+        for cfg_path in paths {
+            let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
+                continue;
+            };
+            let had_bom = raw.starts_with('\u{feff}');
+            let clean = raw.trim_start_matches('\u{feff}');
+            let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(clean) else {
+                continue;
+            };
+            let Some(servers) = doc.get_mut("mcpServers").and_then(|v| v.as_object_mut()) else {
+                continue;
+            };
+            let mut changed = had_bom;
+            for (name, entry) in servers.iter_mut() {
+                let Some(obj) = entry.as_object_mut() else {
+                    continue;
+                };
+                let cmd = obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut args: Vec<String> = obj
+                    .get("args")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+
+                // Si ya estaba envuelto con `cockpit-mcp.exe --exec-hidden <inner_cmd> <inner_args...>`,
+                // desempaquetar para que la resolución de `npx-cli.js` / caché JS también actualice entradas previas.
+                let was_exec_hidden = cmd.to_ascii_lowercase().contains("cockpit-mcp")
+                    && args.first().map(String::as_str) == Some("--exec-hidden")
+                    && args.len() >= 2;
+                let (eff_cmd, eff_args) = if was_exec_hidden {
+                    (args[1].clone(), args[2..].to_vec())
+                } else {
+                    (cmd.clone(), args.clone())
+                };
+
+                if let Some((node_cmd, new_args)) = resolve_windows_npx_command(&eff_cmd, &eff_args) {
+                    if was_exec_hidden {
+                        let mut rewrapped = Vec::with_capacity(new_args.len() + 2);
+                        rewrapped.push("--exec-hidden".to_string());
+                        rewrapped.push(node_cmd);
+                        rewrapped.extend(new_args);
+                        if rewrapped != args {
+                            args = rewrapped;
+                            obj.insert("args".into(), serde_json::json!(&args));
+                            changed = true;
+                        }
+                    } else if node_cmd != cmd || new_args != args {
+                        obj.insert("command".into(), serde_json::json!(node_cmd));
+                        args = new_args;
+                        obj.insert("args".into(), serde_json::json!(&args));
+                        changed = true;
+                    }
+                }
+                let is_roblox_bat = (name.eq_ignore_ascii_case("roblox-studio")
+                    || args.iter().any(|a| a.to_ascii_lowercase().contains("roblox\\mcp.bat"))
+                    || cmd.to_ascii_lowercase().contains("roblox\\mcp.bat"))
+                    && (cmd.eq_ignore_ascii_case("cmd")
+                        || cmd.eq_ignore_ascii_case("cmd.exe")
+                        || cmd.to_ascii_lowercase().ends_with(".bat"));
+                if is_roblox_bat
+                    && let Some(studio_exe) = find_roblox_studio_mcp_exe()
+                {
+                    obj.insert("command".into(), serde_json::json!(studio_exe.to_string_lossy()));
+                    args = vec!["--stdio".to_string()];
+                    obj.insert("args".into(), serde_json::json!(&args));
+                    changed = true;
+                }
+
+                let is_chrome_devtools = name.eq_ignore_ascii_case("chrome-devtools")
+                    || args.iter().any(|a| a.to_ascii_lowercase().contains("chrome-devtools-mcp"));
+                if is_chrome_devtools {
+                    // Elimina `--autoConnect` (dispara popup de permiso bloqueante en Chrome 144+ y rompe uso por 4G)
+                    // y asegura perfil persistente de trabajo o CDP local :9222.
+                    let before_len = args.len();
+                    args.retain(|a| {
+                        !a.eq_ignore_ascii_case("--autoConnect")
+                            && !a.eq_ignore_ascii_case("--auto-connect")
+                    });
+                    if args.len() != before_len {
+                        changed = true;
+                    }
+                    let has_browser_target = args.iter().any(|a| {
+                        a.starts_with("--browserUrl")
+                            || a.starts_with("--browser-url")
+                            || a == "-u"
+                            || a.starts_with("--userDataDir")
+                            || a.starts_with("--user-data-dir")
+                    });
+                    if !has_browser_target {
+                        if is_chrome_work_cdp_live() {
+                            args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+                        } else {
+                            let work_dir = browser_work_profile_dir();
+                            let _ = std::fs::create_dir_all(&work_dir);
+                            args.push("--userDataDir".into());
+                            args.push(work_dir.to_string_lossy().to_string());
+                        }
+                        changed = true;
+                    }
+                    let has_opt_out = args
+                        .iter()
+                        .any(|a| a == "--no-usage-statistics" || a == "--usageStatistics=false");
+                    if !has_opt_out {
+                        args.push("--no-usage-statistics".into());
+                        changed = true;
+                    }
+                    if changed {
+                        obj.insert("args".into(), serde_json::json!(&args));
+                    }
+                    let env_obj = obj.entry("env").or_insert_with(|| serde_json::json!({}));
+                    if let Some(env_map) = env_obj.as_object_mut()
+                        && env_map
+                            .get("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS")
+                            .and_then(|v| v.as_str())
+                            != Some("1")
+                    {
+                        env_map.insert(
+                            "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS".into(),
+                            serde_json::json!("1"),
+                        );
+                        changed = true;
+                    }
+                }
+                if name.eq_ignore_ascii_case("cockpit") {
+                    let stable = stable_cockpit_mcp_target();
+                    let cmd_low = cmd.to_ascii_lowercase();
+                    if stable.is_file()
+                        && cmd_low.contains("orchestrator-ui")
+                        && !cmd_low.contains("cockpit-mcp")
+                    {
+                        obj.insert("command".into(), serde_json::json!(stable.to_string_lossy()));
+                        changed = true;
+                    }
+                    let current_timeout = obj.get("timeoutSeconds").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if (current_timeout > 0 && current_timeout < 600) || current_timeout == 0 {
+                        obj.insert("timeoutSeconds".into(), serde_json::json!(600));
+                        changed = true;
+                    }
+                } else {
+                    let stable = stable_cockpit_mcp_target();
+                    let cur_cmd = obj
+                        .get("command")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if let Some((wrapped_cmd, wrapped_args)) =
+                        wrap_windows_stdio_hidden(&cur_cmd, &args, &stable)
+                    {
+                        obj.insert("command".into(), serde_json::json!(wrapped_cmd));
+                        obj.insert("args".into(), serde_json::json!(&wrapped_args));
+                        changed = true;
+                    }
+                }
+            }
+            if servers.contains_key("roblox-studio") && servers.remove("Roblox_Studio").is_some() {
+                changed = true;
+            }
+            if changed && let Ok(pretty) = serde_json::to_string_pretty(&doc) {
+                let _ = std::fs::write(&cfg_path, pretty);
+            }
+        }
+    }
+}
+
+/// Envuelve un binario stdio MCP de consola Windows (`uvx.exe`, `StudioMCP.exe`, `node.exe`, …)
+/// a través del shim GUI `cockpit-mcp.exe --exec-hidden <exe> [args...]` para evitar parpadeos de consola.
+pub fn wrap_windows_stdio_hidden(
+    command: &str,
+    args: &[String],
+    shim_exe: &std::path::Path,
+) -> Option<(String, Vec<String>)> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() || !shim_exe.is_file() {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.contains("cockpit-mcp")
+        || low.contains("orchestrator-ui")
+        || args.first().map(String::as_str) == Some("--exec-hidden")
+    {
+        return None;
+    }
+    let mut wrapped = Vec::with_capacity(args.len() + 2);
+    wrapped.push("--exec-hidden".to_string());
+    wrapped.push(trimmed.to_string());
+    wrapped.extend(args.iter().cloned());
+    Some((shim_exe.to_string_lossy().to_string(), wrapped))
+}
+
+/// Lanzador stdio sin consola (`cockpit-mcp.exe --exec-hidden <program> [args...]`) con Job Object
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` en Windows para evitar procesos MCP huérfanos.
+pub fn run_exec_hidden(args: &[String]) -> i32 {
+    let Some(program) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return 2;
+    };
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(&args[1..])
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let Ok(mut child) = cmd.spawn() else {
+        return 127;
+    };
+    #[cfg(windows)]
+    let job = {
+        use std::sync::{Arc, Mutex};
+
+        let child_pid = child.id();
+        let job_guard = run_exec_hidden::attach_kill_on_close_job(&child);
+        let needs_tree_kill = job_guard.is_none();
+        let job = Arc::new(Mutex::new(job_guard));
+        let watchdog_job = Arc::clone(&job);
+        run_exec_hidden::spawn_parent_exit_watchdog(move || {
+            drop(watchdog_job.lock().unwrap_or_else(|e| e.into_inner()).take());
+            if needs_tree_kill {
+                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+            }
+            std::process::exit(0);
+        });
+        job
+    };
+    let status = child.wait();
+    #[cfg(windows)]
+    {
+        let guard = job.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if guard.is_none() {
+            let _ = crate::resource_guard::kill_pid_tree(child.id());
+        }
+        drop(guard);
+    }
+    match status {
+        Ok(status) => status.code().unwrap_or(0),
+        Err(_) => 1,
+    }
+}
+
+/// Windows process lifetime helpers shared by the stdio launcher and agent runners.
+#[cfg(windows)]
+pub mod run_exec_hidden {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    pub(crate) type WinJobGuard = OwnedHandle;
+
+    pub(crate) fn attach_kill_on_close_job(child: &std::process::Child) -> Option<WinJobGuard> {
+        attach_kill_on_close_job_raw_handle(child.as_raw_handle())
+    }
+
+    pub(crate) fn attach_kill_on_close_job_raw_handle(handle: *mut c_void) -> Option<WinJobGuard> {
+        #[repr(C)]
+        #[derive(Default)]
+        struct JobObjectBasicLimitInformation {
+            per_process_user_time_limit: i64,
+            per_job_user_time_limit: i64,
+            limit_flags: u32,
+            minimum_working_set_size: usize,
+            maximum_working_set_size: usize,
+            active_process_limit: u32,
+            affinity: usize,
+            priority_class: u32,
+            scheduling_class: u32,
+        }
+
+        #[repr(C)]
+        #[derive(Default)]
+        struct IoCounters {
+            read_operation_count: u64,
+            write_operation_count: u64,
+            other_operation_count: u64,
+            read_transfer_count: u64,
+            write_transfer_count: u64,
+            other_transfer_count: u64,
+        }
+
+        #[repr(C)]
+        #[derive(Default)]
+        struct JobObjectExtendedLimitInformation {
+            basic_limit_information: JobObjectBasicLimitInformation,
+            io_info: IoCounters,
+            process_memory_limit: usize,
+            job_memory_limit: usize,
+            peak_process_memory_used: usize,
+            peak_job_memory_used: usize,
+        }
+
+        const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+        const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+        unsafe extern "system" {
+            fn CreateJobObjectW(
+                lp_job_attributes: *mut c_void,
+                lp_name: *const u16,
+            ) -> *mut c_void;
+            fn SetInformationJobObject(
+                h_job: *mut c_void,
+                job_object_information_class: u32,
+                lp_job_object_information: *const c_void,
+                cb_job_object_information_length: u32,
+            ) -> i32;
+            fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+        }
+
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            // SAFETY: CreateJobObjectW returned a new, non-inheritable handle.
+            let job = OwnedHandle::from_raw_handle(job);
+            let mut info = JobObjectExtendedLimitInformation::default();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok_info = SetInformationJobObject(
+                job.as_raw_handle(),
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                (&info as *const JobObjectExtendedLimitInformation) as *const c_void,
+                std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+            );
+            if ok_info == 0 {
+                return None;
+            }
+            let ok_assign = AssignProcessToJobObject(job.as_raw_handle(), handle);
+            if ok_assign == 0 {
+                return None;
+            }
+            Some(job)
+        }
+    }
+
+    fn process_parents() -> Option<HashMap<u32, u32>> {
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+        const ERROR_NO_MORE_FILES: i32 = 18;
+
+        #[repr(C)]
+        struct ProcessEntry32W {
+            size: u32,
+            usage: u32,
+            pid: u32,
+            default_heap_id: usize,
+            module_id: u32,
+            thread_count: u32,
+            parent_pid: u32,
+            base_priority: i32,
+            flags: u32,
+            exe_file: [u16; 260],
+        }
+
+        unsafe extern "system" {
+            fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+            fn Process32FirstW(snapshot: *mut c_void, entry: *mut ProcessEntry32W) -> i32;
+            fn Process32NextW(snapshot: *mut c_void, entry: *mut ProcessEntry32W) -> i32;
+        }
+
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot.is_null() || snapshot == (-1isize) as *mut c_void {
+                return None;
+            }
+            let snapshot = OwnedHandle::from_raw_handle(snapshot);
+            let mut entry: ProcessEntry32W = std::mem::zeroed();
+            entry.size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            if Process32FirstW(snapshot.as_raw_handle(), &mut entry) == 0 {
+                return None;
+            }
+            let mut parents = HashMap::new();
+            loop {
+                parents.insert(entry.pid, entry.parent_pid);
+                if Process32NextW(snapshot.as_raw_handle(), &mut entry) == 0 {
+                    return (std::io::Error::last_os_error().raw_os_error()
+                        == Some(ERROR_NO_MORE_FILES))
+                        .then_some(parents);
+                }
+            }
+        }
+    }
+
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit_handle: i32, pid: u32) -> *mut c_void;
+    }
+
+    pub(crate) fn process_creation_time(pid: u32) -> Option<u64> {
+        use windows::Win32::Foundation::FILETIME;
+
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x0000_1000;
+        unsafe extern "system" {
+            fn GetProcessTimes(
+                process: *mut c_void,
+                creation: *mut FILETIME,
+                exit: *mut FILETIME,
+                kernel: *mut FILETIME,
+                user: *mut FILETIME,
+            ) -> i32;
+        }
+
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let process = OwnedHandle::from_raw_handle(process);
+            let mut creation = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            (GetProcessTimes(
+                process.as_raw_handle(),
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            ) != 0)
+                .then_some((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+        }
+    }
+
+    pub(crate) fn spawn_parent_exit_watchdog(on_parent_exit: impl FnOnce() + Send + 'static) {
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const INFINITE: u32 = u32::MAX;
+        const WAIT_OBJECT_0: u32 = 0;
+
+        unsafe extern "system" {
+            fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        }
+
+        let _ = std::thread::Builder::new()
+            .name("cockpit-parent-exit".into())
+            .spawn(move || {
+                let Some(parents) = process_parents() else {
+                    return;
+                };
+                let pid = std::process::id();
+                let Some(parent_pid) = parents.get(&pid).copied().filter(|&pid| pid != 0) else {
+                    return;
+                };
+                let parent = unsafe { OpenProcess(SYNCHRONIZE, 0, parent_pid) };
+                if parent.is_null() {
+                    // Refresh the snapshot if the original parent exited while opening it.
+                    if !parents.contains_key(&parent_pid)
+                        || process_parents().is_some_and(|live| !live.contains_key(&parent_pid))
+                    {
+                        on_parent_exit();
+                    }
+                    return;
+                }
+                let parent = unsafe { OwnedHandle::from_raw_handle(parent) };
+                // A process created after us can only have inherited the original parent's PID.
+                let parent_pid_reused = process_creation_time(parent_pid)
+                    .zip(process_creation_time(pid))
+                    .is_some_and(|(parent_time, our_time)| parent_time > our_time);
+                if parent_pid_reused
+                    || unsafe { WaitForSingleObject(parent.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0
+                {
+                    on_parent_exit();
+                }
+            });
+    }
+}
+
+/// Resuelve en Windows `cmd.exe /c npx ...`, `npx.cmd` o `node.exe .../npx-cli.js ...`
+/// directamente al script JS en caché (`chrome-devtools-mcp`, `@playwright/mcp`) o a `node.exe <npx-cli.js>` sin consola.
+#[cfg(windows)]
+pub(super) fn resolve_windows_npx_command(
+    command: &str,
+    args: &[String],
+) -> Option<(String, Vec<String>)> {
+    let cmd = command.trim().to_ascii_lowercase();
+    let (npx_args, already_node_npx) =
+        if cmd == "npx" || cmd == "npx.cmd" || cmd.ends_with("\\npx.cmd") {
+            (args.to_vec(), false)
+        } else if (cmd == "cmd" || cmd == "cmd.exe")
+            && args.len() >= 2
+            && args[0].eq_ignore_ascii_case("/c")
+            && (args[1].eq_ignore_ascii_case("npx") || args[1].eq_ignore_ascii_case("npx.cmd"))
+        {
+            (args[2..].to_vec(), false)
+        } else if (cmd == "node" || cmd == "node.exe" || cmd.ends_with("\\node.exe"))
+            && args
+                .first()
+                .is_some_and(|a| a.to_ascii_lowercase().ends_with("npx-cli.js"))
+        {
+            (args[1..].to_vec(), true)
+        } else {
+            return None;
+        };
+
+    let (node_exe, npx_cli) = find_windows_node_and_npx()?;
+    let node_str = node_exe.to_string_lossy().to_string();
+    if let Some((direct_js, extra_flags)) = resolve_cached_npx_mcp_js(&npx_args) {
+        let mut new_args = vec![direct_js.to_string_lossy().to_string()];
+        new_args.extend(extra_flags);
+        Some((node_str, new_args))
+    } else if already_node_npx {
+        None
+    } else {
+        let mut new_args = vec![npx_cli.to_string_lossy().to_string()];
+        new_args.extend(npx_args);
+        Some((node_str, new_args))
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn find_windows_node_and_npx() -> Option<(PathBuf, PathBuf)> {
+    let mut dirs = Vec::<PathBuf>::new();
+    if let Some(path_var) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_var));
+    }
+    dirs.push(PathBuf::from(r"C:\Program Files\nodejs"));
+    for dir in dirs {
+        let node = dir.join("node.exe");
+        let npx_cli = dir.join("node_modules").join("npm").join("bin").join("npx-cli.js");
+        if node.is_file() && npx_cli.is_file() {
+            return Some((node, npx_cli));
+        }
+    }
+    None
+}
+
+/// Busca el entrypoint JS directo en `%LOCALAPPDATA%\npm-cache\_npx` para paquetes MCP frecuentes
+/// (`chrome-devtools-mcp`, `@playwright/mcp`) evitando el overhead y subprocesos huérfanos de `npx-cli.js`.
+#[cfg(windows)]
+fn resolve_cached_npx_mcp_js(npx_args: &[String]) -> Option<(PathBuf, Vec<String>)> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let npx_root = PathBuf::from(local).join("npm-cache").join("_npx");
+
+    if let Some(pkg_ix) = npx_args.iter().position(|a| a.starts_with("chrome-devtools-mcp")) {
+        let extra_flags = npx_args[pkg_ix + 1..].to_vec();
+        let rd = std::fs::read_dir(&npx_root).ok()?;
+        for entry in rd.flatten() {
+            let candidate = entry
+                .path()
+                .join("node_modules")
+                .join("chrome-devtools-mcp")
+                .join("out")
+                .join("Default")
+                .join("gen")
+                .join("src")
+                .join("bin")
+                .join("chrome-devtools-mcp.js");
+            if candidate.is_file() {
+                return Some((candidate, extra_flags));
+            }
+        }
+    }
+
+    if let Some(pkg_ix) = npx_args.iter().position(|a| a.starts_with("@playwright/mcp")) {
+        let extra_flags = npx_args[pkg_ix + 1..].to_vec();
+        let rd = std::fs::read_dir(&npx_root).ok()?;
+        for entry in rd.flatten() {
+            let candidate = entry
+                .path()
+                .join("node_modules")
+                .join("@playwright")
+                .join("mcp")
+                .join("cli.js");
+            if candidate.is_file() {
+                return Some((candidate, extra_flags));
+            }
+        }
+    }
+
+    None
+}
+
+/// Registra los puentes activos en Antigravity CLI ejecutando `agy mcp add`.
+pub fn sync_to_antigravity(allow_pc_control: bool) -> Result<String, String> {
+    sanitize_antigravity_mcp_config();
+    let servers = active_servers(true, allow_pc_control);
+    let mut count = 0usize;
+    for s in servers {
+        let mut agy_args = vec!["mcp".into(), "add".into()];
+        match s.transport {
+            ServerTransport::Stdio { command, args, env } => {
+                agy_args.push("--type".to_string());
+                agy_args.push("stdio".to_string());
+                for (k, v) in env {
+                    agy_args.push("--env".to_string());
+                    agy_args.push(format!("{k}={v}"));
+                }
+                agy_args.push(s.id.clone());
+                agy_args.push(command);
+                agy_args.extend(args);
+            }
+            ServerTransport::Http { url, headers } => {
+                agy_args.push("--type".to_string());
+                agy_args.push("http".to_string());
+                for (k, v) in headers {
+                    agy_args.push("--header".to_string());
+                    agy_args.push(format!("{k}: {v}"));
+                }
+                agy_args.push(s.id.clone());
+                agy_args.push(url);
+            }
+        }
+        let (program, args) = crate::agent_runner::resolve_executable_for_pty("agy", &agy_args);
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        match cmd.output() {
+            Ok(o) if o.status.success() => count += 1,
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                if !err.is_empty() {
+                    return Err(format!("agy mcp add `{}` failed: {err}", s.id));
+                }
+            }
+            Err(e) => return Err(format!("Failed running `agy mcp add`: {e}")),
+        }
+    }
+    Ok(format!("Sincronizados {count} puentes con Antigravity"))
+}

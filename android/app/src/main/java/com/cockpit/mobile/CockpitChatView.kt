@@ -1,0 +1,336 @@
+package com.cockpit.mobile
+
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import org.json.JSONArray
+
+/**
+ * Renderizado de la conversación en vivo: burbujas del usuario, prosa del asistente,
+ * bloques de código copiables, miniaturas de imágenes, subagentes y hojas de uso/archivos.
+ */
+
+internal fun CockpitActivity.renderState() {
+    updateLayoutForConnection()
+    if (localAiMode) {
+        renderLocalAiMessages()
+        return
+    }
+    val list = threads()
+    val savedThreadId = node?.let { store.get("last_thread:${it.url}") }
+    val isPendingNewThread = selected != null && list.none { it.optString("id") == selected }
+    val thread = if (isPendingNewThread) {
+        null
+    } else {
+        list.find { it.optString("id") == selected }
+            ?: list.find { it.optString("id") == savedThreadId }
+            ?: list.find { it.optString("id") == snapshot.optString("active") }
+            ?: list.firstOrNull()
+    }
+    if (!isPendingNewThread) {
+        selected = thread?.optString("id")
+    }
+    if (selected != null && node != null) {
+        store.put("last_thread:${node!!.url}", selected!!)
+    }
+
+    val titleText = if (isPendingNewThread) "Nuevo chat" else thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
+    val projectTag = thread?.optString("project").orEmpty()
+    hostTitle.text = titleText
+
+    val queued = thread?.optInt("queued") ?: 0
+    isRunning = thread?.optBoolean("running") == true
+
+    updateTransportIndicator()
+    updateSendStopUi()
+
+    val subParts = listOfNotNull(
+        if (proMode && projectTag.isNotBlank()) projectTag else null,
+        if (isRunning) "Trabajando…" else null,
+        if (queued > 0) "$queued en fila" else null,
+        if (proMode) snapshot.optString("resources").takeIf { it.isNotBlank() } else null,
+    )
+    if (subParts.isEmpty()) {
+        statusLine.visibility = View.GONE
+    } else {
+        statusLine.text = subParts.joinToString(" · ")
+        statusLine.visibility = View.VISIBLE
+    }
+
+    val turns = thread?.optJSONArray("turns") ?: JSONArray()
+    var hasAnyDiffs = false
+    for (i in 0 until turns.length()) {
+        val mf = turns.optJSONObject(i)?.optJSONArray("modified_files")
+        if (mf != null && mf.length() > 0) { hasAnyDiffs = true; break }
+    }
+    headerDiffBtn.visibility = if (proMode && hasAnyDiffs) View.VISIBLE else View.GONE
+
+    updateAiPillUi()
+
+    val content = "$selected:$proMode:${CockpitTheme.currentId}:${CockpitTheme.monochromeAccent}:$turns"
+    val switched = visibleThread != selected
+    visibleThread = selected
+    if (!switched && content == visibleTranscript) return
+    visibleTranscript = content
+
+    val nearBottom = chatScroll.scrollY + chatScroll.height >= messages.height - dp(120)
+    messages.removeAllViews()
+    if (turns.length() == 0) {
+        val empty = column().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(64), dp(24), dp(24))
+        }
+        empty.addView(
+            iconView(CockpitIcon.COCKPIT_LOGO, 34, CockpitTheme.ink),
+            LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(14) },
+        )
+        empty.addView(text(if (isPendingNewThread) "¿En qué te ayudo?" else "Listo para empezar", 18, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+        empty.addView(text("Escribe abajo o abre ☰ para ver tus chats.", 13, CockpitTheme.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        messages.addView(empty)
+    }
+
+    for (i in 0 until turns.length()) {
+        val turn = turns.getJSONObject(i)
+        val mine = turn.optBoolean("user")
+        val rawText = turn.optString("text").orEmpty()
+        val statusText = turn.optString("status").takeUnless { it.isBlank() || it == "null" }
+        val errorText = turn.optString("error").takeUnless { it.isBlank() || it == "null" }
+        val thinkingText = turn.optString("thinking").takeUnless { it.isBlank() || it == "null" }
+        val modelLabel = turn.optString("model").takeUnless { it.isBlank() || it == "null" }
+        val stepsCount = turn.optInt("steps", 0)
+        val tokensCount = turn.optLong("tokens", 0L)
+        val modFiles = turn.optJSONArray("modified_files")
+        val subagents = turn.optJSONArray("subagents")
+
+        if (mine) {
+            addUserBubble(stripRemotePrefix(rawText), turn.optJSONArray("attachments"))
+        } else {
+            addAssistantCard(
+                rawText = rawText,
+                thinkingOrStatus = thinkingText ?: statusText,
+                errorText = errorText,
+                attachments = turn.optJSONArray("attachments"),
+                modelLabel = modelLabel,
+                stepsCount = stepsCount,
+                tokensCount = tokensCount,
+                modifiedFiles = modFiles,
+                subagents = subagents,
+            )
+        }
+    }
+    if (switched || nearBottom) chatScroll.post { chatScroll.scrollTo(0, messages.height) }
+}
+
+internal fun CockpitActivity.stripRemotePrefix(raw: String): String {
+    val trimmed = raw.trim()
+    val match = Regex("^\\[(?:Android|Cockpit remoto) · [^\\]]+\\]\\s*").find(trimmed)
+    return if (match != null) trimmed.removePrefix(match.value) else trimmed
+}
+
+internal fun CockpitActivity.addUserBubble(message: String, attachments: JSONArray? = null) {
+    val wrap = column().apply { gravity = Gravity.END }
+    val bubble = text(message, 15, CockpitTheme.ink).apply {
+        background = cardDrawable(CockpitTheme.userPillBg, CockpitTheme.userPillBorder, 16)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        setLineSpacing(dp(2).toFloat(), 1.15f)
+        setTextIsSelectable(true)
+    }
+    wrap.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(48); gravity = Gravity.END })
+    val imgs = extractImagePaths(message, attachments)
+    if (imgs.isNotEmpty()) appendInlineImages(wrap, imgs)
+    messages.addView(wrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+}
+
+internal fun formatCompactTokens(total: Long): String = when {
+    total >= 1_000_000L -> String.format("%.1fM tok", total / 1_000_000.0)
+    total >= 1_000L -> String.format("%.1fk tok", total / 1_000.0)
+    else -> "$total tok"
+}
+
+internal fun CockpitActivity.addAssistantCard(
+    rawText: String,
+    thinkingOrStatus: String?,
+    errorText: String?,
+    attachments: JSONArray? = null,
+    modelLabel: String? = null,
+    stepsCount: Int = 0,
+    tokensCount: Long = 0L,
+    modifiedFiles: JSONArray? = null,
+    subagents: JSONArray? = null,
+) {
+    val cardView = column().apply { setPadding(dp(2), dp(6), dp(2), dp(10)) }
+
+    if (!modelLabel.isNullOrBlank()) {
+        val meta = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        meta.addView(iconView(CockpitIcon.SPARKLES, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) })
+        meta.addView(text(shortModelDisplayName(modelLabel), 12, CockpitTheme.muted).apply { typeface = Typeface.DEFAULT_BOLD })
+        cardView.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    }
+
+    val imgs = extractImagePaths(rawText, attachments)
+    if (imgs.isNotEmpty()) appendInlineImages(cardView, imgs)
+
+    if (!thinkingOrStatus.isNullOrBlank()) {
+        val isBodyEmpty = rawText.isBlank() && errorText.isNullOrBlank()
+        if (isBodyEmpty) {
+            val pill = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+                addView(iconView(CockpitIcon.REFRESH, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
+                addView(text(thinkingOrStatus, 13, CockpitTheme.muted))
+            }
+            cardView.addView(pill, LinearLayout.LayoutParams(-2, -2))
+        } else if (proMode) {
+            var expanded = false
+            val chevron = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
+            val summaryParts = listOfNotNull(
+                if (stepsCount > 0) "$stepsCount pasos" else "Pensamiento",
+                if (tokensCount > 0L) formatCompactTokens(tokensCount) else null,
+            ).joinToString(" · ")
+            val toggle = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+                addView(chevron, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) })
+                addView(text(summaryParts, 12, CockpitTheme.muted))
+            }
+            val details = text(thinkingOrStatus, 12, CockpitTheme.muted).apply {
+                setPadding(dp(10), dp(8), dp(10), dp(4))
+                setLineSpacing(dp(2).toFloat(), 1.15f)
+                visibility = View.GONE
+                setTextIsSelectable(true)
+            }
+            toggle.setOnClickListener {
+                expanded = !expanded
+                chevron.setImageDrawable(CockpitIcons.drawable(if (expanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, dp(12), CockpitTheme.muted))
+                details.visibility = if (expanded) View.VISIBLE else View.GONE
+            }
+            cardView.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
+            cardView.addView(details, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+    }
+
+    if (rawText.isNotBlank()) {
+        val blocks = LanDiscovery.parseMessageBlocks(rawText)
+        for ((ix, block) in blocks.withIndex()) {
+            when (block) {
+                is MessageBlock.TextBlock -> {
+                    val tv = text("", 15, CockpitTheme.ink).apply {
+                        text = LanDiscovery.formatMarkdown(block.text)
+                        setLineSpacing(dp(3).toFloat(), 1.2f)
+                        setTextIsSelectable(true)
+                    }
+                    cardView.addView(tv, LinearLayout.LayoutParams(-1, -2).apply { if (ix > 0) topMargin = dp(8) })
+                }
+                is MessageBlock.CodeBlock -> {
+                    cardView.addView(buildCodeBlockView(block.lang, block.code), LinearLayout.LayoutParams(-1, -2).apply {
+                        topMargin = dp(8); bottomMargin = dp(4)
+                    })
+                }
+            }
+        }
+    } else if (thinkingOrStatus.isNullOrBlank() && errorText.isNullOrBlank()) {
+        cardView.addView(text("Pensando…", 14, CockpitTheme.muted))
+    }
+
+    if (subagents != null && subagents.length() > 0) {
+        appendSubagentsBar(cardView, subagents)
+    }
+    if (proMode && modifiedFiles != null && modifiedFiles.length() > 0) {
+        appendModifiedFilesBox(cardView, modifiedFiles)
+    }
+    if (!errorText.isNullOrBlank()) {
+        val err = text(errorText, 13, CockpitTheme.dangerRed).apply {
+            background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setTextIsSelectable(true)
+        }
+        cardView.addView(err, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    messages.addView(cardView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(10) })
+}
+
+private fun CockpitActivity.appendSubagentsBar(cardView: LinearLayout, subagents: JSONArray) {
+    val count = subagents.length()
+    var subExpanded = false
+    val chev = iconView(CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.muted)
+    val subLabel = if (count == 1) {
+        val s = subagents.optJSONObject(0)
+        "${s?.optString("model").orEmpty().ifBlank { "1 subagente" }} · ${s?.optString("status").orEmpty().ifBlank { "Listo" }}"
+    } else {
+        "$count subagentes · Listo"
+    }
+    val subBar = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        addView(iconView(CockpitIcon.LAYERS, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(7) })
+        addView(text(subLabel, 12, CockpitTheme.muted), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+        addView(chev, LinearLayout.LayoutParams(dp(12), dp(12)))
+    }
+    val subList = column().apply {
+        background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 12)
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        visibility = View.GONE
+    }
+    for (sIx in 0 until count) {
+        val s = subagents.optJSONObject(sIx) ?: continue
+        val sRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+        val sTxt = listOfNotNull(
+            s.optString("model").takeIf { it.isNotBlank() },
+            s.optString("title").takeIf { it.isNotBlank() }?.take(48),
+        ).joinToString(" · ")
+        sRow.addView(text(sTxt.ifBlank { "Subagente" }, 12, CockpitTheme.ink).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        sRow.addView(text(s.optString("status").ifBlank { "Listo" }, 11, CockpitTheme.muted))
+        subList.addView(sRow, LinearLayout.LayoutParams(-1, -2))
+    }
+    subBar.setOnClickListener {
+        subExpanded = !subExpanded
+        chev.setImageDrawable(CockpitIcons.drawable(if (subExpanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, dp(12), CockpitTheme.muted))
+        subList.visibility = if (subExpanded) View.VISIBLE else View.GONE
+    }
+    cardView.addView(subBar, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
+    cardView.addView(subList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+}
+
+private fun CockpitActivity.appendModifiedFilesBox(cardView: LinearLayout, modifiedFiles: JSONArray) {
+    val modBox = column().apply {
+        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+        setPadding(dp(12), dp(9), dp(12), dp(9))
+    }
+    val modHdr = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    modHdr.addView(iconView(CockpitIcon.FILE_DIFF, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) })
+    modHdr.addView(text("Archivos modificados · ${modifiedFiles.length()}", 12, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    modBox.addView(modHdr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    val shown = minOf(modifiedFiles.length(), 6)
+    for (mIx in 0 until shown) {
+        val mf = modifiedFiles.optJSONObject(mIx) ?: continue
+        val fName = mf.optString("name").ifBlank { mf.optString("path") }
+        val fPath = mf.optString("path")
+        val fRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+        fRow.addView(text(fName, 12, CockpitTheme.ink).apply {
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        fRow.addView(text(fPath, 11, CockpitTheme.dim).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        modBox.addView(fRow, LinearLayout.LayoutParams(-1, -2))
+    }
+    cardView.addView(modBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+}
+

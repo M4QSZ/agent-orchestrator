@@ -1,0 +1,1132 @@
+//! Interfaz y acciones de Sesión Cockpit opcional (Supabase Auth multi-proveedor)
+//! y Privacidad / Telemetría Transparente (opt-in estricto con vista previa JSON exacta).
+
+use orchestrator_runtime::{
+    cloud_session::{self, CloudDevice, OAuthProvider, SignUpOutcome, SupabaseConfig},
+    remote_client,
+    telemetry::sharing as tel_share,
+};
+
+use super::*;
+
+impl AgentCockpitApp {
+    /// Etiquetas anónimas de funciones usadas (sin nombres de repos, rutas ni PII).
+    pub(in crate::app) fn collect_active_feature_tags(&self) -> Vec<String> {
+        let mut tags = Vec::new();
+        tags.push(if self.simple_mode {
+            "modo_simple".into()
+        } else {
+            "modo_programador".into()
+        });
+        if self.auto_mode {
+            tags.push("modo_auto".into());
+        }
+        if orchestrator_runtime::relay_bridge::public_relay_origin().is_some() {
+            tags.push("relay_4g".into());
+        }
+        if self.remote.is_some() {
+            tags.push("acceso_remoto".into());
+        }
+        if !self.peers.peers.is_empty() {
+            tags.push("multi_equipo".into());
+        }
+        if self.cloud_session.is_some() {
+            tags.push("sesion_cockpit".into());
+        }
+        if self.roblox_explorer.is_roblox_workspace || self.right_panel_roblox_open {
+            tags.push("roblox_explorer".into());
+        }
+        if self.isolate_next_chat_worktree {
+            tags.push("worktrees".into());
+        }
+        tags.push(format!("tema:{}", self.theme_preset.id()));
+        tags
+    }
+
+    pub(in crate::app) fn refresh_privacy_json_preview(&mut self) {
+        let features = self.collect_active_feature_tags();
+        self.privacy_json_preview = tel_share::preview_json(&self.privacy_config, &features);
+    }
+
+    pub(in crate::app) fn toggle_share_crash_reports(&mut self, cx: &mut Context<Self>) {
+        self.privacy_config.share_crash_reports = !self.privacy_config.share_crash_reports;
+        self.privacy_config.consent_reviewed = true;
+        let _ = tel_share::save_privacy_config(&self.privacy_config);
+        self.refresh_privacy_json_preview();
+        self.privacy_notice = Some(if self.privacy_config.share_crash_reports {
+            "Reportes anónimos de crashes y fallos CLI activados.".into()
+        } else {
+            "Reportes de crashes desactivados.".into()
+        });
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_share_usage_metrics(&mut self, cx: &mut Context<Self>) {
+        self.privacy_config.share_usage_metrics = !self.privacy_config.share_usage_metrics;
+        self.privacy_config.consent_reviewed = true;
+        let _ = tel_share::save_privacy_config(&self.privacy_config);
+        self.refresh_privacy_json_preview();
+        self.privacy_notice = Some(if self.privacy_config.share_usage_metrics {
+            "Métricas anónimas de uso, rendimiento y tokens activadas.".into()
+        } else {
+            "Métricas anónimas de uso desactivadas.".into()
+        });
+        cx.notify();
+    }
+
+    pub(in crate::app) fn send_telemetry_now(&mut self, cx: &mut Context<Self>) {
+        if !self.privacy_config.share_crash_reports && !self.privacy_config.share_usage_metrics {
+            self.privacy_notice = Some("Activa al menos uno de los dos interruptores antes de enviar.".into());
+            cx.notify();
+            return;
+        }
+        let features = self.collect_active_feature_tags();
+        self.privacy_notice = Some("Enviando paquete anónimo…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { tel_share::upload_if_due(&features, true) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.privacy_config = tel_share::load_privacy_config();
+                this.privacy_notice = Some(match res {
+                    Ok(out) if out.skipped_empty => {
+                        "Sin cambios nuevos desde el último envío (0 B enviados).".into()
+                    }
+                    Ok(out) => format!(
+                        "Enviado compacto OK ({} B · rollup diario · {} fallo(s), uso: {}).",
+                        out.bytes_sent,
+                        out.crashes_sent,
+                        if out.usage_sent { "sí" } else { "no" }
+                    ),
+                    Err(e) => e,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn save_supabase_server_from_inputs(&mut self, cx: &mut Context<Self>) {
+        let cfg = SupabaseConfig {
+            url: self.cloud_sb_url_input.read(cx).value().trim().to_string(),
+            publishable_key: self.cloud_sb_key_input.read(cx).value().trim().to_string(),
+        };
+        match cloud_session::save_supabase_config(&cfg) {
+            Ok(saved) => {
+                self.cloud_config = saved;
+                if self.cloud_config.is_configured() {
+                    self.cloud_show_config = false;
+                    self.cloud_notice = Some(
+                        "Proyecto Supabase guardado. Ya puedes iniciar sesión con Google, GitHub, Discord, Apple o correo.".into(),
+                    );
+                } else {
+                    self.cloud_notice = Some("Configuración Supabase borrada (modo 100% local).".into());
+                }
+            }
+            Err(e) => {
+                self.cloud_notice = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    fn ensure_remote_and_auto_otp(&mut self) -> (Option<String>, Option<String>, Option<String>) {
+        if self.remote.is_none()
+            && let Ok(remote) = orchestrator_runtime::remote_server::Remote::start()
+        {
+            self.remote = Some(remote);
+            let _ = workspace_state::atomic_write_bytes(
+                &skills::app_data_dir().join("remote_enabled"),
+                b"1",
+            );
+        }
+        let otp = self
+            .remote
+            .as_ref()
+            .map(|r| r.pairing_code_with(self.remote_trusted_code));
+        let lan = orchestrator_runtime::remote_server::local_lan_origin();
+        let relay = orchestrator_runtime::relay_bridge::public_relay_origin();
+        if relay.is_some() {
+            orchestrator_runtime::relay_bridge::start_tunnel_if_configured(
+                orchestrator_runtime::remote_server::PORT,
+            );
+        }
+        (lan, relay, otp)
+    }
+
+    pub(in crate::app) fn sync_cloud_devices_now(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_session.is_none() || self.cloud_busy {
+            return;
+        }
+        let (lan, relay, otp) = self.ensure_remote_and_auto_otp();
+        self.cloud_busy = true;
+        self.last_cloud_announce = Some(std::time::Instant::now());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    cloud_session::announce_and_sync_devices(
+                        lan.as_deref(),
+                        relay.as_deref(),
+                        otp.as_deref(),
+                        120,
+                    )
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(devices) => {
+                        if let Some(ref mut sess) = this.cloud_session {
+                            sess.devices = devices;
+                        }
+                        this.cloud_notice = Some("Equipos sincronizados. Listos para conectar en 1 clic sin QR.".into());
+                    }
+                    Err(e) => {
+                        this.cloud_notice = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn start_cloud_oauth(&mut self, provider: OAuthProvider, cx: &mut Context<Self>) {
+        if self.cloud_busy {
+            return;
+        }
+        if !self.cloud_config.is_configured() {
+            self.cloud_show_config = true;
+            self.cloud_notice = Some(
+                "Primero pega tu URL y Publishable Key de Supabase (ver supabase/SETUP.md).".into(),
+            );
+            cx.notify();
+            return;
+        }
+        self.cloud_busy = true;
+        self.cloud_notice = Some(format!(
+            "Abriendo {} en tu navegador para iniciar sesión…",
+            provider.label()
+        ));
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { cloud_session::oauth_sign_in_blocking(provider) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(sess) => {
+                        if this.user_profile.account_email.trim().is_empty() && !sess.email.is_empty() {
+                            this.user_profile.account_email = sess.email.clone();
+                            let _ = orchestrator_runtime::user_profile::save_user_profile(&this.user_profile);
+                        }
+                        this.cloud_session = Some(sess);
+                        this.cloud_notice = Some(format!("Sesión iniciada con {}. Sincronizando equipos…", provider.label()));
+                        this.sync_cloud_devices_now(cx);
+                    }
+                    Err(e) => {
+                        this.cloud_notice = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn send_cloud_email_otp(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_busy {
+            return;
+        }
+        if !self.cloud_config.is_configured() {
+            self.cloud_show_config = true;
+            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            cx.notify();
+            return;
+        }
+        let email = self.cloud_email_input.read(cx).value().trim().to_string();
+        self.cloud_busy = true;
+        self.cloud_notice = Some("Enviando código de 6 dígitos a tu correo…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { cloud_session::send_email_otp(&email) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(()) => {
+                        this.cloud_otp_sent = true;
+                        this.cloud_notice = Some("Código enviado. Revisa tu correo y escríbelo abajo.".into());
+                    }
+                    Err(e) => this.cloud_notice = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn verify_cloud_email_otp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_busy {
+            return;
+        }
+        let email = self.cloud_email_input.read(cx).value().trim().to_string();
+        let code = self.cloud_otp_input.read(cx).value().trim().to_string();
+        self.cloud_otp_input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.cloud_busy = true;
+        self.cloud_notice = Some("Verificando código…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { cloud_session::verify_email_otp(&email, &code) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(sess) => {
+                        this.cloud_otp_sent = false;
+                        this.cloud_session = Some(sess);
+                        this.cloud_notice = Some("Sesión iniciada. Sincronizando tus equipos…".into());
+                        this.sync_cloud_devices_now(cx);
+                    }
+                    Err(e) => this.cloud_notice = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn sign_in_cloud_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_busy {
+            return;
+        }
+        if !self.cloud_config.is_configured() {
+            self.cloud_show_config = true;
+            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            cx.notify();
+            return;
+        }
+        let email = self.cloud_email_input.read(cx).value().trim().to_string();
+        let pass = self.cloud_password_input.read(cx).value().to_string();
+        self.cloud_password_input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.cloud_busy = true;
+        self.cloud_notice = Some("Iniciando sesión…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { cloud_session::sign_in_password(&email, &pass) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(sess) => {
+                        this.cloud_session = Some(sess);
+                        this.cloud_notice = Some("Sesión iniciada. Sincronizando equipos…".into());
+                        this.sync_cloud_devices_now(cx);
+                    }
+                    Err(e) => this.cloud_notice = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn sign_up_cloud_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_busy {
+            return;
+        }
+        if !self.cloud_config.is_configured() {
+            self.cloud_show_config = true;
+            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            cx.notify();
+            return;
+        }
+        let email = self.cloud_email_input.read(cx).value().trim().to_string();
+        let pass = self.cloud_password_input.read(cx).value().to_string();
+        self.cloud_password_input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.cloud_busy = true;
+        self.cloud_notice = Some("Creando cuenta Cockpit…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { cloud_session::sign_up_password(&email, &pass) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(SignUpOutcome::SignedIn(sess)) => {
+                        this.cloud_session = Some(sess);
+                        this.cloud_notice = Some("Cuenta creada y sesión activa. Sincronizando equipos…".into());
+                        this.sync_cloud_devices_now(cx);
+                    }
+                    Ok(SignUpOutcome::NeedsEmailConfirmation(em)) => {
+                        this.cloud_notice = Some(format!(
+                            "Cuenta creada para {em}. Confirma el correo de bienvenida y pulsa Iniciar sesión."
+                        ));
+                    }
+                    Err(e) => this.cloud_notice = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn sign_out_cloud_session(&mut self, cx: &mut Context<Self>) {
+        self.cloud_session = None;
+        self.cloud_otp_sent = false;
+        self.cloud_notice = Some("Sesión Cockpit cerrada. Modo local y QR siguen activos.".into());
+        cx.notify();
+        cx.spawn(async move |_weak, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = cloud_session::sign_out();
+                })
+                .await;
+        })
+        .detach();
+    }
+
+    /// Conecta en 1 clic sin QR a otro PC que esté conectado a la misma sesión Cockpit.
+    /// Si `force_relay` es `true`, empareja y fija el transporte directamente por 4G Relay.
+    pub(in crate::app) fn connect_cloud_device(
+        &mut self,
+        dev: CloudDevice,
+        force_relay: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = chrono::Utc::now().timestamp();
+        if !dev.has_live_auto_otp(now) {
+            self.cloud_notice = Some(format!(
+                "{} no tiene un código activo ahora. Pulsa «Sincronizar» o verifica que Cockpit esté abierto en ese equipo.",
+                dev.device_name
+            ));
+            cx.notify();
+            return;
+        }
+        let lan = dev.lan_origin.trim().to_string();
+        let relay = dev.relay_origin.trim().to_string();
+        let otp = dev.auto_otp.clone();
+        let label = dev.device_name.clone();
+        if force_relay && relay.is_empty() {
+            self.cloud_notice = Some(format!("{} no tiene Relay 4G activo ahora.", dev.device_name));
+            cx.notify();
+            return;
+        }
+        if lan.is_empty() && relay.is_empty() {
+            self.cloud_notice = Some(format!("{} todavía no publicó dirección LAN ni Relay 4G.", dev.device_name));
+            cx.notify();
+            return;
+        }
+        self.cloud_busy = true;
+        self.cloud_notice = Some(if force_relay {
+            format!("Conectando con {} por 4G Relay…", dev.device_name)
+        } else {
+            format!("Conectando con {} sin QR…", dev.device_name)
+        });
+        cx.notify();
+        let label_bg = label.clone();
+        let relay_saved = remote_client::normalize_origin(&relay);
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let paired = if force_relay {
+                        remote_client::pair(&relay, &otp, &label_bg)
+                    } else {
+                        let first = if !lan.is_empty() {
+                            remote_client::pair(&lan, &otp, &label_bg)
+                        } else {
+                            Err("sin LAN".into())
+                        };
+                        match first {
+                            Ok(peer) => Ok(peer),
+                            Err(_) if !relay.is_empty() => remote_client::pair(&relay, &otp, &label_bg),
+                            Err(e) => Err(e),
+                        }
+                    };
+                    paired.map(|mut peer| {
+                        if peer.relay_origin.is_none() {
+                            peer.relay_origin = relay_saved;
+                        }
+                        if force_relay {
+                            peer.transport = remote_client::PeerTransport::RelayOnly;
+                        }
+                        peer
+                    })
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.cloud_busy = false;
+                match res {
+                    Ok(peer) => {
+                        let id = peer.id.clone();
+                        this.peers.peers.retain(|p| {
+                            p.origin != peer.origin
+                                && (peer.relay_origin.is_none() || p.relay_origin != peer.relay_origin)
+                        });
+                        this.peers.peers.push(peer);
+                        let _ = remote_client::save_peers(&this.peers.peers);
+                        this.cloud_notice = Some(if force_relay {
+                            format!("Conectado a {label} por 4G Relay (E2EE activo).")
+                        } else {
+                            format!("Conectado a {label} sin QR (E2EE activo).")
+                        });
+                        this.open_equipos(remote_view::EquiposTab::Peer(id), cx);
+                    }
+                    Err(e) => {
+                        this.cloud_notice = Some(format!("No se pudo conectar a {label}: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Tareas silenciosas periódicas: anuncia este equipo si hay sesión Cockpit (cada 90s)
+    /// y envía telemetría anónima si el usuario la activó explícitamente (máx cada 12h).
+    pub(in crate::app) fn tick_cloud_and_telemetry(&mut self, cx: &mut Context<Self>) {
+        if self.cloud_session.is_some()
+            && !self.cloud_busy
+            && self
+                .last_cloud_announce
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(90))
+        {
+            self.last_cloud_announce = Some(std::time::Instant::now());
+            let (lan, relay, otp) = self.ensure_remote_and_auto_otp();
+            cx.spawn(async move |weak, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        cloud_session::announce_and_sync_devices(
+                            lan.as_deref(),
+                            relay.as_deref(),
+                            otp.as_deref(),
+                            120,
+                        )
+                    })
+                    .await;
+                if let Ok(devices) = res {
+                    let _ = weak.update(cx, |this, cx| {
+                        if let Some(ref mut sess) = this.cloud_session {
+                            sess.devices = devices;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+
+        if (self.privacy_config.share_crash_reports || self.privacy_config.share_usage_metrics)
+            && self.cloud_config.is_configured()
+            && self
+                .last_telemetry_check
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1800))
+        {
+            self.last_telemetry_check = Some(std::time::Instant::now());
+            let features = self.collect_active_feature_tags();
+            cx.spawn(async move |_weak, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = tel_share::upload_if_due(&features, false);
+                    })
+                    .await;
+            })
+            .detach();
+        }
+    }
+
+    /// Tarjeta de Sesión Cockpit opcional (Google, GitHub, Discord, Apple, Email OTP y contraseña).
+    pub(in crate::app) fn render_cloud_session_card(
+        &self,
+        compact_equipos: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let my_node_id = orchestrator_runtime::p2p_iroh::load_or_create_identity().node_id;
+        let now_utc = chrono::Utc::now().timestamp();
+        let configured = self.cloud_config.is_configured();
+
+        let show_inline_auth = self.cloud_session.is_none();
+
+        v_flex()
+            .w_full()
+            .gap_2p5()
+            .p_3p5()
+            .rounded(px(12.))
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(pal.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child("Sesión Cockpit (mismo correo en PC y teléfono)"),
+                                    )
+                                    .child(menu_pill_badge(
+                                        if self.cloud_session.is_some() { "Activa" } else { "Opcional" },
+                                        self.cloud_session.is_some(),
+                                        false,
+                                        pal.is_dark,
+                                        fg,
+                                        muted,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .whitespace_normal()
+                                    .child("Inicia sesión con el mismo correo en tu PC y teléfono para que se vean solos por Wi-Fi o 4G (sin escanear QR; nunca subimos chats ni código)."),
+                            ),
+                    )
+                    .when(!compact_equipos, |row| {
+                        row.child(
+                            Button::new("cloud-toggle-sb-cfg")
+                                .xsmall()
+                                .ghost()
+                                .label(if configured { "Servidor" } else { "Configurar Supabase" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cloud_show_config = !this.cloud_show_config;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            // Sesión activa: lista de dispositivos vinculados con conexión 1 clic sin QR
+            .when_some(self.cloud_session.clone(), |col, sess| {
+                let other_count = sess.devices.iter().filter(|d| d.node_id != my_node_id).count();
+                col.child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(fg)
+                                        .child(format!(
+                                            "{} · {} ({} equipo(s) más)",
+                                            sess.email,
+                                            if sess.provider.is_empty() { "email" } else { &sess.provider },
+                                            other_count
+                                        )),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("cloud-sync-devices")
+                                                .xsmall()
+                                                .outline()
+                                                .icon(LucideIconName::RefreshCw)
+                                                .loading(self.cloud_busy)
+                                                .label("Sincronizar")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.sync_cloud_devices_now(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("cloud-sign-out")
+                                                .xsmall()
+                                                .ghost()
+                                                .label("Cerrar sesión")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.sign_out_cloud_session(cx);
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .children(sess.devices.into_iter().enumerate().map(|(ix, dev)| {
+                            let is_self = dev.node_id == my_node_id;
+                            let can_pair = !is_self && dev.has_live_auto_otp(now_utc) && dev.preferred_origin().is_some();
+                            let dot_color = if dev.online || is_self { rgb(0x22c55e) } else { rgb(0x94a3b8) };
+                            let sub = if is_self {
+                                format!("{} · Este equipo", dev.platform)
+                            } else if dev.online {
+                                format!("{} · En línea", dev.platform)
+                            } else {
+                                format!("{} · Sin conexión reciente", dev.platform)
+                            };
+                            let dev_for_click = dev.clone();
+                            h_flex()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(px(8.))
+                                .bg(pal.pill_bg)
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(div().size(px(7.)).rounded_full().bg(dot_color))
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .truncate()
+                                                        .child(dev.device_name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.))
+                                                        .text_color(muted)
+                                                        .truncate()
+                                                        .child(sub),
+                                                ),
+                                        ),
+                                )
+                                .when(can_pair, |row| {
+                                    let has_4g = !dev_for_click.relay_origin.trim().is_empty();
+                                    let dev_for_4g = dev_for_click.clone();
+                                    row.child(
+                                        h_flex()
+                                            .gap_1()
+                                            .when(has_4g, |r| {
+                                                r.child(
+                                                    Button::new(("cloud-pair-4g", ix))
+                                                        .xsmall()
+                                                        .outline()
+                                                        .label("4G")
+                                                        .tooltip("Conectar directamente por Relay 4G para probar/usar fuera de Wi-Fi")
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.connect_cloud_device(dev_for_4g.clone(), true, cx);
+                                                        })),
+                                                )
+                                            })
+                                            .child(
+                                                Button::new(("cloud-pair-dev", ix))
+                                                    .xsmall()
+                                                    .primary()
+                                                    .label("Conectar sin QR")
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.connect_cloud_device(dev_for_click.clone(), false, cx);
+                                                    })),
+                                            ),
+                                    )
+                                })
+                                .when(!can_pair && !is_self, |row| {
+                                    row.child(menu_pill_badge("Offline", false, false, pal.is_dark, fg, muted))
+                                })
+                        })),
+                )
+            })
+            // Sin sesión: inicio directo con Google o correo (disponible tanto en Perfil como en Equipos)
+            .when(show_inline_auth, |col| {
+                let mode_otp = self.cloud_auth_mode == 0;
+                col.child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("cloud-oauth-google")
+                                        .xsmall()
+                                        .primary()
+                                        .icon(LucideIconName::LogIn)
+                                        .disabled(self.cloud_busy)
+                                        .label("Continuar con Google")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_cloud_oauth(OAuthProvider::Google, cx);
+                                        })),
+                                )
+                                .when(!compact_equipos, |r| {
+                                    r.child(
+                                        Button::new("cloud-oauth-github")
+                                            .xsmall()
+                                            .outline()
+                                            .disabled(self.cloud_busy)
+                                            .label("GitHub")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start_cloud_oauth(OAuthProvider::GitHub, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cloud-oauth-discord")
+                                            .xsmall()
+                                            .outline()
+                                            .disabled(self.cloud_busy)
+                                            .label("Discord")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start_cloud_oauth(OAuthProvider::Discord, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("cloud-oauth-apple")
+                                            .xsmall()
+                                            .outline()
+                                            .disabled(self.cloud_busy)
+                                            .label("Apple")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start_cloud_oauth(OAuthProvider::Apple, cx);
+                                            })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .pt_1()
+                                .child(
+                                    Button::new("cloud-mode-otp")
+                                        .xsmall()
+                                        .when(mode_otp, |b| b.primary())
+                                        .when(!mode_otp, |b| b.ghost())
+                                        .label("Código al correo (Fácil)")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cloud_auth_mode = 0;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("cloud-mode-pass")
+                                        .xsmall()
+                                        .when(!mode_otp, |b| b.primary())
+                                        .when(mode_otp, |b| b.ghost())
+                                        .label("Correo y contraseña")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cloud_auth_mode = 1;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(Input::new(&self.cloud_email_input))
+                        .when(mode_otp, |c| {
+                            c.child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .when(self.cloud_otp_sent, |r| {
+                                        r.child(div().flex_1().child(Input::new(&self.cloud_otp_input)))
+                                            .child(
+                                                Button::new("cloud-verify-otp")
+                                                    .xsmall()
+                                                    .primary()
+                                                    .disabled(self.cloud_busy)
+                                                    .label("Verificar código")
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.verify_cloud_email_otp(window, cx);
+                                                    })),
+                                            )
+                                    })
+                                    .child(
+                                        Button::new("cloud-send-otp")
+                                            .xsmall()
+                                            .outline()
+                                            .disabled(self.cloud_busy)
+                                            .label(if self.cloud_otp_sent { "Reenviar código" } else { "Enviar código (sin clave)" })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.send_cloud_email_otp(cx);
+                                            })),
+                                    ),
+                            )
+                        })
+                        .when(!mode_otp, |c| {
+                            c.child(Input::new(&self.cloud_password_input).mask_toggle())
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("cloud-login-pass")
+                                                .xsmall()
+                                                .primary()
+                                                .disabled(self.cloud_busy)
+                                                .label("Iniciar sesión")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.sign_in_cloud_password(window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("cloud-signup-pass")
+                                                .xsmall()
+                                                .outline()
+                                                .disabled(self.cloud_busy)
+                                                .label("Crear cuenta")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.sign_up_cloud_password(window, cx);
+                                                })),
+                                        ),
+                                )
+                        }),
+                )
+            })
+            // Configuración del proyecto Supabase (URL + Publishable Key)
+            .when(!compact_equipos && (!configured || self.cloud_show_config), |col| {
+                col.child(
+                    v_flex()
+                        .gap_1p5()
+                        .p_2p5()
+                        .rounded(px(10.))
+                        .bg(pal.pill_bg)
+                        .border_1()
+                        .border_color(pal.border)
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child("Proyecto Supabase (solo URL + Publishable Key pública · guía en supabase/SETUP.md)"),
+                        )
+                        .child(Input::new(&self.cloud_sb_url_input))
+                        .child(Input::new(&self.cloud_sb_key_input))
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .child(
+                                    Button::new("cloud-save-sb-cfg")
+                                        .xsmall()
+                                        .primary()
+                                        .label("Guardar servidor")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.save_supabase_server_from_inputs(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when_some(self.cloud_notice.clone(), |col, msg| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(fg)
+                        .whitespace_normal()
+                        .child(msg),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Tarjeta de Privacidad y Telemetría Transparente (usada en Perfil y en Onboarding).
+    pub(in crate::app) fn render_privacy_transparency_card(
+        &self,
+        compact_onboarding: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let crash_on = self.privacy_config.share_crash_reports;
+        let usage_on = self.privacy_config.share_usage_metrics;
+        let id_prefix = if compact_onboarding { "onboard-priv" } else { "profile-priv" };
+
+        let toggle_row = |id: &'static str,
+                          title: &'static str,
+                          desc: &'static str,
+                          active: bool,
+                          on_click: Box<dyn Fn(&mut Self, &gpui::ClickEvent, &mut Window, &mut Context<Self>) + 'static>| {
+            h_flex()
+                .id(id)
+                .w_full()
+                .px_2p5()
+                .py_2()
+                .rounded(px(9.))
+                .cursor_pointer()
+                .bg(pal.pill_bg)
+                .border_1()
+                .border_color(if active { pal.row_active_border } else { pal.border })
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .on_click(cx.listener(move |this, ev, window, cx| on_click(this, ev, window, cx)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(muted)
+                                .whitespace_normal()
+                                .child(desc),
+                        ),
+                )
+                .child(menu_pill_badge(
+                    if active { "ON" } else { "OFF" },
+                    active,
+                    true,
+                    pal.is_dark,
+                    fg,
+                    muted,
+                ))
+        };
+
+        v_flex()
+            .w_full()
+            .gap_2p5()
+            .p_3p5()
+            .rounded(px(12.))
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(pal.border)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(if compact_onboarding {
+                                "Privacidad transparente (100% opcional · apagado por defecto)"
+                            } else {
+                                "Privacidad y Telemetría Transparente"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child("Tú decides exactamente qué compartir. Envía solo deltas nuevos ultracompactos (~200-450 B) agregados en rollups diarios (sin filas crudas por usuario), anónimo y auditable."),
+                    ),
+            )
+            .child(toggle_row(
+                if compact_onboarding { "onboard-toggle-crash" } else { "profile-toggle-crash" },
+                "Reportes anónimos de crashes y fallos CLI",
+                "Comparte solo versión, OS, motor (AGY/Claude/Codex/OpenCode), tipo de fallo (watchdog, timeout, exit_code) y conteo. Cero rutas, cero prompts.",
+                crash_on,
+                Box::new(|this, _, _, cx| this.toggle_share_crash_reports(cx)),
+            ))
+            .child(toggle_row(
+                if compact_onboarding { "onboard-toggle-usage" } else { "profile-toggle-usage" },
+                "Métricas anónimas de uso, rendimiento y tokens",
+                "Comparte ID aleatorio (nunca ligado a tu cuenta), funciones usadas, salud/latencia de herramientas MCP, fluidez UI y totales de tokens/ahorro por modelo para calibrar Modo Auto.",
+                usage_on,
+                Box::new(|this, _, _, cx| this.toggle_share_usage_metrics(cx)),
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(8.))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(pal.border)
+                    .text_size(px(10.5))
+                    .text_color(muted)
+                    .whitespace_normal()
+                    .child("NUNCA sale de tu PC: prompts, respuestas, pensamiento, código, diffs, rutas locales, nombres de repositorios, variables de entorno, claves API ni tu correo."),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(
+                                Button::new((id_prefix, 1usize))
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::FileText)
+                                    .label(if self.privacy_show_json {
+                                        "Ocultar JSON"
+                                    } else {
+                                        "Ver JSON exacto"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.privacy_show_json = !this.privacy_show_json;
+                                        if this.privacy_show_json {
+                                            this.refresh_privacy_json_preview();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(!compact_onboarding && (crash_on || usage_on), |r| {
+                                r.child(
+                                    Button::new((id_prefix, 2usize))
+                                        .xsmall()
+                                        .outline()
+                                        .label("Enviar ahora")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.send_telemetry_now(cx);
+                                        })),
+                                )
+                            }),
+                    )
+                    .when_some(self.privacy_notice.clone(), |r, msg| {
+                        r.child(div().text_size(px(11.)).text_color(fg).child(msg))
+                    }),
+            )
+            .when(self.privacy_show_json, |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .max_h(px(210.))
+                        .overflow_hidden()
+                        .p_2p5()
+                        .rounded(px(8.))
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(pal.border)
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(10.5))
+                        .text_color(fg)
+                        .whitespace_normal()
+                        .child(if self.privacy_json_preview.is_empty() {
+                            "{}".to_string()
+                        } else {
+                            self.privacy_json_preview.clone()
+                        }),
+                )
+            })
+    }
+}

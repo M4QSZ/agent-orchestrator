@@ -1,0 +1,384 @@
+//! Protocolo stdio JSON-RPC del servidor MCP integrado y guardias de bucle/taint.
+
+use super::*;
+
+pub fn run_stdio(allow_pc_control: bool) {
+    #[cfg(all(windows, not(test)))]
+    crate::bridges::run_exec_hidden::spawn_parent_exit_watchdog(|| {
+        shutdown_sessions();
+        std::process::exit(0);
+    });
+
+    let allow_pc_control = allow_pc_control && std::env::var_os("COCKPIT_REMOTE_RUN").is_none();
+    let stdin = std::io::stdin();
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+
+    let write_resp = |out: &std::sync::Arc<std::sync::Mutex<std::io::Stdout>>, resp: &Value| {
+        if let Ok(line) = serde_json::to_string(resp)
+            && let Ok(mut guard) = out.lock()
+        {
+            let _ = writeln!(guard, "{line}");
+            let _ = guard.flush();
+        }
+    };
+
+    for line in stdin.lock().lines().map_while(Result::ok) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
+        let params = req.get("params").cloned().unwrap_or(Value::Null);
+
+        if let Some(req_id) = id {
+            let tool_name = params.get("name").and_then(|v| v.as_str());
+            let tasks_blocking_wait = tool_name == Some("cockpit_tasks")
+                && params
+                    .get("arguments")
+                    .and_then(|a| a.get("wait_secs"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    > 0;
+            let is_long_running = method == "tools/call"
+                && (tasks_blocking_wait
+                    || matches!(
+                        tool_name,
+                        Some("cockpit_delegate_agent" | "cockpit_batch" | "cockpit_benchmark_models" | "cockpit_self_rebuild" | "cockpit_media_studio" | "cockpit_git_bisect" | "cockpit_evolve")
+                    ));
+            if is_long_running {
+                // Run slow/delegated MCP calls concurrently so parallel subagents run in parallel
+                // and fast tools like `fs_patch` / `fs_read_range` are never starved behind them.
+                let out_bg = std::sync::Arc::clone(&out);
+                std::thread::spawn(move || {
+                    let resp = handle_request(req_id, &method, &params, allow_pc_control);
+                    if let Ok(line) = serde_json::to_string(&resp)
+                        && let Ok(mut guard) = out_bg.lock()
+                    {
+                        let _ = writeln!(guard, "{line}");
+                        let _ = guard.flush();
+                    }
+                });
+            } else {
+                let resp = handle_request(req_id, &method, &params, allow_pc_control);
+                write_resp(&out, &resp);
+            }
+        }
+    }
+    shutdown_sessions();
+}
+
+fn shutdown_sessions() {
+    crate::lsp_client::shutdown_all_sessions();
+    crate::roblox_explorer::shutdown();
+}
+
+pub(super) fn current_delegate_depth() -> u32 {
+    std::env::var("COCKPIT_DELEGATE_DEPTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) static SESSION_TAINTED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn mark_session_tainted() {
+    SESSION_TAINTED.store(true, Ordering::Relaxed);
+}
+
+pub(super) fn is_session_tainted() -> bool {
+    SESSION_TAINTED.load(Ordering::Relaxed)
+}
+
+pub(super) fn looks_like_exfil_command(command: &str) -> bool {
+    let low = command.to_ascii_lowercase();
+    [
+        "curl ", "wget ", "invoke-webrequest", "invoke-restmethod",
+        "iwr ", "irm ", "certutil", "scp ", "nc ", "ncat ",
+        "powershell -enc", "encodedcommand",
+    ]
+    .iter()
+    .any(|needle| low.contains(needle))
+}
+
+pub(super) fn handle_request(id: Value, method: &str, params: &Value, allow_pc_control: bool) -> Value {
+    handle_request_with_depth(id, method, params, allow_pc_control, current_delegate_depth())
+}
+
+/// Consumes any mid-run user steering notes sent to `COCKPIT_THREAD_ID` and appends them directly
+/// to the next MCP tool response so Claude, Codex, Antigravity, and OpenCode all steer mid-turn.
+pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
+    let Ok(tid) = std::env::var("COCKPIT_THREAD_ID") else {
+        return;
+    };
+    let tid = tid.trim();
+    if tid.is_empty() {
+        return;
+    }
+    let pending = crate::coordination::read_peer_messages(tid, false);
+    let steers: Vec<_> = pending
+        .iter()
+        .filter(|m| m.kind.eq_ignore_ascii_case("steer"))
+        .cloned()
+        .collect();
+    if steers.is_empty() {
+        return;
+    }
+    let steer_count = steers.len();
+    let others: Vec<_> = pending
+        .into_iter()
+        .filter(|m| !m.kind.eq_ignore_ascii_case("steer"))
+        .collect();
+    // Consume inbox and re-queue any non-steer peer messages untouched.
+    let _ = crate::coordination::read_peer_messages(tid, true);
+    for m in others {
+        let _ = crate::coordination::send_peer_message(&m.from_thread, &m.to_thread, &m.kind, &m.body);
+    }
+    let block = steers
+        .into_iter()
+        .map(|m| format!("- {}", m.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let notice = format!(
+        "\n\n[⚠ CORRECCIÓN EN VIVO DEL USUARIO — ajusta el rumbo de inmediato]\n{block}"
+    );
+    if let Some(arr) = result.get_mut("content").and_then(Value::as_array_mut)
+        && let Some(first) = arr.first_mut()
+        && let Some(txt) = first.get("text").and_then(Value::as_str)
+    {
+        first["text"] = Value::String(format!("{txt}{notice}"));
+        let via = if tool_name.is_empty() {
+            "MCP".to_string()
+        } else {
+            format!("MCP · {tool_name}")
+        };
+        crate::coordination::mark_steer_seen(tid, &via, steer_count);
+    }
+}
+
+/// Optional deterministic MCP trace recorder (`COCKPIT_MCP_RECORD=1` or `COCKPIT_MCP_RECORD_PATH`).
+/// Persists redacted 1-line JSONL records for offline replay/debugging without burning model quota.
+pub(super) fn maybe_record_mcp_call(tool: &str, args: &Value, result: &Value, elapsed_ms: u64) {
+    let custom_path = std::env::var("COCKPIT_MCP_RECORD_PATH")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    if custom_path.is_none() && std::env::var("COCKPIT_MCP_RECORD").ok().as_deref() != Some("1") {
+        return;
+    }
+    let path = custom_path
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::skills::app_data_dir().join("mcp_record.jsonl"));
+    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let args_redacted: String = crate::diagnostics::redact_secrets(&args.to_string())
+        .chars()
+        .take(500)
+        .collect();
+    let resp_raw = result
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let resp_redacted: String = crate::diagnostics::redact_secrets(resp_raw)
+        .chars()
+        .take(600)
+        .collect();
+    let rec = json!({
+        "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "tool": tool,
+        "ms": elapsed_ms,
+        "is_error": is_error,
+        "args": args_redacted,
+        "response_preview": resp_redacted,
+    });
+    if let Ok(line) = serde_json::to_string(&rec) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // Simple 2 MB cap: truncate oldest history if the debug trace grows large.
+        if std::fs::metadata(&path).map(|m| m.len() > 2 * 1024 * 1024).unwrap_or(false) {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            use std::io::Write as _;
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+pub(super) fn handle_request_with_depth(
+    id: Value,
+    method: &str,
+    params: &Value,
+    allow_pc_control: bool,
+    depth: u32,
+) -> Value {
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": {
+                    "name": "cockpit",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing & `cockpit_tool_search(summary_only:true)` for the full tool index. BRIDGES & SKILLS: `cockpit_list_connections`, `cockpit_toggle_bridge` (enable/disable any MCP bridge by id/alias on user request), `cockpit_use_skill` (activate/load any installed /skill on natural-language request), `cockpit_save_skill`. CODE: `fs_fast_context` (parallel search), `fs_skeleton`, `fs_read_range(compact/focus_query/hashline)`, `fs_patch(verify:true)`, `cockpit_docs_lookup` (exact Cargo.lock/node_modules APIs), `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes` (`__COCKPIT_PROBE__` inject/clean), `cockpit_diff_radar` (risk heatmap), `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve` (`novelty_radar` OEIS+arXiv+Mathlib Loogle, `math_solve` Z3+SymPy+CaDiCaL/PySAT+NetworkX+PySR `use_pysr:true`, `sat_solve` CaDiCaL195 hard combinatorics, `music_render` MIDI/WAV+FluidSynth+Pedalboard+Matchering, `music_analyze` Librosa MIR BPM/Key/LUFS/clipping, `audio_to_midi` BasicPitch/pyin from voice.rs, `visual_feedback` 2x2 spectrogram/piano-roll/plot PNG, `faust_dsp` equation->audio/C++, `music_score` LilyPond/Music21 PDF, `best`/`log` .cockpit/lab_log.jsonl, `playbook`). ROBLOX: `cockpit_roblox_audit` (`audit` 10-rule leaks/RemoteEvent security/DataStore/boundary, `lune`, `rojo`, `level_gen` BFS-solvable obby/dungeon, `vfx_flipbook` alpha ParticleEmitter PNG, `sfx_variants`, `pack_sprites`). BLENDER 3D: `cockpit_blender_audit` (`art_style`/`plan_3d`/`checkpoint`/`undo`/`spawn_kit`/`mesh_op`/`place_relative`/`scene_measure`/`quad_view`/`topology_xray`/`audit`/`polish`/`cage_atlas`/`layout_fix`/`lods`/`setup_ik`/`retarget_r15`/`contact_sheet`/`articulate`). VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
+            }
+        }),
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": tool_definitions_for_depth(allow_pc_control, depth) }
+        }),
+        "tools/call" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let started = Instant::now();
+            let mut result = call_tool_with_depth(name, &args, allow_pc_control, depth);
+            inject_pending_user_steer(name, &mut result);
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            maybe_record_mcp_call(name, &args, &result, elapsed_ms);
+            if !cfg!(test) && !name.is_empty() {
+                let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                crate::telemetry::append_event(&crate::telemetry::TelemetryEvent::ToolRun {
+                    ts_utc: chrono::Utc::now().timestamp(),
+                    tool: format!("mcp_cockpit_{name}"),
+                    model_key: "MCP · Cockpit".into(),
+                    ok: !is_err,
+                    latency_ms: elapsed_ms,
+                });
+            }
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": result
+            })
+        }
+        _ => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {method}") }
+        }),
+    }
+}
+
+
+pub(super) fn ok_text(text: String) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }] })
+}
+
+pub(super) fn err_text(text: String) -> Value {
+    json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
+}
+
+pub(super) fn session_loop_guard() -> &'static std::sync::Mutex<crate::loop_guard::LoopGuard> {
+    static GUARD: std::sync::OnceLock<std::sync::Mutex<crate::loop_guard::LoopGuard>> =
+        std::sync::OnceLock::new();
+    GUARD.get_or_init(|| std::sync::Mutex::new(crate::loop_guard::LoopGuard::new()))
+}
+
+#[cfg(test)]
+pub(super) fn reset_session_loop_guard() {
+    if let Ok(mut g) = session_loop_guard().lock() {
+        *g = crate::loop_guard::LoopGuard::new();
+    }
+}
+
+pub(super) fn should_skip_loop_guard(name: &str, args: &Value) -> bool {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    let is_bg_id = args
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.trim().starts_with("bg-"))
+        || args.get("ids").and_then(Value::as_array).is_some();
+    matches!(
+        name,
+        "cockpit_app_status"
+            | "cockpit_terminal_status"
+            | "cockpit_tool_search"
+            | "cockpit_batch"
+            | "cockpit_list_peers"
+    ) || (name == "pc_run_command_queued" && action.as_deref() == Some("status"))
+        || (name == "cockpit_tasks"
+            && (is_bg_id
+                || matches!(
+                    action.as_deref(),
+                    Some("delegate_status" | "delegates" | "delegate" | "get")
+                )))
+        || (name == "cockpit_offload"
+            && matches!(action.as_deref(), None | Some("status" | "chats" | "watch")))
+        || (name == "cockpit_timer" && action.as_deref() == Some("list"))
+}
+
+pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
+    let action = args
+        .get("action")
+        .or_else(|| args.get("mode"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase());
+    match name {
+        "cockpit_roblox_audit" => matches!(
+            action.as_deref(),
+            None | Some("audit" | "deps_graph" | "ui_audit" | "perf_check" | "toolchain" | "rojo")
+        ),
+        "cockpit_blender_audit" => matches!(
+            action.as_deref(),
+            None | Some(
+                "ensure_mcp"
+                    | "audit"
+                    | "scene_measure"
+                    | "quad_view"
+                    | "topology_xray"
+                    | "contact_sheet"
+                    | "art_style"
+            )
+        ),
+        "cockpit_unity_audit" => matches!(action.as_deref(), None | Some("audit" | "toolchain")),
+        _ => false,
+    }
+}
+
+pub(super) fn apply_loop_guard(name: &str, args: &Value, mut result: Value) -> Value {
+    let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    if should_skip_loop_guard(name, args) || (!is_err && is_external_bridge_probe(name, args)) {
+        return result;
+    }
+    let err_snip = if is_err {
+        result["content"][0]["text"]
+            .as_str()
+            .map(|s| s.chars().take(240).collect::<String>())
+    } else {
+        None
+    };
+    let args_compact = serde_json::to_string(args).unwrap_or_default();
+    let verdict = session_loop_guard()
+        .lock()
+        .map(|mut g| g.record_call(name, &args_compact, err_snip.as_deref()))
+        .unwrap_or(crate::loop_guard::GuardVerdict::Ok);
+    match verdict {
+        crate::loop_guard::GuardVerdict::Ok => result,
+        crate::loop_guard::GuardVerdict::Degraded(msg) => {
+            if let Some(txt) = result["content"][0]["text"].as_str() {
+                let updated = format!("{txt}\n\n[LoopGuard DEGRADED] {msg}");
+                result["content"][0]["text"] = Value::String(updated);
+            }
+            result
+        }
+        crate::loop_guard::GuardVerdict::Tripped(msg) => {
+            err_text(format!("[LoopGuard TRIPPED] {msg}"))
+        }
+    }
+}
+

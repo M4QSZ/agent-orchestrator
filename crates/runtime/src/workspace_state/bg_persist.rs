@@ -1,0 +1,132 @@
+//! Escritor asíncrono en segundo plano con debounce, deduplicación y espejo entre equipos.
+
+use crate::skills::app_data_dir;
+
+use super::io::{compact_state_for_disk, fnv1a_64, hash_turns, save_composer_draft};
+use super::split_store::save_split_workspace_state_in;
+use super::types::SavedWorkspaceState;
+
+enum BgPersistJob {
+    Draft(String),
+    Workspace(Box<SavedWorkspaceState>),
+}
+
+fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<BgPersistJob>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<BgPersistJob>();
+        let _ = std::thread::Builder::new()
+            .name("cockpit-persist".into())
+            .spawn(move || {
+                let mut last_draft_hash: Option<u64> = None;
+                let mut thread_turn_cache: std::collections::HashMap<String, (usize, u64)> =
+                    std::collections::HashMap::new();
+                let mut last_index_hash: Option<u64> = None;
+                let mut last_durable_flush = std::time::Instant::now();
+                let mut last_peer_mirror = std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(60))
+                    .unwrap_or_else(std::time::Instant::now);
+                let mut last_mirror_hash: Option<u64> = None;
+                while let Ok(first) = rx.recv() {
+                    let mut latest_draft: Option<String> = None;
+                    let mut latest_ws: Option<Box<SavedWorkspaceState>> = None;
+                    match first {
+                        BgPersistJob::Draft(d) => latest_draft = Some(d),
+                        BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                    }
+                    // Ventana corta de coalescencia para no saturar SSDs casi llenos.
+                    let low_disk = crate::resource_guard::is_low_disk_pressure();
+                    let wait_ms = if latest_ws.is_some() {
+                        if low_disk { 1500 } else { 700 }
+                    } else if low_disk {
+                        400
+                    } else {
+                        220
+                    };
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+                    loop {
+                        let Some(rem) = deadline.checked_duration_since(std::time::Instant::now())
+                        else {
+                            break;
+                        };
+                        match rx.recv_timeout(rem) {
+                            Ok(BgPersistJob::Draft(d)) => latest_draft = Some(d),
+                            Ok(BgPersistJob::Workspace(w)) => latest_ws = Some(w),
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            BgPersistJob::Draft(d) => latest_draft = Some(d),
+                            BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                        }
+                    }
+                    if let Some(d) = latest_draft {
+                        let h = fnv1a_64(d.as_bytes());
+                        if last_draft_hash != Some(h) {
+                            save_composer_draft(&d);
+                            last_draft_hash = Some(h);
+                        }
+                    }
+                    if let Some(w) = latest_ws {
+                        let _ = &mut last_durable_flush;
+                        let _ = save_split_workspace_state_in(
+                            &app_data_dir(),
+                            &w,
+                            true,
+                            Some(&mut thread_turn_cache),
+                        );
+                        let _ = &mut last_index_hash;
+
+                        // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s).
+                        let mirror_hash = w
+                            .threads
+                            .iter()
+                            .fold(0xcbf29ce484222325u64, |acc, t| {
+                                acc.wrapping_mul(0x100000001b3) ^ hash_turns(&t.turns)
+                            });
+                        if last_mirror_hash != Some(mirror_hash)
+                            && last_peer_mirror.elapsed() >= std::time::Duration::from_secs(30)
+                        {
+                            let peers = crate::remote_client::load_peers();
+                            if !peers.is_empty() {
+                                last_mirror_hash = Some(mirror_hash);
+                                last_peer_mirror = std::time::Instant::now();
+                                let mut snap_threads = w.threads.clone();
+                                let mut tmp_ws = SavedWorkspaceState {
+                                    threads: std::mem::take(&mut snap_threads),
+                                    ..Default::default()
+                                };
+                                compact_state_for_disk(&mut tmp_ws);
+                                let payload_threads = tmp_ws.threads;
+                                let _ = std::thread::Builder::new()
+                                    .name("cockpit-peer-mirror".into())
+                                    .spawn(move || {
+                                        for peer in &peers {
+                                            let _ = crate::remote_client::push_sync(
+                                                peer,
+                                                &payload_threads,
+                                            );
+                                        }
+                                    });
+                            }
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+/// Guardado no bloqueante del borrador del compositor en el hilo de persistencia.
+pub fn save_composer_draft_async(text: String) {
+    let _ = bg_persist_sender().send(BgPersistJob::Draft(text));
+}
+
+/// Guardado no bloqueante de la instantánea del espacio de trabajo en el hilo de persistencia.
+pub fn save_workspace_state_async(state: SavedWorkspaceState) {
+    let _ = bg_persist_sender().send(BgPersistJob::Workspace(Box::new(state)));
+}

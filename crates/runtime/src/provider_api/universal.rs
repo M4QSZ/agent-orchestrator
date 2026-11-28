@@ -1,0 +1,426 @@
+//! Conector universal de APIs externas (cualquier endpoint OpenAI-compatible,
+//! Anthropic Messages nativo con Prompt Caching y Google Gemini nativo) más
+//! enrutamiento a motores locales (Ollama / LM Studio / llama.cpp).
+//!
+//! Seguridad: las API keys nunca se guardan en texto plano en `providers.json`;
+//! cada proveedor guarda solo el nombre de su variable de entorno o referencia segura.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::http::{https_with_status, secret};
+use super::local_ai::{is_loopback_http_url, loopback_http_json};
+
+/// Protocolo nativo hablado por un proveedor externo o local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UniversalProtocol {
+    OpenAiCompat,
+    AnthropicNative,
+    GeminiNative,
+}
+
+/// Configuración persistible (sin secretos en texto plano) de un proveedor de API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalProviderConfig {
+    pub id: String,
+    pub name: String,
+    pub protocol: UniversalProtocol,
+    pub base_url: String,
+    /// Nombre de la variable de entorno / referencia en llavero del SO (vacío en motores locales).
+    pub api_key_env: String,
+    pub default_model: String,
+    pub prompt_caching: bool,
+    pub is_local: bool,
+}
+
+/// Mensaje de conversación normalizado para cualquier API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniversalChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// Respuesta normalizada de chat directo con métricas de uso y ahorro por caché.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniversalChatResponse {
+    pub provider_id: String,
+    pub model: String,
+    pub text: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_input_tokens: u64,
+}
+
+/// Plantillas listas para 1-clic de los principales proveedores del ecosistema.
+pub fn builtin_provider_presets() -> Vec<ExternalProviderConfig> {
+    vec![
+        ExternalProviderConfig {
+            id: "openrouter".into(),
+            name: "OpenRouter (Multi-modelo)".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://openrouter.ai/api/v1".into(),
+            api_key_env: "OPENROUTER_API_KEY".into(),
+            default_model: "openrouter/auto".into(),
+            prompt_caching: true,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "deepseek".into(),
+            name: "DeepSeek API".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://api.deepseek.com/v1".into(),
+            api_key_env: "DEEPSEEK_API_KEY".into(),
+            default_model: "deepseek-chat".into(),
+            prompt_caching: true,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "groq".into(),
+            name: "Groq Cloud".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://api.groq.com/openai/v1".into(),
+            api_key_env: "GROQ_API_KEY".into(),
+            default_model: "llama-3.3-70b-versatile".into(),
+            prompt_caching: false,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "openai".into(),
+            name: "OpenAI API".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://api.openai.com/v1".into(),
+            api_key_env: "OPENAI_API_KEY".into(),
+            default_model: "gpt-4.1-mini".into(),
+            prompt_caching: true,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "anthropic".into(),
+            name: "Anthropic API (Prompt Caching)".into(),
+            protocol: UniversalProtocol::AnthropicNative,
+            base_url: "https://api.anthropic.com/v1".into(),
+            api_key_env: "ANTHROPIC_API_KEY".into(),
+            default_model: "claude-sonnet-4-5".into(),
+            prompt_caching: true,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "xai".into(),
+            name: "xAI Grok API".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://api.x.ai/v1".into(),
+            api_key_env: "XAI_API_KEY".into(),
+            default_model: "grok-3-mini".into(),
+            prompt_caching: false,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "mistral".into(),
+            name: "Mistral AI".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "https://api.mistral.ai/v1".into(),
+            api_key_env: "MISTRAL_API_KEY".into(),
+            default_model: "codestral-latest".into(),
+            prompt_caching: false,
+            is_local: false,
+        },
+        ExternalProviderConfig {
+            id: "ollama".into(),
+            name: "Ollama (Local $0)".into(),
+            protocol: UniversalProtocol::OpenAiCompat,
+            base_url: "http://127.0.0.1:11434/v1".into(),
+            api_key_env: String::new(),
+            default_model: "qwen2.5-coder:14b".into(),
+            prompt_caching: true,
+            is_local: true,
+        },
+    ]
+}
+
+/// Valida que la URL base sea HTTPS público para proveedores remotos o loopback para locales.
+pub fn validate_provider_base_url(base_url: &str, is_local: bool) -> Result<String, String> {
+    let clean = base_url.trim().trim_end_matches('/');
+    if clean.is_empty() || clean.chars().any(char::is_control) {
+        return Err("La URL base del proveedor está vacía o contiene caracteres inválidos.".into());
+    }
+    if is_local {
+        if !is_loopback_http_url(clean) {
+            return Err("Un proveedor local debe apuntar a http://127.0.0.1 o http://localhost.".into());
+        }
+        return Ok(clean.to_string());
+    }
+    if !clean.starts_with("https://") {
+        return Err("Los proveedores externos deben usar HTTPS (https://...).".into());
+    }
+    let host = clean
+        .strip_prefix("https://")
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host == "127.0.0.1"
+        || host == "169.254.169.254"
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+    {
+        return Err("URL externa no permitida hacia direcciones privadas o metadata.".into());
+    }
+    Ok(clean.to_string())
+}
+
+/// Ruta local donde se guardan proveedores personalizados (sin API keys en claro).
+pub fn custom_providers_path() -> PathBuf {
+    crate::skills::app_data_dir().join("external-providers.json")
+}
+
+/// Carga proveedores personalizados guardados por el usuario.
+pub fn load_custom_providers() -> Vec<ExternalProviderConfig> {
+    let path = custom_providers_path();
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<ExternalProviderConfig>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Guarda o actualiza un proveedor validando previamente su URL y rechazando secretos literales.
+pub fn upsert_custom_provider(mut cfg: ExternalProviderConfig) -> Result<(), String> {
+    cfg.base_url = validate_provider_base_url(&cfg.base_url, cfg.is_local)?;
+    if cfg.api_key_env.starts_with("sk-") || cfg.api_key_env.len() > 64 {
+        return Err(
+            "Guarda solo el NOMBRE de la variable de entorno (ej. DEEPSEEK_API_KEY), no la clave literal."
+                .into(),
+        );
+    }
+    let mut list = load_custom_providers();
+    if let Some(existing) = list.iter_mut().find(|p| p.id == cfg.id) {
+        *existing = cfg;
+    } else {
+        list.push(cfg);
+    }
+    let path = custom_providers_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let data = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+    std::fs::write(path, data).map_err(|e| e.to_string())
+}
+
+/// Construye el payload OpenAI-compatible o Anthropic nativo (con Prompt Caching si está activo).
+pub fn build_chat_payload(
+    cfg: &ExternalProviderConfig,
+    model: &str,
+    system_prompt: Option<&str>,
+    messages: &[UniversalChatMessage],
+) -> Value {
+    match cfg.protocol {
+        UniversalProtocol::AnthropicNative => {
+            let msgs: Vec<Value> = messages
+                .iter()
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect();
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 4096,
+                "messages": msgs,
+            });
+            if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
+                body["system"] = if cfg.prompt_caching {
+                    json!([{"type": "text", "text": sys, "cache_control": {"type": "ephemeral"}}])
+                } else {
+                    json!(sys)
+                };
+            }
+            body
+        }
+        UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => {
+            let mut msgs: Vec<Value> = Vec::with_capacity(messages.len() + 1);
+            if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
+                msgs.push(json!({"role": "system", "content": sys}));
+            }
+            for m in messages {
+                msgs.push(json!({"role": m.role, "content": m.content}));
+            }
+            json!({
+                "model": model,
+                "messages": msgs,
+                "temperature": 0.2,
+            })
+        }
+    }
+}
+
+/// Ejecuta un turno de chat contra cualquier proveedor configurado (remoto HTTPS o local loopback).
+pub fn universal_chat(
+    cfg: &ExternalProviderConfig,
+    model_override: Option<&str>,
+    system_prompt: Option<&str>,
+    messages: &[UniversalChatMessage],
+) -> Result<UniversalChatResponse, String> {
+    let base = validate_provider_base_url(&cfg.base_url, cfg.is_local)?;
+    let model = model_override
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or(&cfg.default_model);
+
+    if cfg.protocol == UniversalProtocol::GeminiNative {
+        let converted: Vec<super::GeminiChatMessage> = messages
+            .iter()
+            .map(|m| super::GeminiChatMessage {
+                role: m.role.clone(),
+                text: m.content.clone(),
+            })
+            .collect();
+        let res = super::gemini_chat(Some(model), system_prompt, &converted)?;
+        return Ok(UniversalChatResponse {
+            provider_id: cfg.id.clone(),
+            model: res.model,
+            text: res.text,
+            input_tokens: res.input_tokens.unwrap_or(0),
+            output_tokens: res.output_tokens.unwrap_or(0),
+            cached_input_tokens: 0,
+        });
+    }
+
+    let payload = build_chat_payload(cfg, model, system_prompt, messages);
+    let raw_json: Value = if cfg.is_local {
+        let url = format!("{base}/chat/completions");
+        loopback_http_json(&url, Some(payload), 120)?
+    } else {
+        let key = secret(&cfg.api_key_env)?;
+        let (url, auth_header) = match cfg.protocol {
+            UniversalProtocol::AnthropicNative => {
+                (format!("{base}/messages"), format!("x-api-key: {key}"))
+            }
+            UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => (
+                format!("{base}/chat/completions"),
+                format!("Authorization: Bearer {key}"),
+            ),
+        };
+        let (status, bytes) = https_with_status(&url, &auth_header, Some(payload), 90)?;
+        if status >= 400 {
+            return Err(format!("Proveedor `{}` devolvió HTTP {status}.", cfg.name));
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| "Respuesta JSON inválida del proveedor.".to_string())?
+    };
+
+    parse_universal_response(&cfg.id, cfg.protocol, model, &raw_json)
+}
+
+/// Parsea una respuesta OpenAI-compatible o Anthropic Messages al formato unificado de Cockpit.
+pub fn parse_universal_response(
+    provider_id: &str,
+    protocol: UniversalProtocol,
+    fallback_model: &str,
+    json: &Value,
+) -> Result<UniversalChatResponse, String> {
+    let model = json
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or(fallback_model)
+        .to_string();
+    let usage = json.get("usage");
+
+    match protocol {
+        UniversalProtocol::AnthropicNative => {
+            let text = json
+                .get("content")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            Ok(UniversalChatResponse {
+                provider_id: provider_id.to_string(),
+                model,
+                text,
+                input_tokens: usage.and_then(|u| u.get("input_tokens")).and_then(|v| v.as_u64()).unwrap_or(0),
+                output_tokens: usage.and_then(|u| u.get("output_tokens")).and_then(|v| v.as_u64()).unwrap_or(0),
+                cached_input_tokens: usage
+                    .and_then(|u| u.get("cache_read_input_tokens"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            })
+        }
+        UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => {
+            let text = json
+                .get("choices")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.get("content"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .to_string();
+            let cached = usage
+                .and_then(|u| u.get("prompt_tokens_details"))
+                .and_then(|d| d.get("cached_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            Ok(UniversalChatResponse {
+                provider_id: provider_id.to_string(),
+                model,
+                text,
+                input_tokens: usage.and_then(|u| u.get("prompt_tokens")).and_then(|v| v.as_u64()).unwrap_or(0),
+                output_tokens: usage.and_then(|u| u.get("completion_tokens")).and_then(|v| v.as_u64()).unwrap_or(0),
+                cached_input_tokens: cached,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_remote_https_and_blocks_ssrf_targets() {
+        assert!(validate_provider_base_url("https://api.deepseek.com/v1/", false).is_ok());
+        assert!(validate_provider_base_url("http://api.deepseek.com/v1", false).is_err());
+        assert!(validate_provider_base_url("https://169.254.169.254/v1", false).is_err());
+        assert!(validate_provider_base_url("http://127.0.0.1:11434/v1", true).is_ok());
+    }
+
+    #[test]
+    fn builds_anthropic_prompt_cache_payload_and_parses_cached_tokens() {
+        let cfg = builtin_provider_presets()
+            .into_iter()
+            .find(|p| p.id == "anthropic")
+            .unwrap();
+        let body = build_chat_payload(
+            &cfg,
+            "claude-sonnet-4-5",
+            Some("Reglas del repositorio"),
+            &[UniversalChatMessage {
+                role: "user".into(),
+                content: "Audita el código".into(),
+            }],
+        );
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+
+        let resp = parse_universal_response(
+            "anthropic",
+            UniversalProtocol::AnthropicNative,
+            "claude-sonnet-4-5",
+            &json!({
+                "model": "claude-sonnet-4-5",
+                "content": [{"type": "text", "text": "Listo"}],
+                "usage": {"input_tokens": 1200, "output_tokens": 90, "cache_read_input_tokens": 1050}
+            }),
+        )
+        .unwrap();
+        assert_eq!(resp.cached_input_tokens, 1050);
+        assert_eq!(resp.text, "Listo");
+    }
+}

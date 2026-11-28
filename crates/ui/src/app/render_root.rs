@@ -1,0 +1,521 @@
+//! Implementación raíz `Render` de `AgentCockpitApp`: layout principal, redimensionado y atajos.
+
+use super::*;
+
+impl Render for AgentCockpitApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_start = std::time::Instant::now();
+        if self.rendered_thread != self.active_thread {
+            self.rendered_thread = self.active_thread;
+            self.scroll_chat_to_bottom();
+        } else {
+            self.sync_chat_list_state();
+        }
+        let is_fullscreen = window.is_fullscreen();
+        let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+        let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
+        let draw_custom_traffic_lights = cfg!(target_os = "linux")
+            && is_csd
+            && !is_fullscreen
+            && prefers_left_window_controls();
+        let left_traffic_inset = has_native_macos_lights || draw_custom_traffic_lights;
+        let custom_traffic_lights = draw_custom_traffic_lights
+            .then(|| self.render_custom_traffic_lights(window, cx));
+        let vp_w = window.viewport_size().width.as_f32().max(480.0);
+        let is_dark = cx.theme().is_dark();
+        let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
+        let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
+        let sidebar_w = self.sidebar_width.clamp(196., (vp_w * 0.30).clamp(196., 360.));
+        let right_panel_w = self.right_panel_width.clamp(240., (vp_w * 0.44).clamp(240., 680.));
+
+        let bg_solid = cx.theme().background;
+        let top_fade = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.90, ..bg_solid }, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
+        );
+        let chat_area_w = (vp_w
+            - if self.sidebar_open { sidebar_w } else { 0.0 }
+            - if self.right_panel_open { right_panel_w } else { 0.0 })
+            .max(320.0);
+        let right_workspace = v_flex()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(bg_solid)
+            .child(if self.right_panel_open {
+                // Zero-lag right panel split with NO idle vertical line beside the floating card.
+                h_flex()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_main_chat(cx)),
+                    )
+                    .child(
+                        div()
+                            .id("right-panel-resize-handle")
+                            .w(px(6.))
+                            .ml(px(-3.))
+                            .mr(px(-3.))
+                            .h_full()
+                            .flex_shrink_0()
+                            .cursor_col_resize()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .group("rp-resize")
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if ev.click_count >= 2 {
+                                    this.right_panel_width = 380.0;
+                                    this.right_panel_drag_preview = None;
+                                } else {
+                                    this.right_panel_drag_preview = Some(ev.position.x.as_f32());
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .w(px(3.))
+                                    .h(px(36.))
+                                    .rounded_full()
+                                    .bg(rgba(0x00000000))
+                                    .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(right_panel_w))
+                            .flex_shrink_0()
+                            .h_full()
+                            .min_h_0()
+                            .child(self.render_right_panel(cx)),
+                    )
+                    .into_any_element()
+            } else {
+                self.render_main_chat(cx).into_any_element()
+            })
+            // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(46.))
+                    .bg(top_fade),
+            )
+            // Floating transparent titlebar overlay (preserves window drag, double-click, and controls).
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .child(self.render_header(
+                        is_fullscreen,
+                        left_traffic_inset,
+                        draw_custom_traffic_lights,
+                        chat_area_w,
+                        cx,
+                    )),
+            );
+
+        let body = if !self.sidebar_open {
+            right_workspace.into_any_element()
+        } else {
+            // Zero-lag sidebar layout: fixed width + lightweight drag guide commits once on release
+            // (eliminates 120Hz full-chat markdown reflow & double prepaint notify from ResizableState).
+            h_flex()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    div()
+                        .w(px(sidebar_w))
+                        .flex_shrink_0()
+                        .h_full()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
+                )
+                .child(
+                    div()
+                        .id("sidebar-resize-handle")
+                        .relative()
+                        .w(px(6.))
+                        .ml(px(-3.))
+                        .mr(px(-2.))
+                        .h_full()
+                        .flex_shrink_0()
+                        .cursor_col_resize()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group("sb-resize")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if ev.click_count >= 2 {
+                                this.sidebar_width = 244.0;
+                                this.sidebar_drag_preview = None;
+                            } else {
+                                this.sidebar_drag_preview = Some(this.sidebar_width);
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h_full()
+                                .bg(splitter_hairline),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .w(px(3.))
+                                .h(px(36.))
+                                .rounded_full()
+                                .bg(rgba(0x00000000))
+                                .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .min_h_0()
+                        .child(right_workspace),
+                )
+                .into_any_element()
+        };
+
+        let win_w = window.bounds().size.width.as_f32().max(640.);
+        let drag_overlay = if let Some(preview_x) = self.sidebar_drag_preview {
+            let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
+            let pal = floating_palette(is_dark);
+            let fg = cx.theme().foreground;
+            Some(
+                div()
+                    .id("sidebar-resize-overlay")
+                    .occlude()
+                    .absolute()
+                    .inset_0()
+                    .cursor_col_resize()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        if let Some(p) = this.sidebar_drag_preview.take() {
+                            this.sidebar_width = p.clamp(196., 360.);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                        this.sidebar_drag_preview = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                        let next = ev.position.x.as_f32().clamp(196., 360.);
+                        if ev.pressed_button != Some(MouseButton::Left) {
+                            this.sidebar_width = this.sidebar_drag_preview.take().unwrap_or(next).clamp(196., 360.);
+                            cx.notify();
+                            return;
+                        }
+                        if this.sidebar_drag_preview.map(|p| (p - next).abs() >= 1.0).unwrap_or(true) {
+                            this.sidebar_drag_preview = Some(next);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
+                        let next = ev.position.x.as_f32().clamp(196., 360.);
+                        this.sidebar_width = next;
+                        this.sidebar_drag_preview = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        if let Some(p) = this.sidebar_drag_preview.take() {
+                            this.sidebar_width = p.clamp(196., 360.);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(preview_x))
+                            .w(px(2.))
+                            .bg(guide_col),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(42.))
+                            .left(px(preview_x + 10.))
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(pal.menu_bg)
+                            .border_1()
+                            .border_color(pal.border)
+                            .shadow(floating_card_shadow(is_dark, false))
+                            .text_size(px(10.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .child(format!("{preview_x:.0}px")),
+                    )
+                    .into_any_element(),
+            )
+        } else if let Some(preview_x) = self.right_panel_drag_preview {
+            let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
+            let clamped_x = preview_x.clamp((win_w - 680.).max(420.), (win_w - 280.).max(420.));
+            let next_w = (win_w - clamped_x).clamp(280., 680.);
+            let pal = floating_palette(is_dark);
+            let fg = cx.theme().foreground;
+            Some(
+                div()
+                    .id("right-panel-resize-overlay")
+                    .occlude()
+                    .absolute()
+                    .inset_0()
+                    .cursor_col_resize()
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        if let Some(x) = this.right_panel_drag_preview.take() {
+                            this.right_panel_width = (win_w - x).clamp(280., 680.);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                        this.right_panel_drag_preview = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                        let x = ev.position.x.as_f32();
+                        if ev.pressed_button != Some(MouseButton::Left) {
+                            if let Some(prev) = this.right_panel_drag_preview.take() {
+                                this.right_panel_width = (win_w - prev).clamp(280., 680.);
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        if this.right_panel_drag_preview.map(|p| (p - x).abs() >= 1.0).unwrap_or(true) {
+                            this.right_panel_drag_preview = Some(x);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseUpEvent, _, cx| {
+                        let w = (win_w - ev.position.x.as_f32()).clamp(280., 680.);
+                        this.right_panel_width = w;
+                        this.right_panel_drag_preview = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        if let Some(x) = this.right_panel_drag_preview.take() {
+                            this.right_panel_width = (win_w - x).clamp(280., 680.);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(34.))
+                            .bottom(px(12.))
+                            .left(px(clamped_x))
+                            .w(px(2.))
+                            .bg(guide_col),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(46.))
+                            .left(px((clamped_x - 54.).max(12.)))
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(pal.menu_bg)
+                            .border_1()
+                            .border_color(pal.border)
+                            .shadow(floating_card_shadow(is_dark, false))
+                            .text_size(px(10.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .child(format!("{next_w:.0}px")),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let root_el = div()
+            .id("cockpit-root-drop")
+            .relative()
+            .size_full()
+            .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let mods = ev.keystroke.modifiers;
+                if ev.keystroke.key.eq_ignore_ascii_case("f11")
+                    && !mods.control
+                    && !mods.alt
+                    && !mods.platform
+                    && !mods.shift
+                {
+                    window.toggle_fullscreen();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Alt+N -> jump to next thread requiring attention.
+                if mods.alt && !mods.control && !mods.platform && ev.keystroke.key.eq_ignore_ascii_case("n") {
+                    this.jump_next_attention_thread(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Ctrl+Shift+E -> toggle Technical Errors modal.
+                if (mods.control || mods.platform)
+                    && mods.shift
+                    && !mods.alt
+                    && ev.keystroke.key.eq_ignore_ascii_case("e")
+                {
+                    if this.active_modal == Some(ActiveModal::BugReport) {
+                        this.active_modal = None;
+                        cx.notify();
+                    } else {
+                        this.open_bug_detector(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                // Ctrl+N / Cmd+N -> New Chat.
+                if (mods.control || mods.platform)
+                    && !mods.alt
+                    && !mods.shift
+                    && ev.keystroke.key.eq_ignore_ascii_case("n")
+                {
+                    this.new_chat(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Ctrl+K -> Command Palette.
+                if (mods.control || mods.platform) && !mods.alt && !mods.shift && ev.keystroke.key.eq_ignore_ascii_case("k") {
+                    if this.active_modal == Some(ActiveModal::CommandPalette) {
+                        this.active_modal = None;
+                    } else {
+                        this.active_modal = Some(ActiveModal::CommandPalette);
+                        this.palette_input.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                            s.focus(window, cx);
+                        });
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Ctrl+F -> Global Chat Search.
+                if (mods.control || mods.platform) && !mods.alt && !mods.shift && ev.keystroke.key.eq_ignore_ascii_case("f") {
+                    if this.active_modal == Some(ActiveModal::QuickSearch) {
+                        this.active_modal = None;
+                    } else {
+                        this.active_modal = Some(ActiveModal::QuickSearch);
+                        this.quick_search_input.update(cx, |s, cx| {
+                            s.focus(window, cx);
+                        });
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Escape -> cancel any stuck panel/titlebar drag first.
+                if ev.keystroke.key.eq_ignore_ascii_case("escape")
+                    && (this.sidebar_drag_preview.is_some()
+                        || this.right_panel_drag_preview.is_some()
+                        || this.titlebar_drag_armed)
+                {
+                    this.sidebar_drag_preview = None;
+                    this.right_panel_drag_preview = None;
+                    this.titlebar_drag_armed = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Escape -> cancel inline thread rename first.
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.renaming_thread.is_some() {
+                    this.cancel_rename_thread(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                // Escape -> close any open floating modal or worktree drawer.
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
+                    this.active_modal = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.worktree_diff_open {
+                    this.worktree_diff_open = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Ctrl/Cmd+1..9 -> quick jump to thread 1..9 (disabled while a modal or inline rename is open).
+                if this.active_modal.is_none()
+                    && this.renaming_thread.is_none()
+                    && (mods.control || mods.platform)
+                    && !mods.alt
+                    && !mods.shift
+                    && let Some(digit) = ev.keystroke.key.chars().next().filter(|c| ev.keystroke.key.len() == 1 && ('1'..='9').contains(c))
+                {
+                    let slot = (digit as u8 - b'0') as usize;
+                    this.jump_thread_by_shortcut(slot, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.drop_external_paths(paths, cx);
+            }))
+            .child(div().size_full().child(body))
+            .when_some(custom_traffic_lights, |root, lights| root.child(lights))
+            .when_some(self.render_worktree_diff_drawer(cx), |root, drawer| root.child(drawer))
+            .when_some(self.render_floating_plan_panel(vp_w, cx), |root, panel| root.child(panel))
+            .when_some(self.render_vpn_banner(cx), |root, toast| root.child(toast))
+            .when_some(self.active_modal, |root, modal| {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(self.render_floating_modal_overlay(modal, cx)),
+                )
+            })
+            .when_some(drag_overlay, |root, ov| root.child(ov));
+
+        let elapsed_ms = render_start.elapsed().as_millis() as u64;
+        let mut flush_jank: Option<(u32, u64, u32)> = None;
+        if let Ok(mut st) = self.ui_jank_state.try_borrow_mut() {
+            st.1 = st.1.saturating_add(1);
+            if elapsed_ms > 16 {
+                st.2 = st.2.saturating_add(1);
+                if elapsed_ms > st.3 {
+                    st.3 = elapsed_ms;
+                }
+            }
+            if st.0.elapsed() >= std::time::Duration::from_secs(10) {
+                if st.2 > 0 || st.1 >= 400 {
+                    flush_jank = Some((st.2, st.3, st.1));
+                }
+                st.0 = std::time::Instant::now();
+                st.1 = 0;
+                st.2 = 0;
+                st.3 = 0;
+            }
+        }
+        if let Some((slow_frames, max_ms, redraws)) = flush_jank {
+            std::thread::spawn(move || {
+                orchestrator_runtime::telemetry::record_ui_jank(slow_frames, max_ms, redraws);
+            });
+        }
+        root_el
+    }
+}
+

@@ -1,0 +1,227 @@
+{
+  "generated_at_utc": "2026-11-19T22:23:09.530921400+00:00",
+  "repo_root": "agent-orchestrator",
+  "token_estimator": "ceil(chars / 4) offline deterministic BPE proxy",
+  "ablation_rows": [
+    {
+      "category": "code_intel_skeleton",
+      "case_name": "crates/ui/src/app.rs",
+      "baseline_bytes": 1019063,
+      "optimized_bytes": 29833,
+      "baseline_est_tokens": 254567,
+      "optimized_est_tokens": 7459,
+      "reduction_pct": 97.07,
+      "latency_us": 39258,
+      "notes": "20419 raw lines -> 301 skeleton lines"
+    },
+    {
+      "category": "code_intel_skeleton",
+      "case_name": "crates/runtime/src/mcp_server.rs",
+      "baseline_bytes": 157594,
+      "optimized_bytes": 8247,
+      "baseline_est_tokens": 39386,
+      "optimized_est_tokens": 2062,
+      "reduction_pct": 94.76,
+      "latency_us": 6075,
+      "notes": "3662 raw lines -> 92 skeleton lines"
+    },
+    {
+      "category": "code_intel_skeleton",
+      "case_name": "crates/core/src/agent.rs",
+      "baseline_bytes": 95315,
+      "optimized_bytes": 5897,
+      "baseline_est_tokens": 23824,
+      "optimized_est_tokens": 1475,
+      "reduction_pct": 93.81,
+      "latency_us": 3708,
+      "notes": "2356 raw lines -> 80 skeleton lines"
+    },
+    {
+      "category": "code_intel_skeleton",
+      "case_name": "crates/runtime/src/router.rs",
+      "baseline_bytes": 88257,
+      "optimized_bytes": 8055,
+      "baseline_est_tokens": 22040,
+      "optimized_est_tokens": 2014,
+      "reduction_pct": 90.86,
+      "latency_us": 3677,
+      "notes": "2221 raw lines -> 92 skeleton lines"
+    },
+    {
+      "category": "cli_filter",
+      "case_name": "cargo_test_123_pass",
+      "baseline_bytes": 8822,
+      "optimized_bytes": 277,
+      "baseline_est_tokens": 2206,
+      "optimized_est_tokens": 70,
+      "reduction_pct": 96.83,
+      "latency_us": 727,
+      "notes": "8822 -> 277 bytes"
+    },
+    {
+      "category": "cli_filter",
+      "case_name": "rust_45_frame_stacktrace",
+      "baseline_bytes": 6355,
+      "optimized_bytes": 2423,
+      "baseline_est_tokens": 1589,
+      "optimized_est_tokens": 606,
+      "reduction_pct": 61.86,
+      "latency_us": 2175,
+      "notes": "6355 -> 2423 bytes"
+    },
+    {
+      "category": "cli_filter",
+      "case_name": "repetitive_80_log_lines",
+      "baseline_bytes": 8568,
+      "optimized_bytes": 336,
+      "baseline_est_tokens": 2142,
+      "optimized_est_tokens": 83,
+      "reduction_pct": 96.13,
+      "latency_us": 1922,
+      "notes": "8568 -> 336 bytes"
+    },
+    {
+      "category": "context_compaction",
+      "case_name": "18_turn_session_to_capsule",
+      "baseline_bytes": 13071,
+      "optimized_bytes": 1525,
+      "baseline_est_tokens": 3268,
+      "optimized_est_tokens": 381,
+      "reduction_pct": 88.34,
+      "latency_us": 151,
+      "notes": "turns=18"
+    },
+    {
+      "category": "context_compaction",
+      "case_name": "18_turn_session_to_5line_handoff",
+      "baseline_bytes": 13071,
+      "optimized_bytes": 351,
+      "baseline_est_tokens": 3268,
+      "optimized_est_tokens": 88,
+      "reduction_pct": 97.31,
+      "latency_us": 11,
+      "notes": "handoff_lines=5"
+    },
+    {
+      "category": "observation_masking",
+      "case_name": "12_tool_observations_masked",
+      "baseline_bytes": 16069,
+      "optimized_bytes": 4907,
+      "baseline_est_tokens": 4018,
+      "optimized_est_tokens": 1225,
+      "reduction_pct": 69.51,
+      "latency_us": 19,
+      "notes": "Retains active edited file & recent outputs; masks stale reads"
+    }
+  ],
+  "loop_guard_rows": [
+    {
+      "scenario": "repeated_identical_read",
+      "expected_trigger": true,
+      "triggered": true,
+      "verdict_kind": "Degraded",
+      "trigger_step": 3,
+      "total_steps": 10
+    },
+    {
+      "scenario": "repeated_same_error_patch",
+      "expected_trigger": true,
+      "triggered": true,
+      "verdict_kind": "Tripped",
+      "trigger_step": 3,
+      "total_steps": 10
+    },
+    {
+      "scenario": "ping_pong_oscillation",
+      "expected_trigger": true,
+      "triggered": true,
+      "verdict_kind": "Tripped",
+      "trigger_step": 4,
+      "total_steps": 12
+    },
+    {
+      "scenario": "normal_diverse_workflow",
+      "expected_trigger": false,
+      "triggered": false,
+      "verdict_kind": "Ok",
+      "trigger_step": null,
+      "total_steps": 7
+    }
+  ],
+  "routing_rows": [
+    {
+      "prompt": "hola, que hora es?",
+      "has_images": false,
+      "expected_class": "Simple",
+      "predicted_class": "Simple",
+      "correct": true,
+      "latency_us": 7
+    },
+    {
+      "prompt": "resume este archivo en 3 lineas",
+      "has_images": false,
+      "expected_class": "Simple",
+      "predicted_class": "Simple",
+      "correct": true,
+      "latency_us": 6
+    },
+    {
+      "prompt": "fix the off-by-one bug in crates/ui/src/app.rs and run cargo test",
+      "has_images": false,
+      "expected_class": "CodingMedium",
+      "predicted_class": "CodingMedium",
+      "correct": true,
+      "latency_us": 11
+    },
+    {
+      "prompt": "implement a side-by-side diff viewer with inline comments",
+      "has_images": false,
+      "expected_class": "CodingMedium",
+      "predicted_class": "CodingMedium",
+      "correct": true,
+      "latency_us": 9
+    },
+    {
+      "prompt": "rediseña la arquitectura multi-crate con concurrencia y refactor completo del sistema de estado",
+      "has_images": false,
+      "expected_class": "DeepArchitecture",
+      "predicted_class": "DeepArchitecture",
+      "correct": true,
+      "latency_us": 18
+    },
+    {
+      "prompt": "mira esta captura de pantalla y arregla la alineacion del boton",
+      "has_images": true,
+      "expected_class": "VisionOrMegaContext",
+      "predicted_class": "VisionOrMegaContext",
+      "correct": true,
+      "latency_us": 0
+    },
+    {
+      "prompt": "architect a distributed multi-agent consensus and security audit across all crates",
+      "has_images": false,
+      "expected_class": "DeepArchitecture",
+      "predicted_class": "DeepArchitecture",
+      "correct": true,
+      "latency_us": 11
+    },
+    {
+      "prompt": "explain what AgentKind enum does",
+      "has_images": false,
+      "expected_class": "Simple",
+      "predicted_class": "Simple",
+      "correct": true,
+      "latency_us": 5
+    }
+  ],
+  "summary": {
+    "skeleton_avg_reduction_pct": 94.13,
+    "cli_filter_avg_reduction_pct": 84.94,
+    "compaction_capsule_reduction_pct": 88.34,
+    "compaction_handoff_reduction_pct": 97.31,
+    "observation_masking_reduction_pct": 69.51,
+    "loop_guard_true_positives": 3,
+    "loop_guard_false_positives": 0,
+    "routing_accuracy_pct": 100.0
+  }
+}

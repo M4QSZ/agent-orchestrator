@@ -1,0 +1,412 @@
+import Foundation
+import UIKit
+
+/// Capa de transporte HTTP + cifrado Cockpit Mesh (AES-256-GCM), conmutación invisible
+/// Wi-Fi LAN ↔ 4G Relay, emparejamiento multi-ruta y descarga segura de adjuntos.
+final class CockpitTransport {
+    enum TransportError: LocalizedError {
+        case meshNotSupported
+        case httpError(code: Int, message: String)
+        case invalidURL
+        case unreachable(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .meshNotSupported: return "Host sin /v1/mesh"
+            case .httpError(_, let msg): return msg
+            case .invalidURL: return "Dirección de equipo no válida."
+            case .unreachable(let msg): return msg
+            }
+        }
+    }
+
+    private(set) var activeEndpoint: String = ""
+    private(set) var activeTransportTag: String = ""
+    var forceRelayNodeUrls: Set<String> = []
+    private var lastLanProbeDate: Date = .distantPast
+
+    var isUsingRelay: Bool { activeEndpoint.hasPrefix("https://") }
+
+    func resetForNode(_ node: Node) {
+        let useRelay = forceRelayNodeUrls.contains(node.url) && !node.remoteUrl.isEmpty
+        activeEndpoint = useRelay ? node.remoteUrl : node.url
+        activeTransportTag = Self.transportLabel(endpoint: activeEndpoint, target: node)
+        lastLanProbeDate = .distantPast
+    }
+
+    static func isPrivateLanIpv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".")
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
+        return octets[0] == 10
+            || (octets[0] == 192 && octets[1] == 168)
+            || (octets[0] == 172 && (16...31).contains(octets[1]))
+    }
+
+    /// Valida direcciones LAN RFC1918 (`http://192.168.x.x:47823`) u orígenes remotos HTTPS.
+    static func validNode(_ text: String) -> String? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while raw.hasSuffix("/") { raw.removeLast() }
+        guard !raw.isEmpty else { return nil }
+        if !raw.contains("://") {
+            let hostPart = raw.split(separator: ":").first.map(String.init)?.split(separator: "/").first.map(String.init)?.lowercased() ?? ""
+            if isPrivateLanIpv4(hostPart) {
+                raw = "http://\(raw)"
+            } else if hostPart.contains(".") {
+                raw = "https://\(raw)"
+            } else {
+                return nil
+            }
+        }
+        guard let comps = URLComponents(string: raw),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(),
+              comps.user == nil, comps.password == nil,
+              comps.query == nil, comps.fragment == nil else {
+            return nil
+        }
+        if let port = comps.port, !(1...65535).contains(port) { return nil }
+        switch scheme {
+        case "https":
+            guard host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("..") else {
+                return nil
+            }
+            var cleanPath = comps.path
+            while cleanPath.hasSuffix("/") { cleanPath.removeLast() }
+            if !cleanPath.isEmpty {
+                guard cleanPath.range(of: #"^/n/[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else {
+                    return nil
+                }
+            }
+            let portPart = (comps.port != nil && comps.port != 443) ? ":\(comps.port!)" : ""
+            return "https://\(host)\(portPart)\(cleanPath)"
+        case "http":
+            guard isPrivateLanIpv4(host), comps.path.isEmpty || comps.path == "/" else { return nil }
+            let port = comps.port ?? 47823
+            return "http://\(host):\(port)"
+        default:
+            return nil
+        }
+    }
+
+    static func transportLabel(endpoint: String, target: Node) -> String {
+        let net = endpoint.hasPrefix("http://") ? "Wi-Fi" : "4G"
+        return target.hasMeshE2ee ? "Mesh · \(net)" : net
+    }
+
+    static func isNetworkUnreachable(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            let codes: Set<Int> = [
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorCannotConnectToHost,
+                NSURLErrorNetworkConnectionLost,
+                NSURLErrorDNSLookupFailed,
+                NSURLErrorNotConnectedToInternet,
+            ]
+            return codes.contains(ns.code)
+        }
+        return false
+    }
+
+    static func friendlyPairError(_ error: Error) -> String {
+        if isNetworkUnreachable(error) {
+            return "No se pudo conectar con la PC. Verifica que ambos estén en el mismo Wi-Fi y que el firewall permita el puerto 47823."
+        }
+        let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return msg.isEmpty ? "No se pudo emparejar. Genera un nuevo QR e inténtalo otra vez." : msg
+    }
+
+    static func shortNetError(_ error: Error) -> String {
+        if isNetworkUnreachable(error) { return "PC inalcanzable" }
+        let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return msg.isEmpty ? "reintentando…" : String(msg.prefix(36))
+    }
+
+    func callNode(target: Node, path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        let hasRelay = !target.remoteUrl.isEmpty && target.remoteUrl.lowercased() != target.url.lowercased()
+        let now = Date()
+        let preferRelay = hasRelay
+            && activeEndpoint == target.remoteUrl
+            && now.timeIntervalSince(lastLanProbeDate) < 20.0
+
+        func send(to endpoint: String, timeoutSec: TimeInterval) async throws -> [String: Any] {
+            if target.hasMeshE2ee {
+                do {
+                    return try await callMeshJSON(endpoint: endpoint, target: target, path: path, body: body, timeout: timeoutSec)
+                } catch TransportError.meshNotSupported {
+                    return try await callPlain(url: endpoint, path: path, token: target.token, body: body, timeout: timeoutSec)
+                }
+            }
+            return try await callPlain(url: endpoint, path: path, token: target.token, body: body, timeout: timeoutSec)
+        }
+
+        if forceRelayNodeUrls.contains(target.url) && hasRelay {
+            let res = try await send(to: target.remoteUrl, timeoutSec: 6.5)
+            activeEndpoint = target.remoteUrl
+            activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
+            return res
+        }
+
+        if preferRelay {
+            do {
+                let res = try await send(to: target.remoteUrl, timeoutSec: 5.0)
+                activeEndpoint = target.remoteUrl
+                activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
+                return res
+            } catch {
+                lastLanProbeDate = now
+                let res = try await send(to: target.url, timeoutSec: 2.0)
+                activeEndpoint = target.url
+                activeTransportTag = Self.transportLabel(endpoint: target.url, target: target)
+                return res
+            }
+        }
+
+        if hasRelay && activeEndpoint == target.remoteUrl {
+            lastLanProbeDate = now
+        }
+        do {
+            let lanTimeout: TimeInterval = (hasRelay && target.url.hasPrefix("http://")) ? 1.8 : 4.5
+            let res = try await send(to: target.url, timeoutSec: lanTimeout)
+            activeEndpoint = target.url
+            activeTransportTag = Self.transportLabel(endpoint: target.url, target: target)
+            return res
+        } catch {
+            if Self.isNetworkUnreachable(error) && hasRelay {
+                let res = try await send(to: target.remoteUrl, timeoutSec: 5.0)
+                activeEndpoint = target.remoteUrl
+                activeTransportTag = Self.transportLabel(endpoint: target.remoteUrl, target: target)
+                lastLanProbeDate = now
+                return res
+            }
+            throw error
+        }
+    }
+
+    func callPlain(
+        url: String,
+        path: String,
+        token: String?,
+        body: [String: Any]? = nil,
+        timeout: TimeInterval = 5.5
+    ) async throws -> [String: Any] {
+        guard let fullUrl = URL(string: url.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
+            throw TransportError.invalidURL
+        }
+        var req = URLRequest(url: fullUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        } else {
+            req.httpMethod = "GET"
+        }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else {
+            let serverMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+            let detail: String
+            if !serverMsg.isEmpty {
+                detail = serverMsg
+            } else {
+                switch code {
+                case 401: detail = "Sesión revocada o expirada. Vuelve a emparejar."
+                case 403: detail = "Código de 8 dígitos incorrecto o QR no activo en la PC."
+                case 429: detail = "El código QR caducó (120 s). Genera uno nuevo en tu PC."
+                default: detail = "Error HTTP \(code)"
+                }
+            }
+            throw TransportError.httpError(code: code, message: detail)
+        }
+        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if text.isEmpty || text == "null" { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func callMeshRaw(
+        endpoint: String,
+        target: Node,
+        method: String,
+        path: String,
+        body: [String: Any]? = nil,
+        timeout: TimeInterval = 6.0
+    ) async throws -> MeshCrypto.MeshResponse {
+        let (reqNonce, envelopeData) = try MeshCrypto.sealRequest(
+            meshKeyB64: target.meshKey,
+            nodeId: target.nodeId,
+            deviceId: target.deviceId,
+            token: target.token,
+            method: method,
+            path: path,
+            body: body
+        )
+        let base = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/v1/mesh") else { throw TransportError.invalidURL }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = envelopeData
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 404 { throw TransportError.meshNotSupported }
+        guard (200...299).contains(code) else {
+            let serverMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+            let fallback = code == 401 ? "Sesión Cockpit Mesh revocada o expirada." : "Error Mesh HTTP \(code)"
+            throw TransportError.httpError(code: code, message: serverMsg.isEmpty ? fallback : serverMsg)
+        }
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw MeshCrypto.CryptoError.invalidEnvelope
+        }
+        return try MeshCrypto.openResponse(
+            meshKeyB64: target.meshKey,
+            nodeId: target.nodeId,
+            deviceId: target.deviceId,
+            reqNonce: reqNonce,
+            envelope: envelope
+        )
+    }
+
+    func callMeshJSON(
+        endpoint: String,
+        target: Node,
+        path: String,
+        body: [String: Any]? = nil,
+        timeout: TimeInterval = 6.0
+    ) async throws -> [String: Any] {
+        let method = body != nil ? "POST" : "GET"
+        let res = try await callMeshRaw(endpoint: endpoint, target: target, method: method, path: path, body: body, timeout: timeout)
+        guard (200...299).contains(res.status) else {
+            var serverMsg = ""
+            if let b = res.body, let d = b.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let err = obj["error"] as? String {
+                serverMsg = err
+            }
+            throw TransportError.httpError(code: res.status, message: serverMsg.isEmpty ? "Error interno HTTP \(res.status)" : serverMsg)
+        }
+        let txt = (res.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if txt.isEmpty || txt == "null" { return [:] }
+        guard let data = txt.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return obj
+    }
+
+    func fetchAttachmentImage(target: Node, rawPath: String) async -> UIImage? {
+        guard let encoded = rawPath.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            return nil
+        }
+        let attPath = "/v1/attachment?path=\(encoded)"
+        let base = (activeEndpoint.isEmpty ? target.url : activeEndpoint).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if target.hasMeshE2ee {
+            if let res = try? await callMeshRaw(endpoint: base, target: target, method: "GET", path: attPath, timeout: 7.0),
+               res.status == 200,
+               let b64 = res.bodyB64,
+               let bytes = MeshCrypto.decodeB64Url(b64) {
+                return UIImage(data: bytes)
+            }
+            return nil
+        }
+        guard let url = URL(string: "\(base)\(attPath)") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 7.5)
+        req.setValue("Bearer \(target.token)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            return nil
+        }
+        return UIImage(data: data)
+    }
+
+    /// Empareja el iPhone/iPad intentando dirección directa, relay opcional o descubrimiento Wi-Fi.
+    func pairNode(
+        address: String,
+        otp: String,
+        expectedHost: String? = nil,
+        relayUrl: String? = nil,
+        deviceLabel: String
+    ) async throws -> Node {
+        guard let cleanOtp = PairingHelpers.normalizeOtp(otp) else {
+            throw TransportError.httpError(code: 400, message: "El código debe tener 8 dígitos.")
+        }
+        let payload: [String: Any] = ["otp": cleanOtp, "label": deviceLabel]
+        var finalUrl = address
+        let response: [String: Any]
+
+        do {
+            response = try await callPlain(url: address, path: "/v1/pair", token: nil, body: payload, timeout: 5.0)
+        } catch {
+            guard Self.isNetworkUnreachable(error) else { throw error }
+            var recovered: (String, [String: Any])? = nil
+
+            if let r = relayUrl, !r.isEmpty, r != address,
+               let attempt = try? await callPlain(url: r, path: "/v1/pair", token: nil, body: payload, timeout: 5.5),
+               let tok = attempt["token"] as? String, !tok.isEmpty {
+                recovered = (r, attempt)
+            }
+            if recovered == nil {
+                let discovered = await LanDiscovery.scan(timeoutMs: 1400)
+                    .filter { $0.url != address }
+                    .sorted { a, b in
+                        let aMatch = expectedHost != nil && a.host.caseInsensitiveCompare(expectedHost!) == .orderedSame
+                        let bMatch = expectedHost != nil && b.host.caseInsensitiveCompare(expectedHost!) == .orderedSame
+                        return aMatch && !bMatch
+                    }
+                for cand in discovered {
+                    if let attempt = try? await callPlain(url: cand.url, path: "/v1/pair", token: nil, body: payload, timeout: 3.0),
+                       let tok = attempt["token"] as? String, !tok.isEmpty {
+                        recovered = (cand.url, attempt)
+                        break
+                    }
+                }
+            }
+            guard let match = recovered else { throw error }
+            finalUrl = match.0
+            response = match.1
+        }
+
+        guard let token = response["token"] as? String, !token.isEmpty else {
+            throw TransportError.httpError(code: 500, message: "El equipo no devolvió un token válido.")
+        }
+        let rawHost = (response["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let host = rawHost.isEmpty ? (URL(string: finalUrl)?.host ?? "PC") : rawHost
+        let serverRelay = (response["relay_url"] as? String).flatMap { Self.validNode($0) }
+        let savedRelay = serverRelay ?? (relayUrl ?? "")
+        let primaryUrl = (address.hasPrefix("http://") && finalUrl != address && savedRelay == finalUrl) ? address : finalUrl
+
+        return Node(
+            url: primaryUrl,
+            token: token,
+            host: host,
+            remoteUrl: savedRelay,
+            deviceId: (response["device_id"] as? String) ?? "",
+            meshKey: (response["mesh_key"] as? String) ?? "",
+            nodeId: (response["node_id"] as? String) ?? ""
+        )
+    }
+
+    /// Envía invitación mutua PC-a-PC (`/v1/peer-link/propose`) a dos nodos emparejados.
+    func proposePeerLink(first a: Node, second b: Node) async throws {
+        let secret = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let bodyA: [String: Any] = [
+            "secret": secret,
+            "peer_url": b.url,
+            "peer_host": b.displayHost,
+            "trusted": true,
+        ]
+        let bodyB: [String: Any] = [
+            "secret": secret,
+            "peer_url": a.url,
+            "peer_host": a.displayHost,
+            "trusted": true,
+        ]
+        _ = try await callPlain(url: a.url, path: "/v1/peer-link/propose", token: a.token, body: bodyA, timeout: 6.0)
+        _ = try await callPlain(url: b.url, path: "/v1/peer-link/propose", token: b.token, body: bodyB, timeout: 6.0)
+    }
+}

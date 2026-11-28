@@ -1,0 +1,78 @@
+# Rust build output
+target/
+dist/
+**/*.rs.bk
+
+# Binaries and debug symbols
+*.exe
+*.pdb
+*.dll
+*.so
+*.dylib
+
+# Cockpit local state, sessions and secrets (never commit)
+.agent-orchestrator/
+.cockpit/
+*.conf
+*.ovpn
+.env
+.env.*
+*.local.json
+crash.log
+docs/cockpit-observatory.html
+remote_key.json
+remote_devices.json
+remote_inbox.json
+remote_receipts.json
+remote_peers.json
+remote_audit.jsonl
+remote_address.txt
+remote_enabled
+
+# Python caches
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Android build output and signing material
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Private business, billing, personal research drafts & local licenses
+.licenses/
+scripts/cloud-billing-worker/
+maqz-studios/
+MAQZ_VIDEO_PIPELINE_SPEC.md
+docs/LINKEDIN_FIVERR_KIT.md
+docs/CREATOR_BUSINESS_SUITE_SPEC.md
+docs/fiverr_cover_*.png
+docs/cockpit-orchestrator-paper.pdf
+docs/BLACK_BOX_BEHAVIORAL_FINGERPRINTING_PAPER.md
+docs/ZERO_TOKEN_CRASH_RESILIENCE_PAPER.md
+
+# Editors / OS / logs / local tool caches
+.idea/
+.vscode/
+.playwright-mcp/
+**/.wrangler/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local media studio outputs & Python venv (never commit heavy media)
+media-studio/scripts/.venv/
+media-studio/**/out/
+media-studio/**/scenes/
+media-studio/**/*.mp4
+media-studio/**/*.wav
+media-studio/**/*.mp3
+media-studio/**/*.gif
+media-studio/**/*.png
+media-studio/**/*.ass

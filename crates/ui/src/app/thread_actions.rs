@@ -1,0 +1,593 @@
+//! Acciones de hilo: envío de prompts, citas de código, rollback, nuevos chats y cola.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn add_code_quote(&mut self, spec: &str, cx: &mut Context<Self>) {
+        let Some((file, start, end)) = attachments::parse_quote_spec(spec) else {
+            self.attach_notice = Some("Formato inválido. Usa /citar archivo:L10-L25".into());
+            cx.notify();
+            return;
+        };
+        let root = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        match attachments::quote_file_range(&root, &file, start, end) {
+            Ok(quote) => {
+                if !self.code_quotes.iter().any(|q| {
+                    q.path == quote.path
+                        && q.start_line == quote.start_line
+                        && q.end_line == quote.end_line
+                }) {
+                    self.attach_notice = Some(format!(
+                        "Cita añadida: {} (~{} tok · #{})",
+                        quote.label(),
+                        quote.estimated_tokens(),
+                        quote.hash
+                    ));
+                    self.code_quotes.push(quote);
+                } else {
+                    self.attach_notice = Some(format!("Cita ya adjunta: {}", quote.label()));
+                }
+            }
+            Err(err) => {
+                self.attach_notice = Some(err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn refresh_code_quote(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(old) = self.code_quotes.get(index).cloned() else {
+            return;
+        };
+        let root = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        match attachments::quote_file_range(
+            &root,
+            &old.path.to_string_lossy(),
+            old.start_line,
+            old.end_line,
+        ) {
+            Ok(fresh) => {
+                self.code_quotes[index] = fresh;
+                self.attach_notice = Some(format!("Cita actualizada: {}", old.label()));
+            }
+            Err(err) => {
+                self.attach_notice = Some(err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn rollback_and_edit_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.active_thread_ref() else {
+            self.attach_notice = Some("No hay un chat activo para deshacer.".into());
+            cx.notify();
+            return;
+        };
+        let tid = thread.id;
+        let dir = thread.working_dir.clone();
+        if self.threads.iter().any(|t| t.working_dir == dir && t.is_running()) {
+            self.attach_notice = Some("Espera a que termine el turno actual antes de deshacer.".into());
+            cx.notify();
+            return;
+        }
+        let Some(last_user_ix) = thread.turns.iter().rposition(|t| t.is_user) else {
+            self.attach_notice = Some("No hay un turno de usuario para recuperar.".into());
+            cx.notify();
+            return;
+        };
+        let raw_prompt = thread.turns[last_user_ix].user_text.clone();
+        let recovered_text = attachments::split_attachment_summary(&raw_prompt)
+            .map(|(msg, _)| msg.to_string())
+            .unwrap_or(raw_prompt);
+        let recovered_attachments = thread.turns[last_user_ix].attachments.clone();
+        let undo_model_key = thread.turns[last_user_ix..]
+            .iter()
+            .rev()
+            .find(|t| !t.is_user)
+            .map(|t| format!("{} · {}", kind_short(t.kind), t.model_label))
+            .unwrap_or_else(|| format!("{} · {}", kind_short(thread.last_kind), thread.last_model_label));
+        let undo_hunks: u32 = thread.turns[last_user_ix..]
+            .iter()
+            .filter(|t| !t.is_user)
+            .map(|t| t.modified_files.len() as u32)
+            .sum();
+        let undo_project = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let undo_preview = clip_chars(&recovered_text, 160);
+        let thread_key = tid.to_string();
+        let has_cp = orchestrator_runtime::checkpoints::has_pending(&thread_key);
+
+        if has_cp {
+            self.attach_notice = Some("Restaurando checkpoint Git y recuperando prompt…".into());
+            cx.notify();
+            let window_handle = window.window_handle();
+            cx.spawn(async move |weak, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { orchestrator_runtime::checkpoints::undo(&thread_key, true) })
+                    .await;
+                let _ = cx.update_window(window_handle, |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        match res {
+                            Ok(msg) => {
+                                let now_ts = chrono::Utc::now().timestamp();
+                                let df = orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                                    ts_utc: now_ts,
+                                    model_key: undo_model_key.clone(),
+                                    accepted: false,
+                                    hunks: undo_hunks.max(1),
+                                };
+                                let ev = orchestrator_runtime::telemetry::EvalCase {
+                                    ts_utc: now_ts,
+                                    project: undo_project.clone(),
+                                    model_key: undo_model_key.clone(),
+                                    category: "UserUndo".into(),
+                                    prompt_preview: undo_preview.clone(),
+                                    error_summary: "Usuario deshizo checkpoint y editó el último turno".into(),
+                                };
+                                this.telemetry_events.push(df.clone());
+                                this.eval_cases.push(ev.clone());
+                                std::thread::spawn(move || {
+                                    orchestrator_runtime::telemetry::append_event(&df);
+                                    orchestrator_runtime::telemetry::append_eval_case(&ev);
+                                });
+                                if let Some(t) = this.threads.iter_mut().find(|x| x.id == tid) {
+                                    t.turns.truncate(last_user_ix);
+                                    for synced in &mut t.cli_synced_turns {
+                                        *synced = (*synced).min(t.turns.len());
+                                    }
+                                    t.refresh_cached_images();
+                                }
+                                this.prompt_input.update(cx, |i, cx| {
+                                    i.set_value(recovered_text.clone(), window, cx);
+                                    i.focus(window, cx);
+                                });
+                                this.attachments = recovered_attachments.clone();
+                                this.attach_notice = Some(format!("Deshecho y listo para editar · {msg}"));
+                                this.save_workspace_snapshot();
+                            }
+                            Err(err) => {
+                                this.attach_notice = Some(format!("No se restauró checkpoint: {err}"));
+                            }
+                        }
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
+        } else {
+            // No Git checkpoint (e.g. read-only turn or non-git project): still recover prompt cleanly.
+            let now_ts = chrono::Utc::now().timestamp();
+            let ev = orchestrator_runtime::telemetry::EvalCase {
+                ts_utc: now_ts,
+                project: undo_project,
+                model_key: undo_model_key.clone(),
+                category: "UserUndo".into(),
+                prompt_preview: undo_preview,
+                error_summary: "Usuario revirtió el último turno al borrador".into(),
+            };
+            self.eval_cases.push(ev.clone());
+            let df_opt = (undo_hunks > 0).then(|| {
+                let df = orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                    ts_utc: now_ts,
+                    model_key: undo_model_key,
+                    accepted: false,
+                    hunks: undo_hunks,
+                };
+                self.telemetry_events.push(df.clone());
+                df
+            });
+            std::thread::spawn(move || {
+                if let Some(df) = df_opt {
+                    orchestrator_runtime::telemetry::append_event(&df);
+                }
+                orchestrator_runtime::telemetry::append_eval_case(&ev);
+            });
+            if let Some(t) = self.threads.iter_mut().find(|x| x.id == tid) {
+                t.turns.truncate(last_user_ix);
+                for synced in &mut t.cli_synced_turns {
+                    *synced = (*synced).min(t.turns.len());
+                }
+                t.refresh_cached_images();
+            }
+            self.prompt_input.update(cx, |i, cx| {
+                i.set_value(recovered_text, window, cx);
+                i.focus(window, cx);
+            });
+            self.attachments = recovered_attachments;
+            self.attach_notice = Some("Turno revertido al borrador (sin cambios Git pendientes).".into());
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn send_diff_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.diff_line_comments.is_empty() {
+            return;
+        }
+        let mut lines = vec![
+            "Revisión de cambios (corrige estos puntos en un solo turno):".to_string(),
+        ];
+        for (file, line_no, note) in self.diff_line_comments.drain(..) {
+            lines.push(format!("- `{file}:L{line_no}`: {note}"));
+        }
+        self.diff_comment_target = None;
+        let prompt = lines.join("\n");
+        self.quick_send(&prompt, window, cx);
+    }
+
+    pub(in crate::app) fn switch_to_thread(
+        &mut self,
+        tid: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_thread == Some(tid) {
+            if self.active_modal.is_some() {
+                self.active_modal = None;
+                cx.notify();
+            }
+            return;
+        }
+        self.active_modal = None;
+        let prev_tid = self.active_thread;
+        self.store_current_draft_before_switch(cx);
+        if let Some(prev) = prev_tid {
+            if let Some(prev_th) = self.threads.iter_mut().find(|x| x.id == prev) {
+                if prev_th.active_run_id.is_none() {
+                    for turn in &mut prev_th.turns {
+                        turn.freeze_closed_turn(true);
+                    }
+                }
+            }
+        }
+        self.active_thread = Some(tid);
+        self.media_view = None;
+        self.editing_queue_item = None;
+        self.handoff_preview_open = false;
+        self.handoff_disabled_sections.clear();
+        if let Some(th) = self.threads.iter_mut().find(|x| x.id == tid) {
+            th.needs_attention = None;
+            let dir = th.working_dir.clone();
+            self.ensure_project_open(&dir);
+            if self.working_dir != dir {
+                self.working_dir = dir;
+                self.refresh_workspace_entries(cx);
+            }
+        }
+        self.sync_thread_plan_from_tasks_jsonl(tid, false);
+        self.sync_tray_attention_badge();
+        self.restore_draft_into_input(window, cx);
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Syncs a thread's living floating Action Plan from `<working_dir>/.cockpit/tasks.jsonl`
+    /// whenever the file's mtime changed (zero per-frame disk I/O).
+    pub(in crate::app) fn sync_thread_plan_from_tasks_jsonl(&mut self, tid: ThreadId, allow_untagged: bool) -> bool {
+        let Some(working_dir) = self
+            .threads
+            .iter()
+            .find(|t| t.id == tid)
+            .map(|t| t.working_dir.clone())
+        else {
+            return false;
+        };
+        let path = working_dir.join(".cockpit").join("tasks.jsonl");
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return false;
+        };
+        let Ok(mtime) = meta.modified() else {
+            return false;
+        };
+        if self.tasks_jsonl_mtimes.get(&path).copied() == Some(mtime)
+            && self
+                .threads
+                .iter()
+                .find(|t| t.id == tid)
+                .is_some_and(|t| t.action_plan.as_ref().is_some_and(|p| !p.is_empty()))
+        {
+            return false;
+        }
+        self.tasks_jsonl_mtimes.insert(path, mtime);
+        let allow_untagged_effective = allow_untagged && !is_general_chat_dir(&working_dir);
+        let Some(disk_plan) = read_tasks_jsonl_for_thread(&working_dir, tid, allow_untagged_effective) else {
+            return false;
+        };
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
+            let had_plan = th.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+            if th.action_plan.as_ref() != Some(&disk_plan) {
+                th.action_plan = Some(disk_plan);
+                if !had_plan {
+                    th.action_plan_collapsed = false;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(in crate::app) fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_modal = None;
+        self.store_current_draft_before_switch(cx);
+        if self.simple_mode && !usable_working_dir(&self.working_dir) {
+            self.working_dir = general_chat_dir();
+        }
+        self.active_thread = None;
+        self.media_view = None;
+        self.autocomplete = None;
+        self.restore_draft_into_input(window, cx);
+        self.prompt_input.update(cx, |i, cx| i.focus(window, cx));
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn new_general_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_chat_in_folder(general_chat_dir(), window, cx);
+    }
+
+    pub(in crate::app) fn new_chat_in_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_modal = None;
+        self.store_current_draft_before_switch(cx);
+        self.ensure_project_open(&dir);
+        self.working_dir = dir.clone();
+        self.collapsed_folders.remove(&dir);
+        self.active_thread = None;
+        self.media_view = None;
+        self.autocomplete = None;
+        self.refresh_workspace_entries(cx);
+        self.restore_draft_into_input(window, cx);
+        self.prompt_input.update(cx, |i, cx| i.focus(window, cx));
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn add_project_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Añadir proyecto abierto para agrupar conversaciones".into()),
+        });
+        let w_input = self.prompt_input.clone();
+        let _ = window;
+        cx.spawn(async move |weak_self, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.ensure_project_open(&dir);
+                    this.working_dir = dir.clone();
+                    this.collapsed_folders.remove(&dir);
+                    this.active_thread = None;
+                    this.refresh_workspace_entries(cx);
+                    this.save_workspace_snapshot();
+                    cx.notify();
+                });
+            }
+            let _ = w_input;
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn submit_prompt(&mut self, interrupt: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_attachments != 0
+            || (interrupt && self.active_thread_ref().is_some_and(|thread| thread.interrupting))
+        {
+            return;
+        }
+        let text = self.prompt_input.read(cx).value().to_string();
+        let trimmed = text.trim().to_string();
+        if let Some((q_tid, q_ix)) = self.editing_queue_item {
+            if !trimmed.is_empty()
+                && let Some(t) = self.threads.iter_mut().find(|x| x.id == q_tid)
+                && let Some(item) = t.queued_prompts.get_mut(q_ix)
+            {
+                item.text = trimmed;
+                if !self.attachments.is_empty() {
+                    item.attachments = std::mem::take(&mut self.attachments);
+                }
+            }
+            self.editing_queue_item = None;
+            self.draft_was_empty = true;
+            self.attach_notice = None;
+            self.prompt_input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.focus(window, cx);
+            });
+            self.save_workspace_snapshot();
+            cx.notify();
+            return;
+        }
+        if trimmed.is_empty() && self.attachments.is_empty() && self.code_quotes.is_empty() {
+            return;
+        }
+        let mut final_text = if trimmed.is_empty() {
+            if !self.code_quotes.is_empty() {
+                "Revisa las citas de código adjuntas.".to_string()
+            } else {
+                "Analiza las imágenes o archivos adjuntos.".to_string()
+            }
+        } else {
+            trimmed
+        };
+        if self.execute_slash(&final_text, window, cx) { return; }
+        // Modo Juego / Offload: sync persisted toggle (e.g. toggled via MCP or /juego) and route
+        // directly to the best paired remote peer so this PC stays 100% free of CPU/RAM/GPU load.
+        let persisted_game_mode = orchestrator_runtime::offload::is_game_mode();
+        if persisted_game_mode != self.game_mode {
+            self.game_mode = persisted_game_mode;
+        }
+        if self.game_mode
+            && let Some(peer) = self
+                .peers
+                .peers
+                .iter()
+                .find(|p| p.trusted)
+                .or_else(|| self.peers.peers.first())
+                .cloned()
+        {
+            let project_name = self
+                .active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string());
+            let prompt_body = final_text.clone();
+            let target_thread = self
+                .peers
+                .live
+                .get(&peer.id)
+                .and_then(|l| l.state.as_ref())
+                .and_then(|s| s.active.clone())
+                .unwrap_or_else(|| AgentId::new().to_string());
+            let prof = peer.trusted.then_some(self.current_access());
+            self.prompt_input.update(cx, |i, cx| {
+                i.set_value("", window, cx);
+                i.focus(window, cx);
+            });
+            self.draft_was_empty = true;
+            let peer_label = peer.label.clone();
+            self.prompt_opt_notice = Some(format!("Modo Juego: enviando tarea a {peer_label}…"));
+            cx.notify();
+            cx.spawn(async move |weak, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        orchestrator_runtime::remote_client::send_prompt(
+                            &peer,
+                            AgentId::from_uuid_str(&target_thread).unwrap_or_else(AgentId::new),
+                            &prompt_body,
+                            project_name.as_deref(),
+                            prof,
+                        )
+                    })
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    this.prompt_opt_notice = Some(match res {
+                        Ok(_) => format!("Modo Juego: tarea delegada a {peer_label} (tu PC sigue libre)."),
+                        Err(e) => format!("Modo Juego: no se pudo enviar a {peer_label}: {e}"),
+                    });
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        // Verify exact code quote hashes before sending to catch drifted lines.
+        if !self.code_quotes.is_empty() {
+            let mut newly_stale: Vec<String> = Vec::new();
+            for quote in &mut self.code_quotes {
+                if !quote.stale {
+                    match attachments::verify_quote_freshness(quote) {
+                        Ok(true) => {}
+                        Ok(false) | Err(_) => {
+                            quote.stale = true;
+                            newly_stale.push(quote.label());
+                        }
+                    }
+                }
+            }
+            if !newly_stale.is_empty() {
+                self.attach_notice = Some(format!(
+                    "⚠ Cambió en disco antes de enviar: {} — pulsa Actualizar en el chip o reenvía para confirmar.",
+                    newly_stale.join(", ")
+                ));
+                cx.notify();
+                return;
+            }
+            let quotes_block = self
+                .code_quotes
+                .drain(..)
+                .map(|q| attachments::format_quote_for_prompt(&q))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            final_text = format!("{quotes_block}\n\n{final_text}");
+        }
+        let folder = self.active_thread_ref().map(|thread| thread.working_dir.as_path()).unwrap_or(&self.working_dir);
+        if !usable_working_dir(folder) {
+            if self.simple_mode {
+                let gen_dir = general_chat_dir();
+                self.working_dir = gen_dir.clone();
+                if let Some(t) = self.active_thread_mut() {
+                    t.working_dir = gen_dir;
+                }
+            } else {
+                self.attach_notice = Some("Abre una carpeta de proyecto con el botón Proyecto antes de enviar.".into());
+                cx.notify();
+                return;
+            }
+        }
+        self.launch_message(final_text, interrupt, window, cx);
+    }
+
+
+    pub(in crate::app) fn show_command_queue(&mut self, cx: &mut Context<Self>) {
+        use orchestrator_runtime::resource_guard;
+        let rows = resource_guard::jobs().into_iter().rev().take(8).map(|job|
+            format!("{} · {}\n{}\n{}", job.state, job.command, job.id, clip_chars(&job.output, 2500)))
+            .collect::<Vec<_>>().join("\n\n");
+        self.command_result(format!("{}\n\n{}", resource_guard::snapshot().label(), rows), cx);
+    }
+
+    pub(in crate::app) fn command_result(&mut self, text: String, cx: &mut Context<Self>) {
+        self.command_output = text;
+        self.active_modal = Some(ActiveModal::Commands);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn render_commands(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let surface = modal_surface_bg(is_dark);
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_3()
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_2()
+                    .rounded(px(12.))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .child(modal_section_label("SALIDA Y COLA DE COMANDOS", muted))
+                    .child(
+                        div()
+                            .id("command-output")
+                            .max_h(px(440.))
+                            .overflow_y_scroll()
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .text_color(fg)
+                            .whitespace_normal()
+                            .children(self.command_output.lines().map(|line| div().child(line.to_string()))),
+                    ),
+            )
+            .child(
+                h_flex().gap_1p5().children(
+                    [("Ayuda", "/help"), ("Estado", "/status"), ("Cambios", "/diff")]
+                        .into_iter()
+                        .map(|(label, command)| {
+                            Button::new(label)
+                                .xsmall()
+                                .outline()
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.execute_slash(command, w, cx);
+                                }))
+                        }),
+                ),
+            )
+    }
+
+}

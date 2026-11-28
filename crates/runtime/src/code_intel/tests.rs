@@ -1,0 +1,190 @@
+//! Pruebas unitarias de `code_intel` (esqueletos, delimitadores, repomap, blast radius y TDAD).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+
+use super::repomap::collect_source_symbols;
+use super::*;
+
+#[test]
+fn rust_skeleton_extracts_signatures_with_ranges_and_reduces_bytes() {
+    let mut src = String::from(
+        "use std::collections::HashMap;\nuse std::path::Path;\n\npub struct Demo {\n    pub a: usize,\n    pub b: String,\n}\n\npub fn compute(x: usize) -> usize {\n",
+    );
+    for i in 0..80 {
+        src.push_str(&format!("    let v{i} = x.wrapping_add({i});\n"));
+    }
+    src.push_str("    x + 1\n}\n");
+
+    let skel = extract_skeleton(Path::new("demo.rs"), &src, false, None);
+    assert!(
+        skel.len() * 100 <= src.len() * 30,
+        "expected >=70% reduction, got {} -> {}",
+        src.len(),
+        skel.len()
+    );
+    assert!(skel.contains("pub struct Demo"));
+    assert!(skel.contains("[L9-L91] pub fn compute(x: usize) -> usize"));
+}
+
+#[test]
+fn enclosing_symbol_resolves_innermost_function() {
+    let src = "struct App;\nimpl App {\n    fn helper(&self) {\n        let x = 1;\n        let y = x + 2;\n    }\n}\n";
+    let spans = symbol_ranges_for_file(Path::new("app.rs"), src);
+    let hit = enclosing_symbol(&spans, 4).expect("should find enclosing fn");
+    assert!(hit.signature.contains("fn helper"), "got {}", hit.signature);
+    assert_eq!(hit.start_line, 3);
+    assert_eq!(hit.end_line, 6);
+}
+
+#[test]
+fn delimiter_balance_detects_broken_braces_and_ignores_comments_and_lifetimes() {
+    let ok_src =
+        "fn f<'a>(x: &'a str) -> usize {\n    // {\n    let s = \"(\";\n    x.len()\n}\n";
+    assert_eq!(
+        check_delimiter_balance(ok_src),
+        DelimiterBalance {
+            brace_diff: 0,
+            paren_diff: 0
+        }
+    );
+    let broken = "fn f(x: usize {\n    x + 1\n";
+    assert_eq!(
+        check_delimiter_balance(broken),
+        DelimiterBalance {
+            brace_diff: 1,
+            paren_diff: 1
+        }
+    );
+}
+
+#[test]
+fn collect_source_symbols_includes_private_fn_and_impl() {
+    let dir = std::env::temp_dir().join(format!("cockpit_code_intel_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("sample.rs"),
+        "struct Engine;\nimpl Engine {\n    fn private_step() {}\n}\n",
+    )
+    .unwrap();
+    let mut map = BTreeMap::new();
+    collect_source_symbols(&dir, &dir, 0, &mut map);
+    let syms = map.get("sample.rs").expect("sample.rs indexed");
+    assert!(syms.iter().any(|s| s == "impl Engine"), "syms={syms:?}");
+    assert!(syms.iter().any(|s| s == "private_step"), "syms={syms:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn blast_radius_separates_definitions_and_callers_with_word_boundaries() {
+    let dir = std::env::temp_dir().join(format!("cockpit_blast_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("core.rs"),
+        "pub fn compute_fee(x: u32) -> u32 {\n    x * 2\n}\npub fn compute_fee_extra() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.rs"),
+        "// compute_fee comment ignored\nfn checkout() {\n    let f = compute_fee(10);\n}\n",
+    )
+    .unwrap();
+
+    let report = blast_radius(&dir, "compute_fee", 40);
+    assert!(report.contains("[Definiciones]"), "report={report}");
+    assert!(report.contains("core.rs:1: pub fn compute_fee"), "report={report}");
+    assert!(!report.contains("compute_fee_extra"), "word boundary failed: {report}");
+    assert!(report.contains("[Referencias / Llamadores]"), "report={report}");
+    assert!(report.contains("app.rs:3 [en fn checkout()"), "report={report}");
+    assert!(!report.contains("comment ignored"), "comments should be skipped: {report}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn extract_skeleton_focused_keeps_matching_methods_and_enclosing_impl() {
+    let src = "\
+struct App;
+impl App {
+    fn render_sidebar(&self) {
+        let a = 1;
+    }
+    fn quota_refresh_timer(&self) {
+        let b = 2;
+    }
+    fn unrelated_helper(&self) {
+        let c = 3;
+    }
+}
+pub fn standalone_unrelated() { let z = 0; }
+";
+    let focused = extract_skeleton_focused(Path::new("app.rs"), src, false, None, Some("quota"));
+    assert!(focused.contains("impl App"), "should retain enclosing impl: {focused}");
+    assert!(focused.contains("quota_refresh_timer"), "should keep matching fn: {focused}");
+    assert!(!focused.contains("render_sidebar"), "should omit unrelated method: {focused}");
+    assert!(!focused.contains("standalone_unrelated"), "should omit unrelated fn: {focused}");
+}
+
+#[test]
+fn cochange_mining_ranks_historically_coupled_files_and_skips_bulk_commits() {
+    let dir = std::env::temp_dir().join(format!("cockpit_cochange_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run_git = |args: &[&str]| {
+        let mut c = Command::new("git");
+        c.args(args).current_dir(&dir);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        assert!(c.output().unwrap().status.success(), "git {:?} failed", args);
+    };
+    run_git(&["init"]);
+    run_git(&["config", "user.email", "test@cockpit.local"]);
+    run_git(&["config", "user.name", "Cockpit Test"]);
+
+    for i in 1..=3 {
+        std::fs::write(dir.join("router.rs"), format!("pub fn r() -> u32 {{ {i} }}\n")).unwrap();
+        std::fs::write(dir.join("mcp.rs"), format!("pub fn m() -> u32 {{ {i} }}\n")).unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-m", &format!("coupled {i}")]);
+    }
+    std::fs::write(dir.join("router.rs"), "pub fn r() -> u32 { 99 }\n").unwrap();
+    std::fs::write(dir.join("noise.rs"), "pub fn n() {}\n").unwrap();
+    run_git(&["add", "-A"]);
+    run_git(&["commit", "-m", "single touch"]);
+
+    let peers = cochange_neighbors(&dir, "router.rs", 50, 5);
+    assert_eq!(peers.first(), Some(&("mcp.rs".to_string(), 3)), "peers={peers:?}");
+    assert!(!peers.iter().any(|(f, _)| f == "noise.rs"), "noise should stay below threshold");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn impacted_tests_hint_resolves_crate_and_module_for_rust_and_python() {
+    let dir = std::env::temp_dir().join(format!("cockpit_tdad_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let crate_dir = dir.join("crates").join("demo");
+    std::fs::create_dir_all(crate_dir.join("src")).unwrap();
+    std::fs::write(
+        crate_dir.join("Cargo.toml"),
+        "[package]\nname = \"demo-runtime\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let rs_file = crate_dir.join("src").join("router.rs");
+    std::fs::write(&rs_file, "pub fn pick() {}\n").unwrap();
+    let hint = impacted_tests_hint(&dir, &rs_file).expect("rust hint");
+    assert!(hint.contains("cargo test -p demo-runtime router"), "hint={hint}");
+
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    let py_file = dir.join("parser.py");
+    std::fs::write(&py_file, "def parse(): pass\n").unwrap();
+    std::fs::write(dir.join("tests").join("test_parser.py"), "def test_ok(): pass\n").unwrap();
+    let py_hint = impacted_tests_hint(&dir, &py_file).expect("py hint");
+    assert!(py_hint.contains("pytest -q tests/test_parser.py"), "py_hint={py_hint}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

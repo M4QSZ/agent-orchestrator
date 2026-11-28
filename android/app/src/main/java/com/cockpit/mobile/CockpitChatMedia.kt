@@ -1,0 +1,300 @@
+package com.cockpit.mobile
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
+import java.net.HttpURLConnection
+import org.json.JSONArray
+
+/**
+ * Componentes auxiliares del chat: bloques de código copiables, carga de imágenes
+ * adjuntas en línea, hoja de uso/recursos y hoja de archivos modificados.
+ */
+
+internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): View {
+    val box = column().apply { background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 10) }
+    val header = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(7), dp(8), dp(5)) }
+    header.addView(
+        text(lang.ifBlank { "texto" }, 11, CockpitTheme.dim).apply { typeface = Typeface.MONOSPACE },
+        LinearLayout.LayoutParams(0, -2, 1f),
+    )
+    val copyBtn = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("code", code))
+            Toast.makeText(this@buildCodeBlockView, "Copiado", Toast.LENGTH_SHORT).show()
+        }
+        addView(iconView(CockpitIcon.COPY, 12, CockpitTheme.ink), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
+        addView(text("Copiar", 11, CockpitTheme.ink))
+    }
+    header.addView(copyBtn)
+    box.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+    val cleanLang = lang.trim().lowercase()
+    val wrapLines = cleanLang.isEmpty() || cleanLang in setOf("text", "txt", "prompt", "md", "markdown", "plain")
+    val codeTv = text(code, 13, CockpitTheme.ink).apply {
+        typeface = if (wrapLines) Typeface.DEFAULT else Typeface.MONOSPACE
+        setPadding(dp(12), dp(4), dp(12), dp(12))
+        setLineSpacing(dp(2).toFloat(), 1.2f)
+        setTextIsSelectable(true)
+    }
+    if (wrapLines) {
+        box.addView(codeTv, LinearLayout.LayoutParams(-1, -2))
+    } else {
+        val hScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            isFillViewport = true
+        }
+        hScroll.addView(codeTv, LinearLayout.LayoutParams(-2, -2))
+        box.addView(hScroll, LinearLayout.LayoutParams(-1, -2))
+    }
+    return box
+}
+
+internal fun extractImagePaths(text: String, attachments: JSONArray?): List<String> {
+    val out = linkedSetOf<String>()
+    if (attachments != null) {
+        for (i in 0 until attachments.length()) {
+            val p = attachments.optString(i).trim()
+            if (p.matches(Regex(".*\\.(png|jpe?g|webp|gif|bmp)$", RegexOption.IGNORE_CASE))) out.add(p)
+        }
+    }
+    val mdImg = Regex("!\\[[^\\]]*\\]\\(([^)]+)\\)")
+    for (m in mdImg.findAll(text)) {
+        val url = m.groupValues[1].trim()
+        if (url.matches(Regex(".*\\.(png|jpe?g|webp|gif|bmp)(\\?.*)?$", RegexOption.IGNORE_CASE))) out.add(url)
+    }
+    return out.toList()
+}
+
+internal fun CockpitActivity.appendInlineImages(container: LinearLayout, paths: List<String>) {
+    val n = node ?: return
+    for (rawPath in paths.take(4)) {
+        val imgView = ImageView(this).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = cardDrawable(CockpitTheme.codeBg, CockpitTheme.border, 10)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        container.addView(imgView, LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(8) })
+        worker.execute {
+            val bmp = runCatching {
+                val encoded = java.net.URLEncoder.encode(rawPath, "UTF-8")
+                val attPath = "/v1/attachment?path=$encoded"
+                val candidates = listOf(activeEndpoint, n.url, n.remoteUrl)
+                    .map { it.trim().trimEnd('/') }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                var bytes: ByteArray? = null
+                for (base in candidates) {
+                    bytes = runCatching {
+                        if (n.hasMeshE2ee) {
+                            val meshRes = callMeshRaw(base, n, "GET", attPath, null, connectMs = 5_000)
+                            if (meshRes.status == 200 && !meshRes.bodyB64.isNullOrBlank()) {
+                                MeshCrypto.decodeB64Url(meshRes.bodyB64)
+                            } else null
+                        } else {
+                            val conn = (java.net.URL("$base$attPath").openConnection() as HttpURLConnection)
+                            try {
+                                conn.connectTimeout = 5_000
+                                conn.readTimeout = 18_000
+                                conn.instanceFollowRedirects = false
+                                conn.setRequestProperty("Authorization", "Bearer ${n.token}")
+                                if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else null
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    }.getOrNull()
+                    if (bytes != null) break
+                }
+                if (bytes != null) android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+            }.getOrNull()
+            ui.post {
+                if (bmp != null && !isDestroyed) {
+                    imgView.setImageBitmap(bmp)
+                    imgView.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                    imgView.setOnClickListener {
+                        val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                        val full = ImageView(this).apply {
+                            setBackgroundColor(Color.BLACK)
+                            setImageBitmap(bmp)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            setOnClickListener { dlg.dismiss() }
+                        }
+                        dlg.setContentView(full)
+                        dlg.show()
+                    }
+                } else {
+                    imgView.visibility = View.GONE
+                }
+            }
+        }
+    }
+}
+
+internal fun CockpitActivity.showUsageDialog() {
+    val usage = snapshot.optJSONArray("usage") ?: JSONArray()
+    val resLine = snapshot.optString("resources").takeIf { it.isNotBlank() }
+    showSheet("Uso y recursos", resLine) { dialog, body ->
+        if (usage.length() == 0) {
+            body.addView(text("Sin métricas de uso disponibles todavía.", 14, CockpitTheme.muted).apply {
+                setPadding(dp(4), dp(8), dp(4), dp(12))
+            })
+        } else {
+            for (i in 0 until usage.length()) {
+                val line = usage.optString(i).trim()
+                if (line.isBlank()) continue
+                val cardBox = text(line, 13, CockpitTheme.ink).apply {
+                    background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 12)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                    setTextIsSelectable(true)
+                }
+                body.addView(cardBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+        }
+        val closeAction = pillButton("Cerrar", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 14, bold = true) { dialog.dismiss() }.apply {
+            minHeight = dp(46)
+            background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12)
+        }
+        body.addView(closeAction, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+}
+
+internal fun CockpitActivity.showActiveModifiedFilesSheet() {
+    val thread = threads().find { it.optString("id") == selected }
+    val projectPath = thread?.optString("project_path").orEmpty()
+    val turns = thread?.optJSONArray("turns")
+    val fallbackFiles = LinkedHashMap<String, String>()
+    if (turns != null) {
+        for (i in 0 until turns.length()) {
+            val arr = turns.optJSONObject(i)?.optJSONArray("modified_files") ?: continue
+            for (j in 0 until arr.length()) {
+                val f = arr.optJSONObject(j) ?: continue
+                val p = f.optString("path")
+                if (p.isNotBlank()) fallbackFiles[p] = f.optString("name").ifBlank { p }
+            }
+        }
+    }
+    val targetNode = node
+    showSheet("Diff y archivos", "Cargando cambios en vivo desde tu PC…") { dialog, body ->
+        val contentHost = column()
+        body.addView(contentHost, LinearLayout.LayoutParams(-1, -2))
+        val loadingLabel = text("Consultando /v1/diff…", 12, CockpitTheme.muted).apply {
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        contentHost.addView(loadingLabel)
+
+        fun renderFallback() {
+            contentHost.removeAllViews()
+            if (fallbackFiles.isEmpty()) {
+                contentHost.addView(text("Sin archivos modificados todavía.", 13, CockpitTheme.muted).apply {
+                    setPadding(dp(4), dp(8), dp(4), dp(12))
+                })
+                return
+            }
+            for ((path, name) in fallbackFiles) {
+                val rowCard = sheetOptionCard(title = name, subtitle = path, leadingIcon = CockpitIcon.FILE_DIFF) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("path", path))
+                    Toast.makeText(this@showActiveModifiedFilesSheet, "Ruta copiada", Toast.LENGTH_SHORT).show()
+                }
+                contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            }
+        }
+
+        if (targetNode == null) {
+            renderFallback()
+            return@showSheet
+        }
+
+        worker.execute {
+            val encodedProj = java.net.URLEncoder.encode(projectPath, "UTF-8")
+            val pathQuery = if (projectPath.isNotBlank()) "/v1/diff?project=$encodedProj" else "/v1/diff"
+            val res = runCatching { callNode(targetNode, pathQuery) }
+            ui.post {
+                if (isDestroyed) return@post
+                res.onFailure { renderFallback() }.onSuccess { diffJson ->
+                    val filesArr = diffJson.optJSONArray("files") ?: JSONArray()
+                    val hunksArr = diffJson.optJSONArray("hunks") ?: JSONArray()
+                    if (filesArr.length() == 0 && hunksArr.length() == 0) {
+                        renderFallback()
+                        return@onSuccess
+                    }
+                    contentHost.removeAllViews()
+                    val branch = diffJson.optString("branch", "HEAD")
+                    val adds = diffJson.optInt("total_additions", 0)
+                    val dels = diffJson.optInt("total_deletions", 0)
+                    contentHost.addView(
+                        text("Rama: $branch · +$adds / -$dels · ${filesArr.length()} archivo(s)", 12, CockpitTheme.muted)
+                            .apply { setPadding(dp(2), dp(2), dp(2), dp(8)) },
+                    )
+                    for (i in 0 until minOf(filesArr.length(), 30)) {
+                        val f = filesArr.optJSONObject(i) ?: continue
+                        val fPath = f.optString("path")
+                        val sec = f.optString("section", "unstaged")
+                        val fAdds = f.optInt("additions", 0)
+                        val fDels = f.optInt("deletions", 0)
+                        val rowCard = sheetOptionCard(
+                            title = fPath.substringAfterLast('/'),
+                            subtitle = "[$sec] $fPath  (+$fAdds / -$fDels)",
+                            leadingIcon = CockpitIcon.FILE_DIFF,
+                        ) {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("path", fPath))
+                            Toast.makeText(this@showActiveModifiedFilesSheet, "Ruta copiada: $fPath", Toast.LENGTH_SHORT).show()
+                        }
+                        contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                    }
+                    if (hunksArr.length() > 0) {
+                        contentHost.addView(
+                            text("Vista previa de cambios (hunks)", 12, CockpitTheme.ink, bold = true)
+                                .apply { setPadding(dp(2), dp(10), dp(2), dp(6)) },
+                        )
+                    }
+                    for (i in 0 until minOf(hunksArr.length(), 10)) {
+                        val h = hunksArr.optJSONObject(i) ?: continue
+                        val hFile = h.optString("file")
+                        val hHeader = h.optString("header")
+                        val lines = h.optJSONArray("body_lines") ?: JSONArray()
+                        val card = column().apply {
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 10)
+                        }
+                        card.addView(text("$hFile · $hHeader", 11, CockpitTheme.diffHeader, bold = true))
+                        for (l in 0 until minOf(lines.length(), 22)) {
+                            val ln = lines.optString(l)
+                            val col = when {
+                                ln.startsWith("+") -> CockpitTheme.connectedGreen
+                                ln.startsWith("-") -> CockpitTheme.dangerRed
+                                else -> CockpitTheme.muted
+                            }
+                            card.addView(
+                                text(ln, 10, col).apply {
+                                    typeface = Typeface.MONOSPACE
+                                },
+                            )
+                        }
+                        contentHost.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                    }
+                    val reviewBtn = pillButton("Pedir revisión en el chat", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 13, bold = true) {
+                        input.setText("Revisa el diff actual en `$branch` (+$adds/-$dels) y dime si hay algún riesgo antes de hacer commit.")
+                        dialog.dismiss()
+                    }
+                    contentHost.addView(reviewBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                }
+            }
+        }
+    }
+}

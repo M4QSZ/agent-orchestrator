@@ -1,0 +1,646 @@
+//! Panel lateral de cambios Git y visor de diffs línea por línea.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_changes_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme_pal = crate::theme::current_palette();
+        let is_dark = theme_pal.is_dark;
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let card_bg = theme_pal.row_hover;
+        let add_col = gpui::rgb_to_hsla(theme_pal.ok);
+        let del_col = gpui::rgb_to_hsla(theme_pal.err);
+        let hunk_col = gpui::rgb_to_hsla(theme_pal.sel);
+
+        let all_files = &self.diff_files;
+        let ws_root = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let ws_root_norm = ws_root
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        let normalize_for_match = |raw: &str| -> String {
+            let s = raw.replace('\\', "/");
+            if !ws_root_norm.is_empty()
+                && let Some(rest) = strip_prefix_case_insensitive(&s, &ws_root_norm)
+            {
+                rest.trim_start_matches('/').to_lowercase()
+            } else {
+                s.to_lowercase().trim_start_matches("./").to_string()
+            }
+        };
+        let mut session_paths: HashSet<String> = HashSet::new();
+        if let Some(th) = self.active_thread_ref() {
+            for tu in &th.turns {
+                for mf in &tu.modified_files {
+                    let norm = normalize_for_match(&mf.path);
+                    if !norm.is_empty() {
+                        session_paths.insert(norm);
+                    }
+                }
+            }
+        }
+        let session_files: Vec<&DiffFileEntry> = all_files
+            .iter()
+            .filter(|e| {
+                let norm = normalize_for_match(&e.path);
+                session_paths.contains(&norm)
+                    || session_paths.iter().any(|sp| norm.ends_with(sp) || sp.ends_with(&norm))
+            })
+            .collect();
+        let show_all = self.diff_show_all_repo;
+        let files: Vec<&DiffFileEntry> = if show_all {
+            all_files.iter().collect()
+        } else {
+            session_files.clone()
+        };
+        let session_count = session_files.len();
+        let all_count = all_files.len();
+        let selected_name = self.selected_change_file.clone().filter(|sel| {
+            show_all || files.iter().any(|f| &f.path == sel)
+        });
+        let file_loading = self.diff_file_loading;
+        let truncated = self.diff_selected_truncated;
+        let status_note = self.diff_status_note.clone();
+
+        let pal = floating_palette(is_dark);
+
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(Icon::new(LucideIconName::FileText).size(px(13.5)).text_color(muted))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("Cambios ({})", files.len())),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(
+                                Button::new("changes-publish-pr-btn")
+                                    .xsmall()
+                                    .outline()
+                                    .label("PR")
+                                    .tooltip("Abrir Git Publish: Staged/Unstaged, Commit, Push y Draft PR")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_git_publish_modal(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("changes-refresh-panel")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .tooltip("Actualizar cambios Git")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_changes_diff(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("changes-to-account")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Cuenta")
+                                    .tooltip("Volver a Cuenta y Cuotas")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.right_panel_changes_open = false;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("changes-close-panel")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Close)
+                                    .tooltip("Cerrar panel derecho")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.right_panel_changes_open = false;
+                                        this.right_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_2p5()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("changes-scope-session")
+                            .xsmall()
+                            .when(!show_all, |b| b.secondary())
+                            .when(show_all, |b| b.ghost())
+                            .label(format!("Esta sesión ({session_count})"))
+                            .tooltip("Mostrar solo archivos modificados en este chat")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_show_all_repo = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("changes-scope-all")
+                            .xsmall()
+                            .when(show_all && !self.diff_multibuffer_mode, |b| b.secondary())
+                            .when(!show_all || self.diff_multibuffer_mode, |b| b.ghost())
+                            .label(format!("Todo el repo ({all_count})"))
+                            .tooltip("Mostrar todos los cambios Git pendientes del repositorio")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_multibuffer_mode = false;
+                                this.diff_show_all_repo = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("changes-scope-multibuffer")
+                            .xsmall()
+                            .when(self.diff_multibuffer_mode, |b| b.secondary())
+                            .when(!self.diff_multibuffer_mode, |b| b.ghost())
+                            .label("Multibuffer")
+                            .tooltip("Ver todos los hunks modificados en un solo scroll (aceptar/descartar por bloque)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_multibuffer_mode = !this.diff_multibuffer_mode;
+                                if this.diff_multibuffer_mode {
+                                    this.refresh_multibuffer_hunks(cx);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(self.diff_multibuffer_mode, |root| {
+                let hunks = self.diff_multibuffer_hunks.clone();
+                let ws_mb = ws_root.clone();
+                root.child(
+                    v_flex()
+                        .id("changes-multibuffer-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_2p5()
+                        .gap_2()
+                        .when(hunks.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("Sin hunks sin commitear para Multibuffer Review."),
+                            )
+                        })
+                        .children(hunks.into_iter().enumerate().map(|(h_ix, h)| {
+                            let h_file = h.file.clone();
+                            let h_hdr = h.header.clone();
+                            let h_body = h.body_lines.clone();
+                            let h_root = ws_mb.clone();
+                            v_flex()
+                                .id(("mb-hunk-card", h_ix))
+                                .w_full()
+                                .p_2()
+                                .gap_1()
+                                .rounded_xl()
+                                .border_1()
+                                .border_color(border)
+                                .bg(card_bg)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child(format!(
+                                                    "{} (+{}/-{})",
+                                                    h.file, h.additions, h.deletions
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new(("mb-discard-hunk", h_ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .label("Descartar")
+                                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                                    let f = h_file.clone();
+                                                    let hdr = h_hdr.clone();
+                                                    let body = h_body.clone();
+                                                    let root = h_root.clone();
+                                                    cx.spawn(async move |weak, cx| {
+                                                        let res = cx
+                                                            .background_executor()
+                                                            .spawn(async move {
+                                                                orchestrator_runtime::worktree::discard_diff_hunk(
+                                                                    &root, &f, &hdr, &body,
+                                                                )
+                                                            })
+                                                            .await;
+                                                        let _ = weak.update(cx, |this, cx| {
+                                                            if let Err(e) = res {
+                                                                this.diff_status_note = Some(e);
+                                                            }
+                                                            this.refresh_multibuffer_hunks(cx);
+                                                            this.refresh_changes_diff(cx);
+                                                        });
+                                                    })
+                                                    .detach();
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(crate::theme::MONO_FONT)
+                                        .text_size(px(10.))
+                                        .text_color(hunk_col)
+                                        .child(h.header.clone()),
+                                )
+                                .children(h.body_lines.into_iter().take(40).map(|ln| {
+                                    let col_ln = if ln.starts_with('+') {
+                                        add_col
+                                    } else if ln.starts_with('-') {
+                                        del_col
+                                    } else {
+                                        muted
+                                    };
+                                    div()
+                                        .font_family(crate::theme::MONO_FONT)
+                                        .text_size(px(10.))
+                                        .text_color(col_ln)
+                                        .whitespace_normal()
+                                        .child(ln)
+                                }))
+                        })),
+                )
+            })
+            .when(!self.diff_multibuffer_mode, |root| root.child(
+                v_flex()
+                    .id("changes-panel-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_2p5()
+                    .gap_2p5()
+                    .when(self.diff_loading, |col| {
+                        col.child(div().text_xs().text_color(muted).child("Cargando cambios…"))
+                    })
+                    .when(!self.diff_loading && files.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .p_3()
+                                .rounded_xl()
+                                .border_1()
+                                .border_color(border)
+                                .bg(card_bg)
+                                .gap_1p5()
+                                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(
+                                    if !show_all && all_count > 0 {
+                                        "Sin archivos modificados en esta sesión"
+                                    } else {
+                                        "Sin cambios pendientes"
+                                    },
+                                ))
+                                .child(div().text_size(px(11.)).text_color(muted).child(
+                                    if !show_all && all_count > 0 {
+                                        format!("Hay {all_count} archivo(s) con cambios en otras partes del repo.")
+                                    } else {
+                                        status_note.unwrap_or_else(|| "Cuando se modifiquen archivos del proyecto aparecerán aquí.".into())
+                                    },
+                                ))
+                                .when(!show_all && all_count > 0, |card| {
+                                    card.child(
+                                        Button::new("changes-empty-show-all")
+                                            .xsmall()
+                                            .secondary()
+                                            .label(format!("Ver todo el repo ({all_count})"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.diff_show_all_repo = true;
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(!self.diff_loading && !files.is_empty(), |col| {
+                        let visible_files = files.iter().copied().take(80);
+                        let hidden_files = files.len().saturating_sub(80);
+                        let ws_for_rows = ws_root.clone();
+                        let ws_for_sel = ws_root.clone();
+                        col.child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(muted)
+                                        .child(if hidden_files > 0 {
+                                            format!("ARCHIVOS MODIFICADOS (80 de {})", files.len())
+                                        } else if !show_all {
+                                            "ARCHIVOS DE ESTA SESIÓN".to_string()
+                                        } else {
+                                            "ARCHIVOS MODIFICADOS".to_string()
+                                        }),
+                                )
+                                .children(visible_files.enumerate().map(|(ix, entry)| {
+                                    let name = &entry.path;
+                                    let is_sel = selected_name.as_deref() == Some(name.as_str());
+                                    let pick = name.clone();
+                                    let seen_key = name.clone();
+                                    let cite_path = name.clone();
+                                    let open_path = if Path::new(name).is_absolute() {
+                                        PathBuf::from(name)
+                                    } else {
+                                        ws_for_rows.join(name)
+                                    };
+                                    let copy_path_val = open_path.to_string_lossy().to_string();
+                                    let is_viewed = self.diff_viewed_files.contains(name);
+                                    let adds = entry.adds;
+                                    let dels = entry.dels;
+                                    let is_binary = entry.is_binary;
+                                    let short = short_file_label(name);
+
+                                    let row_header = h_flex()
+                                        .id(("change-file-row", ix))
+                                        .w_full()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_lg()
+                                        .border_1()
+                                        .border_color(if is_sel { cx.theme().primary } else { border })
+                                        .when(is_sel, |d| d.bg(cx.theme().accent))
+                                        .when(!is_sel, |d| d.bg(card_bg))
+                                        .cursor_pointer()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .tooltip({
+                                            let full = name.clone();
+                                            move |w, cx| make_wrapped_tooltip(full.clone(), w, cx)
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.selected_change_file.as_deref() == Some(pick.as_str()) {
+                                                this.selected_change_file = None;
+                                                cx.notify();
+                                            } else {
+                                                this.selected_change_file = Some(pick.clone());
+                                                this.diff_selected_limit = 140;
+                                                this.load_selected_change_file_diff(pick.clone(), cx);
+                                            }
+                                        }))
+                                        .child(
+                                            Icon::new(if is_sel {
+                                                LucideIconName::ChevronDown
+                                            } else {
+                                                LucideIconName::ChevronRight
+                                            })
+                                            .size(px(11.))
+                                            .text_color(muted),
+                                        )
+                                        .child(
+                                            Button::new(("diff-viewed-chk", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .label(if is_viewed { "✓" } else { "○" })
+                                                .tooltip(if is_viewed { "Marcar archivo como pendiente" } else { "Marcar archivo como ✓ Visto" })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if !this.diff_viewed_files.remove(&seen_key) {
+                                                        this.diff_viewed_files.insert(seen_key.clone());
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .text_color(if is_viewed { muted } else { cx.theme().foreground })
+                                                .font_weight(if is_sel { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
+                                                .truncate()
+                                                .child(short),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap_0p5()
+                                                .text_size(px(10.))
+                                                .when(is_binary, |r| r.child(div().text_color(muted).child("bin")))
+                                                .when(!is_binary && adds > 0, |r| r.child(div().text_color(add_col).child(format!("+{adds}"))))
+                                                .when(!is_binary && dels > 0, |r| r.child(div().text_color(del_col).child(format!("-{dels}"))))
+                                                .child(
+                                                    Button::new(("diff-cite-file", ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .icon(LucideIconName::MessageSquarePlus)
+                                                        .tooltip("Citar archivo en el chat")
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.add_code_quote(&format!("{cite_path}:L1-L40"), cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new(("diff-open-file", ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .icon(LucideIconName::ExternalLink)
+                                                        .tooltip("Abrir archivo en editor externo")
+                                                        .on_click(move |_, _, cx| {
+                                                            cx.stop_propagation();
+                                                            open_path_in_system(&open_path);
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .child(
+                                                            gpui_kit::component::clipboard::Clipboard::new(("diff-copy-path", ix))
+                                                                .xsmall()
+                                                                .tooltip("Copiar ruta del archivo")
+                                                                .value(copy_path_val),
+                                                        ),
+                                                ),
+                                        );
+
+                                    let inline_diff = if is_sel {
+                                        let sel_name = name.clone();
+                                        let active_target = self.diff_comment_target.clone();
+                                        let sel_for_lines = sel_name.clone();
+                                        let sel_for_more = sel_name.clone();
+                                        let sel_open = if Path::new(&sel_name).is_absolute() {
+                                            PathBuf::from(&sel_name)
+                                        } else {
+                                            ws_for_sel.join(&sel_name)
+                                        };
+                                        let sel_copy_path = sel_open.to_string_lossy().to_string();
+                                        let sel_cite = sel_name.clone();
+                                        let first_changed_ln = self
+                                            .diff_selected_lines
+                                            .iter()
+                                            .find(|l| matches!(l.kind, 1 | 2))
+                                            .and_then(|l| l.line_no)
+                                            .unwrap_or(1);
+                                        Some(
+                                            v_flex()
+                                                .w_full()
+                                                .mt_1()
+                                                .mb_1p5()
+                                                .p_2()
+                                                .gap_0p5()
+                                                .rounded_xl()
+                                                .border_1()
+                                                .border_color(border)
+                                                .bg(cx.theme().background)
+                                                .child(
+                                                    h_flex()
+                                                        .pb_1()
+                                                        .mb_1()
+                                                        .border_b_1()
+                                                        .border_color(border)
+                                                        .justify_between()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .text_size(px(10.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(muted)
+                                                                .truncate()
+                                                                .child(sel_name),
+                                                        )
+                                                        .child(
+                                                            h_flex()
+                                                                .flex_shrink_0()
+                                                                .items_center()
+                                                                .gap_0p5()
+                                                                .child(
+                                                                    Button::new("diff-sel-split-toggle")
+                                                                        .xsmall()
+                                                                        .when(self.diff_split_view, |b| b.secondary())
+                                                                        .when(!self.diff_split_view, |b| b.ghost())
+                                                                        .label(if self.diff_split_view { "Split" } else { "Unif." })
+                                                                        .tooltip("Alternar diff Unificado / Lado a lado")
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            this.diff_split_view = !this.diff_split_view;
+                                                                            cx.notify();
+                                                                        })),
+                                                                )
+                                                                .child(
+                                                                    Button::new("diff-sel-cite-btn")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::MessageSquarePlus)
+                                                                        .tooltip("Citar este archivo en el chat")
+                                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                                            let start = first_changed_ln.saturating_sub(5).max(1);
+                                                                            let end = first_changed_ln.saturating_add(25);
+                                                                            this.add_code_quote(&format!("{sel_cite}:L{start}-L{end}"), cx);
+                                                                        })),
+                                                                )
+                                                                .child(
+                                                                    Button::new("diff-sel-editor-btn")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::Pencil)
+                                                                        .label(format!(":L{first_changed_ln}"))
+                                                                        .tooltip("Abrir en editor externo en la línea modificada")
+                                                                        .on_click({
+                                                                            let p = sel_open.clone();
+                                                                            move |_, _, _| {
+                                                                                open_path_in_editor_at_line(&p, first_changed_ln);
+                                                                            }
+                                                                        }),
+                                                                )
+                                                                .child(
+                                                                    Button::new("diff-sel-open-btn")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::ExternalLink)
+                                                                        .tooltip("Abrir archivo")
+                                                                        .on_click(move |_, _, _| {
+                                                                            open_path_in_system(&sel_open);
+                                                                        }),
+                                                                )
+                                                                .child(
+                                                                    gpui_kit::component::clipboard::Clipboard::new("diff-sel-copy-path")
+                                                                        .xsmall()
+                                                                        .tooltip("Copiar ruta del archivo")
+                                                                        .value(sel_copy_path),
+                                                                )
+                                                                .child(
+                                                                    Button::new("diff-sel-close-inline")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::Close)
+                                                                        .tooltip("Contraer diff")
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            this.selected_change_file = None;
+                                                                            cx.notify();
+                                                                        })),
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(self.render_selected_diff_lines(
+                                                    sel_for_lines,
+                                                    sel_for_more,
+                                                    ws_for_sel.clone(),
+                                                    active_target,
+                                                    file_loading,
+                                                    truncated,
+                                                    is_dark,
+                                                    muted,
+                                                    border,
+                                                    card_bg,
+                                                    add_col,
+                                                    del_col,
+                                                    hunk_col,
+                                                    cx,
+                                                )),
+                                        )
+                                    } else {
+                                        None
+                                    };
+
+                                    v_flex()
+                                        .w_full()
+                                        .child(row_header)
+                                        .when_some(inline_diff, |wrap, diff_el| wrap.child(diff_el))
+                                })),
+                        )
+                    }),
+            ))
+    }
+
+}

@@ -1,0 +1,385 @@
+//! Lanzador PTY interactivo (`ConPTY` en Windows / `pty` POSIX en Linux y macOS) y emisor de líneas.
+
+use std::io::{Read, Write};
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use chrono::Utc;
+use flume::Sender;
+use orchestrator_core::{
+    AgentEvent, AgentId, AgentKind, AgentLaunchSpec, AgentStatus, AnsiParser, RuntimeEvent,
+    StreamChannel,
+    agent::{StreamParseState, parse_stream_json_line_with_state},
+};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use tokio::sync::mpsc;
+use tracing::{debug, error, info, warn};
+
+use super::invocation::build_headless_invocation;
+use super::proxy::{AgentInputCommand, RunningAgent, inherited_proxy_value, proxy_changes};
+use super::resolve_cli::ensure_cli_installed;
+
+/// Lanza un agente interactivo dentro de una pseudoterminal nativa (ConPTY en Windows,
+/// PTY POSIX en Linux y macOS) cuando se necesita stdin interactivo o redimensionado ANSI.
+pub fn spawn_agent_pty(
+    spec: AgentLaunchSpec,
+    event_tx: Sender<RuntimeEvent>,
+) -> Result<RunningAgent> {
+    ensure_cli_installed(spec.kind)?;
+
+    let agent_id = spec.id;
+    let kind = spec.kind;
+    let (input_tx, mut input_rx) = mpsc::channel::<AgentInputCommand>(32);
+
+    let (program, args, display_cmd) = build_headless_invocation(&spec)?;
+    info!(%agent_id, ?kind, cmd = %display_cmd, "Launching agent via PTY");
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 48,
+            cols: 140,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .context("Failed to open native PTY")?;
+
+    let mut cmd = CommandBuilder::new(&program);
+    cmd.args(&args);
+    if spec.working_dir.exists() {
+        cmd.cwd(&spec.working_dir);
+    }
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    cmd.env("NO_COLOR", "");
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    let base_path = spec
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case("PATH")
+            } else {
+                k == "PATH"
+            }
+        })
+        .map(|(_, v)| std::ffi::OsString::from(v))
+        .or_else(|| std::env::var_os("PATH"));
+    let augmented_path = super::resolve_cli::augment_child_path(base_path.as_deref(), &program);
+    if let Some(shimmed_path) = crate::cli_filter::prepend_cli_shims_to_path(augmented_path.as_deref()) {
+        cmd.env("PATH", shimmed_path);
+    } else if let Some(p) = augmented_path {
+        cmd.env("PATH", p);
+    }
+    for (key, value) in proxy_changes(&spec, |key| inherited_proxy_value(&spec, key)) {
+        if let Some(value) = value {
+            cmd.env(key, value);
+        } else {
+            cmd.env_remove(key);
+        }
+    }
+    if std::env::var_os("RUSTC_WRAPPER").is_none()
+        && let Some(sccache) = crate::offload::detect_sccache_path()
+    {
+        cmd.env("RUSTC_WRAPPER", sccache);
+    }
+
+    let mut child = pair
+        .slave
+        .spawn_command(cmd)
+        .with_context(|| format!("Failed to spawn CLI `{display_cmd}`"))?;
+    #[cfg(windows)]
+    let job_guard = child
+        .as_raw_handle()
+        .and_then(crate::bridges::run_exec_hidden::attach_kill_on_close_job_raw_handle);
+    drop(pair.slave);
+
+    let reader = pair
+        .master
+        .try_clone_reader()
+        .context("Failed to clone PTY master reader")?;
+    let mut writer = pair
+        .master
+        .take_writer()
+        .context("Failed to take PTY master writer")?;
+    let master = Arc::new(std::sync::Mutex::new(pair.master));
+
+    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Spawned {
+        agent_id,
+        name: spec.name.clone(),
+        kind,
+        working_dir: spec.working_dir.clone(),
+        command_line: display_cmd,
+        timestamp: Utc::now(),
+    }));
+    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
+        agent_id,
+        status: AgentStatus::Thinking,
+        reason: Some("Subprocess started".into()),
+        timestamp: Utc::now(),
+    }));
+
+    let reader_tx = event_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        read_pty_stream(agent_id, kind, reader, &reader_tx);
+    });
+
+    let child_pid = child.process_id();
+    let killer = child.clone_killer();
+    let (exited_tx, mut exited_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        loop {
+            let cmd = tokio::select! {
+                biased;
+                _ = &mut exited_rx => break,
+                cmd = input_rx.recv() => cmd,
+            };
+            let Some(cmd) = cmd else { break };
+            match cmd {
+                AgentInputCommand::SendLine(line) => {
+                    let payload = format!("{line}\r\n");
+                    if let Err(err) = writer
+                        .write_all(payload.as_bytes())
+                        .and_then(|_| writer.flush())
+                    {
+                        warn!(%agent_id, %err, "Failed writing to agent PTY stdin");
+                    }
+                }
+                AgentInputCommand::Resize { rows, cols } => {
+                    if let Ok(guard) = master.lock() {
+                        let _ = guard.resize(PtySize {
+                            rows,
+                            cols,
+                            pixel_width: 0,
+                            pixel_height: 0,
+                        });
+                    }
+                }
+                AgentInputCommand::Kill | AgentInputCommand::Interrupt => {
+                    let mut killer = killer;
+                    let killed_tree = child_pid
+                        .is_some_and(|pid| crate::resource_guard::kill_pid_tree(pid).is_ok());
+                    if !killed_tree && let Err(err) = killer.kill() {
+                        warn!(%agent_id, %err, "Failed to kill agent process");
+                    }
+                    break;
+                }
+            }
+        }
+    });
+
+    let wait_tx = event_tx;
+    tokio::task::spawn_blocking(move || {
+        let status = child.wait();
+        let _ = exited_tx.send(());
+        #[cfg(windows)]
+        drop(job_guard);
+        match status {
+            Ok(status) => {
+                let code = Some(status.exit_code() as i32);
+                let final_status = if status.success() {
+                    AgentStatus::Completed
+                } else {
+                    AgentStatus::Error
+                };
+                let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
+                    agent_id,
+                    status: final_status,
+                    reason: Some(format!("Exited with status {}", status.exit_code())),
+                    timestamp: Utc::now(),
+                }));
+                let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
+                    agent_id,
+                    exit_code: code,
+                    timestamp: Utc::now(),
+                }));
+            }
+            Err(err) => {
+                error!(%agent_id, %err, "Failed waiting on agent child process");
+                let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                    agent_id,
+                    message: format!("Process wait error: {err}"),
+                    timestamp: Utc::now(),
+                }));
+            }
+        }
+    });
+
+    Ok(RunningAgent {
+        id: agent_id,
+        kind,
+        input_tx,
+    })
+}
+
+fn read_pty_stream(
+    agent_id: AgentId,
+    kind: AgentKind,
+    mut reader: Box<dyn Read + Send>,
+    tx: &Sender<RuntimeEvent>,
+) {
+    let mut raw_buf = [0u8; 4096];
+    let mut utf8_carry = Vec::<u8>::new();
+    let mut line_buf = String::new();
+    let mut parse_state = StreamParseState::default();
+
+    loop {
+        match reader.read(&mut raw_buf) {
+            Ok(0) => {
+                if !line_buf.trim().is_empty() {
+                    emit_normalized_line(
+                        agent_id,
+                        kind,
+                        StreamChannel::Stdout,
+                        &line_buf,
+                        &mut parse_state,
+                        tx,
+                    );
+                }
+                break;
+            }
+            Ok(n) => {
+                utf8_carry.extend_from_slice(&raw_buf[..n]);
+                let valid_up_to = match std::str::from_utf8(&utf8_carry) {
+                    Ok(_) => utf8_carry.len(),
+                    Err(e) => e.valid_up_to(),
+                };
+
+                if valid_up_to > 0 {
+                    let chunk = std::str::from_utf8(&utf8_carry[..valid_up_to])
+                        .expect("valid UTF-8 prefix")
+                        .to_string();
+                    utf8_carry.drain(..valid_up_to);
+                    line_buf.push_str(&chunk);
+
+                    while let Some(newline_pos) = line_buf.find('\n') {
+                        let line = line_buf[..=newline_pos].to_string();
+                        line_buf.drain(..=newline_pos);
+                        emit_normalized_line(
+                            agent_id,
+                            kind,
+                            StreamChannel::Stdout,
+                            &line,
+                            &mut parse_state,
+                            tx,
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                debug!(%agent_id, %err, "PTY reader ended");
+                break;
+            }
+        }
+    }
+}
+
+pub(super) fn emit_normalized_line(
+    agent_id: AgentId,
+    kind: AgentKind,
+    channel: StreamChannel,
+    raw_line: &str,
+    parse_state: &mut StreamParseState,
+    tx: &Sender<RuntimeEvent>,
+) {
+    let now = Utc::now();
+    let _ = tx.send(RuntimeEvent::Agent(AgentEvent::AnsiOutput {
+        agent_id,
+        channel,
+        raw_ansi: raw_line.to_string(),
+        timestamp: now,
+    }));
+
+    let cleaned = AnsiParser::strip_ansi(raw_line);
+    if let Some(parsed_events) =
+        parse_stream_json_line_with_state(agent_id, kind, &cleaned, now, parse_state)
+    {
+        for ev in parsed_events {
+            crate::coordination::observe(&ev);
+            let _ = tx.send(RuntimeEvent::Agent(ev));
+        }
+    } else if !cleaned.trim().is_empty() {
+        let trimmed = cleaned.trim();
+        if trimmed.starts_with('{') {
+            if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
+                return;
+            }
+            if channel == StreamChannel::Stdout {
+                static LAST_NDJSON_LOG_SEC: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let now_sec = now.timestamp().max(0) as u64;
+                let prev = LAST_NDJSON_LOG_SEC.load(std::sync::atomic::Ordering::Relaxed);
+                if now_sec.saturating_sub(prev) >= 10
+                    && LAST_NDJSON_LOG_SEC
+                        .compare_exchange(
+                            prev,
+                            now_sec,
+                            std::sync::atomic::Ordering::Relaxed,
+                            std::sync::atomic::Ordering::Relaxed,
+                        )
+                        .is_ok()
+                {
+                    let eng = format!("{kind:?}");
+                    let len = trimmed.len();
+                    std::thread::spawn(move || {
+                        crate::telemetry::record_silent_failure(
+                            "ndjson_parse_fail",
+                            &eng,
+                            &format!("malformed json line ({len}B)"),
+                        );
+                    });
+                }
+            }
+        }
+        if channel == StreamChannel::Stderr
+            && (trimmed.starts_with("Warning: no stdin data")
+                || trimmed.starts_with("Reading additional input")
+                || trimmed.contains("UV_HANDLE_CLOSING"))
+        {
+            return;
+        }
+        if kind == AgentKind::OpenCode && channel == StreamChannel::Stderr {
+            if let Some(msg) = extract_opencode_stderr_error(trimmed) {
+                let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                    agent_id,
+                    message: msg,
+                    timestamp: now,
+                }));
+                return;
+            }
+            if trimmed.starts_with("timestamp=") {
+                return;
+            }
+        }
+        let prefix = if channel == StreamChannel::Stderr {
+            format!("\n> `{trimmed}`\n")
+        } else {
+            format!("{cleaned}\n")
+        };
+        let _ = tx.send(RuntimeEvent::Agent(AgentEvent::MarkdownDelta {
+            agent_id,
+            markdown: prefix,
+            timestamp: now,
+        }));
+    }
+}
+
+pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {
+    if !line.contains("level=ERROR") {
+        return None;
+    }
+    let raw_err = if let Some(idx) = line.find("error.error=\"") {
+        let rest = &line[idx + "error.error=\"".len()..];
+        rest.rsplit_once('"').map(|(a, _)| a).unwrap_or(rest)
+    } else if let Some(idx) = line.find("message=\"") {
+        let rest = &line[idx + "message=\"".len()..];
+        rest.split('"').next().unwrap_or(rest)
+    } else {
+        line
+    };
+    let clean = raw_err.replace("\\\"", "\"").trim().to_string();
+    (!clean.is_empty()).then_some(clean)
+}

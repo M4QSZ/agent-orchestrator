@@ -1,0 +1,458 @@
+package com.cockpit.mobile
+
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import java.net.URI
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Cajón lateral deslizable de conversaciones, proyectos, equipos guardados
+ * y conmutador de Modo Sencillo / Modo Programador.
+ */
+
+internal fun CockpitActivity.startNewChat(project: String? = null) {
+    selected = UUID.randomUUID().toString()
+    selectedProjectFilter = project
+    localAiMode = false
+    visibleTranscript = ""
+    updateLayoutForConnection()
+    renderState()
+}
+
+internal fun CockpitActivity.openChatsDrawer() {
+    val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setCanceledOnTouchOutside(true)
+
+    val outer = android.widget.FrameLayout(this).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        setOnClickListener { dialog.dismiss() }
+    }
+
+    val drawerWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt().coerceAtMost(dp(320))
+    val panel = column().apply {
+        setBackgroundColor(CockpitTheme.sidebarBg)
+        setPadding(dp(16), dp(18), dp(14), dp(18))
+        isClickable = true
+    }
+
+    val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    top.addView(
+        iconView(CockpitIcon.COCKPIT_LOGO, 20, CockpitTheme.ink),
+        LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(10) },
+    )
+    top.addView(
+        text("Cockpit", 17, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD },
+        LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) },
+    )
+
+    val newBtn = iconPillButton(CockpitIcon.PLUS, "Nuevo", CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg, 12, bold = true) {
+        dialog.dismiss()
+        if (localAiMode) startNewLocalChat() else startNewChat(selectedProjectFilter)
+    }.apply {
+        minimumHeight = dp(34)
+        background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 17)
+        setPadding(dp(11), dp(7), dp(13), dp(7))
+    }
+    top.addView(newBtn, LinearLayout.LayoutParams(-2, -2))
+    panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+    val listContainer = column()
+    val allThreads = threads()
+    val allProjects = snapshot.optJSONArray("projects") ?: JSONArray()
+    val expandedProjects = mutableSetOf<String>()
+    var currentSearchQuery = ""
+
+    fun populateDrawer(query: String) {
+        currentSearchQuery = query
+        listContainer.removeAllViews()
+        val q = query.trim().lowercase()
+
+        if (localAiMode) {
+            val exitRow = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 11)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener {
+                    dialog.dismiss()
+                    exitLocalAiMode()
+                }
+            }
+            exitRow.addView(iconView(CockpitIcon.ARROW_LEFT, 15, CockpitTheme.ink), LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(9) })
+            exitRow.addView(text(if (node != null) "Volver a mi PC" else "Salir de IA local", 13, CockpitTheme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            listContainer.addView(exitRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+            val localChats = loadLocalChats()
+            val matchingLocal = if (q.isEmpty()) localChats else localChats.filter {
+                it.optString("title").lowercase().contains(q)
+            }
+            listContainer.addView(sectionHeader("Chats en teléfono", "${matchingLocal.size}"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            if (matchingLocal.isEmpty()) {
+                listContainer.addView(text("Pulsa + Nuevo o escribe para empezar un chat.", 12, CockpitTheme.muted).apply {
+                    setPadding(dp(8), dp(8), dp(8), dp(10))
+                })
+            } else {
+                for (lc in matchingLocal) {
+                    val cid = lc.optString("id")
+                    val cTitle = lc.optString("title").ifBlank { "Chat local" }
+                    val msgCount = lc.optJSONArray("turns")?.length() ?: 0
+                    val isCur = cid == activeLocalChatId
+                    val lcRow = row().apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
+                        setPadding(dp(10), dp(9), dp(6), dp(9))
+                        setOnClickListener {
+                            dialog.dismiss()
+                            selectLocalChat(cid)
+                        }
+                    }
+                    lcRow.addView(text(cTitle, 14, CockpitTheme.ink).apply {
+                        if (isCur) typeface = Typeface.DEFAULT_BOLD
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                    if (msgCount > 0) {
+                        lcRow.addView(text("$msgCount", 11, CockpitTheme.dim), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+                    }
+                    val del = android.widget.ImageView(this).apply {
+                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.TRASH, dp(14), CockpitTheme.dim))
+                        scaleType = android.widget.ImageView.ScaleType.CENTER
+                        setOnClickListener {
+                            deleteLocalChat(cid)
+                            populateDrawer(currentSearchQuery)
+                        }
+                    }
+                    lcRow.addView(del, LinearLayout.LayoutParams(dp(28), dp(28)))
+                    listContainer.addView(lcRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+                }
+            }
+
+            listContainer.addView(sectionHeader("Opciones"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10); bottomMargin = dp(4) })
+            val keyRow = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                setOnClickListener {
+                    dialog.dismiss()
+                    openLocalAiKeySheet(openAfterSave = false)
+                }
+            }
+            keyRow.addView(iconView(CockpitIcon.KEYBOARD, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
+            keyRow.addView(text("Cambiar API key", 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
+            listContainer.addView(keyRow, LinearLayout.LayoutParams(-1, -2))
+
+            if (node == null) {
+                val pcRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    setOnClickListener {
+                        dialog.dismiss()
+                        showNodes()
+                    }
+                }
+                pcRow.addView(iconView(CockpitIcon.MONITOR, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(9) })
+                pcRow.addView(text("Conectar una PC", 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
+                listContainer.addView(pcRow, LinearLayout.LayoutParams(-1, -2))
+            }
+            return
+        }
+
+        val filtered = if (q.isEmpty()) allThreads else allThreads.filter {
+            it.optString("title").lowercase().contains(q) || it.optString("project").lowercase().contains(q)
+        }
+
+        fun addThreadRow(t: JSONObject, showProject: Boolean) {
+            val tid = t.optString("id")
+            val title = t.optString("title").ifBlank { "Chat sin título" }
+            val proj = t.optString("project").orEmpty()
+            val running = t.optBoolean("running")
+            val queued = t.optInt("queued", 0)
+            val isCur = tid == selected && !localAiMode
+            val r = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener {
+                    selected = tid
+                    selectedProjectFilter = null
+                    localAiMode = false
+                    visibleTranscript = ""
+                    dialog.dismiss()
+                    updateLayoutForConnection()
+                    renderState()
+                }
+            }
+            if (running) {
+                r.addView(View(this).apply { background = circle(CockpitTheme.workingAmber) }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
+            }
+            r.addView(text(title, 14, CockpitTheme.ink).apply {
+                if (isCur) typeface = Typeface.DEFAULT_BOLD
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+            val meta = when {
+                running -> "En curso"
+                queued > 0 -> "$queued cola"
+                showProject && proj.isNotBlank() -> proj.take(12)
+                else -> ""
+            }
+            if (meta.isNotBlank()) {
+                r.addView(text(meta, 11, if (running) CockpitTheme.workingAmber else CockpitTheme.dim))
+            }
+            listContainer.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+        }
+
+        val pinned = filtered.filter { it.optBoolean("pinned") }
+        if (pinned.isNotEmpty()) {
+            listContainer.addView(sectionHeader("Fijados", "${pinned.size}"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            for (t in pinned) addThreadRow(t, showProject = false)
+        }
+
+        val projCounts = LinkedHashMap<String, Int>()
+        for (i in 0 until allProjects.length()) {
+            val name = allProjects.optJSONObject(i)?.optString("name").orEmpty()
+            if (name.isNotBlank()) projCounts[name] = 0
+        }
+        for (t in allThreads) {
+            val p = t.optString("project").trim()
+            if (p.isNotBlank()) projCounts[p] = (projCounts[p] ?: 0) + 1
+        }
+        val matchingProjs = projCounts.entries.filter { q.isEmpty() || it.key.lowercase().contains(q) }
+        if (matchingProjs.isNotEmpty()) {
+            listContainer.addView(sectionHeader("Carpetas"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(2) })
+            for ((pName, cnt) in matchingProjs) {
+                val isExpanded = expandedProjects.contains(pName)
+                val pRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(if (isExpanded) CockpitTheme.card else Color.TRANSPARENT, Color.TRANSPARENT, 11)
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    setOnClickListener {
+                        if (isExpanded) expandedProjects.remove(pName) else expandedProjects.add(pName)
+                        populateDrawer(currentSearchQuery)
+                    }
+                }
+                pRow.addView(
+                    iconView(if (isExpanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.dim),
+                    LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) },
+                )
+                pRow.addView(iconView(CockpitIcon.FOLDER, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
+                pRow.addView(text(pName, 14, CockpitTheme.ink).apply {
+                    if (isExpanded) typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                if (cnt > 0) {
+                    pRow.addView(badgePill("$cnt", CockpitTheme.muted, CockpitTheme.elevated, CockpitTheme.border))
+                }
+                listContainer.addView(pRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+
+                if (isExpanded) {
+                    val projBox = column().apply { setPadding(dp(18), dp(2), dp(2), dp(6)) }
+                    val newInProj = row().apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        setOnClickListener {
+                            dialog.dismiss()
+                            startNewChat(pName)
+                        }
+                    }
+                    newInProj.addView(iconView(CockpitIcon.PLUS, 13, CockpitTheme.muted), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) })
+                    newInProj.addView(text("Nuevo chat en $pName", 13, CockpitTheme.muted))
+                    projBox.addView(newInProj, LinearLayout.LayoutParams(-1, -2))
+
+                    val projThreads = allThreads.filter { it.optString("project").equals(pName, ignoreCase = true) }
+                    if (projThreads.isEmpty()) {
+                        projBox.addView(text("Sin chats en esta carpeta.", 12, CockpitTheme.dim).apply { setPadding(dp(10), dp(4), dp(10), dp(6)) })
+                    } else {
+                        for (pt in projThreads.take(20)) {
+                            val ptId = pt.optString("id")
+                            val ptTitle = pt.optString("title").ifBlank { "Chat sin título" }
+                            val ptRun = pt.optBoolean("running")
+                            val ptCur = ptId == selected && !localAiMode
+                            val ptRow = row().apply {
+                                gravity = Gravity.CENTER_VERTICAL
+                                background = cardDrawable(if (ptCur) CockpitTheme.elevated else Color.TRANSPARENT, if (ptCur) CockpitTheme.border else Color.TRANSPARENT, 10)
+                                setPadding(dp(10), dp(8), dp(10), dp(8))
+                                setOnClickListener {
+                                    selected = ptId
+                                    selectedProjectFilter = pName
+                                    localAiMode = false
+                                    visibleTranscript = ""
+                                    dialog.dismiss()
+                                    updateLayoutForConnection()
+                                    renderState()
+                                }
+                            }
+                            if (ptRun) {
+                                ptRow.addView(View(this).apply { background = circle(CockpitTheme.workingAmber) }, LinearLayout.LayoutParams(dp(6), dp(6)).apply { rightMargin = dp(7) })
+                            }
+                            ptRow.addView(text(ptTitle, 13, CockpitTheme.ink).apply {
+                                if (ptCur) typeface = Typeface.DEFAULT_BOLD
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(0, -2, 1f))
+                            projBox.addView(ptRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+                        }
+                    }
+                    listContainer.addView(projBox, LinearLayout.LayoutParams(-1, -2))
+                }
+            }
+        }
+
+        val recents = filtered.filter { !it.optBoolean("pinned") }
+        if (recents.isNotEmpty()) {
+            listContainer.addView(sectionHeader("Recientes", "${recents.size}"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(2) })
+            for (t in recents.take(24)) addThreadRow(t, showProject = true)
+        } else if (pinned.isEmpty()) {
+            listContainer.addView(text("Sin chats todavía.", 13, CockpitTheme.muted).apply { setPadding(dp(10), dp(18), dp(10), dp(12)) })
+        }
+
+        val savedNodes = runCatching { nodes() }.getOrDefault(emptyList())
+        if (proMode || savedNodes.size >= 2) {
+            listContainer.addView(sectionHeader("Equipos"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10); bottomMargin = dp(2) })
+            for (n in savedNodes) {
+                val isCur = n.url == node?.url && !localAiMode
+                val lbl = n.host.removePrefix("Cockpit · ").ifBlank { runCatching { URI(n.url).host }.getOrDefault("PC") }
+                val resShort = if (isCur) snapshot.optString("resources").takeIf { it.isNotBlank() } else null
+                val meta = listOfNotNull(
+                    if (isCur && activeTransportTag.isNotBlank()) activeTransportTag
+                    else if (n.hasMeshE2ee) (if (n.remoteUrl.isNotBlank()) "Mesh · Wi-Fi · 4G" else "Mesh · Wi-Fi")
+                    else if (n.remoteUrl.isNotBlank()) "Wi-Fi · 4G" else "Wi-Fi",
+                    resShort,
+                ).joinToString(" · ")
+                val nRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    setOnClickListener {
+                        dialog.dismiss()
+                        if (!isCur) {
+                            localAiMode = false
+                            switchNode(n)
+                        }
+                    }
+                }
+                nRow.addView(View(this).apply { background = circle(if (isCur && isConnected) CockpitTheme.connectedGreen else CockpitTheme.dim) }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
+                nRow.addView(text(lbl, 13, CockpitTheme.ink).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                nRow.addView(text(meta, 11, CockpitTheme.dim))
+                listContainer.addView(nRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            }
+            val phoneRow = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(if (localAiMode) CockpitTheme.elevated else Color.TRANSPARENT, if (localAiMode) CockpitTheme.border else Color.TRANSPARENT, 11)
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                setOnClickListener {
+                    dialog.dismiss()
+                    openLocalAiChat()
+                }
+            }
+            phoneRow.addView(iconView(CockpitIcon.SPARKLES, 13, CockpitTheme.accent), LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) })
+            phoneRow.addView(text("IA en Teléfono (sin PC)", 13, CockpitTheme.ink), LinearLayout.LayoutParams(0, -2, 1f))
+            listContainer.addView(phoneRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
+    }
+
+    val searchBox = searchField("Buscar chats…") { populateDrawer(it) }
+    panel.addView(searchBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    populateDrawer("")
+
+    val scroll = ScrollView(this).apply { addView(listContainer, LinearLayout.LayoutParams(-1, -2)) }
+    panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+    panel.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { topMargin = dp(8); bottomMargin = dp(8) })
+    val themeSpec = CockpitTheme.currentSpec
+    val themeRow = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 11)
+        setPadding(dp(10), dp(9), dp(10), dp(9))
+        setOnClickListener {
+            dialog.dismiss()
+            openThemePickerSheet()
+        }
+    }
+    val swatchMini = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    for (col in listOf(themeSpec.bg, themeSpec.card, CockpitTheme.primaryBg)) {
+        swatchMini.addView(
+            View(this).apply { background = cardDrawable(col, CockpitTheme.border, 4) },
+            LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(3) },
+        )
+    }
+    themeRow.addView(swatchMini, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(7) })
+    val themeCol = column()
+    themeCol.addView(text("Apariencia · ${themeSpec.shortName}", 13, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    })
+    themeCol.addView(text(
+        if (themeSyncWithDesktop) "18 paletas · Igualada con PC" else "18 paletas · Manual",
+        11,
+        CockpitTheme.muted,
+    ))
+    themeRow.addView(themeCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+    themeRow.addView(iconView(CockpitIcon.CHEVRON_RIGHT, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)))
+    panel.addView(themeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+    val footer = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(6), dp(4), dp(4))
+        setOnClickListener {
+            proMode = !proMode
+            store.put("mobile_pro_mode", if (proMode) "1" else "0")
+            visibleTranscript = ""
+            dialog.dismiss()
+            updateLayoutForConnection()
+            renderState()
+            Toast.makeText(this@openChatsDrawer, if (proMode) "Modo Programador activado" else "Modo Sencillo activado", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val modeCol = column()
+    modeCol.addView(text(if (proMode) "Programador" else "Sencillo", 13, CockpitTheme.ink).apply { typeface = Typeface.DEFAULT_BOLD })
+    modeCol.addView(text(if (proMode) "Controles técnicos" else "Interfaz limpia", 11, CockpitTheme.muted))
+    footer.addView(modeCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+
+    val toggleTrack = row().apply {
+        gravity = if (proMode) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+        background = cardDrawable(if (proMode) CockpitTheme.primaryBg else CockpitTheme.elevated, if (proMode) CockpitTheme.primaryBg else CockpitTheme.hairlineStrong, 12)
+        setPadding(dp(3), dp(3), dp(3), dp(3))
+        addView(View(this@openChatsDrawer).apply {
+            background = circle(if (proMode) CockpitTheme.primaryFg else CockpitTheme.muted)
+        }, LinearLayout.LayoutParams(dp(16), dp(16)))
+    }
+    footer.addView(toggleTrack, LinearLayout.LayoutParams(dp(38), dp(22)))
+    panel.addView(footer, LinearLayout.LayoutParams(-1, -2))
+
+    outer.addView(panel, android.widget.FrameLayout.LayoutParams(drawerWidth, -1, Gravity.START))
+    outer.setOnApplyWindowInsetsListener { _, insets ->
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val bars = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
+            )
+            panel.setPadding(dp(16), dp(16) + bars.top, dp(14), dp(18) + bars.bottom)
+        }
+        insets
+    }
+
+    dialog.setContentView(outer)
+    dialog.window?.apply {
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        decorView.setPadding(0, 0, 0, 0)
+        setGravity(Gravity.START)
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        setDimAmount(0.60f)
+    }
+    dialog.show()
+    outer.requestApplyInsets()
+}

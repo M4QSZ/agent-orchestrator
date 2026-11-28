@@ -1,0 +1,361 @@
+//! Ciclo de vida del servidor `Remote`, gestión de dispositivos emparejados, enlaces PC-a-PC y cola de acciones.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use hmac::Mac;
+use hyper::body::Bytes;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use orchestrator_core::AgentId;
+use serde_json::{Value, json};
+
+use super::lan::{
+    ensure_lan_firewall_best_effort, lan_bind_enabled, spawn_lan_discovery_responder,
+};
+use super::security::{audit, ct_eq, fnv1a_bytes, is_allowed_remote_ip, mac, redact_json_secrets};
+use super::types::{
+    Action, DESKTOP_CLIENT, Device, PORT, PairedDevice, Pairing, PendingPeerLink, Prompt, Remote,
+    State, load, store,
+};
+
+impl Remote {
+    /// Arranca el servidor HTTP remoto (LAN o loopback), el responder UDP y los puentes de relay.
+    pub fn start() -> Result<Self, String> {
+        let lan = lan_bind_enabled();
+        crate::p2p_iroh::start_embedded_relay(PORT);
+        crate::relay_bridge::start_tunnel_if_configured(PORT);
+        let listener = if lan {
+            ensure_lan_firewall_best_effort();
+            spawn_lan_discovery_responder();
+            TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT))
+                .or_else(|_| TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, PORT)))
+                .map_err(|e| e.to_string())?
+        } else {
+            TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, PORT))
+                .map_err(|e| e.to_string())?
+        };
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let secret = match load::<Vec<u8>>("remote_key.json").filter(|key| key.len() == 32) {
+            Some(key) => key,
+            None => {
+                let key = [AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat();
+                store("remote_key.json", &key)?;
+                key
+            }
+        };
+        let remote = Self(Arc::new(Mutex::new(State {
+            secret,
+            pairing: None,
+            previous_pairing: None,
+            failed_pairs_by_ip: HashMap::new(),
+            devices: load("remote_devices.json").unwrap_or_default(),
+            peer_links: Vec::new(),
+            actions: load::<VecDeque<Prompt>>("remote_inbox.json")
+                .unwrap_or_default()
+                .into_iter()
+                .map(Action::Prompt)
+                .collect(),
+            device_requests: VecDeque::new(),
+            device_responses: VecDeque::new(),
+            snapshot: Arc::new(Bytes::from_static(b"{\"rev\":0}")),
+            snapshot_hash: 0,
+            rev: 0,
+            recent: load("remote_receipts.json").unwrap_or_default(),
+            mesh_replay: crate::mesh_crypto::ReplayCache::default(),
+        })));
+        let server = remote.clone();
+        std::thread::Builder::new()
+            .name("cockpit-remote".into())
+            .spawn(move || {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    runtime.block_on(server.serve(listener));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(remote)
+    }
+
+    async fn serve(self, listener: TcpListener) {
+        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+            return;
+        };
+        let limit = Arc::new(tokio::sync::Semaphore::new(16));
+        while let Ok((stream, peer_addr)) = listener.accept().await {
+            if !is_allowed_remote_ip(peer_addr.ip()) {
+                audit(None, "blocked_public_ip", None);
+                continue;
+            }
+            let Ok(permit) = limit.clone().try_acquire_owned() else {
+                continue;
+            };
+            let peer_ip = peer_addr.ip();
+            let remote = self.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                let service = hyper::service::service_fn(move |request| {
+                    let remote = remote.clone();
+                    async move { Ok::<_, std::convert::Infallible>(remote.route(request, peer_ip).await) }
+                });
+                let connection = hyper::server::conn::http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(Duration::from_secs(5))
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(stream), service);
+                let _ = tokio::time::timeout(Duration::from_secs(12), connection).await;
+            });
+        }
+    }
+
+    /// Genera un código OTP de 8 dígitos en modo seguro (`SafeReadOnly`).
+    pub fn pairing_code(&self) -> String {
+        self.pairing_code_with(false)
+    }
+
+    /// Genera un código OTP de 8 dígitos permitiendo marcar el dispositivo como confiable (`trusted`).
+    pub fn pairing_code_with(&self, trusted: bool) -> String {
+        let otp = format!("{:08}", (AgentId::new().0.as_u128() % 100_000_000) as u32);
+        let now = Instant::now();
+        let mut state = self.lock_state();
+        if let Some(mut prev) = state.pairing.take()
+            && prev.until > now
+            && prev.attempts < 5
+        {
+            let grace = now + Duration::from_secs(30);
+            if prev.until > grace {
+                prev.until = grace;
+            }
+            state.previous_pairing = Some(prev);
+        }
+        state.pairing = Some(Pairing {
+            otp: otp.clone(),
+            until: now + Duration::from_secs(120),
+            attempts: 0,
+            trusted,
+        });
+        otp
+    }
+
+    /// Lista los dispositivos emparejados cuya sesión aún no caduca.
+    pub fn devices(&self) -> Vec<PairedDevice> {
+        let now = chrono::Utc::now().timestamp();
+        self.0
+            .lock()
+            .unwrap()
+            .devices
+            .iter()
+            .filter(|d| d.expires_at > now)
+            .map(|d| PairedDevice {
+                id: d.id,
+                label: d.label.clone(),
+                desktop: d.client == DESKTOP_CLIENT,
+                trusted: d.trusted,
+                expires_at: d.expires_at,
+            })
+            .collect()
+    }
+
+    /// Concede o revoca confianza a un dispositivo emparejado.
+    pub fn set_device_trusted(&self, id: AgentId, trusted: bool) -> Result<(), String> {
+        let mut state = self.lock_state();
+        let Some(dev) = state.devices.iter_mut().find(|d| d.id == id) else {
+            return Err("Dispositivo no encontrado.".into());
+        };
+        dev.trusted = trusted;
+        let snapshot = state.devices.clone();
+        store("remote_devices.json", &snapshot)?;
+        audit(Some(id), if trusted { "trust_granted" } else { "trust_revoked" }, None);
+        Ok(())
+    }
+
+    /// Devuelve las solicitudes pendientes de enlace PC-a-PC no expiradas.
+    pub fn pending_peer_links(&self) -> Vec<PendingPeerLink> {
+        let now = Instant::now();
+        let mut state = self.lock_state();
+        state.peer_links.retain(|l| l.until > now);
+        state.peer_links.clone()
+    }
+
+    /// Rechaza y descarta una solicitud pendiente de enlace PC-a-PC.
+    pub fn reject_peer_link(&self, secret: &str) {
+        let mut state = self.lock_state();
+        state.peer_links.retain(|l| !ct_eq(&l.secret, secret));
+    }
+
+    /// Acepta localmente un enlace PC-a-PC y contacta `/v1/peer-link/exchange` del equipo remoto.
+    pub fn accept_peer_link(
+        &self,
+        secret: &str,
+        my_origin: String,
+        my_host: String,
+    ) -> Result<String, String> {
+        let (peer_url, peer_host, trusted, my_token, dev_id, expires_at) = {
+            let now = Instant::now();
+            let mut state = self.lock_state();
+            state.peer_links.retain(|l| l.until > now);
+            let Some(link) = state.peer_links.iter_mut().find(|l| ct_eq(&l.secret, secret)) else {
+                return Err("La solicitud caducó o ya fue procesada.".into());
+            };
+            link.accepted = true;
+            let token = URL_SAFE_NO_PAD
+                .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+            let dev_id = AgentId::new();
+            let expires_at = chrono::Utc::now().timestamp() + 30 * 86_400;
+            (
+                link.peer_url.clone(),
+                link.peer_host.clone(),
+                link.trusted,
+                token,
+                dev_id,
+                expires_at,
+            )
+        };
+
+        match crate::remote_client::exchange_peer_link(
+            &peer_url,
+            secret,
+            &my_origin,
+            &my_host,
+            &my_token,
+        ) {
+            Ok(Some((remote_token, remote_host, remote_trusted, remote_exp, remote_relay))) => {
+                {
+                    let mut state = self.lock_state();
+                    let sig = URL_SAFE_NO_PAD
+                        .encode(mac(&state.secret, &my_token).finalize().into_bytes());
+                    state.devices.push(Device {
+                        id: dev_id,
+                        label: remote_host.clone(),
+                        signature: sig,
+                        expires_at,
+                        client: DESKTOP_CLIENT.into(),
+                        trusted,
+                        mesh_key_enc: String::new(),
+                    });
+                    let _ = store("remote_devices.json", &state.devices);
+                    state.peer_links.retain(|l| !ct_eq(&l.secret, secret));
+                }
+                let peer = crate::remote_client::Peer {
+                    id: AgentId::new().to_string(),
+                    label: remote_host.clone(),
+                    origin: peer_url,
+                    relay_origin: remote_relay,
+                    token: remote_token,
+                    trusted: remote_trusted,
+                    expires_at: remote_exp,
+                    transport: crate::remote_client::PeerTransport::Auto,
+                };
+                crate::remote_client::upsert_peer(peer)?;
+                audit(Some(dev_id), "peer_link_completed", None);
+                Ok(format!("Conectado con {remote_host}."))
+            }
+            Ok(None) => Ok(format!(
+                "Aceptado · esperando que {peer_host} también pulse Aceptar…"
+            )),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Revoca todos los dispositivos emparejados y descarta cualquier OTP activo.
+    pub fn revoke_all(&self) -> Result<(), String> {
+        let mut state = self.lock_state();
+        store("remote_devices.json", &Vec::<Device>::new())?;
+        state.devices.clear();
+        state.pairing = None;
+        state.previous_pairing = None;
+        audit(None, "revoke_all", None);
+        Ok(())
+    }
+
+    /// Indica si hay dispositivos activos o un emparejamiento abierto que requiera publicar estado.
+    pub fn should_publish_snapshot(&self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        let state = self.lock_state();
+        state.devices.iter().any(|d| d.expires_at > now) || state.pairing.is_some()
+    }
+
+    /// Publica un nuevo snapshot JSON (redactando secretos) solo si su contenido cambió.
+    pub fn publish(&self, mut data: Value) {
+        redact_json_secrets(&mut data);
+        let Ok(raw_bytes) = serde_json::to_vec(&data) else {
+            return;
+        };
+        let hash = fnv1a_bytes(&raw_bytes);
+        let mut state = self.lock_state();
+        if state.snapshot_hash == hash && state.rev > 0 {
+            return;
+        }
+        state.rev = state.rev.saturating_add(1);
+        state.snapshot_hash = hash;
+        let rev = state.rev;
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert("rev".into(), json!(rev));
+        }
+        if let Ok(serialized) = serde_json::to_vec(&data) {
+            state.snapshot = Arc::new(Bytes::from(serialized));
+        }
+    }
+
+    /// Devuelve el número de revisión actual del snapshot publicado.
+    pub fn current_rev(&self) -> u64 {
+        self.lock_state().rev
+    }
+
+    /// Extrae la siguiente acción elegible sin bloquear por hilos ocupados en `deferred`.
+    pub fn next(&self, deferred: &HashSet<AgentId>) -> Option<Action> {
+        let mut state = self.lock_state();
+        next_action(&mut state.actions, deferred)
+    }
+
+    /// Cuenta cuántos prompts remotos esperan por cada hilo.
+    pub fn pending_counts(&self) -> HashMap<AgentId, usize> {
+        let state = self.lock_state();
+        let mut counts = HashMap::new();
+        for action in &state.actions {
+            if let Action::Prompt(prompt) = action {
+                *counts.entry(prompt.thread).or_default() += 1;
+            }
+        }
+        counts
+    }
+
+    /// Confirma la recepción de un prompt remoto para deduplicarlo y retirarlo de la bandeja.
+    pub fn acknowledge(&self, id: AgentId) -> Result<(), String> {
+        let mut state = self.lock_state();
+        if !state.recent.contains(&id) {
+            state.recent.push_back(id);
+        }
+        if state.recent.len() > 4096 {
+            state.recent.pop_front();
+        }
+        store("remote_receipts.json", &state.recent)?;
+        let pending = state
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Prompt(p) if p.id != id => Some(p),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        store("remote_inbox.json", &pending)?;
+        state
+            .actions
+            .retain(|action| !matches!(action, Action::Prompt(p) if p.id == id));
+        Ok(())
+    }
+}
+
+pub(super) fn next_action(actions: &mut VecDeque<Action>, deferred: &HashSet<AgentId>) -> Option<Action> {
+    if matches!(actions.front(), Some(Action::Stop(_) | Action::Steer { .. })) {
+        return actions.pop_front();
+    }
+    actions
+        .iter()
+        .find(|action| matches!(action, Action::Prompt(p) if !deferred.contains(&p.thread)))
+        .cloned()
+}

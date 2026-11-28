@@ -1,0 +1,192 @@
+//! Tipos y persistencia en disco de modelos personalizados (`custom-models.json`) y descubiertos.
+
+use std::path::PathBuf;
+
+use orchestrator_core::AgentKind;
+use serde::{Deserialize, Serialize};
+
+use super::parse_opencode::{model_is_free, opencode_model_hint};
+use crate::skills::app_data_dir;
+
+/// Modelo personalizado registrado por el usuario o por una herramienta MCP.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomModel {
+    pub id: String,
+    pub label: String,
+    pub kind: AgentKind,
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// Modelo detectado dinámicamente en uno de los CLIs o cachés locales.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiscoveredModel {
+    pub id: String,
+    pub label: String,
+    pub kind: AgentKind,
+    #[serde(default)]
+    pub hint: String,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+    #[serde(default)]
+    pub is_free: bool,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// Caché en disco de modelos descubiertos junto con la marca de sincronización UTC.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiscoveredModelsCache {
+    #[serde(default)]
+    pub synced_at_utc: i64,
+    #[serde(default)]
+    pub models: Vec<DiscoveredModel>,
+}
+
+fn path() -> PathBuf {
+    app_data_dir().join("custom-models.json")
+}
+
+/// Ruta al archivo `discovered-models.json`.
+pub fn discovered_path() -> PathBuf {
+    app_data_dir().join("discovered-models.json")
+}
+
+pub(super) fn retired_opencode_route(kind: AgentKind, id: &str) -> bool {
+    kind == AgentKind::OpenCode
+        && id
+            .split_once('/')
+            .is_some_and(|(provider, _)| provider.eq_ignore_ascii_case("github-models"))
+}
+
+/// Carga la lista de modelos personalizados filtrando rutas retiradas.
+pub fn load_custom_models() -> Vec<CustomModel> {
+    let Ok(raw) = std::fs::read_to_string(path()) else {
+        return Vec::new();
+    };
+    let mut models: Vec<CustomModel> = serde_json::from_str(&raw).unwrap_or_default();
+    models.retain(|model| !retired_opencode_route(model.kind, &model.id));
+    models
+}
+
+/// Guarda la lista completa de modelos personalizados en `custom-models.json`.
+pub fn save_custom_models(list: &[CustomModel]) -> Result<(), String> {
+    let dir = app_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(path(), json).map_err(|e| e.to_string())
+}
+
+/// Inserta o actualiza un modelo personalizado.
+pub fn upsert_custom_model(model: CustomModel) -> Result<(), String> {
+    if retired_opencode_route(model.kind, &model.id) {
+        return Err("El proveedor GitHub Models fue retirado.".into());
+    }
+    let mut list = load_custom_models();
+    if let Some(existing) = list
+        .iter_mut()
+        .find(|m| m.kind == model.kind && m.id == model.id)
+    {
+        *existing = model;
+    } else {
+        list.push(model);
+    }
+    save_custom_models(&list)
+}
+
+/// Elimina un modelo personalizado por motor e identificador.
+pub fn remove_custom_model(kind: AgentKind, id: &str) -> Result<bool, String> {
+    let mut list = load_custom_models();
+    let before = list.len();
+    list.retain(|m| !(m.kind == kind && m.id == id));
+    if list.len() == before {
+        return Ok(false);
+    }
+    save_custom_models(&list)?;
+    Ok(true)
+}
+
+/// Carga el caché de modelos descubiertos aplicando clasificación de gratuidad actualizada.
+pub fn load_discovered_cache() -> DiscoveredModelsCache {
+    let Ok(raw) = std::fs::read_to_string(discovered_path()) else {
+        return DiscoveredModelsCache::default();
+    };
+    let mut cache: DiscoveredModelsCache = serde_json::from_str(&raw).unwrap_or_default();
+    cache
+        .models
+        .retain(|model| !retired_opencode_route(model.kind, &model.id));
+    for model in &mut cache.models {
+        if model.kind == AgentKind::OpenCode
+            && let Some((provider, _)) = model.id.split_once('/')
+        {
+            model.is_free = model_is_free(provider, &model.id);
+            model.hint = opencode_model_hint(provider, &model.id, model.is_free);
+        } else if model.kind == AgentKind::Antigravity
+            && model.id.to_ascii_lowercase().contains("orchestrator")
+        {
+            model.efforts.clear();
+        }
+    }
+    cache
+}
+
+/// Devuelve solo el vector de modelos del caché persistido.
+pub fn load_discovered_models() -> Vec<DiscoveredModel> {
+    load_discovered_cache().models
+}
+
+/// Guarda de forma atómica el caché `discovered-models.json`.
+pub fn save_discovered_cache(cache: &DiscoveredModelsCache) -> Result<(), String> {
+    let dir = app_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = discovered_path();
+    let tmp = p.with_extension("tmp");
+    let json = serde_json::to_vec_pretty(cache).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    if p.exists() {
+        let _ = std::fs::remove_file(&p);
+    }
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+pub(super) fn prettify_model_slug(raw: &str) -> String {
+    let leaf = raw.rsplit('/').next().unwrap_or(raw);
+    let leaf = leaf.strip_suffix(":free").unwrap_or(leaf);
+    let words: Vec<String> = leaf
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .map(|w| {
+            let lower = w.to_ascii_lowercase();
+            match lower.as_str() {
+                "gpt" => "GPT".to_string(),
+                "glm" => "GLM".to_string(),
+                "hy4" => "HY4".to_string(),
+                "oss" => "OSS".to_string(),
+                "vl" => "VL".to_string(),
+                "it" => "IT".to_string(),
+                "free" => "Free".to_string(),
+                "deepseek" => "DeepSeek".to_string(),
+                "nemotron" => "Nemotron".to_string(),
+                "gemini" => "Gemini".to_string(),
+                "claude" => "Claude".to_string(),
+                "qwen" => "Qwen".to_string(),
+                "kimi" => "Kimi".to_string(),
+                "grok" => "Grok".to_string(),
+                _ => {
+                    let mut chars = w.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    }
+                }
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        raw.to_string()
+    } else {
+        words.join(" ")
+    }
+}

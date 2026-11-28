@@ -1,0 +1,289 @@
+//! Generación y caché multiplataforma del repomap determinista del workspace.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::symbols::{contains_symbol_word, fnv1a64};
+
+/// Construye o carga un repomap determinista compacto (<= ~5.500 caracteres) cacheado por
+/// `(git HEAD, archivos sucios + mtime/len)` en el directorio de caché del usuario.
+pub fn build_or_load_repomap(workspace_root: &Path) -> String {
+    let dirty_files = dirty_workspace_paths(workspace_root);
+    let key = workspace_cache_key_with_dirty(workspace_root, &dirty_files);
+    let cache_path = repomap_cache_path(workspace_root);
+    if let Some(path) = &cache_path
+        && let Ok(cached) = std::fs::read_to_string(path)
+        && let Some((stored_key, body)) = cached.split_once('\n')
+        && stored_key == key
+    {
+        return body.to_string();
+    }
+
+    let mut entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    collect_source_symbols(workspace_root, workspace_root, 0, &mut entries);
+
+    // Impulso ligero a módulos muy importados sin ruido de PageRank por identificador.
+    let mut import_refs: HashMap<String, i32> = HashMap::new();
+    let stems: Vec<(String, String)> = entries
+        .keys()
+        .filter_map(|rel| {
+            let stem = Path::new(rel).file_stem()?.to_str()?.to_string();
+            if stem.len() >= 4
+                && !matches!(stem.as_str(), "main" | "lib" | "mod" | "index" | "test" | "tests")
+            {
+                Some((rel.clone(), stem))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for rel in entries.keys() {
+        if let Ok(content) = std::fs::read_to_string(workspace_root.join(rel)) {
+            let import_header: String = content
+                .lines()
+                .take(80)
+                .filter(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("use ")
+                        || t.starts_with("mod ")
+                        || t.starts_with("import ")
+                        || t.starts_with("from ")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if import_header.is_empty() {
+                continue;
+            }
+            for (target_rel, stem) in &stems {
+                if target_rel != rel && contains_symbol_word(&import_header, stem) {
+                    *import_refs.entry(target_rel.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    let dirty_set: HashSet<&str> = dirty_files.iter().map(|s| s.as_str()).collect();
+    let mut ranked: Vec<(i32, String, Vec<String>)> = entries
+        .into_iter()
+        .filter(|(_, syms)| !syms.is_empty())
+        .map(|(rel, syms)| {
+            let mut score = (syms.len().min(8) as i32) * 2;
+            score += import_refs.get(&rel).copied().unwrap_or(0).min(8) * 4;
+            if dirty_set.contains(rel.as_str()) {
+                score += 100;
+            }
+            if rel.ends_with("/lib.rs")
+                || rel.ends_with("/main.rs")
+                || rel.ends_with("/mod.rs")
+                || rel.ends_with("/app.rs")
+                || rel.ends_with("/index.ts")
+            {
+                score += 15;
+            }
+            (score, rel, syms)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out = String::from("# Repomap\n");
+    for (_, rel, syms) in ranked.into_iter().take(45) {
+        let line = format!(
+            "- {rel}: {}\n",
+            syms.into_iter().take(6).collect::<Vec<_>>().join(", ")
+        );
+        if out.len() + line.len() > 5_500 {
+            out.push_str("... [repomap truncado]\n");
+            break;
+        }
+        out.push_str(&line);
+    }
+
+    if let Some(path) = cache_path {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, format!("{key}\n{out}"));
+    }
+    out
+}
+
+pub(super) fn collect_source_symbols(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut BTreeMap<String, Vec<String>>,
+) {
+    if depth > 5 || out.len() >= 240 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() >= 240 {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.')
+            || matches!(name.as_str(), "target" | "node_modules" | "dist" | "build")
+        {
+            continue;
+        }
+        if path.is_dir() {
+            collect_source_symbols(root, &path, depth + 1, out);
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("rs" | "ts" | "tsx" | "py" | "kt")
+        ) && let Ok(content) = std::fs::read_to_string(&path)
+        {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mut seen_syms = HashSet::new();
+            let syms: Vec<String> = content
+                .lines()
+                .filter_map(extract_symbol_name_from_line)
+                .filter(|s| seen_syms.insert(s.clone()))
+                .take(12)
+                .collect();
+            if !syms.is_empty() {
+                out.insert(rel, syms);
+            }
+        }
+    }
+}
+
+fn extract_symbol_name_from_line(line: &str) -> Option<String> {
+    let t = line.trim();
+    if let Some(rest) = t.strip_prefix("impl")
+        && (rest.starts_with(' ') || rest.starts_with('<'))
+    {
+        let target = rest
+            .trim_start()
+            .split_whitespace()
+            .find(|tok| {
+                !tok.starts_with('<')
+                    && *tok != "for"
+                    && tok.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            })
+            .map(|tok| {
+                tok.chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        if !target.is_empty() {
+            return Some(format!("impl {target}"));
+        }
+    }
+    for prefix in [
+        "pub fn ",
+        "pub async fn ",
+        "pub(crate) fn ",
+        "pub(crate) async fn ",
+        "pub struct ",
+        "pub enum ",
+        "pub trait ",
+        "fn ",
+        "async fn ",
+        "struct ",
+        "enum ",
+        "export function ",
+        "export async function ",
+        "export class ",
+        "function ",
+        "def ",
+        "async def ",
+        "class ",
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let ident: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !ident.is_empty() {
+                return Some(ident);
+            }
+        }
+    }
+    None
+}
+
+fn dirty_workspace_paths(root: &Path) -> Vec<String> {
+    let status = git_short_output(root, &["status", "--porcelain"]).unwrap_or_default();
+    status
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.get(3..)?.trim();
+            let path = trimmed
+                .rsplit_once(" -> ")
+                .map(|(_, dst)| dst)
+                .unwrap_or(trimmed)
+                .trim_matches('"')
+                .replace('\\', "/");
+            (!path.is_empty()).then_some(path)
+        })
+        .collect()
+}
+
+fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]) -> String {
+    let head = git_short_output(root, &["rev-parse", "HEAD"]).unwrap_or_else(|| "nogit".into());
+    let mut fp = String::new();
+    for rel in dirty_files {
+        fp.push_str(rel);
+        fp.push('|');
+        if let Ok(meta) = std::fs::metadata(root.join(rel)) {
+            let len = meta.len();
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            fp.push_str(&format!("{len}:{mtime}\n"));
+        } else {
+            fp.push_str("missing\n");
+        }
+    }
+    let status_hash = fnv1a64(fp.as_bytes());
+    format!("{head}:{status_hash:016x}")
+}
+
+/// Ejecuta un subcomando corto de Git sin ventana de consola en Windows.
+pub(super) fn git_short_output(root: &Path, args: &[&str]) -> Option<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(root);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Resuelve la ruta del caché del repomap en Windows, macOS y Linux.
+fn repomap_cache_path(root: &Path) -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches"))
+            } else {
+                std::env::var_os("XDG_CACHE_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            }
+        })?;
+    let hash = fnv1a64(root.to_string_lossy().as_bytes());
+    Some(base.join("agent-orchestrator").join(format!("repomap_{hash:016x}.txt")))
+}

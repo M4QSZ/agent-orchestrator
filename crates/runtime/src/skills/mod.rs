@@ -1,0 +1,190 @@
+//! Descubrimiento, importación y expansión de *skills* compartidas entre todos los agentes
+//! (Claude Code, Codex CLI, Antigravity y OpenCode) en Windows, macOS y Linux.
+//!
+//! Estructura del módulo:
+//! - [`mod.rs`]: resolución de directorios de datos (`app_data_dir`, `skills_dir`),
+//!   descubrimiento de carpetas `SKILL.md` y parsing de frontmatter YAML.
+//! - [`expand`]: expansión de `/skill-name` en prompts con deduplicación por sesión.
+//! - [`manage`]: creación, importación (carpeta o Markdown) y apertura en el explorador del SO.
+//! - [`scoped_rules`]: reglas de proyecto condicionadas por globs (`.cockpit/rules`, `.cursor/rules`).
+
+mod expand;
+mod manage;
+mod scoped_rules;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+pub use expand::{expand_named_skill, expand_skills_in_prompt, expand_skills_in_prompt_scoped};
+pub use manage::{create_custom_skill, import_skill, import_skill_markdown, open_skills_folder};
+pub use scoped_rules::{ScopedRule, collect_scoped_rules};
+
+/// Metadatos de una skill descubierta en el equipo o proyecto.
+#[derive(Debug, Clone)]
+pub struct SkillInfo {
+    /// Nombre identificador (usado como `/nombre` en el chat).
+    pub name: String,
+    /// Descripción corta extraída del frontmatter YAML.
+    pub description: String,
+    /// Ruta absoluta al archivo `SKILL.md`.
+    pub path: PathBuf,
+    /// Origen de descubrimiento (`App`, `Project`, `Claude`, `Codex`, `Antigravity`).
+    pub source: &'static str,
+}
+
+/// Devuelve el directorio persistente de datos de Cockpit respetando las convenciones
+/// de cada sistema operativo:
+/// - **Windows**: `%LOCALAPPDATA%\agent-orchestrator`
+/// - **macOS**: `~/Library/Application Support/agent-orchestrator`
+/// - **Linux / BSD**: `$XDG_STATE_HOME/agent-orchestrator` o `~/.local/state/agent-orchestrator`
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("agent-orchestrator");
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("agent-orchestrator");
+    }
+
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("agent-orchestrator");
+    }
+    if let Some(base) = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+    {
+        return base.join("agent-orchestrator");
+    }
+    PathBuf::from(".agent-orchestrator")
+}
+
+/// Directorio local donde Cockpit guarda las skills instaladas o creadas por el usuario.
+pub fn skills_dir() -> PathBuf {
+    app_data_dir().join("skills")
+}
+
+/// Devuelve las raíces de búsqueda ordenadas por prioridad:
+/// `App > Project > Claude > Codex > Antigravity`.
+fn roots(working_dir: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut v = vec![
+        ("App", skills_dir()),
+        ("Project", working_dir.join(".claude").join("skills")),
+        ("Project", working_dir.join(".agents").join("skills")),
+    ];
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let home = PathBuf::from(home);
+        v.push(("Claude", home.join(".claude").join("skills")));
+        v.push(("Codex", home.join(".codex").join("skills")));
+        v.push((
+            "Antigravity",
+            home.join(".gemini").join("antigravity").join("skills"),
+        ));
+    }
+    v
+}
+
+/// Extrae `name` y `description` del bloque YAML frontmatter (`--- ... ---`) de un `SKILL.md`.
+fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>) {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return (None, None);
+    }
+    let (mut name, mut desc) = (None, None);
+    let mut collecting_desc = false;
+    let mut desc_buf = Vec::<String>::new();
+
+    for raw in lines {
+        let trimmed = raw.trim();
+        if trimmed == "---" {
+            break;
+        }
+        if collecting_desc {
+            if raw.starts_with(' ') || raw.starts_with('\t') || trimmed.is_empty() {
+                if !trimmed.is_empty() {
+                    desc_buf.push(trimmed.to_string());
+                }
+                continue;
+            }
+            collecting_desc = false;
+        }
+        let clean = |v: &str| v.trim().trim_matches(['"', '\'']).to_string();
+        if let Some(v) = trimmed.strip_prefix("name:") {
+            name = Some(clean(v));
+        } else if let Some(v) = trimmed.strip_prefix("description:") {
+            let val = v.trim();
+            if val == ">" || val == "|" || val == ">-" || val == "|-" || val.is_empty() {
+                collecting_desc = true;
+            } else {
+                desc = Some(clean(val));
+            }
+        }
+    }
+    if desc.is_none() && !desc_buf.is_empty() {
+        desc = Some(desc_buf.join(" "));
+    }
+    (name, desc)
+}
+
+/// Elimina el bloque YAML frontmatter inicial (`--- ... ---`) de un `SKILL.md` para ahorrar tokens.
+pub(super) fn strip_yaml_frontmatter(text: &str) -> &str {
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if let Some(rest) = trimmed
+        .strip_prefix("---\n")
+        .or_else(|| trimmed.strip_prefix("---\r\n"))
+    {
+        if let Some(end_idx) = rest.find("\n---") {
+            let after = &rest[end_idx + 4..];
+            let after = after
+                .strip_prefix("\r\n")
+                .or_else(|| after.strip_prefix('\n'))
+                .unwrap_or(after);
+            return after.trim_start_matches(['\r', '\n']);
+        }
+    }
+    trimmed
+}
+
+/// Descubre skills disponibles en la app, el proyecto y las carpetas propias de los CLIs.
+/// Gana la primera coincidencia por nombre (`App > Project > Claude > Codex > Antigravity`).
+pub fn discover_skills(working_dir: &Path) -> Vec<SkillInfo> {
+    let mut out: Vec<SkillInfo> = Vec::new();
+    for (source, root) in roots(working_dir) {
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for dir in dirs {
+            let folder = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if folder.starts_with('.') {
+                continue;
+            }
+            let md = dir.join("SKILL.md");
+            let Ok(text) = std::fs::read_to_string(&md) else {
+                continue;
+            };
+            let (fm_name, fm_desc) = parse_frontmatter(&text);
+            let name = fm_name.filter(|n| !n.is_empty()).unwrap_or(folder);
+            if out.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            out.push(SkillInfo {
+                name,
+                description: fm_desc.unwrap_or_default(),
+                path: md,
+                source,
+            });
+        }
+    }
+    out
+}

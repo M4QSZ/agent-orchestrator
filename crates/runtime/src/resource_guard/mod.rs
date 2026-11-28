@@ -1,0 +1,38 @@
+//! Monitor de recursos del sistema (CPU/RAM/disco), cola FIFO de comandos entre procesos,
+//! límites dinámicos de hardware, permisos de subagentes y procesos de terminal activos.
+//!
+//! El muestreo de CPU/RAM/disco funciona de forma nativa sin procesos externos en
+//! Windows, Linux y macOS mediante `sysinfo`.
+
+mod host_limits;
+mod metrics;
+mod process_helpers;
+mod processes;
+mod queue;
+mod subagent;
+
+#[cfg(test)]
+mod tests;
+
+pub use host_limits::{
+    CRITICAL_RAM_FREE_GB, EXCLUSIVE_BRIDGES, HostLimits, compute_host_limits, current_ram_gb,
+    host_limits_cached,
+};
+pub use metrics::{
+    Resources, Thresholds, for_path, is_low_disk_pressure, persisted_snapshot, snapshot, start,
+};
+pub use process_helpers::path_within_workspace;
+pub use processes::{
+    ActiveTerminalProcess, TerminalProcessSource, active_terminal_processes,
+    active_threads_with_child_work, stop_terminal_process,
+};
+pub use queue::{
+    HeavyPermit, QueuedCommand, cancel, jobs, kill_pid_tree, prune_old_jobs, submit,
+    terminal_status, try_permit,
+};
+pub(crate) use queue::kill_process_tree;
+pub use subagent::{
+    SubagentAdmitOutcome, SubagentPermit, exclusive_bridges_for_spec,
+    exclusive_bridges_for_spec_with_mode, is_heavy_local_task, is_heavy_local_task_for_spec,
+    try_subagent_permit, try_subagent_permit_scoped,
+};

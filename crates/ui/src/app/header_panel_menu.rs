@@ -1,0 +1,348 @@
+//! Menú desplegable de paneles derechos y vistas auxiliares en la barra superior.
+
+use super::*;
+
+pub(in crate::app) struct HeaderPanelMenuCtx {
+    pub(in crate::app) view: Entity<AgentCockpitApp>,
+    pub(in crate::app) active_wt: Option<orchestrator_runtime::worktree::WorktreeInfo>,
+    pub(in crate::app) latest_subagent_id: Option<String>,
+    pub(in crate::app) changes_active: bool,
+    pub(in crate::app) media_active: bool,
+    pub(in crate::app) media_count: usize,
+    pub(in crate::app) show_roblox_explorer: bool,
+    pub(in crate::app) roblox_active: bool,
+    pub(in crate::app) roblox_studio_live: bool,
+    pub(in crate::app) subagent_active: bool,
+    pub(in crate::app) subagent_count: usize,
+    pub(in crate::app) account_active: bool,
+    pub(in crate::app) timeline_open: bool,
+    pub(in crate::app) user_turns: usize,
+    pub(in crate::app) has_turns: bool,
+    pub(in crate::app) is_split: bool,
+    pub(in crate::app) wt_isolate: bool,
+    pub(in crate::app) wt_drawer_open: bool,
+    pub(in crate::app) is_fullscreen: bool,
+}
+
+pub(in crate::app) fn attach_header_panel_menu(
+    popover: Popover,
+    ctx: HeaderPanelMenuCtx,
+) -> Popover {
+    let HeaderPanelMenuCtx {
+        view,
+        active_wt,
+        latest_subagent_id,
+        changes_active,
+        media_active,
+        media_count,
+        show_roblox_explorer,
+        roblox_active,
+        roblox_studio_live,
+        subagent_active,
+        subagent_count,
+        account_active,
+        timeline_open,
+        user_turns,
+        has_turns,
+        is_split,
+        wt_isolate,
+        wt_drawer_open,
+        is_fullscreen,
+    } = ctx;
+    popover.content(move |_, _, pop_cx| {
+                                    let dark_now = pop_cx.theme().is_dark();
+                                    let pal = floating_palette(dark_now);
+                                    let pm = pop_cx.theme().muted_foreground;
+                                    let pfg = pop_cx.theme().foreground;
+                                    let active_dot = gpui::Hsla { alpha: 0.85, ..pfg };
+                                    let v1 = view.clone();
+                                    let v2 = view.clone();
+                                    let v3 = view.clone();
+                                    let v4 = view.clone();
+                                    let v5 = view.clone();
+                                    let v6 = view.clone();
+                                    let v7 = view.clone();
+                                    let v8 = view.clone();
+                                    let v9 = view.clone();
+                                    let v10 = view.clone();
+                                    let v12 = view.clone();
+                                    let v13 = view.clone();
+                                    let wt_info = active_wt.clone();
+                                    let sub_pick_id = latest_subagent_id.clone();
+
+                                    let panel_row = |id: &'static str,
+                                                     icon: LucideIconName,
+                                                     label: String,
+                                                     badge: Option<String>,
+                                                     is_on: bool,
+                                                     on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>| {
+                                        let row_hover = pal.row_hover;
+                                        div()
+                                            .id(id)
+                                            .w_full()
+                                            .px_2p5()
+                                            .py(px(6.5))
+                                            .rounded(px(9.))
+                                            .cursor_pointer()
+                                            .when(is_on, |d| d.bg(pal.row_active))
+                                            .hover(move |s| s.bg(row_hover))
+                                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                on_pick(window, cx);
+                                                pop.dismiss(window, cx);
+                                            }))
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_3()
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(Icon::new(icon).size(px(13.)).text_color(if is_on { pfg } else { pm }))
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .truncate()
+                                                                    .text_xs()
+                                                                    .font_weight(if is_on { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL })
+                                                                    .text_color(if is_on { pfg } else { gpui::Hsla { alpha: 0.9, ..pfg } })
+                                                                    .child(label),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_shrink_0()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .when_some(badge, |r, b| {
+                                                                let badge_active = b == "ON" || is_on;
+                                                                r.child(menu_pill_badge(b, badge_active, false, dark_now, pfg, pm))
+                                                            })
+                                                            .when(is_on, |r| {
+                                                                r.child(div().size(px(5.)).rounded_full().bg(active_dot))
+                                                            }),
+                                                    ),
+                                            )
+                                    };
+
+                                    v_flex()
+                                        .w(px(252.))
+                                        .gap(px(2.))
+                                        .child(menu_section_header("PANELES Y VISTAS", pm))
+                                        .child(panel_row(
+                                            "rp-menu-diff",
+                                            LucideIconName::FileText,
+                                            "Revisión de código (Diff)".into(),
+                                            None,
+                                            changes_active,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v1.update(cx, |this, cx| this.open_changes_diff(cx));
+                                            }),
+                                        ))
+                                        .child(panel_row(
+                                            "rp-menu-timeline",
+                                            LucideIconName::List,
+                                            "Línea temporal".into(),
+                                            (user_turns > 0).then(|| user_turns.to_string()),
+                                            timeline_open,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v2.update(cx, |this, cx| {
+                                                    this.chat_timeline_open = !this.chat_timeline_open;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .when(show_roblox_explorer, |col| {
+                                            col.child(panel_row(
+                                                "rp-menu-roblox-explorer",
+                                                LucideIconName::FolderOpen,
+                                                "Explorador de archivos".into(),
+                                                roblox_studio_live.then(|| "Roblox live".into()),
+                                                roblox_active,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v9.update(cx, |this, cx| {
+                                                        this.toggle_roblox_explorer_panel(cx);
+                                                    });
+                                                }),
+                                            ))
+                                        })
+                                        .when(media_count > 0, |col| {
+                                            col.child(panel_row(
+                                                "rp-menu-media",
+                                                LucideIconName::Image,
+                                                "Capturas e imágenes".into(),
+                                                Some(media_count.to_string()),
+                                                media_active,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v3.update(cx, |this, cx| {
+                                                        if this.right_panel_open && this.right_panel_media_open {
+                                                            this.right_panel_media_open = false;
+                                                            this.right_panel_open = false;
+                                                        } else {
+                                                            this.subagent_view = None;
+                                                            this.right_panel_changes_open = false;
+                                                            this.right_panel_roblox_open = false;
+                                                            this.right_panel_media_open = true;
+                                                            this.right_panel_open = true;
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                            ))
+                                        })
+                                        .when_some(sub_pick_id, |col, sid| {
+                                            col.child(panel_row(
+                                                "rp-menu-subagents",
+                                                LucideIconName::Bot,
+                                                "Subagentes en vivo".into(),
+                                                Some(subagent_count.to_string()),
+                                                subagent_active,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    let sid = sid.clone();
+                                                    v7.update(cx, |this, cx| {
+                                                        if this.right_panel_open && this.subagent_view.is_some() {
+                                                            this.subagent_view = None;
+                                                            this.right_panel_open = false;
+                                                        } else {
+                                                            this.right_panel_changes_open = false;
+                                                            this.right_panel_media_open = false;
+                                                            this.right_panel_roblox_open = false;
+                                                            this.subagent_view = Some(sid);
+                                                            this.right_panel_open = true;
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                            ))
+                                        })
+                                        .child(panel_row(
+                                            "rp-menu-account",
+                                            LucideIconName::User,
+                                            "Cuenta y cuotas".into(),
+                                            None,
+                                            account_active,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v4.update(cx, |this, cx| {
+                                                    if this.right_panel_open && !this.right_panel_changes_open && !this.right_panel_media_open && !this.right_panel_roblox_open && this.subagent_view.is_none() {
+                                                        this.right_panel_open = false;
+                                                    } else {
+                                                        this.subagent_view = None;
+                                                        this.right_panel_changes_open = false;
+                                                        this.right_panel_media_open = false;
+                                                        this.right_panel_roblox_open = false;
+                                                        this.right_panel_open = true;
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_divider(dark_now))
+                                        .child(panel_row(
+                                            "rp-menu-triage-inbox",
+                                            LucideIconName::List,
+                                            "Bandeja Triage (Inbox)".into(),
+                                            None,
+                                            false,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v10.update(cx, |this, cx| {
+                                                    this.active_modal = Some(ActiveModal::TriageInbox);
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .child(panel_row(
+                                            "rp-menu-blind-compare",
+                                            LucideIconName::Zap,
+                                            "Comparativa A/B ciega".into(),
+                                            None,
+                                            false,
+                                            std::rc::Rc::new(move |window, cx| {
+                                                v12.update(cx, |this, cx| {
+                                                    this.open_blind_compare_modal("", window, cx);
+                                                });
+                                            }),
+                                        ))
+                                        .child(panel_row(
+                                            "rp-menu-git-publish",
+                                            LucideIconName::FileText,
+                                            "Git Publish (Commit / PR)".into(),
+                                            None,
+                                            false,
+                                            std::rc::Rc::new(move |window, cx| {
+                                                v13.update(cx, |this, cx| {
+                                                    this.open_git_publish_modal(window, cx);
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_divider(dark_now))
+                                        .child(panel_row(
+                                            "rp-menu-fullscreen",
+                                            if is_fullscreen {
+                                                LucideIconName::Minimize
+                                            } else {
+                                                LucideIconName::Maximize
+                                            },
+                                            if is_fullscreen {
+                                                "Salir de pantalla completa".into()
+                                            } else {
+                                                "Pantalla completa".into()
+                                            },
+                                            Some(if is_fullscreen { "ON".into() } else { "F11".into() }),
+                                            is_fullscreen,
+                                            std::rc::Rc::new(move |window, _| {
+                                                window.toggle_fullscreen();
+                                            }),
+                                        ))
+                                        .when(has_turns, |col| {
+                                            col.child(panel_row(
+                                                "rp-menu-split-fork",
+                                                LucideIconName::Copy,
+                                                "Vista dividida (Bifurcar)".into(),
+                                                None,
+                                                is_split,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v8.update(cx, |this, cx| {
+                                                        this.fork_active_thread(cx);
+                                                    });
+                                                }),
+                                            ))
+                                        })
+                                        .child(panel_row(
+                                            "rp-menu-wt-toggle",
+                                            LucideIconName::FolderOpen,
+                                            "Aislar próximo chat (Worktree)".into(),
+                                            Some(if wt_isolate { "ON".into() } else { "OFF".into() }),
+                                            wt_isolate,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v5.update(cx, |this, cx| {
+                                                    this.isolate_next_chat_worktree = !this.isolate_next_chat_worktree;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                        ))
+                                        .when_some(wt_info, |col, wt| {
+                                            let short_branch: String = wt.branch.strip_prefix("cockpit/").unwrap_or(&wt.branch).chars().take(16).collect();
+                                            col.child(panel_row(
+                                                "rp-menu-wt-drawer",
+                                                LucideIconName::FileText,
+                                                format!("Worktree: {short_branch}"),
+                                                Some("Diff/PR".into()),
+                                                wt_drawer_open,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v6.update(cx, |this, cx| {
+                                                        this.worktree_diff_open = !this.worktree_diff_open;
+                                                        if this.worktree_diff_open {
+                                                            this.refresh_active_worktree_diff();
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                            ))
+                                        })
+    })
+}

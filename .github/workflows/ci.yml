@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-check-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run core & runtime unit tests
+        run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
+
+      - name: Check desktop UI crate
+        run: cargo check -p orchestrator-ui
+
+  web-and-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax-check JS/MJS scripts
+        run: npm run lint
+
+      - name: Run web showcase tests
+        run: node --test web/showcase_logic.test.mjs

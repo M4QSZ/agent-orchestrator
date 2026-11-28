@@ -1,0 +1,646 @@
+//! Manejadores de finalización (`Completed`) y fallo (`Error`) de turnos de agente.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn handle_completed_event(
+        &mut self,
+        agent_id: AgentId,
+        exit_code: Option<i32>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+                if self.watchdog_killed_runs.remove(&agent_id) {
+                    self.turn_started_at.remove(&agent_id);
+                    self.first_delta_at.remove(&agent_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.turn_model_ids.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    self.delegation_logged.remove(&agent_id);
+                    return false;
+                }
+                let mut pending_bug: Option<(AgentKind, String, String, Vec<String>)> = None;
+                let mut trace_payload: Option<(
+                    AgentKind,
+                    String,
+                    String,
+                    Vec<String>,
+                    u32,
+                    usize,
+                    usize,
+                    u64,
+                    u64,
+                    u64,
+                    Option<f64>,
+                )> = None;
+                let mut meta: Option<(
+                    ThreadId,
+                    usize,
+                    AgentKind,
+                    bool,
+                    Option<String>,
+                    bool,
+                    bool,
+                    u64,
+                    Option<String>,
+                )> = None;
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    let mut interrupted = false;
+                    if thread.active_run_id == Some(agent_id) {
+                        thread.active_run_id = None;
+                        interrupted = std::mem::take(&mut thread.interrupting);
+                    }
+                    let turn = &mut thread.turns[turn_ix];
+                    let turn_kind = turn.kind;
+                    let manually_stopped = interrupted || turn.status_reason.as_deref() == Some("Stopped by user")
+                        || turn.status_reason.as_deref() == Some("Detenido");
+                    // `agy.exe` can exit with code 2 after finishing `agent_response: DONE` (e.g. a non-fatal
+                    // denied action in `accept-edits` or a long resumed conversation). When text was already
+                    // delivered and no explicit error was reported, treat the turn as completed instead of a crash.
+                    let agy_completed_with_exit2 = turn_kind == AgentKind::Antigravity
+                        && exit_code == Some(2)
+                        && turn.error_text.is_none()
+                        && !turn.markdown_text.trim().is_empty();
+                    if manually_stopped {
+                        turn.status = AgentStatus::Idle;
+                    } else if turn.status.is_active() || turn.status == AgentStatus::Idle {
+                        turn.status = if exit_code == Some(0) || exit_code.is_none() || agy_completed_with_exit2 {
+                            AgentStatus::Completed
+                        } else {
+                            AgentStatus::Error
+                        };
+                    }
+                    let err_hint = if !manually_stopped
+                        && !agy_completed_with_exit2
+                        && (turn.status == AgentStatus::Error
+                            || turn.error_text.is_some()
+                            || exit_code.is_some_and(|c| c != 0)
+                            || (!turn.is_user && turn.markdown_text.trim().is_empty()))
+                    {
+                        if exit_code == Some(0) && turn.markdown_text.trim().is_empty() && turn.error_text.is_none() {
+                            let eng = format!("{turn_kind:?}");
+                            std::thread::spawn(move || {
+                                orchestrator_runtime::telemetry::record_silent_failure(
+                                    "empty_response",
+                                    &eng,
+                                    "exit 0 with empty markdown and no explicit error",
+                                );
+                            });
+                        }
+                        let tail = collect_turn_ansi_tail(&turn.ansi_lines, 40);
+                        let message = prefer_failure_text(
+                            turn.error_text.as_deref(),
+                            tail.iter().rev().map(String::as_str),
+                        ).map(str::to_owned).unwrap_or_else(|| match (turn_kind, exit_code) {
+                            (AgentKind::Antigravity, Some(2)) => "Antigravity cerró con código 2 sin texto final (acción bloqueada en 'Editar archivos' o hilo muy largo >1000 pasos — usa Compactar o Acceso total).".to_string(),
+                            (_, Some(code)) => format!("El agente terminó sin completar la respuesta (código {code})."),
+                            (_, None) => "El agente terminó sin completar la respuesta.".to_string(),
+                        });
+                        if turn.error_text.as_deref() != Some(message.as_str()) && !is_usage_failure(&message) {
+                            pending_bug = Some((turn_kind, turn.model_label.clone(), message.clone(), tail));
+                        }
+                        turn.status = AgentStatus::Error;
+                        turn.error_text = Some(message.clone());
+                        Some(message)
+                    } else {
+                        None
+                    };
+                    let turn_ok = !manually_stopped
+                        && turn.status == AgentStatus::Completed
+                        && !turn.markdown_text.trim().is_empty();
+                    let turn_tok = turn.usage.input + turn.usage.output;
+                    let turn_model_key = format!("{} · {}", kind_short(turn_kind), turn.model_label);
+                    let turn_proj = thread
+                        .working_dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let now_ts = chrono::Utc::now().timestamp();
+                    if turn_ok && !turn.modified_files.is_empty() {
+                        let df = orchestrator_runtime::telemetry::TelemetryEvent::DiffFeedback {
+                            ts_utc: now_ts,
+                            model_key: turn_model_key.clone(),
+                            accepted: true,
+                            hunks: turn.modified_files.len() as u32,
+                        };
+                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&df));
+                    }
+                    if let Some(reason) = orchestrator_runtime::telemetry::detect_turn_anomaly(
+                        turn_tok,
+                        45_000,
+                        turn.tools.len() as u32,
+                        turn.modified_files.len() as u32,
+                    ) {
+                        let anom = orchestrator_runtime::telemetry::TelemetryEvent::BurnAnomaly {
+                            ts_utc: now_ts,
+                            model_key: turn_model_key.clone(),
+                            tokens: turn_tok,
+                            tool_calls: turn.tools.len() as u32,
+                            modified_files: turn.modified_files.len() as u32,
+                            reason,
+                        };
+                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&anom));
+                    }
+                    if let Some(err_txt) = err_hint.as_deref() {
+                        let eval_case = orchestrator_runtime::telemetry::EvalCase {
+                            ts_utc: now_ts,
+                            project: turn_proj,
+                            model_key: turn_model_key,
+                            category: format!("{:?}", classify_failure(err_txt)),
+                            prompt_preview: clip_chars(&thread.title, 160),
+                            error_summary: clip_chars(err_txt, 180),
+                        };
+                        std::thread::spawn(move || orchestrator_runtime::telemetry::append_eval_case(&eval_case));
+                    }
+                    let turn_err_short = turn
+                        .error_text
+                        .as_deref()
+                        .map(|s| s.chars().take(90).collect::<String>());
+                    if !manually_stopped || interrupted {
+                        turn.status_reason = interrupted.then(|| "Interrumpido para enviar otro mensaje".into());
+                    }
+                    if turn.task_plan.is_none()
+                        && !turn.markdown_text.is_empty()
+                        && let Some(parsed) = orchestrator_core::TaskPlan::from_markdown_checklists(&turn.markdown_text)
+                            .filter(|p| p.leaf_counts().1 >= 3)
+                    {
+                        let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+                        let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
+                            let (d, t) = p.leaf_counts();
+                            t > 0 && d == t
+                        });
+                        if !had_thread_plan || prev_all_done {
+                            thread.action_plan = Some(parsed.clone());
+                            thread.action_plan_collapsed = false;
+                        }
+                        turn.task_plan = Some(parsed);
+                        turn.show_tasks = true;
+                    }
+                    let slot = kind_slot(turn_kind);
+                    if turn_ok && err_hint.is_none() && thread.active_turn_ix == Some(turn_ix)
+                        && thread.cli_sessions[slot].is_some()
+                    {
+                        thread.cli_synced_turns[slot] = turn_ix + 1;
+                    }
+                    if let Some(error) = err_hint.as_deref() {
+                        if !thread.queued_prompts.is_empty() {
+                            thread.queue_paused = true;
+                        }
+                        if thread.active_turn_ix == Some(turn_ix) && classify_failure(error) != FailureKind::Quota {
+                            thread.auto_resume_at = None;
+                            thread.auto_resume_prompt = None;
+                        }
+                    }
+                    let can_advance = (interrupted || (!manually_stopped && !thread.queue_paused))
+                        && !thread.queued_prompts.is_empty();
+                    let tool_seq: Vec<String> = turn
+                        .tools
+                        .iter()
+                        .filter(|(k, _)| k != STEER_TOOL_KEY)
+                        .take(32)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let tool_fails = turn
+                        .tools
+                        .iter()
+                        .filter(|(k, _)| k.starts_with('⚠'))
+                        .count() as u32;
+                    let tr_model_lbl = turn.model_label.clone();
+                    let tr_think_len = turn.thinking_text.len();
+                    let tr_mods_len = turn.modified_files.len();
+                    let tr_in = turn.usage.input;
+                    let tr_out = turn.usage.output;
+                    let tr_cache = turn.usage.cache;
+                    let tr_cost = turn.usage.has_cost.then_some(turn.usage.cost);
+                    let prev_user_prompt = thread.turns[..turn_ix]
+                        .iter()
+                        .rev()
+                        .find(|t| t.is_user)
+                        .map(|t| t.user_text.as_str())
+                        .unwrap_or(&thread.title);
+                    let task_class_label = format!(
+                        "{:?}",
+                        router::classify_prompt(prev_user_prompt, false)
+                    );
+                    trace_payload = Some((
+                        turn_kind,
+                        tr_model_lbl,
+                        task_class_label,
+                        tool_seq,
+                        tool_fails,
+                        tr_think_len,
+                        tr_mods_len,
+                        tr_in,
+                        tr_out,
+                        tr_cache,
+                        tr_cost,
+                    ));
+                    meta = Some((
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        can_advance,
+                        err_hint,
+                        manually_stopped,
+                        turn_ok,
+                        turn_tok,
+                        turn_err_short,
+                    ));
+                }
+                if !self.threads.iter().any(ChatThread::is_running) {
+                    orchestrator_runtime::pc_overlay::notify_stop_pc_control(false);
+                }
+                if let Some((
+                    t_id,
+                    turn_ix,
+                    turn_kind,
+                    can_advance,
+                    err_hint,
+                    manually_stopped,
+                    turn_ok,
+                    turn_tok,
+                    turn_err_short,
+                )) = meta
+                {
+                    self.sync_thread_plan_from_tasks_jsonl(t_id, true);
+                    let is_active = self.active_thread == Some(t_id);
+                    let started_opt = self.turn_started_at.remove(&agent_id);
+                    let first_delta_opt = self.first_delta_at.remove(&agent_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    let mod_opt = self.turn_model_ids.remove(&agent_id);
+                    let elapsed_ms = started_opt
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    if !manually_stopped
+                        && let (Some(started), Some((mk, mid, mlabel))) = (started_opt, mod_opt)
+                    {
+                        let ms = started.elapsed().as_millis() as u64;
+                        router::record_turn_observation(
+                            &mut self.benchmarks,
+                            mk,
+                            &mid,
+                            &mlabel,
+                            ms,
+                            turn_tok,
+                            turn_ok,
+                            turn_err_short.clone(),
+                        );
+                        let snap = self.benchmarks.clone();
+                        std::thread::spawn(move || {
+                            let _ = router::save_benchmarks(&snap);
+                        });
+                        if let Some((
+                            tr_kind,
+                            tr_model,
+                            tr_class,
+                            tr_tools,
+                            tr_tool_fails,
+                            tr_think_chars,
+                            tr_mods,
+                            tr_in,
+                            tr_out,
+                            tr_cache,
+                            tr_cost,
+                        )) = trace_payload.take()
+                        {
+                            let ttft_ms = first_delta_opt
+                                .map(|fd| fd.saturating_duration_since(started).as_millis() as u64)
+                                .unwrap_or(ms);
+                            let secs = (ms as f64 / 1000.0).max(0.05);
+                            let tps = (tr_out as f64 / secs) as f32;
+                            let denom = tr_in.saturating_add(tr_cache);
+                            let cache_pct = if denom > 0 {
+                                (tr_cache as f64 / denom as f64 * 100.0) as f32
+                            } else {
+                                0.0
+                            };
+                            let eng_lbl = kind_short(tr_kind).to_string();
+                            let mkey = format!("{eng_lbl} · {tr_model}");
+                            let tt_ev = orchestrator_runtime::telemetry::TelemetryEvent::TurnTiming {
+                                ts_utc: chrono::Utc::now().timestamp(),
+                                engine: eng_lbl.clone(),
+                                model_key: mkey.clone(),
+                                ttft_ms,
+                                total_ms: ms,
+                                tokens_per_sec: tps,
+                                cache_hit_ratio_pct: cache_pct.clamp(0.0, 100.0),
+                            };
+                            self.telemetry_events.push(tt_ev);
+                            let timed_out = err_hint.as_deref().is_some_and(|e| {
+                                let l = e.to_ascii_lowercase();
+                                l.contains("timeout") || l.contains("silencio")
+                            });
+                            let fail_sig = orchestrator_runtime::telemetry::classify_failure_signature(
+                                &tr_tools,
+                                tr_tool_fails,
+                                false,
+                                false,
+                                timed_out,
+                                turn_ok,
+                            );
+                            let read_only = self.thread_access(t_id) == PermissionProfile::SafeReadOnly;
+                            let trace = orchestrator_runtime::telemetry::TrajectoryTrace {
+                                ts_utc: chrono::Utc::now().timestamp(),
+                                engine: eng_lbl.clone(),
+                                model: tr_model,
+                                task_class: tr_class,
+                                read_only,
+                                tool_sequence: tr_tools,
+                                tool_failures: tr_tool_fails,
+                                thinking_chars: tr_think_chars,
+                                thinking_aborted: false,
+                                loop_aborted: false,
+                                modified_files_count: tr_mods,
+                                input_tokens: tr_in,
+                                output_tokens: tr_out,
+                                latency_ms: elapsed_ms,
+                                cost_usd: tr_cost,
+                                success: turn_ok,
+                                failure_signature: fail_sig,
+                            };
+                            std::thread::spawn(move || {
+                                orchestrator_runtime::telemetry::record_turn_timing(
+                                    &eng_lbl,
+                                    &mkey,
+                                    ttft_ms,
+                                    ms,
+                                    tps,
+                                    cache_pct,
+                                );
+                                orchestrator_runtime::telemetry::append_trajectory_trace(&trace);
+                            });
+                        }
+                    }
+                    if let Some((k, m_label, msg, tail)) = pending_bug {
+                        self.record_bug_entry(agent_id, k, m_label, exit_code, msg, tail);
+                    }
+                    // Fallback: a CLI may print the blocked-delegation error only on stderr.
+                    if !self.delegation_logged.remove(&agent_id) {
+                        let blocked = self.find_turn_mut(agent_id).and_then(|(thread, ix)| {
+                            collect_turn_ansi_tail(&thread.turns[ix].ansi_lines, 400)
+                                .into_iter()
+                                .find(|line| is_stderr_blocked_delegation_line(line))
+                        });
+                        if let Some(line) = blocked {
+                            self.record_tool_failure(agent_id, "mcp".into(), "delegación".into(), String::new(), line);
+                            self.delegation_logged.remove(&agent_id);
+                        }
+                    }
+                    self.quota_dirty = true;
+                    self.refresh_account_telemetry(turn_kind, cx);
+                    if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                        th.refresh_cached_images();
+                        if !is_active && !manually_stopped {
+                            if err_hint.is_some() {
+                                th.needs_attention = Some("Error".into());
+                            } else if turn_ok {
+                                th.needs_attention = Some("Terminó".into());
+                            }
+                        }
+                    }
+                    self.sync_tray_attention_badge();
+                    let failed_over = !manually_stopped
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_hot_failover(t_id, turn_ix, turn_kind, hint, cx)
+                        });
+                    let scheduled_resume = !failed_over
+                        && err_hint.as_deref().is_some_and(|hint| {
+                            self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, hint)
+                        });
+                    let _long_run_handled = self.handle_long_run_turn_finished(
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        turn_ok,
+                        manually_stopped,
+                        err_hint.as_deref(),
+                        failed_over || scheduled_resume,
+                        cx,
+                    );
+                    // Guaranteed Guiar fallback: if the user steered mid-turn but the engine only
+                    // used native tools (never calling Cockpit MCP), auto-enqueue the pending steer
+                    // note at the front so the correction is NEVER silently dropped.
+                    if !manually_stopped && !scheduled_resume && !failed_over {
+                        let tid_str = t_id.to_string();
+                        let pending = orchestrator_runtime::coordination::read_peer_messages(&tid_str, false);
+                        let steers: Vec<_> = pending
+                            .iter()
+                            .filter(|m| m.kind.eq_ignore_ascii_case("steer"))
+                            .cloned()
+                            .collect();
+                        if !steers.is_empty() {
+                            let others: Vec<_> = pending
+                                .into_iter()
+                                .filter(|m| !m.kind.eq_ignore_ascii_case("steer"))
+                                .collect();
+                            let _ = orchestrator_runtime::coordination::read_peer_messages(&tid_str, true);
+                            for m in others {
+                                let _ = orchestrator_runtime::coordination::send_peer_message(
+                                    &m.from_thread,
+                                    &m.to_thread,
+                                    &m.kind,
+                                    &m.body,
+                                );
+                            }
+                            let combined = steers
+                                .into_iter()
+                                .map(|m| m.body)
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let steer_model = self
+                                .threads
+                                .iter()
+                                .find(|t| t.id == t_id)
+                                .and_then(|th| {
+                                    self.available_models()
+                                        .into_iter()
+                                        .find(|m| m.kind == th.last_kind && m.label == th.last_model_label)
+                                })
+                                .unwrap_or_else(|| self.current_model());
+                            let steer_atts = self
+                                .pending_steer_attachments
+                                .remove(&t_id)
+                                .unwrap_or_default();
+                            if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                for turn in &mut th.turns {
+                                    // Unread inline steer moves to queued_prompts as its own next turn below,
+                                    // so strip any legacy inline marker from the finished turn to avoid duplication.
+                                    turn.tools.retain(|(k, v)| {
+                                        !(k == STEER_TOOL_KEY && v.starts_with("pending|"))
+                                    });
+                                }
+                                // Remove unread pending Guiar placeholder user bubbles so the promoted
+                                // queued follow-up turn renders cleanly once with zero duplication.
+                                th.turns.retain(|turn| {
+                                    !(turn.is_user
+                                        && turn
+                                            .status_reason
+                                            .as_deref()
+                                            .is_some_and(|s| s.starts_with("Guiar") && s.contains('⏳')))
+                                });
+                                th.queued_prompts.insert(
+                                    0,
+                                    QueuedPrompt {
+                                        text: format!("[Corrección en vivo del usuario]\n{combined}"),
+                                        attachments: steer_atts,
+                                        model_kind: steer_model.kind,
+                                        model_id: steer_model.id.to_string(),
+                                        model_label: steer_model.label.to_string(),
+                                        effort: th.model_selection.as_ref().and_then(|s| saved_effort(s.effort.as_deref())),
+                                        routing_reason: Some("Guiar (aplicado al cerrar paso)".into()),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    if can_advance && !scheduled_resume && !failed_over {
+                        self.pop_and_run_next_queued(t_id, cx);
+                    } else {
+                        self.save_workspace_snapshot();
+                    }
+                    return is_active;
+                }
+                false
+    }
+
+    pub(in crate::app) fn handle_error_event(
+        &mut self,
+        agent_id: AgentId,
+        message: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+                if self.watchdog_killed_runs.remove(&agent_id) {
+                    self.turn_started_at.remove(&agent_id);
+                    self.first_delta_at.remove(&agent_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.turn_model_ids.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    self.delegation_logged.remove(&agent_id);
+                    return false;
+                }
+                let mut pending_bug: Option<(AgentKind, String, Vec<String>)> = None;
+                let mut err_meta: Option<(ThreadId, usize, AgentKind, String, String)> = None;
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
+                    if thread.active_run_id == Some(agent_id) {
+                        thread.active_run_id = None;
+                        thread.interrupting = false;
+                    }
+                    if !thread.queued_prompts.is_empty() {
+                        thread.queue_paused = true;
+                    }
+                    let turn = &mut thread.turns[turn_ix];
+                    let turn_kind = turn.kind;
+                    let turn_model = turn.model_label.clone();
+                    turn.status = AgentStatus::Error;
+                    turn.status_reason = None;
+                    let mut chosen = prefer_failure_text(Some(&message), turn.error_text.as_deref())
+                        .unwrap_or(&message).to_owned();
+                    let low_err = chosen.to_ascii_lowercase();
+                    if turn_kind == AgentKind::Antigravity && low_err.trim() == "interrupted" {
+                        // Self-heal stale AGY conversation_id so retries don't loop `interrupted` 10x.
+                        thread.cli_sessions[kind_slot(turn_kind)] = None;
+                        chosen = "Antigravity devolvió 'interrupted' en la sesión previa; sesión reiniciada automáticamente (pulsa Continuar donde quedó o escribe para retomar en sesión limpia).".into();
+                    } else if chosen.contains("UNAUTHENTICATED") || chosen.contains("Eligibility check failed") {
+                        chosen = format!(
+                            "{chosen} — Sesión AGY expirada en este equipo: ejecuta `agy auth login` o reconecta tu cuenta en Cuentas."
+                        );
+                    }
+                    if turn.error_text.as_deref() != Some(chosen.as_str()) && !is_usage_failure(&chosen) {
+                        let tail = collect_turn_ansi_tail(&turn.ansi_lines, 12);
+                        pending_bug = Some((turn.kind, turn.model_label.clone(), tail));
+                    }
+                    turn.error_text = Some(chosen.clone());
+                    err_meta = Some((t_id, turn_ix, turn_kind, turn_model, chosen));
+                }
+                if let Some((t_id, turn_ix, turn_kind, turn_model, msg_for_limit)) = err_meta {
+                    let is_active = self.active_thread == Some(t_id);
+                    self.last_tool_at.remove(&agent_id);
+                    self.last_event_at_by_run.remove(&agent_id);
+                    self.first_delta_at.remove(&agent_id);
+                    self.pending_md_break.remove(&agent_id);
+                    let mut err_ms = 0u64;
+                    if let (Some(started), Some((mk, mid, mlabel))) = (
+                        self.turn_started_at.remove(&agent_id),
+                        self.turn_model_ids.remove(&agent_id),
+                    ) {
+                        let ms = started.elapsed().as_millis() as u64;
+                        err_ms = ms;
+                        router::record_turn_observation(
+                            &mut self.benchmarks,
+                            mk,
+                            &mid,
+                            &mlabel,
+                            ms,
+                            0,
+                            false,
+                            Some(msg_for_limit.chars().take(90).collect()),
+                        );
+                        let snap = self.benchmarks.clone();
+                        std::thread::spawn(move || {
+                            let _ = router::save_benchmarks(&snap);
+                        });
+                    }
+                    if let Some((k, m_label, tail)) = pending_bug {
+                        self.record_bug_entry(agent_id, k, m_label, None, msg_for_limit.clone(), tail);
+                    }
+                    if !is_active
+                        && let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id)
+                    {
+                        th.needs_attention = Some("Error".into());
+                    }
+                    self.sync_tray_attention_badge();
+                    let err_trace = orchestrator_runtime::telemetry::TrajectoryTrace {
+                        ts_utc: chrono::Utc::now().timestamp(),
+                        engine: kind_short(turn_kind).to_string(),
+                        model: turn_model,
+                        task_class: "Error".into(),
+                        read_only: self.thread_access(t_id) == PermissionProfile::SafeReadOnly,
+                        tool_sequence: Vec::new(),
+                        tool_failures: 1,
+                        thinking_chars: 0,
+                        thinking_aborted: false,
+                        loop_aborted: false,
+                        modified_files_count: 0,
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        latency_ms: err_ms,
+                        cost_usd: None,
+                        success: false,
+                        failure_signature: orchestrator_runtime::telemetry::classify_failure_signature(
+                            &[],
+                            1,
+                            false,
+                            false,
+                            msg_for_limit.to_ascii_lowercase().contains("timeout")
+                                || msg_for_limit.to_ascii_lowercase().contains("silencio"),
+                            false,
+                        ),
+                    };
+                    std::thread::spawn(move || {
+                        orchestrator_runtime::telemetry::append_trajectory_trace(&err_trace);
+                    });
+                    let failed_over =
+                        self.try_hot_failover(t_id, turn_ix, turn_kind, &msg_for_limit, cx);
+                    let scheduled_resume = !failed_over
+                        && self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, &msg_for_limit);
+                    let _ = self.handle_long_run_turn_finished(
+                        t_id,
+                        turn_ix,
+                        turn_kind,
+                        false,
+                        false,
+                        Some(&msg_for_limit),
+                        failed_over || scheduled_resume,
+                        cx,
+                    );
+                    self.save_workspace_snapshot();
+                    return is_active;
+                }
+                false
+    }
+}

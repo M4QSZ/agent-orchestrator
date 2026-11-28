@@ -1,0 +1,298 @@
+//! Almacenamiento dividido (`workspace_index.json` + `sessions/<id>.jsonl`) y carga multinivel.
+
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+
+use crate::skills::app_data_dir;
+
+use super::backups::{
+    ensure_session_jsonl_backup_exists, move_session_to_trash, read_session_jsonl_safe,
+    reconstruct_thread_from_turns, rotate_index_backups, rotate_session_jsonl_backup,
+    serialize_turns_jsonl,
+};
+use super::io::{
+    atomic_write_bytes_inner, backups_dir_in, compact_state_for_disk, hash_turns,
+    load_workspace_state_from, session_jsonl_bak_path_in, session_jsonl_path_in, sessions_dir_in,
+    workspace_index_bak_path_in,
+};
+use super::recovery_agy::{hydrate_turns_from_agy_conv_in, user_home_dir};
+use super::types::{SavedThread, SavedWorkspaceState};
+
+/// Guarda los metadatos en `workspace_index.json` y los turnos de cada hilo en
+/// `sessions/<id>.jsonl` (con ruta rápida append-only cuando solo hay turnos nuevos).
+/// Protege ante apagones rotando `.bak` + `backups/` y enviando sesiones huérfanas a `sessions/trash/`.
+pub fn save_split_workspace_state_in(
+    base_dir: &Path,
+    state: &SavedWorkspaceState,
+    durable: bool,
+    thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut compacted = state.clone();
+    compact_state_for_disk(&mut compacted);
+
+    let sdir = sessions_dir_in(base_dir);
+    std::fs::create_dir_all(&sdir).map_err(|e| e.to_string())?;
+
+    let mut active_files = std::collections::HashSet::<PathBuf>::new();
+    let mut active_baks = std::collections::HashSet::<PathBuf>::new();
+    let mut cache_ref = thread_cache;
+
+    for thread in &mut compacted.threads {
+        let spath = session_jsonl_path_in(base_dir, &thread.id);
+        let bak_path = session_jsonl_bak_path_in(base_dir, &thread.id);
+        active_files.insert(spath.clone());
+        active_baks.insert(bak_path.clone());
+        let full_hash = hash_turns(&thread.turns);
+        let new_len = thread.turns.len();
+
+        let prev = cache_ref
+            .as_deref()
+            .and_then(|m| m.get(&thread.id).copied());
+
+        if let Some((prev_len, prev_hash)) = prev {
+            if prev_len == new_len && prev_hash == full_hash && spath.is_file() {
+                thread.turns.clear();
+                continue;
+            }
+            // Ruta rápida append-only: el prefijo no cambió y solo se agregaron turnos nuevos.
+            if new_len > prev_len
+                && spath.is_file()
+                && hash_turns(&thread.turns[..prev_len]) == prev_hash
+            {
+                ensure_session_jsonl_backup_exists(base_dir, &thread.id);
+                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&spath) {
+                    let mut ok = true;
+                    for turn in &thread.turns[prev_len..] {
+                        if let Ok(line) = serde_json::to_string(turn) {
+                            if writeln!(f, "{line}").is_err() {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok && f.flush().is_ok() && f.sync_all().is_ok() {
+                        if let Some(m) = cache_ref.as_deref_mut() {
+                            m.insert(thread.id.clone(), (new_len, full_hash));
+                        }
+                        thread.turns.clear();
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Reescritura completa duradera con respaldo `.jsonl.bak` y guardia anti-borrado.
+        let buf = serialize_turns_jsonl(&thread.turns);
+        if rotate_session_jsonl_backup(base_dir, &thread.id, &buf, new_len, true) {
+            atomic_write_bytes_inner(&spath, &buf, true)?;
+            if let Some(m) = cache_ref.as_deref_mut() {
+                m.insert(thread.id.clone(), (new_len, full_hash));
+            }
+        }
+        thread.turns.clear();
+    }
+
+    // Escribir el índice ligero `workspace_index.json` siempre con `sync_all` anti-apagón.
+    let index_bytes = serde_json::to_vec(&compacted).map_err(|e| e.to_string())?;
+    let _ = durable;
+    rotate_index_backups(base_dir, &index_bytes, compacted.threads.len(), true);
+    atomic_write_bytes_inner(&base_dir.join("workspace_index.json"), &index_bytes, true)?;
+
+    // Mover sesiones no referenciadas a `sessions/trash/` para evitar pérdida permanente.
+    if let Ok(rd) = std::fs::read_dir(&sdir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str());
+            if ext == Some("jsonl") && !active_files.contains(&p) {
+                move_session_to_trash(base_dir, &p);
+            } else if ext == Some("bak") && !active_baks.contains(&p) {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Carga `workspace_index.json` + `sessions/<id>.jsonl` con recuperación en 5 niveles:
+/// 1. `workspace_index.json`
+/// 2. `workspace_index.json.bak`
+/// 3. Última instantánea válida en `backups/workspace_index-*.json`
+/// 4. Archivo monolítico heredado `workspace_state.json`
+/// 5. Reconstrucción automática de sesiones huérfanas en `sessions/*.jsonl`.
+pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
+    let index_path = base_dir.join("workspace_index.json");
+    let mut loaded_from_fallback = false;
+    let mut state_opt: Option<SavedWorkspaceState> = None;
+
+    // Nivel 1: índice principal `workspace_index.json`.
+    if index_path.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&index_path) {
+            if let Ok(st) = serde_json::from_str::<SavedWorkspaceState>(&raw) {
+                state_opt = Some(st);
+            }
+        }
+        if state_opt.is_none() {
+            let bdir = backups_dir_in(base_dir);
+            if std::fs::create_dir_all(&bdir).is_ok() {
+                let ts = Utc::now().timestamp();
+                let _ = std::fs::copy(
+                    &index_path,
+                    bdir.join(format!("workspace_index.corrupt.{ts}.json")),
+                );
+            }
+            loaded_from_fallback = true;
+        }
+    } else {
+        loaded_from_fallback = true;
+    }
+
+    // Nivel 2: respaldo verificado `workspace_index.json.bak`.
+    if state_opt.is_none() {
+        let bak = workspace_index_bak_path_in(base_dir);
+        if let Some(st) = load_workspace_state_from(&bak) {
+            state_opt = Some(st);
+            loaded_from_fallback = true;
+        }
+    }
+
+    // Nivel 3: instantánea rotativa más reciente en `backups/workspace_index-*.json`.
+    if state_opt.is_none() {
+        let bdir = backups_dir_in(base_dir);
+        if let Ok(rd) = std::fs::read_dir(&bdir) {
+            let mut snaps: Vec<(std::time::SystemTime, PathBuf)> = rd
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if !name.starts_with("workspace_index-") || !name.ends_with(".json") {
+                        return None;
+                    }
+                    let mtime = e.metadata().ok()?.modified().ok()?;
+                    Some((mtime, e.path()))
+                })
+                .collect();
+            snaps.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, snap_path) in snaps {
+                if let Some(st) = load_workspace_state_from(&snap_path) {
+                    state_opt = Some(st);
+                    loaded_from_fallback = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Nivel 4: archivo monolítico heredado `workspace_state.json`.
+    if state_opt.is_none() {
+        if let Some(st) = load_workspace_state_from(&base_dir.join("workspace_state.json")) {
+            state_opt = Some(st);
+            loaded_from_fallback = true;
+        }
+    }
+
+    // Nivel 5: si no existe ningún índice, comprobar si hay sesiones recuperables en `sessions/`.
+    let sdir = sessions_dir_in(base_dir);
+    let has_session_files = std::fs::read_dir(&sdir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            let p = e.path();
+            p.is_file() && p.extension().and_then(|x| x.to_str()) == Some("jsonl")
+        });
+    let mut state = match state_opt {
+        Some(st) => st,
+        None if has_session_files => {
+            loaded_from_fallback = true;
+            SavedWorkspaceState::default()
+        }
+        None => return None,
+    };
+
+    // Hidratar los turnos desde `sessions/<id>.jsonl` (con respaldo `.jsonl.bak`, staging
+    // `.jsonl.restore` y auto-recuperación desde el transcript CLI de Antigravity si quedó vacío).
+    let home = user_home_dir();
+    for thread in &mut state.threads {
+        let jsonl_turns = read_session_jsonl_safe(base_dir, &thread.id);
+        if !jsonl_turns.is_empty()
+            && (thread.turns.is_empty() || jsonl_turns.len() > thread.turns.len())
+        {
+            thread.turns = jsonl_turns;
+        }
+        if thread.turns.is_empty()
+            && let Some(conv_id) = thread.cli_sessions[2].as_deref().filter(|s| !s.trim().is_empty())
+            && let Some(recovered) =
+                hydrate_turns_from_agy_conv_in(home.as_deref(), conv_id, &thread.working_dir)
+        {
+            let spath = session_jsonl_path_in(base_dir, &thread.id);
+            let bak_path = session_jsonl_bak_path_in(base_dir, &thread.id);
+            let bytes = serialize_turns_jsonl(&recovered);
+            let _ = atomic_write_bytes_inner(&spath, &bytes, true);
+            let _ = atomic_write_bytes_inner(&bak_path, &bytes, true);
+            thread.turns = recovered;
+        }
+    }
+
+    // Al recuperar desde respaldo, reconstruir cualquier `.jsonl` no presente en el índice.
+    if loaded_from_fallback {
+        let known_ids: std::collections::HashSet<String> =
+            state.threads.iter().map(|t| t.id.clone()).collect();
+        let fallback_dir = state.active_working_dir.clone();
+        let mut recovered: Vec<(std::time::SystemTime, SavedThread)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&sdir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if !p.is_file() || p.extension().and_then(|x| x.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if known_ids.contains(stem) {
+                    continue;
+                }
+                let turns = read_session_jsonl_safe(base_dir, stem);
+                if turns.is_empty() {
+                    continue;
+                }
+                let mtime = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                let thread = reconstruct_thread_from_turns(stem.to_string(), turns, &fallback_dir);
+                recovered.push((mtime, thread));
+            }
+        }
+        recovered.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, thread) in recovered {
+            if !thread.working_dir.is_empty() && !state.open_projects.contains(&thread.working_dir)
+            {
+                state.open_projects.push(thread.working_dir.clone());
+            }
+            state.threads.insert(0, thread);
+        }
+    }
+
+    Some(state)
+}
+
+/// Guarda el estado completo de forma durable (`sync_all`) en `app_data_dir()`.
+pub fn save_workspace_state_durable(state: &SavedWorkspaceState) {
+    let _ = save_split_workspace_state_in(&app_data_dir(), state, true, None);
+}
+
+/// Carga el estado del espacio de trabajo desde `app_data_dir()`.
+pub fn load_workspace_state() -> Option<SavedWorkspaceState> {
+    load_workspace_state_in(&app_data_dir())
+}
+
+/// Guarda el estado del espacio de trabajo de forma rápida en `app_data_dir()`.
+pub fn save_workspace_state(state: &SavedWorkspaceState) {
+    let _ = save_split_workspace_state_in(&app_data_dir(), state, false, None);
+}

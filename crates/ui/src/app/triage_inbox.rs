@@ -1,0 +1,351 @@
+//! Bandeja Triage (Inbox) para múltiples chats en paralelo + selector de Presets 1-clic (Pro y Modo Simple).
+
+use super::*;
+
+impl AgentCockpitApp {
+    /// Cuenta chats que requieren atención inmediata (error, aviso de atención o diff listo).
+    #[allow(dead_code)]
+    pub(in crate::app) fn triage_attention_count(&self) -> usize {
+        self.threads
+            .iter()
+            .filter(|t| {
+                t.needs_attention.is_some()
+                    || t.turns
+                        .last()
+                        .is_some_and(|tu| !tu.is_user && (tu.error_text.is_some() || tu.status == AgentStatus::Error))
+            })
+            .count()
+    }
+
+    pub(in crate::app) fn render_triage_inbox_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let float_pal = floating_palette(is_dark);
+        let surface = modal_surface_bg(is_dark);
+        let row_hover = float_pal.row_hover;
+        let pal = crate::theme::current_palette();
+        let err_col = pal.err;
+        let ok_col = pal.ok;
+        let warn_col = pal.warn;
+
+        struct TriageItem {
+            tid: ThreadId,
+            title: String,
+            project: String,
+            status_tag: String,
+            summary: String,
+            priority: u8, // 0=error, 1=attention, 2=diff ready, 3=running/queued
+            has_diff: bool,
+        }
+
+        let mut items: Vec<TriageItem> = Vec::new();
+        for th in &self.threads {
+            let proj = th
+                .working_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| th.working_dir.display().to_string());
+            let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
+            let is_err = last_ai.is_some_and(|t| t.status == AgentStatus::Error || t.error_text.is_some());
+            let mod_count: usize = th.turns.iter().map(|t| t.modified_files.len()).sum();
+            let running = th.is_running();
+            let queued = th.queued_prompts.len();
+
+            if is_err {
+                let err_snip = last_ai
+                    .and_then(|t| t.error_text.as_deref())
+                    .unwrap_or("Error en último turno");
+                items.push(TriageItem {
+                    tid: th.id,
+                    title: th.title.clone(),
+                    project: proj,
+                    status_tag: "Error".into(),
+                    summary: clip_chars(err_snip, 140),
+                    priority: 0,
+                    has_diff: mod_count > 0,
+                });
+            } else if let Some(ref attn) = th.needs_attention {
+                items.push(TriageItem {
+                    tid: th.id,
+                    title: th.title.clone(),
+                    project: proj,
+                    status_tag: "Atención".into(),
+                    summary: clip_chars(attn, 140),
+                    priority: 1,
+                    has_diff: mod_count > 0,
+                });
+            } else if !running && mod_count > 0 {
+                items.push(TriageItem {
+                    tid: th.id,
+                    title: th.title.clone(),
+                    project: proj,
+                    status_tag: format!("Diff listo ({mod_count})"),
+                    summary: format!("{} · {} turnos", th.last_model_label, th.turns.len()),
+                    priority: 2,
+                    has_diff: true,
+                });
+            } else if running || queued > 0 {
+                items.push(TriageItem {
+                    tid: th.id,
+                    title: th.title.clone(),
+                    project: proj,
+                    status_tag: if running {
+                        "En curso".into()
+                    } else {
+                        format!("{queued} en fila")
+                    },
+                    summary: th.last_model_label.clone(),
+                    priority: 3,
+                    has_diff: mod_count > 0,
+                });
+            }
+        }
+        items.sort_by_key(|i| i.priority);
+
+        v_flex()
+            .w_full()
+            .gap_2p5()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if items.is_empty() {
+                        "Todo limpio: ningún chat con errores, aprobaciones pendientes ni diffs sin revisar.".into()
+                    } else {
+                        format!(
+                            "{} hilo(s) en triage · clic para saltar directo al chat o abrir su Diff.",
+                            items.len()
+                        )
+                    }),
+            )
+            .children(items.into_iter().enumerate().map(|(ix, item)| {
+                let tid = item.tid;
+                let tid_diff = item.tid;
+                let dot_col = match item.priority {
+                    0 => err_col,
+                    1 => warn_col,
+                    2 => ok_col,
+                    _ => if is_dark { rgb(0x8e8e98) } else { rgb(0x71717a) },
+                };
+                h_flex()
+                    .id(("triage-row", ix))
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .rounded(px(11.))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(float_pal.hairline)
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(row_hover).border_color(float_pal.border))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.active_modal = None;
+                        this.switch_to_thread(tid, window, cx);
+                    }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1()
+                                            .px_2()
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .bg(float_pal.pill_bg)
+                                            .child(status_dot(dot_col))
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(fg)
+                                                    .child(item.status_tag),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(item.title),
+                                    )
+                                    .child(menu_pill_badge(item.project, false, false, is_dark, fg, muted)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .truncate()
+                                    .child(item.summary),
+                            ),
+                    )
+                    .when(item.has_diff, |row| {
+                        row.child(
+                            Button::new(("triage-diff-btn", ix))
+                                .xsmall()
+                                .outline()
+                                .label("Diff")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.active_modal = None;
+                                    this.switch_to_thread(tid_diff, window, cx);
+                                    this.open_changes_diff(cx);
+                                })),
+                        )
+                    })
+            }))
+    }
+
+    pub(in crate::app) fn apply_preset_profile(
+        &mut self,
+        preset: &orchestrator_runtime::presets::PresetProfile,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_preset_id = Some(preset.id.clone());
+        self.active_preset_instructions = (!preset.system_instructions.trim().is_empty())
+            .then(|| preset.system_instructions.clone());
+        let eff = match preset.effort.as_str() {
+            "low" => Some("low"),
+            "medium" => Some("medium"),
+            "high" => Some("high"),
+            _ => None,
+        };
+        if let Some(ref model_id) = preset.preferred_model
+            && let Some(ix) = self
+                .available_models()
+                .iter()
+                .position(|m| m.id.eq_ignore_ascii_case(model_id))
+        {
+            self.set_model_selection(Some(ix), false, eff);
+        } else {
+            self.set_model_selection(None, self.automatic_model(), eff);
+        }
+        self.command_result(
+            format!(
+                "Preset activo: {} (esfuerzo: {}, modo: {}).",
+                preset.name, preset.effort, preset.mode
+            ),
+            cx,
+        );
+    }
+
+    pub(in crate::app) fn render_presets_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let float_pal = floating_palette(is_dark);
+        let surface = modal_surface_bg(is_dark);
+        let row_hover = float_pal.row_hover;
+        let proj = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let mode_filter = if self.simple_mode { Some("simple") } else { None };
+        let list = orchestrator_runtime::presets::list_presets(Some(&proj), mode_filter);
+        let active_id = self.active_preset_id.clone();
+
+        v_flex()
+            .w_full()
+            .gap_2p5()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(if self.simple_mode {
+                                "Presets 1-clic para Modo Simple (asistente diario, redacción, PDF/Office e investigación)."
+                            } else {
+                                "Presets 1-clic para Modo Pro y Modo Simple (modelo, esfuerzo e instrucciones)."
+                            }),
+                    )
+                    .when(active_id.is_some(), |hdr| {
+                        hdr.child(
+                            Button::new("preset-clear-btn")
+                                .xsmall()
+                                .ghost()
+                                .label("Quitar preset")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_preset_id = None;
+                                    this.active_preset_instructions = None;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .children(list.into_iter().enumerate().map(|(ix, preset)| {
+                let is_active = active_id.as_deref() == Some(preset.id.as_str());
+                let p_apply = preset.clone();
+                h_flex()
+                    .id(("preset-card", ix))
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .rounded(px(12.))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(if is_active { float_pal.row_active_border } else { float_pal.hairline })
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(row_hover).border_color(float_pal.border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_preset_profile(&p_apply, cx);
+                        this.active_modal = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(preset.name.clone()),
+                                    )
+                                    .child(menu_pill_badge(
+                                        format!("{} · {}", preset.mode, preset.effort),
+                                        false,
+                                        false,
+                                        is_dark,
+                                        fg,
+                                        muted,
+                                    )),
+                            )
+                            .child(div().text_size(px(11.)).text_color(muted).child(preset.description.clone())),
+                    )
+                    .child(menu_pill_badge(
+                        if is_active { "Activo" } else { "Aplicar" },
+                        is_active,
+                        true,
+                        is_dark,
+                        fg,
+                        muted,
+                    ))
+            }))
+    }
+}

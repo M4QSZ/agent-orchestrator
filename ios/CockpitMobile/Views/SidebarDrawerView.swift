@@ -1,0 +1,490 @@
+import SwiftUI
+
+/// Cajón lateral deslizable en paridad 1:1 con `CockpitDrawer.kt` (Android):
+/// - Cabecera limpia solo con logo Cockpit + nombre (sin línea "Wi-Fi" debajo) + botón `+ Nuevo`.
+/// - En modo IA local: salir a PC/inicio, lista multi-chat persistente con búsqueda y borrado, Cambiar API key.
+/// - En modo PC: fijados, carpetas expandibles, recientes, equipos, selector de 18 apariencias y Sencillo/Programador.
+struct SidebarDrawerView: View {
+    @EnvironmentObject var store: CockpitStore
+    @State private var query = ""
+    @State private var expandedProjects: Set<String> = []
+
+    private var filteredThreads: [ChatThread] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return store.snapshot.threads }
+        return store.snapshot.threads.filter {
+            $0.title.lowercased().contains(q) || $0.project.lowercased().contains(q)
+        }
+    }
+
+    private var projectCounts: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for p in store.snapshot.projects where counts[p] == nil {
+            counts[p] = 0
+            order.append(p)
+        }
+        for t in store.snapshot.threads {
+            let p = t.project.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty {
+                if counts[p] == nil { order.append(p) }
+                counts[p, default: 0] += 1
+            }
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return order
+            .filter { q.isEmpty || $0.lowercased().contains(q) }
+            .map { ($0, counts[$0] ?? 0) }
+    }
+
+    var body: some View {
+        let _ = store.themeRevision
+        let themeSpec = CockpitTheme.currentSpec
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                CockpitLogoShape()
+                    .fill(CockpitTheme.ink)
+                    .frame(width: 20, height: 20)
+                Text("Cockpit")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(CockpitTheme.ink)
+                Spacer()
+                Button {
+                    if store.localAiMode {
+                        store.startNewLocalChat()
+                    } else {
+                        store.startNewChat(project: store.selectedProjectFilter)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus").font(.system(size: 12, weight: .bold))
+                        Text("Nuevo").font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundColor(CockpitTheme.primaryFg)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(CockpitTheme.primaryBg)
+                    .cornerRadius(17)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim)
+                TextField("Buscar chats…", text: $query)
+                    .font(.system(size: 14))
+                    .foregroundColor(CockpitTheme.ink)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(CockpitTheme.inputBg)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
+            .cornerRadius(10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    if store.localAiMode {
+                        localAiDrawerList
+                    } else {
+                        remoteDrawerList
+                    }
+                }
+            }
+
+            Rectangle().fill(CockpitTheme.border).frame(height: 1)
+
+            // Selector de Apariencia (18 paletas)
+            Button {
+                store.showDrawer = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    store.showThemePickerSheet = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    HStack(spacing: 3) {
+                        ForEach([themeSpec.bg, themeSpec.card, store.monochromeAccent ? themeSpec.fg : themeSpec.primary], id: \.self) { colHex in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(hex: colHex))
+                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(CockpitTheme.border, lineWidth: 0.5))
+                                .frame(width: 9, height: 9)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Apariencia · \(themeSpec.shortName)")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Text(store.themeSyncWithDesktop ? "18 paletas · Igualada con PC" : "18 paletas · Manual")
+                            .font(.system(size: 11))
+                            .foregroundColor(CockpitTheme.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12))
+                        .foregroundColor(CockpitTheme.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(CockpitTheme.elevated)
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(CockpitTheme.border, lineWidth: 1))
+                .cornerRadius(11)
+            }
+
+            Button {
+                store.toggleProMode()
+                store.showDrawer = false
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.proMode ? "Programador" : "Sencillo")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(CockpitTheme.ink)
+                        Text(store.proMode ? "Controles técnicos" : "Interfaz limpia")
+                            .font(.system(size: 11))
+                            .foregroundColor(CockpitTheme.muted)
+                    }
+                    Spacer()
+                    ZStack(alignment: store.proMode ? .trailing : .leading) {
+                        Capsule()
+                            .fill(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.elevated)
+                            .overlay(Capsule().stroke(store.proMode ? CockpitTheme.primaryBg : CockpitTheme.hairlineStrong, lineWidth: 1))
+                            .frame(width: 38, height: 22)
+                        Circle()
+                            .fill(store.proMode ? CockpitTheme.primaryFg : CockpitTheme.muted)
+                            .frame(width: 16, height: 16)
+                            .padding(3)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 16)
+        .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
+        .frame(maxHeight: .infinity)
+        .background(CockpitTheme.sidebarBg.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    private var localAiDrawerList: some View {
+        Button {
+            store.exitLocalAiMode()
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink)
+                Text(store.node != nil ? "Volver a mi PC" : "Salir de IA local")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(CockpitTheme.ink)
+                Spacer()
+            }
+            .padding(10)
+            .background(CockpitTheme.elevated)
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(CockpitTheme.border, lineWidth: 1))
+            .cornerRadius(11)
+        }
+        .padding(.bottom, 6)
+
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matching = store.localChats.filter { q.isEmpty || $0.title.lowercased().contains(q) }
+        sectionHeader("Chats en teléfono", badge: "\(matching.count)")
+        if matching.isEmpty {
+            Text("Pulsa + Nuevo o escribe para empezar un chat.")
+                .font(.system(size: 12))
+                .foregroundColor(CockpitTheme.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+        } else {
+            ForEach(matching) { lc in
+                let isCur = lc.id == store.activeLocalChatId
+                HStack(spacing: 6) {
+                    Button {
+                        store.selectLocalChat(lc.id)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(lc.title.isEmpty ? "Chat local" : lc.title)
+                                .font(.system(size: 14, weight: isCur ? .bold : .regular))
+                                .foregroundColor(CockpitTheme.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if !lc.turns.isEmpty {
+                                Text("\(lc.turns.count)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(CockpitTheme.dim)
+                            }
+                        }
+                    }
+                    Button {
+                        store.deleteLocalChat(lc.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 13))
+                            .foregroundColor(CockpitTheme.dim)
+                            .frame(width: 28, height: 28)
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 6)
+                .padding(.vertical, 8)
+                .background(isCur ? CockpitTheme.elevated : Color.clear)
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+                .cornerRadius(11)
+            }
+        }
+
+        sectionHeader("Opciones")
+            .padding(.top, 8)
+
+        Button {
+            store.showDrawer = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                store.openLocalAiKeySheet(openAfterSave: false)
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "keyboard").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                Text("Cambiar API key").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+        }
+
+        if store.node == nil {
+            Button {
+                store.showDrawer = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    store.showNodesSheet = true
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                    Text("Conectar una PC").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var remoteDrawerList: some View {
+        let pinned = filteredThreads.filter { $0.pinned }
+        if !pinned.isEmpty {
+            sectionHeader("Fijados", badge: "\(pinned.count)")
+            ForEach(pinned) { t in threadRow(t, showProject: false) }
+        }
+
+        if !projectCounts.isEmpty {
+            sectionHeader("Carpetas")
+                .padding(.top, 6)
+            ForEach(projectCounts, id: \.name) { item in
+                let isExpanded = expandedProjects.contains(item.name)
+                Button {
+                    if isExpanded { expandedProjects.remove(item.name) } else { expandedProjects.insert(item.name) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(CockpitTheme.dim)
+                            .frame(width: 12)
+                        Image(systemName: "folder").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                        Text(item.name)
+                            .font(.system(size: 14, weight: isExpanded ? .bold : .regular))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        if item.count > 0 {
+                            Text("\(item.count)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(CockpitTheme.muted)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(CockpitTheme.elevated)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitTheme.border, lineWidth: 1))
+                                .cornerRadius(8)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(isExpanded ? CockpitTheme.card : Color.clear)
+                    .cornerRadius(11)
+                }
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            store.startNewChat(project: item.name)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "plus").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
+                                Text("Nuevo chat en \(item.name)")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(CockpitTheme.muted)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                        }
+
+                        let projThreads = store.snapshot.threads.filter {
+                            $0.project.caseInsensitiveCompare(item.name) == .orderedSame
+                        }
+                        if projThreads.isEmpty {
+                            Text("Sin chats en esta carpeta.")
+                                .font(.system(size: 12))
+                                .foregroundColor(CockpitTheme.dim)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                        } else {
+                            ForEach(projThreads.prefix(20)) { pt in
+                                let ptCur = pt.id == store.activeThread?.id && !store.localAiMode
+                                Button {
+                                    store.selectThread(pt.id, project: item.name)
+                                } label: {
+                                    HStack(spacing: 7) {
+                                        if pt.running {
+                                            Circle().fill(CockpitTheme.workingAmber).frame(width: 6, height: 6)
+                                        }
+                                        Text(pt.title)
+                                            .font(.system(size: 13, weight: ptCur ? .bold : .regular))
+                                            .foregroundColor(CockpitTheme.ink)
+                                            .lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(ptCur ? CockpitTheme.elevated : Color.clear)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(ptCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+                                    .cornerRadius(10)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, 18)
+                    .padding(.bottom, 4)
+                }
+            }
+        }
+
+        let recents = filteredThreads.filter { !$0.pinned }
+        if !recents.isEmpty {
+            sectionHeader("Recientes", badge: "\(recents.count)")
+                .padding(.top, 6)
+            ForEach(recents.prefix(24)) { t in threadRow(t, showProject: true) }
+        } else if pinned.isEmpty {
+            Text("Sin chats todavía.")
+                .font(.system(size: 13))
+                .foregroundColor(CockpitTheme.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 16)
+        }
+
+        if store.proMode || store.savedNodes.count >= 2 {
+            sectionHeader("Equipos")
+                .padding(.top, 8)
+            ForEach(store.savedNodes) { n in
+                let isCur = n.url == store.node?.url && !store.localAiMode
+                let meta: String = {
+                    if isCur && !store.activeTransportTag.isEmpty { return store.activeTransportTag }
+                    if n.hasMeshE2ee { return n.remoteUrl.isEmpty ? "Mesh · Wi-Fi" : "Mesh · Wi-Fi · 4G" }
+                    return n.remoteUrl.isEmpty ? "Wi-Fi" : "Wi-Fi · 4G"
+                }()
+                Button {
+                    store.showDrawer = false
+                    if !isCur { store.switchNode(n) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(isCur && store.isConnected ? CockpitTheme.connectedGreen : CockpitTheme.dim)
+                            .frame(width: 7, height: 7)
+                        Text(n.displayHost)
+                            .font(.system(size: 13))
+                            .foregroundColor(CockpitTheme.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(meta).font(.system(size: 11)).foregroundColor(CockpitTheme.dim)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(isCur ? CockpitTheme.elevated : Color.clear)
+                    .cornerRadius(11)
+                }
+            }
+
+            Button {
+                store.openLocalAiChat()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles").font(.system(size: 13)).foregroundColor(CockpitTheme.accent)
+                    Text("IA en Teléfono (sin PC)")
+                        .font(.system(size: 13))
+                        .foregroundColor(CockpitTheme.ink)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(store.localAiMode ? CockpitTheme.elevated : Color.clear)
+                .cornerRadius(11)
+            }
+        }
+    }
+
+    private func threadRow(_ t: ChatThread, showProject: Bool) -> some View {
+        let isCur = t.id == store.activeThread?.id && !store.localAiMode
+        let meta: String = {
+            if t.running { return "En curso" }
+            if t.queued > 0 { return "\(t.queued) cola" }
+            if showProject && !t.project.isEmpty { return String(t.project.prefix(12)) }
+            return ""
+        }()
+        return Button {
+            store.selectThread(t.id)
+        } label: {
+            HStack(spacing: 8) {
+                if t.running {
+                    Circle().fill(CockpitTheme.workingAmber).frame(width: 7, height: 7)
+                }
+                Text(t.title)
+                    .font(.system(size: 14, weight: isCur ? .bold : .regular))
+                    .foregroundColor(CockpitTheme.ink)
+                    .lineLimit(1)
+                Spacer()
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(size: 11))
+                        .foregroundColor(t.running ? CockpitTheme.workingAmber : CockpitTheme.dim)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(isCur ? CockpitTheme.elevated : Color.clear)
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+            .cornerRadius(11)
+        }
+    }
+
+    private func sectionHeader(_ title: String, badge: String? = nil) -> some View {
+        HStack {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.6)
+                .foregroundColor(CockpitTheme.muted)
+            Spacer()
+            if let badge {
+                Text(badge)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(CockpitTheme.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(CockpitTheme.elevated)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitTheme.border, lineWidth: 1))
+                    .cornerRadius(8)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+    }
+}

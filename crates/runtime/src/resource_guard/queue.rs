@@ -1,0 +1,408 @@
+//! Cola FIFO de comandos en disco entre procesos, bloqueo de trabajos pesados y terminación de árboles PID.
+
+use std::collections::HashSet;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
+
+use super::metrics::{for_path, limits, persisted_snapshot, start};
+
+/// Trabajo de terminal encolado o ejecutado por el coordinador FIFO de Cockpit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedCommand {
+    pub id: String,
+    pub command: String,
+    pub cwd: PathBuf,
+    pub submitted_at: i64,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    pub state: String,
+    pub output: String,
+    pub exit_code: Option<i32>,
+    pub cancel: bool,
+    pub timeout_secs: u64,
+}
+
+pub(super) fn job_path(id: &str) -> PathBuf {
+    app_data_dir()
+        .join("command_queue")
+        .join(format!("{id}.json"))
+}
+
+fn write_job(job: &QueuedCommand) -> Result<(), String> {
+    atomic_write_bytes(
+        &job_path(&job.id),
+        &serde_json::to_vec(job).map_err(|e| e.to_string())?,
+    )
+}
+
+/// Lista todos los trabajos registrados en `command_queue/` ordenados por identificador.
+pub fn jobs() -> Vec<QueuedCommand> {
+    let mut jobs = std::fs::read_dir(app_data_dir().join("command_queue"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|e| {
+            serde_json::from_slice::<QueuedCommand>(&std::fs::read(e.path()).ok()?).ok()
+        })
+        .collect::<Vec<_>>();
+    jobs.sort_by(|a, b| a.id.cmp(&b.id));
+    jobs
+}
+
+/// Limpia trabajos finalizados antiguos y archivos huérfanos `.out`/`.err`/`.cancel`.
+pub fn prune_old_jobs(keep_finished: usize, max_age_secs: u64) -> usize {
+    let dir = app_data_dir().join("command_queue");
+    let now = chrono::Utc::now().timestamp();
+    let all = jobs();
+    let mut finished: Vec<QueuedCommand> = all
+        .into_iter()
+        .filter(|j| j.state != "Ejecutando" && j.state != "En espera")
+        .collect();
+    finished.sort_by(|a, b| b.submitted_at.cmp(&a.submitted_at));
+    let mut removed = 0usize;
+    let mut kept_ids = HashSet::<String>::new();
+    for (idx, job) in finished.into_iter().enumerate() {
+        let age = now.saturating_sub(job.submitted_at).max(0) as u64;
+        if idx >= keep_finished || age > max_age_secs {
+            let base = dir.join(format!("{}.json", job.id));
+            if std::fs::remove_file(&base).is_ok() {
+                removed += 1;
+            }
+            let _ = std::fs::remove_file(base.with_extension("out"));
+            let _ = std::fs::remove_file(base.with_extension("err"));
+            let _ = std::fs::remove_file(base.with_extension("cancel"));
+        } else {
+            kept_ids.insert(job.id);
+        }
+    }
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if matches!(ext, "out" | "err" | "cancel") {
+            let json_peer = path.with_extension("json");
+            if !json_peer.exists() && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    let _ = kept_ids;
+    removed
+}
+
+/// Devuelve el estado y las últimas líneas de salida de los trabajos del proyecto.
+pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_json::Value {
+    let project = project
+        .canonicalize()
+        .unwrap_or_else(|_| project.to_path_buf());
+    let lines = lines.clamp(1, 80);
+    let result = jobs()
+        .into_iter()
+        .rev()
+        .filter(|job| job.cwd.starts_with(&project))
+        .filter(|job| id.is_none_or(|id| job.id == id))
+        .take(if id.is_some() { 1 } else { 5 })
+        .map(|job| {
+            let mut output = job.output;
+            if job.state == "Ejecutando" {
+                let stdout = job_path(&job.id).with_extension("out");
+                let stderr = stdout.with_extension("err");
+                output = format!(
+                    "{}\n{}",
+                    std::fs::read_to_string(stdout).unwrap_or_default(),
+                    std::fs::read_to_string(stderr).unwrap_or_default()
+                );
+            }
+            let tail = output
+                .lines()
+                .rev()
+                .take(lines)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
+            let tail = tail
+                .chars()
+                .rev()
+                .take(6000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<String>();
+            serde_json::json!({
+                "id": job.id,
+                "command": job.command,
+                "state": job.state,
+                "exit_code": job.exit_code,
+                "tail": tail
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({ "jobs": result })
+}
+
+/// Encola un nuevo comando para ejecución serializada en `cwd`.
+pub fn submit(command: &str, cwd: &Path, timeout: u64) -> Result<QueuedCommand, String> {
+    if command.trim().is_empty() || command.len() > 32_768 {
+        return Err("Comando vacío o demasiado largo.".into());
+    }
+    let cwd = cwd.canonicalize().map_err(|e| e.to_string())?;
+    let now = chrono::Utc::now();
+    let job = QueuedCommand {
+        id: format!(
+            "{:020}-{}",
+            now.timestamp_nanos_opt().unwrap_or_default(),
+            orchestrator_core::AgentId::new()
+        ),
+        command: command.into(),
+        cwd,
+        submitted_at: now.timestamp(),
+        started_at: None,
+        pid: None,
+        state: "En espera".into(),
+        output: String::new(),
+        exit_code: None,
+        cancel: false,
+        timeout_secs: timeout.clamp(5, 3600),
+    };
+    write_job(&job)?;
+    start();
+    Ok(job)
+}
+
+/// Solicita la cancelación inmediata de un trabajo en espera o en ejecución.
+pub fn cancel(id: &str) -> Result<(), String> {
+    let mut job = jobs()
+        .into_iter()
+        .find(|j| j.id == id)
+        .ok_or("Comando no encontrado")?;
+    atomic_write_bytes(&job_path(&job.id).with_extension("cancel"), b"1")?;
+    if job.state == "En espera" {
+        job.state = "Cancelado".into();
+        job.cancel = true;
+        let _ = write_job(&job);
+    }
+    Ok(())
+}
+
+/// Permiso exclusivo a nivel de máquina para operaciones pesadas (mantiene bloqueo de archivo SO).
+pub struct HeavyPermit {
+    _lock: std::fs::File,
+}
+
+/// Intenta adquirir el permiso exclusivo `heavy-work.lock` si el equipo tiene recursos disponibles.
+pub fn try_permit(cwd: &Path) -> Option<HeavyPermit> {
+    if for_path(persisted_snapshot(), cwd).blocked(&limits()) {
+        return None;
+    }
+    std::fs::create_dir_all(app_data_dir()).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(app_data_dir().join("heavy-work.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(HeavyPermit { _lock: file })
+}
+
+fn drain(mut pipe: impl Read, path: PathBuf) {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok();
+    let mut count = 0usize;
+    let mut buffer = [0; 4096];
+    while let Ok(n) = pipe.read(&mut buffer) {
+        if n == 0 {
+            break;
+        }
+        if count < 262_144 {
+            if let Some(file) = &mut file {
+                let _ = file.write_all(&buffer[..n.min(262_144 - count)]);
+            }
+            count += n;
+        }
+    }
+}
+
+pub(super) fn run_next() -> Result<bool, String> {
+    let Some(mut job) = jobs().into_iter().find(|j| j.state == "En espera") else {
+        return Ok(false);
+    };
+    let Some(_permit) = try_permit(&job.cwd) else {
+        return Ok(true);
+    };
+    job = serde_json::from_slice(&std::fs::read(job_path(&job.id)).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    if job.state != "En espera" || job.cancel {
+        return Ok(false);
+    }
+    if job_path(&job.id).with_extension("cancel").exists() {
+        job.state = "Cancelado".into();
+        write_job(&job)?;
+        return Ok(true);
+    }
+    job.state = "Ejecutando".into();
+    job.started_at = Some(chrono::Utc::now().timestamp());
+    write_job(&job)?;
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &job.command]);
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", &job.command]);
+        c
+    };
+    let result = (|| {
+        let mut child = cmd
+            .current_dir(&job.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        job.pid = Some(child.id());
+        let _ = write_job(&job);
+        let out = app_data_dir()
+            .join("command_queue")
+            .join(format!("{}.out", job.id));
+        let err = out.with_extension("err");
+        let output_path = out.clone();
+        let error_path = err.clone();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let reader = std::thread::spawn(move || drain(stdout, output_path));
+        let errors = std::thread::spawn(move || drain(stderr, error_path));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(job.timeout_secs);
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                job.exit_code = status.code();
+                job.state = if status.success() { "Listo" } else { "Error" }.into();
+                break;
+            }
+            let cancel = job_path(&job.id).with_extension("cancel").exists();
+            if cancel || std::time::Instant::now() > deadline {
+                kill_process_tree(&mut child);
+                job.state = if cancel {
+                    "Cancelado"
+                } else {
+                    "Tiempo agotado"
+                }
+                .into();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let _ = reader.join();
+        let _ = errors.join();
+        job.output = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&std::fs::read(out).unwrap_or_default()),
+            String::from_utf8_lossy(&std::fs::read(err).unwrap_or_default())
+        );
+        Ok::<_, String>(())
+    })();
+    if let Err(e) = result {
+        job.state = "Error".into();
+        job.output = e;
+    }
+    write_job(&job)?;
+    let base = job_path(&job.id);
+    let _ = std::fs::remove_file(base.with_extension("out"));
+    let _ = std::fs::remove_file(base.with_extension("err"));
+    let _ = std::fs::remove_file(base.with_extension("cancel"));
+    Ok(true)
+}
+
+/// Termina un PID y todo su árbol de procesos descendientes (Windows/Linux/macOS).
+pub fn kill_pid_tree(pid: u32) -> Result<(), String> {
+    if pid == 0 || pid == std::process::id() {
+        return Err("PID inválido o protegido.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let pid_s = pid.to_string();
+        let mut tk = Command::new("taskkill");
+        tk.args(["/F", "/T", "/PID", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        let status = tk.status().map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("taskkill terminó con código {:?}", status.code()))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let pid_s = pid.to_string();
+        let _ = Command::new("pkill")
+            .args(["-TERM", "-P", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let status = Command::new("kill")
+            .args(["-TERM", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let still_alive = Command::new("kill")
+            .args(["-0", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if still_alive {
+            let _ = Command::new("pkill")
+                .args(["-KILL", "-P", &pid_s])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid_s])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        if status.success() || !still_alive {
+            Ok(())
+        } else {
+            Err(format!("kill terminó con código {:?}", status.code()))
+        }
+    }
+}
+
+/// Termina un proceso hijo y todos sus descendientes.
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+    let _ = kill_pid_tree(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}

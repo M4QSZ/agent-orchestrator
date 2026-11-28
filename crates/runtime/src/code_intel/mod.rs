@@ -1,0 +1,26 @@
+//! Inteligencia de código en Rust puro: esqueletos estructurales (`fs_skeleton`),
+//! repomap determinista en caché, radio de impacto (`blast_radius`), co-cambios en Git
+//! y sugerencia de tests impactados (`impacted_tests_hint`).
+//!
+//! Cero dependencias C/C++ para compilaciones rápidas en Windows, Linux y macOS.
+
+mod blast;
+mod repomap;
+mod skeleton;
+mod skeleton_brace;
+mod symbol_edit;
+mod symbols;
+
+#[cfg(test)]
+mod tests;
+
+pub use blast::{blast_radius, cochange_neighbors, impacted_tests_hint};
+pub use repomap::build_or_load_repomap;
+pub use skeleton::{extract_skeleton, extract_skeleton_focused};
+pub use symbol_edit::{
+    SymbolEditResult, extract_symbol_source, find_symbol_span, replace_symbol_body,
+};
+pub use symbols::{
+    DelimiterBalance, SymbolSpan, check_delimiter_balance, enclosing_symbol,
+    is_skeleton_supported, symbol_ranges_for_file,
+};

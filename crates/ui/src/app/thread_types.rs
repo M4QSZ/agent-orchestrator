@@ -1,0 +1,467 @@
+//! Estructuras `ChatTurn` y `ChatThread` con cola de mensajes, bifurcación y continuidad.
+
+use super::*;
+
+pub(in crate::app) struct ChatTurn {
+    pub(in crate::app) id: usize,
+    pub(in crate::app) is_user: bool,
+    pub(in crate::app) user_text: String,
+    pub(in crate::app) attachments: Vec<AttachmentItem>,
+    pub(in crate::app) kind: AgentKind,
+    pub(in crate::app) model_label: String,
+    pub(in crate::app) working_dir: PathBuf,
+    pub(in crate::app) status: AgentStatus,
+    pub(in crate::app) status_reason: Option<String>,
+    pub(in crate::app) thinking_text: String,
+    pub(in crate::app) show_thinking: bool,
+    pub(in crate::app) analyzed_files: Vec<String>,
+    pub(in crate::app) show_analyzed: bool,
+    pub(in crate::app) modified_files: Vec<ModifiedFileEntry>,
+    pub(in crate::app) show_diffs: bool,
+    pub(in crate::app) markdown_text: String,
+    /// O(1)-clone `SharedString` (`Arc<str>` / SSO) frozen once the turn closes to cut GPUI frame allocations.
+    pub(in crate::app) frozen_markdown: Option<gpui::SharedString>,
+    pub(in crate::app) markdown_state: Entity<TextViewState>,
+    pub(in crate::app) ansi_parser: AnsiParser,
+    pub(in crate::app) ansi_lines: Vec<Vec<StyledSegment>>,
+    pub(in crate::app) show_raw: bool,
+    pub(in crate::app) tools: Vec<(String, String)>,
+    pub(in crate::app) show_tools: bool,
+    pub(in crate::app) usage: UsageTotals,
+    pub(in crate::app) error_text: Option<String>,
+    pub(in crate::app) cached_image_paths: Vec<PathBuf>,
+    pub(in crate::app) task_plan: Option<orchestrator_core::TaskPlan>,
+    pub(in crate::app) show_tasks: bool,
+    pub(in crate::app) compacted_note: Option<String>,
+}
+
+impl ChatTurn {
+    pub(in crate::app) fn clone_for_fork(&self, cx: &mut Context<AgentCockpitApp>) -> Self {
+        Self {
+            id: self.id,
+            is_user: self.is_user,
+            user_text: self.user_text.clone(),
+            attachments: self.attachments.clone(),
+            kind: self.kind,
+            model_label: self.model_label.clone(),
+            working_dir: self.working_dir.clone(),
+            status: self.status,
+            status_reason: self.status_reason.clone(),
+            thinking_text: self.thinking_text.clone(),
+            show_thinking: false,
+            analyzed_files: self.analyzed_files.clone(),
+            show_analyzed: false,
+            modified_files: self.modified_files.clone(),
+            show_diffs: false,
+            markdown_text: self.markdown_text.clone(),
+            frozen_markdown: self.frozen_markdown.clone(),
+            markdown_state: cx.new(|cx| {
+                TextViewState::markdown(
+                    self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text),
+                    cx,
+                )
+            }),
+            ansi_parser: AnsiParser::new(),
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: self.tools.clone(),
+            show_tools: false,
+            usage: self.usage.clone(),
+            error_text: self.error_text.clone(),
+            cached_image_paths: self.cached_image_paths.clone(),
+            task_plan: self.task_plan.clone(),
+            show_tasks: false,
+            compacted_note: self.compacted_note.clone(),
+        }
+    }
+
+    pub(in crate::app) fn freeze_closed_turn(&mut self, release_raw_ansi: bool) {
+        if !matches!(self.status, AgentStatus::Completed | AgentStatus::Error | AgentStatus::Idle) {
+            return;
+        }
+        if self.frozen_markdown.is_none() && !self.markdown_text.is_empty() {
+            self.frozen_markdown = Some(gpui::SharedString::from(self.markdown_text.clone()));
+        }
+        self.markdown_text.shrink_to_fit();
+        self.thinking_text.shrink_to_fit();
+        self.user_text.shrink_to_fit();
+        self.analyzed_files.shrink_to_fit();
+        self.tools.shrink_to_fit();
+        if release_raw_ansi && !self.show_raw && !self.ansi_lines.is_empty() {
+            self.ansi_lines.clear();
+            self.ansi_lines.shrink_to_fit();
+        }
+        // Calm transcript: once a turn finishes, collapse noisy thinking/tools/analyzed
+        // drawers by default so the Markdown answer stays clean and prominent (1-click expandable).
+        self.show_thinking = false;
+        self.show_tools = false;
+        self.show_analyzed = false;
+    }
+}
+
+
+pub(in crate::app) struct ChatThread {
+    pub(in crate::app) id: ThreadId,
+    pub(in crate::app) title: String,
+    pub(in crate::app) working_dir: PathBuf,
+    pub(in crate::app) turns: Vec<ChatTurn>,
+    pub(in crate::app) active_run_id: Option<AgentId>,
+    pub(in crate::app) active_turn_ix: Option<usize>,
+    pub(in crate::app) interrupting: bool,
+    pub(in crate::app) last_kind: AgentKind,
+    pub(in crate::app) last_model_label: String,
+    pub(in crate::app) model_selection: Option<SavedModelSelection>,
+    pub(in crate::app) permission_profile: PermissionProfile,
+    pub(in crate::app) cli_sessions: [Option<String>; 4],
+    pub(in crate::app) cli_synced_turns: [usize; 4],
+    pub(in crate::app) cli_epoch_start: [usize; 4],
+    pub(in crate::app) cli_epoch_lean: [bool; 4],
+    pub(in crate::app) compact_pending: bool,
+    pub(in crate::app) draft_text: String,
+    pub(in crate::app) draft_attachments: Vec<AttachmentItem>,
+    pub(in crate::app) cached_images: Vec<ThreadImageItem>,
+    pub(in crate::app) queue_paused: bool,
+    pub(in crate::app) queued_prompts: Vec<QueuedPrompt>,
+    pub(in crate::app) auto_resume_at: Option<i64>,
+    pub(in crate::app) auto_resume_prompt: Option<String>,
+    pub(in crate::app) usage: UsageTotals,
+    pub(in crate::app) quota: Option<String>,
+    pub(in crate::app) pinned: bool,
+    pub(in crate::app) worktree: Option<orchestrator_runtime::worktree::WorktreeInfo>,
+    pub(in crate::app) needs_attention: Option<String>,
+    pub(in crate::app) action_plan: Option<orchestrator_core::TaskPlan>,
+    pub(in crate::app) action_plan_collapsed: bool,
+}
+
+impl ChatThread {
+    pub(in crate::app) fn blank(id: ThreadId, title: String, working_dir: PathBuf, kind: AgentKind, model_label: String) -> Self {
+        Self {
+            id,
+            title,
+            working_dir,
+            turns: Vec::new(),
+            active_run_id: None,
+            active_turn_ix: None,
+            interrupting: false,
+            last_kind: kind,
+            last_model_label: model_label,
+            model_selection: None,
+            permission_profile: PermissionProfile::AcceptEdits,
+            cli_sessions: [None, None, None, None],
+            cli_synced_turns: [0, 0, 0, 0],
+            cli_epoch_start: [0, 0, 0, 0],
+            cli_epoch_lean: [false; 4],
+            compact_pending: false,
+            draft_text: String::new(),
+            draft_attachments: Vec::new(),
+            cached_images: Vec::new(),
+            queue_paused: false,
+            queued_prompts: Vec::new(),
+            auto_resume_at: None,
+            auto_resume_prompt: None,
+            usage: UsageTotals::default(),
+            quota: None,
+            pinned: false,
+            worktree: None,
+            needs_attention: None,
+            action_plan: None,
+            action_plan_collapsed: false,
+        }
+    }
+
+    pub(in crate::app) fn refresh_cached_images(&mut self) {
+        let mut user_attached: HashSet<String> = HashSet::new();
+        let mut user_text_imgs: Vec<PathBuf> = Vec::new();
+        for turn in &self.turns {
+            if turn.is_user {
+                for att in &turn.attachments {
+                    if att.is_image {
+                        user_attached.insert(normalize_image_key(&att.path));
+                    }
+                }
+                user_text_imgs.clear();
+                extract_image_paths_from_text(&turn.user_text, &mut user_text_imgs);
+                for p in &user_text_imgs {
+                    user_attached.insert(normalize_image_key(p));
+                }
+            }
+        }
+        for turn in &mut self.turns {
+            if !turn.is_user {
+                let mut imgs = extract_turn_image_paths(turn);
+                imgs.retain(|p| !user_attached.contains(&normalize_image_key(p)));
+                turn.cached_image_paths = imgs;
+            }
+        }
+        self.cached_images = collect_thread_images(self);
+    }
+
+    pub(in crate::app) fn status(&self) -> Option<AgentStatus> {
+        self.active_turn_ix
+            .and_then(|ix| self.turns.get(ix))
+            .map(|t| t.status)
+            .or_else(|| self.turns.last().map(|t| t.status))
+    }
+
+    pub(in crate::app) fn is_running(&self) -> bool {
+        self.active_run_id.is_some()
+    }
+
+    pub(in crate::app) fn reported_total(&self) -> u64 {
+        let codex_breakdown: u64 = self.turns.iter()
+            .filter(|turn| turn.kind == AgentKind::CodexCli)
+            .map(|turn| turn.usage.cache + turn.usage.thinking)
+            .sum();
+        self.usage.total().saturating_sub(codex_breakdown)
+    }
+
+    pub(in crate::app) fn should_enqueue_message(&self) -> bool {
+        self.is_running() || self.auto_resume_at.is_some() || !self.queued_prompts.is_empty()
+    }
+
+    pub(in crate::app) fn take_next_queued(&mut self) -> Option<QueuedPrompt> {
+        if self.is_running() || self.auto_resume_at.is_some() || self.queued_prompts.is_empty() {
+            return None;
+        }
+        self.queue_paused = false;
+        Some(self.queued_prompts.remove(0))
+    }
+
+    pub(in crate::app) fn model_index(&self, models: &[ActiveModel]) -> Option<usize> {
+        if let Some(selection) = &self.model_selection {
+            return models.iter().position(|m| m.kind == selection.kind && m.id == selection.id);
+        }
+        models.iter().position(|m| m.kind == self.last_kind && m.label == self.last_model_label)
+            .or_else(|| models.iter().position(|m| m.kind == self.last_kind))
+    }
+
+    pub(in crate::app) fn prioritize_queued(&mut self, index: usize) -> bool {
+        if self.interrupting || index >= self.queued_prompts.len() {
+            return false;
+        }
+        self.queued_prompts[..=index].rotate_right(1);
+        self.auto_resume_at = None;
+        self.auto_resume_prompt = None;
+        self.queue_paused = false;
+        true
+    }
+
+    pub(in crate::app) fn preview_continuity(&self, model: &ActiveModel) -> (Option<RebaseReason>, bool, u64, u64) {
+        let slot = kind_slot(model.kind);
+        let native = self.cli_sessions[slot].as_ref();
+        let rebase = if self.compact_pending && !self.turns.is_empty() {
+            Some(RebaseReason::Requested)
+        } else if native.is_some() {
+            self.context_rebase(model, slot)
+        } else {
+            None
+        };
+        let has_resume = native.is_some() && rebase.is_none();
+        let synced = if has_resume { self.cli_synced_turns[slot].min(self.turns.len()) } else { 0 };
+        if synced >= self.turns.len() && rebase.is_none() {
+            return (None, has_resume, 0, 0);
+        }
+        let original_bytes = self.turns[synced..].iter().fold(0u64, |sum, t| {
+            sum.saturating_add((if t.is_user { t.user_text.len() } else { t.markdown_text.len() }) as u64)
+        });
+        let original_tokens = original_bytes.div_ceil(3);
+        let est_tokens = if rebase.is_some() {
+            (self.rebase_handoff_capsule("").estimated_tokens() as u64).min(original_tokens)
+        } else {
+            original_bytes.min(4_200).div_ceil(3)
+        };
+        (rebase, has_resume, est_tokens, original_tokens)
+    }
+
+    pub(in crate::app) fn handoff_draft(
+        &self,
+        model: &ActiveModel,
+        request: &str,
+        disabled: &HashSet<String>,
+    ) -> compact_context::HandoffDraft {
+        let slot = kind_slot(model.kind);
+        let native = self.cli_sessions[slot].as_ref();
+        let rebase = if self.compact_pending && !self.turns.is_empty() {
+            Some(RebaseReason::Requested)
+        } else if native.is_some() {
+            self.context_rebase(model, slot)
+        } else {
+            None
+        };
+        let has_resume = native.is_some() && rebase.is_none();
+        let synced = if has_resume {
+            self.cli_synced_turns[slot].min(self.turns.len())
+        } else {
+            0
+        };
+        if synced >= self.turns.len() && rebase.is_none() {
+            return compact_context::HandoffDraft::default();
+        }
+        let records = self
+            .turns
+            .iter()
+            .map(|turn| HistoryTurn {
+                user: turn.is_user,
+                text: if turn.is_user {
+                    &turn.user_text
+                } else {
+                    &turn.markdown_text
+                },
+                error: turn.error_text.as_deref(),
+                edited_file: turn.modified_files.last().map(|file| file.path.as_str()),
+            })
+            .collect::<Vec<_>>();
+        compact_context::build_handoff_draft(&records, synced, request, disabled)
+    }
+
+    pub(in crate::app) fn prepare_context_filtered(
+        &self,
+        model: &ActiveModel,
+        request: &str,
+        disabled: &HashSet<String>,
+    ) -> TurnContext {
+        if disabled.is_empty() {
+            return self.prepare_context(model, request);
+        }
+        let mut ctx = self.prepare_context(model, request);
+        let draft = self.handoff_draft(model, request, disabled);
+        if !draft.sections.is_empty() {
+            ctx.capsule = draft.render_enabled();
+        }
+        ctx
+    }
+
+    pub(in crate::app) fn prepare_context(&self, model: &ActiveModel, request: &str) -> TurnContext {
+        let slot = kind_slot(model.kind);
+        let native = self.cli_sessions[slot].as_ref();
+        let rebase = if self.compact_pending && !self.turns.is_empty() {
+            Some(RebaseReason::Requested)
+        } else if native.is_some() {
+            self.context_rebase(model, slot)
+        } else {
+            None
+        };
+        let resume_id = native.filter(|_| rebase.is_none()).cloned();
+        let synced = if resume_id.is_some() { self.cli_synced_turns[slot].min(self.turns.len()) } else { 0 };
+        let capsule = if rebase.is_some() && !self.turns.is_empty() {
+            self.rebase_handoff_capsule(request)
+        } else {
+            self.history_capsule(synced, request)
+        };
+        TurnContext { resume_id, capsule, rebase }
+    }
+
+    pub(in crate::app) fn rebase_handoff_capsule(&self, request: &str) -> Capsule {
+        let records = self
+            .turns
+            .iter()
+            .map(|turn| HistoryTurn {
+                user: turn.is_user,
+                text: if turn.is_user {
+                    &turn.user_text
+                } else {
+                    &turn.markdown_text
+                },
+                error: turn.error_text.as_deref(),
+                edited_file: turn.modified_files.last().map(|file| file.path.as_str()),
+            })
+            .collect::<Vec<_>>();
+        let mut files: Vec<&str> = Vec::new();
+        for t in self.turns.iter().rev() {
+            for f in t.modified_files.iter().rev() {
+                if !files.contains(&f.path.as_str()) {
+                    files.push(f.path.as_str());
+                    if files.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            if files.len() >= 6 {
+                break;
+            }
+        }
+        compact_context::build_rebase_handoff(&records, &files, request, Some(&self.working_dir))
+    }
+
+    pub(in crate::app) fn history_capsule(&self, synced: usize, request: &str) -> Capsule {
+        if synced >= self.turns.len() {
+            return Capsule::default();
+        }
+        let records = self.turns.iter().map(|turn| HistoryTurn {
+            user: turn.is_user,
+            text: if turn.is_user { &turn.user_text } else { &turn.markdown_text },
+            error: turn.error_text.as_deref(),
+            edited_file: turn.modified_files.last().map(|file| file.path.as_str()),
+        }).collect::<Vec<_>>();
+        compact_context::build_with_cwd(&records, synced, request, Some(&self.working_dir))
+    }
+
+    pub(in crate::app) fn context_rebase(&self, model: &ActiveModel, slot: usize) -> Option<RebaseReason> {
+        let epoch = &self.turns[self.cli_epoch_start[slot].min(self.turns.len())..];
+        let has_unresolved_error = epoch
+            .iter()
+            .rev()
+            .find(|t| !t.is_user && t.kind == model.kind)
+            .is_some_and(|t| {
+                t.status == AgentStatus::Error
+                    || t.error_text
+                        .as_deref()
+                        .is_some_and(|e| !e.trim().is_empty())
+            });
+        if model.kind == AgentKind::Antigravity {
+            let epoch_steps: usize = epoch.iter().map(|t| t.tools.len() + 1).sum();
+            let assistant_turns = epoch.iter().filter(|t| !t.is_user).count();
+            let (step_limit, turn_limit) = if has_unresolved_error {
+                (360, 36)
+            } else {
+                (180, 20)
+            };
+            if epoch_steps >= step_limit || assistant_turns >= turn_limit {
+                return Some(RebaseReason::NearWindow);
+            }
+        }
+        let mut samples = epoch.iter().rev().filter(|turn| {
+            !turn.is_user && turn.kind == model.kind && turn.model_label == model.label
+                && turn.status == AgentStatus::Completed
+                && turn.usage.input.saturating_add(turn.usage.cache) > 0
+        }).map(|turn| {
+            let usage = &turn.usage;
+            let steps = if usage.turns >= 2 {
+                u64::from(usage.turns)
+            } else {
+                (turn.tools.len() as u64).div_ceil(2).saturating_add(1).max(1)
+            };
+            let fresh_total = if model.kind == AgentKind::CodexCli {
+                usage.input.saturating_sub(usage.cache)
+            } else {
+                usage.input
+            };
+            (fresh_total / steps, usage.cache / steps)
+        });
+        if let (Some(newest), Some(previous)) = (samples.next(), samples.next()) {
+            let reason = compact_context::rebase_reason([newest, previous], model.context_window);
+            if has_unresolved_error {
+                let hard_cap = model
+                    .context_window
+                    .filter(|w| *w > 0)
+                    .map(|w| (w.saturating_mul(92) / 100).min(260_000))
+                    .unwrap_or(260_000);
+                let at_hard = [newest, previous]
+                    .iter()
+                    .all(|(f, c)| f.saturating_add(*c) >= hard_cap);
+                return at_hard.then_some(RebaseReason::NearWindow);
+            }
+            return reason;
+        }
+        let window = model.context_window.filter(|window| *window > 0)?;
+        let cap = if has_unresolved_error {
+            (window.saturating_mul(92) / 100).min(260_000)
+        } else {
+            (window.saturating_mul(88) / 100).min(compact_context::MAX_ACTIVE_CONTEXT_TOKENS)
+        };
+        let visible_bytes = epoch.iter().filter(|turn| turn.kind == model.kind).fold(0u64, |sum, turn| {
+            sum.saturating_add(if turn.is_user { turn.user_text.len() } else { turn.markdown_text.len() } as u64)
+        });
+        (visible_bytes.div_ceil(3) >= cap).then_some(RebaseReason::NearWindow)
+    }
+}

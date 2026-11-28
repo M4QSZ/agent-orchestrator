@@ -1,0 +1,446 @@
+//! Despacho principal de un turno de agente dentro de un hilo activo.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn dispatch_turn_in_thread(
+        &mut self,
+        target_thread: Option<ThreadId>,
+        user_prompt: String,
+        model: ActiveModel,
+        kind: AgentKind,
+        slot: usize,
+        staged_attachments: Vec<AttachmentItem>,
+        effort_override: Option<&'static str>,
+        status_hint: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        orchestrator_runtime::pc_overlay::clear_pc_control_abort();
+        let thread_id = if let Some(existing) = target_thread.filter(|id| self.threads.iter().any(|t| t.id == *id)) {
+            self.promote_thread_to_top(existing);
+            existing
+        } else {
+            let id = ThreadId::new();
+            self.ensure_project_open(&self.working_dir.clone());
+            let (thread_cwd, thread_wt) = if self.isolate_next_chat_worktree {
+                match orchestrator_runtime::worktree::create_worktree(&self.working_dir, &user_prompt) {
+                    Ok(wt) => {
+                        self.worktree_status_msg = Some(format!("Worktree listo: {}", wt.branch));
+                        let path = wt.worktree_path.clone();
+                        (path, Some(wt))
+                    }
+                    Err(e) => {
+                        self.worktree_status_msg = Some(format!("Worktree omitido: {e}"));
+                        (self.working_dir.clone(), None)
+                    }
+                }
+            } else {
+                (self.working_dir.clone(), None)
+            };
+            let mut thread = ChatThread::blank(
+                id, make_chat_title(&user_prompt), thread_cwd, kind, model.label.clone(),
+            );
+            thread.worktree = thread_wt;
+            thread.permission_profile = self.access;
+            self.access = PermissionProfile::AcceptEdits;
+            thread.model_selection = Some(SavedModelSelection {
+                kind: model.kind,
+                id: model.id.clone(),
+                label: model.label.clone(),
+                automatic: self.auto_mode,
+                coordinator: self.coordinator_mode,
+                effort: self.effort_choice.map(str::to_owned),
+            });
+            self.threads.insert(0, thread);
+            self.active_thread = Some(id);
+            id
+        };
+
+        let user_turn_id = self.alloc_turn_id();
+        let assistant_turn_id = self.alloc_turn_id();
+        let empty_md = cx.new(|cx| TextViewState::markdown("", cx));
+        let user_md = cx.new(|cx| TextViewState::markdown("", cx));
+
+        let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
+            return;
+        };
+        self.threads[t_ix].auto_resume_at = None;
+        self.threads[t_ix].auto_resume_prompt = None;
+
+        // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or long epochs degrade.
+        let prev_epoch_needed_bridges = !self.threads[t_ix].cli_epoch_lean[slot];
+        let mut did_preventive_rotate = false;
+        {
+            let th = &mut self.threads[t_ix];
+            if !th.compact_pending && th.cli_sessions[slot].is_some() {
+                let epoch_start = th.cli_epoch_start[slot].min(th.turns.len());
+                let epoch_slice = &th.turns[epoch_start..];
+                let turns_in_epoch = epoch_slice
+                    .iter()
+                    .filter(|t| !t.is_user && t.kind == kind)
+                    .count();
+                let steps_in_epoch: usize = epoch_slice
+                    .iter()
+                    .filter(|t| !t.is_user && t.kind == kind)
+                    .map(|t| t.tools.len())
+                    .sum();
+                if orchestrator_runtime::long_run::should_rotate_session(
+                    kind,
+                    turns_in_epoch,
+                    steps_in_epoch,
+                ) {
+                    th.compact_pending = true;
+                    did_preventive_rotate = true;
+                    std::thread::spawn(move || {
+                        orchestrator_runtime::telemetry::record_long_run(
+                            "rotate",
+                            turns_in_epoch as u32,
+                            steps_in_epoch as u32,
+                            true,
+                            "preventive_session_rotate",
+                        );
+                    });
+                }
+            }
+        }
+
+        // Expand smart `@diff` / `@errors` / `@last` virtual mentions cleanly into compact context
+        // without blocking the UI thread on `git diff --stat`.
+        // Skip async `@diff` re-entry for remote turns so one-shot `self.remote_profile` is never lost.
+        let is_remote_turn = self.remote_profile.is_some()
+            || status_hint
+                .as_deref()
+                .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto"));
+        let mut smart_mention_blocks: Vec<String> = Vec::new();
+        {
+            let has_tok = |needle: &str| {
+                user_prompt
+                    .split_whitespace()
+                    .any(|tok| tok.trim_matches(|c: char| matches!(c, ',' | '.' | ':' | ';' | ')' | '(')) == needle)
+            };
+            let proj_dir = self.threads[t_ix].working_dir.clone();
+            if has_tok("@diff") && !is_remote_turn && !is_general_chat_dir(&proj_dir) {
+                let cached = self
+                    .cached_git_diff_stat
+                    .get(&proj_dir)
+                    .filter(|(ts, _)| ts.elapsed() < std::time::Duration::from_secs(20))
+                    .map(|(_, s)| s.clone());
+                if let Some(stat) = cached {
+                    if !stat.is_empty() {
+                        smart_mention_blocks.push(format!("[Contexto @diff]\n{}", clip_chars(&stat, 1800)));
+                    }
+                } else {
+                    let dir_bg = proj_dir.clone();
+                    cx.spawn(async move |weak, cx| {
+                        let stat = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let mut cmd = std::process::Command::new("git");
+                                cmd.args(["diff", "--stat"]).current_dir(&dir_bg);
+                                #[cfg(windows)]
+                                {
+                                    use std::os::windows::process::CommandExt;
+                                    cmd.creation_flags(0x0800_0000);
+                                }
+                                cmd.output()
+                                    .ok()
+                                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                                    .unwrap_or_default()
+                            })
+                            .await;
+                        let _ = weak.update(cx, |this, cx| {
+                            this.cached_git_diff_stat
+                                .insert(proj_dir, (std::time::Instant::now(), stat));
+                            this.dispatch_turn_in_thread(
+                                Some(thread_id),
+                                user_prompt,
+                                model,
+                                kind,
+                                slot,
+                                staged_attachments,
+                                effort_override,
+                                status_hint,
+                                cx,
+                            );
+                        });
+                    })
+                    .detach();
+                    return;
+                }
+            }
+            if has_tok("@errors") {
+                if let Some(last_err) = self.threads[t_ix]
+                    .turns
+                    .iter()
+                    .rev()
+                    .find_map(|t| t.error_text.as_deref().filter(|s| !s.trim().is_empty()))
+                {
+                    smart_mention_blocks.push(format!("[Contexto @errors]\n{}", clip_chars(last_err, 1200)));
+                }
+            }
+            if has_tok("@last") {
+                if let Some(last_mods) = self.threads[t_ix]
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|t| !t.modified_files.is_empty())
+                    .map(|t| {
+                        t.modified_files
+                            .iter()
+                            .take(12)
+                            .map(|m| m.path.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                {
+                    smart_mention_blocks.push(format!("[Contexto @last · archivos modificados]\n{last_mods}"));
+                }
+            }
+        }
+
+        let TurnContext { resume_id: native_resume, capsule, rebase } = self.threads[t_ix]
+            .prepare_context_filtered(&model, &user_prompt, &self.handoff_disabled_sections);
+        let compacted_note = if rebase.is_some() && !capsule.text.is_empty() {
+            let orig_tok = (capsule.original_bytes as u64).div_ceil(3);
+            let comp_tok = capsule.estimated_tokens() as u64;
+            if orig_tok > comp_tok.saturating_add(120) {
+                Some(format!("{} → ~{} tok", fmt_tokens_short(orig_tok), fmt_tokens_short(comp_tok)))
+            } else {
+                Some(format!("~{} tok", fmt_tokens_short(comp_tok)))
+            }
+        } else {
+            None
+        };
+        self.handoff_disabled_sections.clear();
+        self.handoff_preview_open = false;
+        if native_resume.is_none() {
+            let thread = &mut self.threads[t_ix];
+            thread.cli_sessions[slot] = None;
+            thread.cli_synced_turns[slot] = 0;
+            thread.cli_epoch_start[slot] = thread.turns.len();
+            self.last_cumulative_usage.remove(&(thread_id, slot));
+        }
+        self.threads[t_ix].compact_pending = false;
+        let request = skills::expand_skills_in_prompt(&user_prompt, &self.threads[t_ix].working_dir);
+        let cli_prompt = capsule.combine(request);
+        let user_needs_bridges =
+            orchestrator_runtime::agent_runner::prompt_or_workspace_needs_optional_bridges(
+                if native_resume.is_none() { &cli_prompt } else { &user_prompt },
+                &self.threads[t_ix].working_dir,
+            );
+
+        let attach_paths: Vec<PathBuf> = staged_attachments.iter().map(|a| a.path.clone()).collect();
+        let attach_badge = if staged_attachments.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<String> = staged_attachments
+                .iter()
+                .map(|a| format!("{} ({})", a.name, attachments::fmt_bytes(a.size_bytes)))
+                .collect();
+            format!("\n\n[Adjuntos: {}]", names.join(", "))
+        };
+        let shown_user_prompt = format!("{user_prompt}{attach_badge}");
+
+        let mut cli_base = cli_prompt;
+        if !smart_mention_blocks.is_empty() {
+            cli_base.push_str("\n\n");
+            cli_base.push_str(&smart_mention_blocks.join("\n\n"));
+        }
+        if self.caveman_mode {
+            cli_base.push_str("\n[Caveman] Reply concisely. Keep code, paths, and errors verbatim.");
+        }
+
+        // Auto-seed thread Action Plan if user pasted a structured markdown checklist (>= 3 items).
+        if self.threads[t_ix].action_plan.as_ref().is_none_or(|p| p.is_empty())
+            && let Some(parsed) = orchestrator_core::TaskPlan::from_markdown_checklists(&user_prompt)
+                .filter(|p| p.leaf_counts().1 >= 3)
+        {
+            self.threads[t_ix].action_plan = Some(parsed);
+            self.threads[t_ix].action_plan_collapsed = false;
+        }
+        // Silently sync living Action Plan only on fresh/compacted/switched sessions so the AI
+        // keeps track of unfinished plans without user-forced reopening; the AI owns plan state.
+        if native_resume.is_none()
+            && let Some(plan_ctx) = self.threads[t_ix]
+                .action_plan
+                .as_ref()
+                .and_then(|p| p.prompt_context_summary(false))
+        {
+            cli_base.push_str("\n\n");
+            cli_base.push_str(&plan_ctx);
+        }
+
+        if native_resume.is_none() {
+            let shared = orchestrator_runtime::coordination::context(&thread_id.to_string());
+            if !shared.is_empty() { cli_base.push_str(&format!("\n\n{shared}")); }
+            let merit = orchestrator_runtime::cli_filter::merit_handoff_notes(&self.threads[t_ix].working_dir, &[]);
+            if !merit.is_empty() { cli_base.push_str(&format!("\n\n{merit}")); }
+            let mem_ctx = orchestrator_runtime::memory_db::format_prompt_context(
+                &user_prompt,
+                Some(&self.threads[t_ix].working_dir),
+                900,
+            );
+            if !mem_ctx.is_empty() { cli_base.push_str(&format!("\n\n{mem_ctx}")); }
+            if let Some(ref preset_instr) = self.active_preset_instructions {
+                cli_base.push_str(&format!("\n\n[Active Preset]\n{preset_instr}"));
+            }
+        }
+        // Coordination & delegation are always available on every local model
+        let coordinating = true;
+        if native_resume.is_none() && coordinating && self.remote_profile.is_none() && status_hint.as_deref() != Some("Desde Android") {
+            cli_base.push_str("\n\n");
+            cli_base.push_str(if self.simple_mode {
+                router::simple_coordinator_context()
+            } else {
+                router::coordinator_context()
+            });
+        }
+        let cwd = self.threads[t_ix].working_dir.clone();
+        if self.threads[t_ix].title == "Nuevo chat" {
+            self.threads[t_ix].title = make_chat_title(&user_prompt);
+        }
+
+        self.threads[t_ix].turns.push(ChatTurn {
+            id: user_turn_id,
+            is_user: true,
+            user_text: shown_user_prompt,
+            attachments: staged_attachments,
+            kind,
+            model_label: model.label.to_string(),
+            working_dir: cwd.clone(),
+            status: AgentStatus::Completed,
+            status_reason: None,
+            thinking_text: String::new(),
+            show_thinking: false,
+            analyzed_files: Vec::new(),
+            show_analyzed: false,
+            modified_files: Vec::new(),
+            show_diffs: false,
+            markdown_text: String::new(),
+            frozen_markdown: None,
+            markdown_state: user_md,
+            ansi_parser: AnsiParser::new(),
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: Vec::new(),
+            show_tools: false,
+            usage: UsageTotals::default(),
+            error_text: None,
+            cached_image_paths: Vec::new(),
+            task_plan: None,
+            show_tasks: true,
+            compacted_note: None,
+        });
+        if !attach_paths.is_empty() {
+            self.threads[t_ix].refresh_cached_images();
+        }
+
+        // Remote turns always default to SafeReadOnly unless an explicitly trusted peer profile was vetted.
+        let remote_override = self.remote_profile.take();
+        let from_remote = status_hint
+            .as_deref()
+            .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto"))
+            || remote_override.is_some();
+        let status_hint = if rebase.is_some() {
+            Some(match status_hint {
+                Some(hint) => format!("{hint} · Contexto compactado"),
+                None => "Contexto compactado · mismo chat".into(),
+            })
+        } else {
+            status_hint
+        };
+        let assistant_turn_ix = self.threads[t_ix].turns.len();
+        self.threads[t_ix].turns.push(ChatTurn {
+            id: assistant_turn_id,
+            is_user: false,
+            user_text: String::new(),
+            attachments: Vec::new(),
+            kind,
+            model_label: model.label.to_string(),
+            working_dir: cwd.clone(),
+            status: AgentStatus::Thinking,
+            status_reason: status_hint.or_else(|| Some("Iniciando…".into())),
+            thinking_text: String::new(),
+            show_thinking: false,
+            analyzed_files: Vec::new(),
+            show_analyzed: false,
+            modified_files: Vec::new(),
+            show_diffs: false,
+            markdown_text: String::new(),
+            frozen_markdown: None,
+            markdown_state: empty_md,
+            ansi_parser: AnsiParser::new(),
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: Vec::new(),
+            show_tools: false,
+            usage: UsageTotals::default(),
+            error_text: None,
+            cached_image_paths: Vec::new(),
+            task_plan: None,
+            show_tasks: true,
+            compacted_note,
+        });
+
+        let untrusted_remote = from_remote
+            && remote_override.is_none_or(|p| p == PermissionProfile::SafeReadOnly);
+        let epoch_lean = if native_resume.is_none() {
+            let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;
+            let lean = self.lean_mcp || untrusted_remote || (!user_needs_bridges && !preserve_bridges);
+            self.threads[t_ix].cli_epoch_lean[slot] = lean;
+            lean
+        } else {
+            if self.threads[t_ix].cli_epoch_lean[slot]
+                && !self.lean_mcp
+                && !untrusted_remote
+                && user_needs_bridges
+            {
+                self.threads[t_ix].cli_epoch_lean[slot] = false;
+            }
+            self.lean_mcp || untrusted_remote || self.threads[t_ix].cli_epoch_lean[slot]
+        };
+
+        let thread_access = self.threads[t_ix].permission_profile;
+        let mut spec = AgentLaunchSpec {
+            permission_profile: if from_remote { remote_override.unwrap_or(PermissionProfile::SafeReadOnly) } else { thread_access },
+            browser: self.browser && !from_remote,
+            pc_control: self.pc_control && !from_remote,
+            lean_mcp: epoch_lean,
+            resume_id: native_resume,
+            env: accounts::env_for(kind, self.account_choice[slot].as_deref()),
+            attachments: attach_paths,
+            skills_expanded: true,
+            ..AgentLaunchSpec::new(kind, cli_base, cwd)
+        };
+        (spec.model, spec.effort) = resolve_active_model(&model, effort_override);
+
+        if coordinating && !from_remote { spec.env.push(("COCKPIT_COORDINATOR".into(), "1".into())); }
+        if from_remote { spec.env.push(("COCKPIT_REMOTE_RUN".into(), "1".into())); }
+        spec.env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
+        if let Some(wt) = self.threads[t_ix].worktree.as_ref() {
+            if let Some(target_dir) = wt.shared_cargo_target.as_ref() {
+                spec.env.push(("CARGO_TARGET_DIR".into(), target_dir.display().to_string()));
+            }
+        }
+        let run_id = spec.id;
+        self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
+        let now_inst = std::time::Instant::now();
+        self.turn_started_at.insert(run_id, now_inst);
+        self.last_event_at_by_run.insert(run_id, now_inst);
+        self.turn_model_ids
+            .insert(run_id, (kind, model.id.clone(), model.label.clone()));
+        self.threads[t_ix].active_run_id = Some(run_id);
+        self.threads[t_ix].active_turn_ix = Some(assistant_turn_ix);
+        self.threads[t_ix].last_kind = kind;
+        self.threads[t_ix].last_model_label = model.label.to_string();
+        self.run_to_thread.insert(run_id, (thread_id, assistant_turn_ix));
+
+        self.save_workspace_snapshot();
+        self.orchestrator.launch_agent(spec);
+        if self.active_thread == Some(thread_id) {
+            self.scroll_chat_to_bottom();
+        }
+        cx.notify();
+    }
+
+}

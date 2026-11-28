@@ -1,0 +1,264 @@
+//! Modo simple, conexión inicial de motores, verificación de rutas y deslizador de ritmo.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn set_simple_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.simple_mode = enabled;
+        if enabled {
+            self.auto_mode = true;
+            self.pc_control = true;
+            self.access = PermissionProfile::AcceptEdits;
+            if let Some(thread) = self.active_thread_mut() {
+                thread.permission_profile = PermissionProfile::AcceptEdits;
+            }
+            self.right_panel_open = false;
+            self.split_thread = None;
+            let _ = bridges::save_state_with_pc(&self.bridge_state, true);
+            let _ = bridges::regenerate_mcp_file(&self.bridge_state, &self.custom_bridges, true);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn start_onboarding_engine_connect(&mut self, kind: AgentKind, free_zero_config: bool, cx: &mut Context<Self>) {
+        if self.onboarding_connecting.is_some() {
+            return;
+        }
+        if !free_zero_config && kind == AgentKind::Antigravity {
+            self.snapshot_agy_clipboard_baseline(cx);
+        }
+        let currently_logged_in = self.account_telemetry[kind_slot(kind)]
+            .as_ref()
+            .is_some_and(|t| t.logged_in);
+        let proxy = self.vpn_proxy().map(str::to_string);
+        self.onboarding_connecting = Some(kind);
+        self.onboarding_notice = Some(if free_zero_config {
+            "Preparando IA Gratis en segundo plano (puede tardar 15–40 s la primera vez)…".into()
+        } else {
+            match kind {
+                AgentKind::Antigravity => "Preparando Google Gemini y abriendo el navegador…".into(),
+                AgentKind::ClaudeCode => "Preparando Claude y abriendo el navegador…".into(),
+                AgentKind::CodexCli => "Preparando ChatGPT / Codex y abriendo el navegador…".into(),
+                AgentKind::OpenCode => "Preparando OpenCode…".into(),
+            }
+        });
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            if free_zero_config {
+                accounts::setup_free_opencode_zero_config()
+            } else {
+                accounts::open_login_with_switch(kind, None, proxy.as_deref(), currently_logged_in)
+            }
+        });
+        cx.spawn(async move |weak_self, cx| {
+            let res = task.await;
+            let _ = weak_self.update(cx, |this, cx| {
+                this.onboarding_connecting = None;
+                if res.is_ok() {
+                    let _ = bridges::regenerate_mcp_file(
+                        &this.bridge_state,
+                        &this.custom_bridges,
+                        this.pc_control,
+                    );
+                    if free_zero_config && this.simple_mode {
+                        this.auto_mode = true;
+                    }
+                }
+                this.onboarding_notice = Some(match res {
+                    Ok(msg) | Err(msg) => msg,
+                });
+                if !free_zero_config && kind == AgentKind::Antigravity {
+                    this.agy_login_status = accounts::agy_login_status();
+                    if this.agy_login_status.phase.is_active() {
+                        cx.notify();
+                        return;
+                    }
+                    if this.agy_login_status.phase == accounts::AgyLoginPhase::Succeeded {
+                        this.agy_login_handled_gen = this.agy_login_status.generation;
+                    }
+                }
+                this.refresh_account_telemetry_inner(kind, true, true, false, cx);
+                this.sync_discovered_models_async(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn available_models(&self) -> Vec<ActiveModel> {
+        all_models_with_discovered(&self.custom_models, &self.discovered_models)
+    }
+
+    pub(in crate::app) fn current_engine_cooldowns(&self) -> [Option<i64>; 4] {
+        let now = chrono::Utc::now().timestamp();
+        let mut out = [None, None, None, None];
+        for (slot, cd) in self.engine_fail_cooldowns.iter().enumerate() {
+            if let Some(ts) = *cd
+                && ts > now
+            {
+                out[slot] = Some(ts);
+            }
+        }
+        for t in &self.threads {
+            if let Some(ts) = t.auto_resume_at
+                && ts > now
+            {
+                let slot = kind_slot(t.last_kind);
+                out[slot] = Some(out[slot].map_or(ts, |prev: i64| prev.max(ts)));
+            }
+        }
+        out
+    }
+
+    /// Returns true if a static catalog `github-copilot/*` model is confirmed live by discovery
+    /// (or discovery hasn't returned OpenCode models yet). Prevents phantom `Model unavailable` picks.
+    pub(in crate::app) fn is_live_verified_opencode_route(&self, m: &ActiveModel) -> bool {
+        if m.kind != AgentKind::OpenCode {
+            return true;
+        }
+        if m.id.starts_with("github-copilot/") {
+            let has_oc_discovery = self
+                .discovered_models
+                .iter()
+                .any(|d| d.kind == AgentKind::OpenCode);
+            if has_oc_discovery
+                && !m.is_discovered
+                && !self
+                    .discovered_models
+                    .iter()
+                    .any(|d| d.kind == AgentKind::OpenCode && d.id.eq_ignore_ascii_case(&m.id))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// True when the user actually has this model connected/usable on this machine.
+    /// Used by Simple Mode's picker (so users only see accounts/models they own) and Auto routing.
+    pub(in crate::app) fn is_model_connected_for_picker(&self, m: &ActiveModel, simple_only: bool) -> bool {
+        if m.id.starts_with("opencode-go/") {
+            return false;
+        }
+        if m.id.eq_ignore_ascii_case("groq/qwen/qwen3.8-27b") {
+            return false;
+        }
+        if !self.is_live_verified_opencode_route(m) {
+            return false;
+        }
+        let key = router::model_key(m.kind, &m.id);
+        if self.benchmarks.entries.get(&key).is_some_and(|rec| {
+            rec.pass_runs == 0
+                && rec
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.to_ascii_lowercase().contains("model unavailable"))
+        }) {
+            return false;
+        }
+
+        let any_telemetry = self.account_telemetry.iter().any(Option::is_some);
+        let tel = self.account_telemetry[kind_slot(m.kind)].as_ref();
+
+        match m.kind {
+            AgentKind::ClaudeCode | AgentKind::CodexCli | AgentKind::Antigravity => {
+                if let Some(t) = tel {
+                    if !t.logged_in {
+                        return false;
+                    }
+                    let note_low = t.note.as_deref().unwrap_or("").to_ascii_lowercase();
+                    if note_low.contains("no encontrado")
+                        || note_low.contains("expired")
+                        || note_low.contains("expirad")
+                        || note_low.contains("unauthenticated")
+                    {
+                        return false;
+                    }
+                    true
+                } else {
+                    !any_telemetry
+                        || self.discovered_models.iter().any(|d| d.kind == m.kind)
+                }
+            }
+            AgentKind::OpenCode => {
+                if let Some(t) = tel {
+                    let note_low = t.note.as_deref().unwrap_or("").to_ascii_lowercase();
+                    if note_low.contains("no encontrado") || note_low.contains("econnrefused") {
+                        return false;
+                    }
+                }
+                if m.id.starts_with("opencode/") {
+                    return m.is_free_hint;
+                }
+                let Some((prov, _)) = m.id.split_once('/') else {
+                    return false;
+                };
+                if simple_only && prov.eq_ignore_ascii_case("groq") {
+                    return false;
+                }
+                if let Some(t) = tel {
+                    t.providers
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(prov))
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn simple_pace_index(&self) -> usize {
+        if self.simple_fast_mode || self.current_effort() == Some("low") {
+            0
+        } else if matches!(
+            self.current_effort(),
+            Some("high" | "xhigh" | "max" | "ultra")
+        ) {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub(in crate::app) fn set_simple_pace(&mut self, pace: usize) {
+        let auto = self.automatic_model();
+        match pace {
+            0 => {
+                self.simple_fast_mode = true;
+                self.set_model_selection(None, auto, Some("low"));
+            }
+            2 => {
+                self.simple_fast_mode = false;
+                self.set_model_selection(None, auto, Some("high"));
+            }
+            _ => {
+                self.simple_fast_mode = false;
+                self.set_model_selection(None, auto, None);
+            }
+        }
+    }
+
+    pub(in crate::app) fn map_simple_pace_effort(model: &ActiveModel, pace: usize) -> Option<&'static str> {
+        if model.efforts.is_empty() {
+            return None;
+        }
+        let has = |k: &str| model.efforts.iter().any(|e| e == k);
+        match pace {
+            0 => has("low").then_some("low"),
+            2 => {
+                if has("high") {
+                    Some("high")
+                } else if has("xhigh") {
+                    Some("xhigh")
+                } else if has("max") {
+                    Some("max")
+                } else {
+                    None
+                }
+            }
+            _ => has("medium").then_some("medium"),
+        }
+    }
+
+}

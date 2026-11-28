@@ -1,0 +1,605 @@
+//! Selector de cuentas por motor y enrutador del panel lateral derecho.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_account_switcher_body(
+        &self,
+        prefix: &'static str,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let muted = cx.theme().muted_foreground;
+        let kind = self.account_tab;
+        let is_busy = self.account_busy == Some(kind);
+        let disable_actions = self.account_busy.is_some();
+        let slot = kind_slot(kind);
+        let kdot = kind_accent(kind, is_dark);
+        let telemetry = self.account_telemetry[slot].clone().unwrap_or_default();
+        let supports = accounts::supports_profiles(kind);
+        let current_profile = self.account_choice[slot].clone();
+        let mut profile_opts: Vec<(String, Option<String>)> = vec![("Default".into(), None)];
+        if supports {
+            profile_opts.extend(
+                self.account_list[slot]
+                    .iter()
+                    .map(|p| (p.clone(), Some(p.clone()))),
+            );
+        }
+
+        let fg = cx.theme().foreground;
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let surface = modal_surface_bg(is_dark);
+        let seg_track_bg = pal.pill_bg;
+        let seg_track_border = pal.hairline;
+        let seg_active_bg = pal.pill_active_bg;
+        let seg_hover_bg = pal.row_hover;
+
+        v_flex()
+            .gap(if compact { px(8.) } else { px(12.) })
+            .child(
+                h_flex()
+                    .w_full()
+                    .p(px(2.5))
+                    .gap(px(2.))
+                    .when(compact, |r| r.flex_wrap())
+                    .rounded(px(10.))
+                    .bg(seg_track_bg)
+                    .border_1()
+                    .border_color(seg_track_border)
+                    .children(
+                        [
+                            AgentKind::ClaudeCode,
+                            AgentKind::CodexCli,
+                            AgentKind::Antigravity,
+                            AgentKind::OpenCode,
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, k)| {
+                            let active = k == kind;
+                            let tip = self.exact_engine_hover_summary(k);
+                            div()
+                                .id((prefix, ix))
+                                .when(!compact, |d| d.flex_1().min_w_0())
+                                .px_2p5()
+                                .py(px(5.))
+                                .rounded(px(8.))
+                                .cursor_pointer()
+                                .text_size(if compact { px(11.) } else { px(12.) })
+                                .when(active, |d| d.bg(seg_active_bg).text_color(fg).font_weight(gpui::FontWeight::SEMIBOLD))
+                                .when(!active, |d| d.text_color(muted).hover(move |s| s.bg(seg_hover_bg).text_color(fg)))
+                                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.account_tab = k;
+                                    this.account_notice = None;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .when(!compact, |r| r.justify_center())
+                                        .gap_1p5()
+                                        .child(if self.simple_mode && k == AgentKind::Antigravity {
+                                            crate::usage_ring::provider_mark_by_slug("gemini", kind_accent(k, is_dark), 14.)
+                                        } else if self.simple_mode && k == AgentKind::OpenCode {
+                                            Icon::new(LucideIconName::Sparkles)
+                                                .size(px(13.))
+                                                .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                                .into_any_element()
+                                        } else {
+                                            crate::usage_ring::provider_mark(k, kind_accent(k, is_dark), 14.)
+                                        })
+                                        .child(if self.simple_mode {
+                                            match k {
+                                                AgentKind::ClaudeCode => "Claude",
+                                                AgentKind::CodexCli => "ChatGPT",
+                                                AgentKind::Antigravity => "Gemini",
+                                                AgentKind::OpenCode => "Gratis",
+                                            }
+                                        } else if compact {
+                                            kind_short(k)
+                                        } else {
+                                            k.display_name()
+                                        }),
+                                )
+                        }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .p(if compact { px(9.) } else { px(12.) })
+                    .gap_2p5()
+                    .rounded(px(12.))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .child(
+                        div()
+                            .size(if compact { px(28.) } else { px(34.) })
+                            .rounded(px(9.))
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if self.simple_mode && kind == AgentKind::Antigravity {
+                                crate::usage_ring::provider_mark_by_slug(
+                                    "gemini",
+                                    kdot,
+                                    if compact { 14. } else { 17. },
+                                )
+                            } else if self.simple_mode && kind == AgentKind::OpenCode {
+                                Icon::new(LucideIconName::Sparkles)
+                                    .size(px(if compact { 13. } else { 16. }))
+                                    .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                    .into_any_element()
+                            } else {
+                                crate::usage_ring::provider_mark(
+                                    kind,
+                                    kdot,
+                                    if compact { 14. } else { 17. },
+                                )
+                            }),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .truncate()
+                                    .child(telemetry.email.clone().unwrap_or_else(|| {
+                                        if telemetry.account_label.is_empty() {
+                                            kind.display_name().into()
+                                        } else {
+                                            telemetry.account_label.clone()
+                                        }
+                                    })),
+                            )
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(status_dot(if telemetry.logged_in {
+                                        theme_pal.ok
+                                    } else {
+                                        theme_pal.warn
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(10.5))
+                                            .text_color(muted)
+                                            .truncate()
+                                            .child(
+                                                telemetry
+                                                    .plan_label
+                                                    .clone()
+                                                    .unwrap_or_else(|| telemetry.account_label.clone()),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .when(!compact, |row| {
+                        row.child(menu_pill_badge(
+                            if telemetry.logged_in { "Conectado" } else { "Sin sesión" },
+                            telemetry.logged_in,
+                            true,
+                            is_dark,
+                            fg,
+                            muted,
+                        ))
+                    }),
+            )
+            .when(!telemetry.providers.is_empty(), |card| {
+                card.child(
+                    h_flex()
+                        .gap_1p5()
+                        .flex_wrap()
+                        .children(telemetry.providers.iter().enumerate().map(|(p_ix, pid)| {
+                            let p_slug = pid.clone();
+                            let err_col = theme_pal.err;
+                            let p_col = crate::usage_ring::brand_accent_for_model(
+                                AgentKind::OpenCode,
+                                pid,
+                                is_dark,
+                            );
+                            h_flex()
+                                .px_2p5()
+                                .py(px(3.))
+                                .gap_1p5()
+                                .rounded_full()
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .items_center()
+                                .child(crate::usage_ring::provider_mark_for_model(
+                                    AgentKind::OpenCode,
+                                    pid,
+                                    p_col,
+                                    12.,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(pretty_provider_name(pid)),
+                                )
+                                .child(
+                                    div()
+                                        .id((prefix, 1000 + p_ix))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .text_color(muted)
+                                        .hover(move |s| s.text_color(err_col))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.disconnect_opencode_provider(p_slug.clone(), cx);
+                                        }))
+                                        .child("×"),
+                                )
+                        })),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(if supports {
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .flex_wrap()
+                            .children(profile_opts.into_iter().enumerate().map(|(ix, (label, val))| {
+                                let active = current_profile == val;
+                                div()
+                                    .id((prefix, 2000 + ix))
+                                    .px_2p5()
+                                    .py(px(3.5))
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .text_size(px(11.))
+                                    .when(active, |d| {
+                                        d.bg(seg_active_bg)
+                                            .border_1()
+                                            .border_color(pal.hairline)
+                                            .text_color(fg)
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .when(!active, |d| {
+                                        d.text_color(muted).hover(move |s| s.bg(seg_hover_bg).text_color(fg))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_account(val.clone(), cx);
+                                    }))
+                                    .child(label)
+                            }))
+                            .child(
+                                Button::new((prefix, 3000usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Plus)
+                                    .tooltip("Añadir otra cuenta separada")
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(if kind == AgentKind::OpenCode {
+                                "Proveedores conectados"
+                            } else {
+                                "Sesión Google / Antigravity"
+                            })
+                            .into_any_element()
+                    })
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                Button::new((prefix, 4001usize))
+                                    .xsmall()
+                                    .disabled(disable_actions)
+                                    .loading(is_busy)
+                                    .when(!telemetry.logged_in, |b| b.primary())
+                                    .when(telemetry.logged_in, |b| b.outline())
+                                    .icon(LucideIconName::LogIn)
+                                    .label(if kind == AgentKind::OpenCode {
+                                        if telemetry.providers.iter().any(|p| p == "github-copilot") {
+                                            "Reconectar Copilot"
+                                        } else {
+                                            "Conectar Copilot Free"
+                                        }
+                                    } else if telemetry.logged_in {
+                                        "Cambiar"
+                                    } else {
+                                        "Entrar"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.login_current_account(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new((prefix, 4002usize))
+                                    .xsmall()
+                                    .disabled(disable_actions)
+                                    .loading(is_busy)
+                                    .ghost()
+                                    .icon(LucideIconName::LogOut)
+                                    .label("Salir")
+                                    .tooltip("Cerrar sesión de este servicio/perfil")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.logout_current_account(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new((prefix, 4003usize))
+                                    .xsmall()
+                                    .disabled(disable_actions)
+                                    .loading(is_busy)
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label("Actualizar")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.check_account_status(cx);
+                                    })),
+                            )
+                            .when(current_profile.is_some(), |r| {
+                                r.child(
+                                    Button::new((prefix, 4004usize))
+                                        .xsmall()
+                                        .danger()
+                                        .icon(LucideIconName::Delete)
+                                        .tooltip("Borrar este perfil")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.remove_current_account(cx);
+                                        })),
+                                )
+                            }),
+                    ),
+            )
+            .when(kind == AgentKind::Antigravity, |card| {
+                let allow_input = !(compact
+                    && matches!(
+                        self.active_modal,
+                        Some(ActiveModal::Accounts | ActiveModal::Onboarding)
+                    ));
+                card.when_some(self.render_agy_login_assistant(prefix, allow_input, cx), |c, el| {
+                    c.child(el)
+                })
+            })
+            .when_some(self.account_notice.clone(), |card, msg| {
+                card.child(div().text_size(px(10.)).text_color(muted).child(msg))
+            })
+    }
+
+    pub(in crate::app) fn render_agy_login_assistant(
+        &self,
+        prefix: &'static str,
+        allow_input: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let phase = self.agy_login_status.phase;
+        if !phase.is_active() {
+            return None;
+        }
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let auth_url = self.agy_login_status.auth_url.clone();
+        let err_msg = self.agy_login_status.error.clone();
+        let is_exchanging = phase == accounts::AgyLoginPhase::ExchangingCode;
+        let is_code = phase == accounts::AgyLoginPhase::WaitingForCode;
+
+        let title = match phase {
+            accounts::AgyLoginPhase::WaitingForBrowser => "Esperando inicio de sesión con Google…",
+            accounts::AgyLoginPhase::WaitingForCode => "Código de Google (se detecta solo al copiarlo)",
+            accounts::AgyLoginPhase::ExchangingCode => "Conectando cuenta de Google…",
+            _ => "",
+        };
+        let subtitle = match phase {
+            accounts::AgyLoginPhase::WaitingForBrowser => {
+                "Elige tu cuenta de Google en el navegador; Cockpit la conectará automáticamente."
+            }
+            accounts::AgyLoginPhase::WaitingForCode => {
+                "1. Inicia sesión en Google  ·  2. Pulsa «Copiar» en el código (o pégalo abajo y pulsa «Pegar y conectar»)."
+            }
+            accounts::AgyLoginPhase::ExchangingCode => {
+                "Verificando código con Google… esto tarda solo unos segundos."
+            }
+            _ => "",
+        };
+
+        Some(
+            v_flex()
+                .w_full()
+                .p_2p5()
+                .gap_2()
+                .rounded(px(11.))
+                .bg(pal.pill_bg)
+                .border_1()
+                .border_color(pal.hairline)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(status_dot(if is_exchanging {
+                                    theme_pal.ok
+                                } else {
+                                    theme_pal.warn
+                                }))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .truncate()
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .when(phase == accounts::AgyLoginPhase::WaitingForBrowser, |row| {
+                                    row.child(
+                                        Button::new((prefix, 4900usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("¿Te dio un código?")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                accounts::request_agy_code_entry();
+                                                this.agy_login_status = accounts::agy_login_status();
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .when_some(auth_url, |row, url| {
+                                    row.child(
+                                        Button::new((prefix, 4901usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::ExternalLink)
+                                            .label("Abrir navegador")
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.open_url(&url);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new((prefix, 4902usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Close)
+                                        .label("Cancelar")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_agy_auth_login(cx);
+                                        })),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .whitespace_normal()
+                        .child(subtitle),
+                )
+                .when_some(err_msg, |col, err| {
+                    col.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(gpui::rgb_to_hsla(theme_pal.err))
+                            .whitespace_normal()
+                            .child(err),
+                    )
+                })
+                .when(is_code && allow_input, |col| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .gap_1p5()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.agy_code_input)))
+                            .child(
+                                Button::new((prefix, 4903usize))
+                                    .xsmall()
+                                    .primary()
+                                    .icon(LucideIconName::Check)
+                                    .label("Pegar y conectar")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_agy_auth_code(true, window, cx);
+                                    })),
+                            ),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    // =========================================================================
+    // Rendering: Right Panel (Floating Monochrome Cards: Accounts, Diff, Media, Subagents)
+    // =========================================================================
+    pub(in crate::app) fn render_right_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
+            self.render_subagent_panel(session, cx).into_any_element()
+        } else if self.right_panel_roblox_open {
+            self.render_roblox_explorer_panel(cx).into_any_element()
+        } else if self.right_panel_changes_open {
+            self.render_changes_panel(cx).into_any_element()
+        } else if self.right_panel_media_open {
+            self.render_media_panel(cx).into_any_element()
+        } else {
+            self.render_account_panel(cx).into_any_element()
+        };
+
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .pt(px(38.))
+            .pr_3()
+            .pb_3()
+            .pl_2()
+            .child(
+                v_flex()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .rounded(px(15.))
+                    .bg(pal.card_bg)
+                    .border_1()
+                    .border_color(pal.border)
+                    .shadow(floating_card_shadow(is_dark, false))
+                    .overflow_hidden()
+                    .child(inner),
+            )
+            .into_any_element()
+    }
+
+    pub(in crate::app) fn open_image_in_right_panel(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.subagent_view = None;
+        self.right_panel_changes_open = false;
+        self.right_panel_roblox_open = false;
+        self.media_view = Some(path);
+        self.right_panel_media_open = true;
+        self.right_panel_open = true;
+        cx.notify();
+    }
+
+}

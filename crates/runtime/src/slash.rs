@@ -1,0 +1,159 @@
+//! Commands are app actions, never blindly passed to non-interactive CLIs.
+use crate::skills::SkillInfo;
+
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("help", "Ayuda, comandos y atajos"),
+    ("undo", "Deshacer el último turno (/undo confirmar · /undo editar para recuperar prompt)"),
+    ("rewind", "Volver al checkpoint anterior"),
+    ("citar", "Citar rango exacto con hash de cambio: /citar archivo:L10-L25"),
+    ("clear", "Abrir chat nuevo conservando historial"),
+    ("compact", "Compactar al próximo envío, sin cambiar de chat; /compact nuevo abre otro chat con resumen"),
+    ("diff", "Ver los cambios del proyecto"),
+    ("radar", "Diff Risk Heatmap (0 tokens): ordena hunks de git diff por riesgo real"),
+    ("fork", "Ramificar este chat desde el turno actual o #N: /fork [N]"),
+    ("offload", "Derivar tarea pesada a tu otra PC libre (EQUIPOS): /offload <tarea>"),
+    ("juego", "Activar/desactivar Modo Juego (envía todo a tu PC remota para dejar esta libre)"),
+    ("status", "Estado de motores y tareas activas"),
+    ("usage", "Cuotas y consumo real"),
+    ("model", "Elegir modelo: /model <id>"),
+    ("effort", "Esfuerzo: low / medium / high / xhigh / max"),
+    ("plan", "Planificar sin modificar archivos"),
+    ("spec", "Spec-Driven: crea .cockpit/specs/<slug>/{requirements,design,tasks}.md"),
+    ("review", "Revisar diff, riesgos y pruebas"),
+    ("init", "Preparar instrucciones del proyecto"),
+    ("learn", "Guardar regla aprendida en .cockpit/rules/learned.md: /learn <regla>"),
+    ("sync-skills", "Sincronizar /skills, reglas y flujos vía Git entre Windows y Linux"),
+    ("run", "Terminal segura: /run <comando>"),
+    ("remote", "Emparejar Android y gestionar dispositivos"),
+    ("resume", "Continuar un turno interrumpido"),
+    ("goal", "Trabajo largo duradero (auto-continuación, rotación de sesión y failover): /goal [--max N] [--verify \"cmd\"] <objetivo> | stop | status"),
+    ("recover", "Recuperar chats perdidos desde sesiones CLI (AGY/Codex/Claude) y papelera: /recover [horas]"),
+    ("gemini", "Plan compacto con Gemini API"),
+    ("verify-play", "Playtest-Driven Roblox: Edit -> Play -> Console + Perf/Memory (Stats/LuaHeap/LibMP) + UI Audit + screen_capture(capture_id, studio_id) -> Stop -> corrige en Edit"),
+    ("diagnostico", "Detector de bugs: modo, proyecto, modelo y errores (sin tokens)"),
+    ("preset", "Aplicar o listar presets 1-clic (Pro y Modo Simple): /preset [id]"),
+    ("research", "Investigación persistida multi-fuente (.cockpit/research/): /research <tema>"),
+    ("memoria", "Cerebro SQLite FTS5 (Global + Proyecto): /memoria [guardar|buscar|listar|borrar] ..."),
+    ("nota", "Notas Markdown locales (Modo Simple/Pro): /nota [listar|leer|<título> :: <texto>]"),
+    ("recordar", "Recordatorios rápidos persistentes: /recordar [minutos] <texto> | listar | hecho <id>"),
+    ("agenda", "Agenda local + Google Calendar: /agenda [días|agregar <inicio> :: <título>]"),
+    ("inbox", "Abrir bandeja Triage de chats activos (permisos, diffs listos y errores)"),
+    ("compare", "Comparativa A/B ciega de 2 modelos con voto y síntesis: /compare <prompt>"),
+    ("publish", "Git Publish (Commit / Push / Draft PR desde cualquier rama)"),
+];
+
+pub fn parse(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim().strip_prefix('/')?;
+    let (name, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let canonical = match name {
+        "ayuda" => "help",
+        "volver" | "rewind" => "undo",
+        "quote" => "citar",
+        "nuevo" => "clear",
+        "cambios" => "diff",
+        "riesgo" => "radar",
+        "ramificar" | "bifurcar" => "fork",
+        "derivar" => "offload",
+        "game" | "gamemode" | "modojuego" => "juego",
+        "estado" => "status",
+        "uso" => "usage",
+        "modelo" => "model",
+        "espec" | "specs" => "spec",
+        "aprender" | "regla" => "learn",
+        "sync" | "sincronizar" => "sync-skills",
+        "recuperar" | "restaurar" => "recover",
+        "largo" | "long" | "mision" | "misión" => "goal",
+        "verifyplay" | "playtest" | "probar-play" => "verify-play",
+        "diagnóstico" | "diagnostic" | "bugs" | "errores" => "diagnostico",
+        "presets" | "modo" | "perfil" => "preset",
+        "investigar" | "deep-research" => "research",
+        "memory" | "brain" | "cerebro" => "memoria",
+        "notas" | "note" | "notes" => "nota",
+        "recordatorio" | "reminder" | "reminders" => "recordar",
+        "calendario" | "calendar" => "agenda",
+        "triage" | "bandeja" => "inbox",
+        "comparar" | "ab" => "compare",
+        "pr" | "commit" | "publicar" => "publish",
+        x => x,
+    };
+    COMMANDS
+        .iter()
+        .any(|(n, _)| *n == canonical)
+        .then_some((canonical, args.trim()))
+}
+
+pub fn autocomplete() -> Vec<SkillInfo> {
+    COMMANDS
+        .iter()
+        .map(|(name, description)| SkillInfo {
+            name: (*name).into(),
+            description: (*description).into(),
+            path: Default::default(),
+            source: "Cockpit",
+        })
+        .collect()
+}
+
+pub fn help() -> String {
+    let commands = COMMANDS
+        .iter()
+        .map(|(n, d)| format!("/{n} — {d}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Comandos de Cockpit\n\n{commands}\n\nEnter: enviar · Shift+Enter: nueva línea · F11: pantalla completa · Alt+N: siguiente chat con atención · Ctrl+1..9: saltar de chat\n@archivo: adjuntar contexto · /citar archivo:L10-L25: citar rango con hash · /skill: aplicar instrucciones\n\nLos comandos de sesión interactiva de cada CLI se gestionan en su terminal nativa. Cockpit implementa las acciones anteriores de forma equivalente entre motores."
+    )
+}
+
+/// Builds the structured Playtest-Driven Verification prompt triggered by `/verify-play [objetivo]`.
+pub fn build_verify_play_prompt(objective: &str) -> String {
+    let goal = objective.trim();
+    let target = if goal.is_empty() {
+        "Verificar arranque limpio, cero errores/warnings en consola, salud de rendimiento/memoria y estado visual/UI correcto."
+    } else {
+        goal
+    };
+    format!(
+        "[Playtest-Driven Verification Loop · Roblox Studio MCP]\n\
+         Objetivo: {target}\n\n\
+         Ejecuta este bucle cerrado de verificación en Roblox Studio:\n\
+         1. Llama `list_roblox_studios` + `get_studio_state` y confirma que Studio esté en modo `Edit` antes de editar/aplicar cambios (si está en `Play`, detén con `start_stop_play` primero).\n\
+         2. Aplica los cambios necesarios en `Edit` (si aplica) y arranca playtest con `start_stop_play` (`Play`).\n\
+         3. Espera ~2-3 s y valida a `$0` antes de gastar tokens en capturas:\n\
+            - Consola: llama `get_console_output` buscando errores o warnings de Client/Server.\n\
+            - Perf / Memory Check (`$0`): llama `cockpit_roblox_audit(action:'perf_check', datamodel_type:'Client')` (y `'Server'` si hay lógica de servidor) — mide `Stats:GetTotalMemoryUsageMb()`, `Stats:GetMemoryUsageMbForTag(Enum.DeveloperMemoryTag.LuaHeap)`, `Stats.InstanceCount`, `RunService.Heartbeat` (p95/max ms) y `pcall` `require(\"@rbx/LibMP\")` (cerrando siempre `session:Dispose()` y `EnableCapture(false)`) para detectar picos de lag `>33-50ms` o `LuaHeap` subiendo.\n\
+            - UI Audit (`$0`, si tocaste GUI/HUD): llama `cockpit_roblox_audit(action:'ui_audit', datamodel_type:'Client')` para detectar botones solapados, elementos fuera de pantalla, texto cortado (`TextFits=false`) o falta de `UIAspectRatioConstraint` antes de tomar screenshots.\n\
+            - Visual: toma `screen_capture(capture_id:\"ScreenCapture_1\", studio_id)` (pasa ambos obligatorios; si el objetivo es interactivo, ejecuta `user_mouse_input` / `user_keyboard_input` antes de capturar).\n\
+         4. Cierra SIEMPRE el playtest con `start_stop_play` (`Stop`) para dejar Studio en modo `Edit`.\n\
+         5. Si apareció cualquier error en `get_console_output`, pico/fuga en `perf_check`, solape en `ui_audit` o fallo visual en `screen_capture`, corrígelo en `Edit` y repite el bucle hasta lograr verificación limpia antes de reportar éxito."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_aliases_without_intercepting_skills_or_paths() {
+        assert_eq!(parse("/volver confirmar"), Some(("undo", "confirmar")));
+        assert_eq!(
+            parse("/model proveedor/modelo"),
+            Some(("model", "proveedor/modelo"))
+        );
+        assert_eq!(parse("/diagnostico"), Some(("diagnostico", "")));
+        assert_eq!(parse("/diagnóstico"), Some(("diagnostico", "")));
+        assert_eq!(parse("/learn usar cargo check -p"), Some(("learn", "usar cargo check -p")));
+        assert_eq!(parse("/aprender no usar unwrap"), Some(("learn", "no usar unwrap")));
+        assert_eq!(parse("/spec video pipeline"), Some(("spec", "video pipeline")));
+        assert_eq!(parse("/sync push"), Some(("sync-skills", "push")));
+        assert_eq!(parse("/ramificar 4"), Some(("fork", "4")));
+        assert_eq!(parse("/derivar render video"), Some(("offload", "render video")));
+        assert_eq!(parse("/juego"), Some(("juego", "")));
+        assert_eq!(parse("/game on"), Some(("juego", "on")));
+        assert_eq!(parse("/riesgo"), Some(("radar", "")));
+        assert_eq!(parse("/recuperar 48"), Some(("recover", "48")));
+        assert_eq!(parse("/recover"), Some(("recover", "")));
+        assert_eq!(parse("/my-skill"), None);
+        assert_eq!(parse("hola /help"), None);
+        assert_eq!(parse("/home/user/code"), None);
+    }
+}

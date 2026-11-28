@@ -1,0 +1,24 @@
+# Configuración multiplataforma de Cargo para compilación rápida y ergonómica
+# en Windows, macOS y Linux sin requerir herramientas externas obligatorias.
+
+[alias]
+# Verificación rápida sin tocar GPUI (ideal al editar lógica de negocio)
+c-core = "check -p orchestrator-core -p orchestrator-runtime"
+# Verificación completa de la UI sin generar binario final
+c-ui = "check -p orchestrator-ui"
+# Pruebas unitarias rápidas de core + runtime
+t-fast = "test -p orchestrator-core -p orchestrator-runtime --lib"
+# Compilación release rápida para pruebas locales (sin LTO lento)
+build-fast = "build --profile release-fast -p orchestrator-ui"
+
+[net]
+git-fetch-with-cli = true
+
+# Opcional: si tienes `sccache` instalado, activa caché compartida de crates:
+# [build]
+# rustc-wrapper = "sccache"
+#
+# Opcional: linkers rápidos si están instalados en tu sistema:
+# - Linux: `mold` o `lld` (`rustflags = ["-C", "link-arg=-fuse-ld=lld"]`)
+# - macOS: el linker `ld-prime` de Xcode moderno ya es rápido por defecto
+# - Windows: `lld-link` vía LLVM/Rustup

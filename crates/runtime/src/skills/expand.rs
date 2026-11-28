@@ -1,0 +1,133 @@
+//! Expansión de menciones `/skill-name` dentro de los prompts del usuario con
+//! soporte de deduplicación por sesión (`--resume`) para ahorrar tokens.
+
+use std::path::Path;
+
+use super::{discover_skills, strip_yaml_frontmatter};
+
+/// Expande cada `/skill-name` mencionado en `prompt` (máximo 3 skills, 12 000 caracteres cada una)
+/// para que cualquier CLI siga sus instrucciones sin interpretar `/skill-name` como comando interno.
+pub fn expand_skills_in_prompt(prompt: &str, working_dir: &Path) -> String {
+    expand_skills_in_prompt_scoped(prompt, working_dir, None)
+}
+
+/// Igual que [`expand_skills_in_prompt`], pero cuando se pasa `dedup_scope` (por ejemplo, un ID
+/// de sesión `--resume`), evita reinyectar el cuerpo completo de una skill ya cargada sin cambios.
+pub fn expand_skills_in_prompt_scoped(
+    prompt: &str,
+    working_dir: &Path,
+    dedup_scope: Option<&str>,
+) -> String {
+    if !prompt.contains('/') {
+        return prompt.to_string();
+    }
+    static SKILL_DEDUP: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, String), (u64, u64)>>,
+    > = std::sync::OnceLock::new();
+    let scope_key = dedup_scope.map(str::trim).filter(|s| !s.is_empty());
+
+    let skills = discover_skills(working_dir);
+    let mut blocks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut rewritten = String::with_capacity(prompt.len());
+    let mut fenced = false;
+
+    for line in prompt.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            rewritten.push_str(line);
+            continue;
+        }
+        if fenced || !line.contains('/') {
+            rewritten.push_str(line);
+            continue;
+        }
+        for part in line.split_inclusive(char::is_whitespace) {
+            let token = part.trim_end_matches(char::is_whitespace);
+            let spacing = &part[token.len()..];
+            if let Some(raw) = token.strip_prefix('/') {
+                let trimmed = raw.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
+                let suffix = &raw[trimmed.len()..];
+                if let Some(skill) = skills
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(trimmed))
+                {
+                    if seen.insert(skill.name.to_ascii_lowercase()) && blocks.len() < 3 {
+                        let meta_sig = std::fs::metadata(&skill.path).ok().map(|m| {
+                            let mtime = m
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            (mtime, m.len())
+                        });
+                        let already_loaded = scope_key.zip(meta_sig).is_some_and(|(sc, sig)| {
+                            let cache = SKILL_DEDUP.get_or_init(Default::default);
+                            let mut map = cache.lock().unwrap();
+                            let key = (sc.to_string(), skill.path.to_string_lossy().to_string());
+                            if map.get(&key) == Some(&sig) {
+                                true
+                            } else {
+                                if map.len() > 256 {
+                                    map.clear();
+                                }
+                                map.insert(key, sig);
+                                false
+                            }
+                        });
+                        if already_loaded {
+                            blocks.push(format!(
+                                "### Skill: {} [Ya cargada sin cambios en esta sesión]",
+                                skill.name
+                            ));
+                        } else if let Ok(text) = std::fs::read_to_string(&skill.path) {
+                            let stripped = strip_yaml_frontmatter(&text);
+                            let body: String = stripped.chars().take(12_000).collect();
+                            let base = skill
+                                .path
+                                .parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default();
+                            blocks.push(format!(
+                                "### Skill: {} (folder: `{base}`)\n{body}",
+                                skill.name
+                            ));
+                        }
+                    }
+                    rewritten.push_str(&format!("(skill: {}){suffix}", skill.name));
+                    rewritten.push_str(spacing);
+                    continue;
+                }
+            }
+            rewritten.push_str(part);
+        }
+    }
+
+    if blocks.is_empty() {
+        prompt.to_string()
+    } else {
+        format!(
+            "{rewritten}\n\n---\nFollow these skill instructions where relevant:\n\n{}",
+            blocks.join("\n\n")
+        )
+    }
+}
+
+/// Carga el bloque formateado de instrucciones de una skill por nombre sin emitir comandos `/`.
+pub fn expand_named_skill(skill_name: &str, working_dir: &Path) -> Option<String> {
+    let skill = discover_skills(working_dir)
+        .into_iter()
+        .find(|s| s.name.eq_ignore_ascii_case(skill_name))?;
+    let text = std::fs::read_to_string(&skill.path).ok()?;
+    let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+    let base = skill
+        .path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    Some(format!(
+        "### Active Skill: {} (folder: `{base}`)\n{body}",
+        skill.name
+    ))
+}

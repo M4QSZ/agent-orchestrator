@@ -1,0 +1,60 @@
+[workspace]
+members = [
+    "crates/core",
+    "crates/runtime",
+    "crates/ui",
+]
+default-members = ["crates/ui"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["M4QSZ", "Cockpit Contributors"]
+repository = "https://github.com/M4QSZ/agent-orchestrator"
+homepage = "https://github.com/M4QSZ/agent-orchestrator"
+description = "Native Rust + GPUI multi-engine AI orchestrator for desktop and mobile"
+
+[workspace.dependencies]
+orchestrator-core = { path = "crates/core" }
+orchestrator-runtime = { path = "crates/runtime" }
+
+anyhow = "1.0"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+flume = "0.12"
+image = "0.25"
+portable-pty = "0.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "process", "io-util", "macros", "net", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.16", features = ["v4", "serde"] }
+wgproxyrs = "0.3.0"
+
+# GPUI Community Edition (0.3.x) + Component Kit
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+gpui_kit = { package = "gpui_ce_kit", version = "0.3.0", features = ["component", "assets"] }
+gpui_tokio = { package = "gpui_ce_tokio", version = "0.3.0" }
+
+# Keep debuginfo disabled in dev so huge crates (`windows`, `naga`, `gpui-ce`)
+# check/compile cleanly within typical 16 GB RAM setups across Windows, macOS, and Linux.
+[profile.dev]
+debug = 0
+incremental = true
+codegen-units = 256
+
+# Fast local release profile without thin-LTO bottleneck (use `cargo build --profile release-fast`).
+[profile.release-fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

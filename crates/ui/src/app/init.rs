@@ -1,0 +1,617 @@
+//! Inicialización de `AgentCockpitApp`, restauración de sesión y tareas de fondo.
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub fn new(
+        orchestrator: OrchestratorHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let prompt_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 6)
+                .submit_on_enter(true)
+                .placeholder("Escribe un mensaje…")
+        });
+        let new_bridge_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre (ej. Notion, Unity, DB)"));
+        let new_bridge_cmd = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Comando (uvx / npx / exe) o https://.../mcp")
+        });
+        let new_bridge_args = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Argumentos separados por espacio (opcional)")
+        });
+        let bridge_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Buscar programa: Gmail, Canva, Excel, Word, Godot…")
+        });
+        let _bridge_search_sub = cx.subscribe_in(
+            &bridge_search_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let remote_address = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://cockpit-relay.tu-cuenta.workers.dev (Relay 4G)")
+        });
+        let initial_remote_addr = {
+            let cfg = orchestrator_runtime::relay_bridge::load_config();
+            if !cfg.relay_url.trim().is_empty() {
+                Some(cfg.relay_url)
+            } else {
+                std::fs::read_to_string(skills::app_data_dir().join("remote_address.txt")).ok()
+            }
+        };
+        if let Some(address) = initial_remote_addr {
+            remote_address.update(cx, |input, cx| input.set_value(address, window, cx));
+        }
+        let peers = remote_view::PeerHub::new(window, cx);
+        let new_model_id = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("ID exacto del modelo (ej. meta/muse-spark-1.3)")
+        });
+        let new_model_label =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre corto (ej. Muse Spark 1.3)"));
+        let new_model_hint = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Subtítulo opcional (ej. Nuevo proveedor)")
+        });
+        let model_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Buscar por nombre, marca o uso (ej. 3D, orquestar, kimi, qwen, deepseek, gratis)…")
+        });
+        let _model_search_sub = cx.subscribe_in(
+            &model_search_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        let quick_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(format!("Buscar en todos los chats, prompts y respuestas ({mod_key}F)…"))
+        });
+        let _quick_search_sub = cx.subscribe_in(
+            &quick_search_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let palette_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(format!("Escribe un comando o nombre de chat ({mod_key}K)…"))
+        });
+        let _palette_sub = cx.subscribe_in(
+            &palette_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let new_skill_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del comando (sin /)"));
+        let new_skill_desc =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Cuándo usar esta skill"));
+        let new_skill_body = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 8)
+                .placeholder("Instrucciones Markdown que seguirá la IA…")
+        });
+
+        let bug_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Filtrar errores por texto, modelo, herramienta o proyecto…")
+        });
+        let _bug_search_sub = cx.subscribe_in(
+            &bug_search_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let rename_thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del chat…"));
+        let profile_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tu nombre visible (ej. Alex)…"));
+        let profile_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("Correo o cuenta para reconocerte en otros equipos…"));
+        let cloud_config = orchestrator_runtime::cloud_session::load_supabase_config();
+        let cloud_session = orchestrator_runtime::cloud_session::load_session();
+        let privacy_config = orchestrator_runtime::telemetry::sharing::load_privacy_config();
+        let cloud_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("tu-correo@ejemplo.com"));
+        let cloud_password_input = cx.new(|cx| InputState::new(window, cx).placeholder("Contraseña (mín. 8 caracteres)"));
+        let cloud_otp_input = cx.new(|cx| InputState::new(window, cx).placeholder("Código de 6 dígitos"));
+        let agy_code_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Pega aquí el código de Google…")
+        });
+        let _agy_code_sub = cx.subscribe_in(
+            &agy_code_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_agy_auth_code(false, window, cx);
+                }
+            },
+        );
+        let cloud_sb_url_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("https://tu-proyecto.supabase.co");
+            if !cloud_config.url.is_empty() {
+                s.set_value(&cloud_config.url, window, cx);
+            }
+            s
+        });
+        let cloud_sb_key_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("Publishable Key (sb_publishable_...)");
+            if !cloud_config.publishable_key.is_empty() {
+                s.set_value(&cloud_config.publishable_key, window, cx);
+            }
+            s
+        });
+        let _rename_thread_sub = cx.subscribe_in(
+            &rename_thread_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_rename_thread(cx);
+                }
+            },
+        );
+
+        let _input_sub = cx.subscribe_in(
+            &prompt_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if this.autocomplete.is_some() && this.accept_selected_autocomplete(window, cx) {
+                        return;
+                    }
+                    this.inline_ghost_suggestion = None;
+                    this.submit_prompt(false, window, cx);
+                }
+                InputEvent::Change => this.on_prompt_draft_changed(cx),
+                _ => {}
+            },
+        );
+
+        // Intercept Tab / Up / Down / Esc BEFORE TextareaState keybindings (`IndentInline`,
+        // `MoveUp`, `MoveDown`, `Escape`) consume them, so Tab always completes autocomplete
+        // and inline ghost suggestions cleanly without inserting `\t` or shifting focus.
+        let weak_for_keys = cx.weak_entity();
+        let _keystroke_sub = cx.intercept_keystrokes(move |event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut gpui::App| {
+            let ks = &event.keystroke;
+            let mods = ks.modifiers;
+            if mods.alt || mods.platform {
+                return;
+            }
+            let key_low = ks.key.to_ascii_lowercase();
+            let is_ctrl_right = mods.control && !mods.shift && matches!(key_low.as_str(), "right" | "arrowright");
+            if mods.control && !is_ctrl_right {
+                return;
+            }
+            if !is_ctrl_right
+                && !matches!(
+                    key_low.as_str(),
+                    "tab" | "up" | "arrowup" | "down" | "arrowdown" | "escape"
+                )
+            {
+                return;
+            }
+            let mut consumed = false;
+            let _ = weak_for_keys.update(cx, |this, cx| {
+                let prompt_focused = this.active_modal.is_none()
+                    && this.renaming_thread.is_none()
+                    && this.prompt_input.read(cx).focus_handle(cx).is_focused(window);
+                if !prompt_focused {
+                    return;
+                }
+                if this.autocomplete.is_some() {
+                    let has_items = match this.autocomplete.as_ref() {
+                        Some(AutocompleteKind::AtFiles { items, .. }) => !items.is_empty(),
+                        Some(AutocompleteKind::SlashSkills { items, .. }) => !items.is_empty(),
+                        None => false,
+                    };
+                    if has_items && !mods.shift && matches!(key_low.as_str(), "down" | "arrowdown") {
+                        consumed = this.move_autocomplete_selection(1, cx);
+                    } else if has_items && !mods.shift && matches!(key_low.as_str(), "up" | "arrowup") {
+                        consumed = this.move_autocomplete_selection(-1, cx);
+                    } else if has_items && key_low == "tab" && !mods.shift {
+                        consumed = this.accept_selected_autocomplete(window, cx);
+                    } else if key_low == "escape" {
+                        this.autocomplete = None;
+                        cx.notify();
+                        consumed = true;
+                    }
+                } else if key_low == "tab" && !mods.shift && this.inline_ghost_suggestion.is_some() {
+                    consumed = this.accept_inline_ghost_suggestion(window, cx);
+                } else if is_ctrl_right && this.inline_ghost_suggestion.is_some() {
+                    consumed = this.accept_inline_ghost_word(window, cx);
+                } else if key_low == "escape" && this.inline_ghost_suggestion.is_some() {
+                    this.inline_ghost_suggestion = None;
+                    cx.notify();
+                    consumed = true;
+                }
+            });
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
+
+        let (_event_bridge_task, _auto_resume_task) = spawn_app_background_tasks(&orchestrator, cx);
+
+        orchestrator.vpn_refresh();
+
+        let initial_usage: HashMap<String, UsageTotals> = accounts::load_usage_stats()
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k,
+                    UsageTotals {
+                        input: v.input,
+                        output: v.output,
+                        cache: v.cache,
+                        thinking: v.thinking,
+                        cost: v.cost,
+                        has_cost: v.has_cost,
+                        turns: v.turns,
+                    },
+                )
+            })
+            .collect();
+        let saved_ws = workspace_state::load_workspace_state();
+        let has_saved_ws = saved_ws.is_some();
+        let emergency_draft = workspace_state::load_composer_draft();
+        let default_dir = default_working_dir();
+
+        let RestoredWorkspace {
+            working_dir,
+            open_projects,
+            collapsed_folders,
+            new_chat_draft,
+            selected_model_ix,
+            auto_mode,
+            coordinator_mode,
+            auto_include_go,
+            simple_mode,
+            simple_fast_mode,
+            theme_preset,
+            theme_monochrome_accent,
+            restored_threads,
+            restored_active_thread,
+            next_turn_uid,
+        } = restore_saved_workspace(saved_ws, default_dir, cx);
+        crate::theme::apply_theme_preset(theme_preset, theme_monochrome_accent, Some(window), cx);
+
+        let restored_input_text = if !emergency_draft.is_empty() {
+            emergency_draft
+        } else if let Some(tid) = restored_active_thread {
+            restored_threads
+                .iter()
+                .find(|t| t.id == tid)
+                .map(|t| t.draft_text.clone())
+                .unwrap_or_default()
+        } else {
+            new_chat_draft.clone()
+        };
+        if !restored_input_text.is_empty() {
+            prompt_input.update(cx, |input, cx| {
+                input.set_value(&restored_input_text, window, cx);
+            });
+        }
+
+        let workspace_entries = scan_workspace_entries(&working_dir);
+        let skills_list = skills::discover_skills(&working_dir);
+        let roblox_explorer =
+            roblox_explorer_view::RobloxExplorerState::new(&working_dir, window, cx);
+
+        let mut app = Self {
+            orchestrator,
+            threads: restored_threads,
+            active_thread: restored_active_thread,
+            run_to_thread: HashMap::new(),
+            dismissed_threads: HashSet::new(),
+            next_turn_uid,
+            sidebar_open: true,
+            titlebar_drag_armed: false,
+            right_panel_open: false,
+            right_panel_media_open: false,
+            right_panel_changes_open: false,
+            right_panel_roblox_open: false,
+            media_view: None,
+            selected_change_file: None,
+            chat_timeline_open: true,
+            open_projects,
+            collapsed_folders,
+            new_chat_draft,
+            new_chat_attachments: Vec::new(),
+            selected_model_ix,
+            auto_mode,
+            coordinator_mode,
+            auto_include_go,
+            simple_mode,
+            simple_fast_mode,
+            theme_preset,
+            theme_monochrome_accent,
+            onboarding_notice: None,
+            onboarding_connecting: None,
+            custom_models: models::load_custom_models(),
+            discovered_models: models::load_discovered_models(),
+            models_syncing: false,
+            benchmarks: router::load_benchmarks(),
+            bench_running: false,
+            bench_notice: None,
+            bench_outcomes: Vec::new(),
+            model_value_task: None,
+            turn_started_at: HashMap::new(),
+            first_delta_at: HashMap::new(),
+            last_tool_at: HashMap::new(),
+            last_event_at_by_run: HashMap::new(),
+            watchdog_killed_runs: HashSet::new(),
+            long_run_retry_counts: HashMap::new(),
+            cached_git_diff_stat: HashMap::new(),
+            last_cumulative_usage: HashMap::new(),
+            turn_model_ids: HashMap::new(),
+            effort_choice: None,
+            access: PermissionProfile::AcceptEdits,
+            browser: false,
+            pc_control: true,
+            lean_mcp: false,
+            caveman_mode: true,
+            isolate_next_chat_worktree: false,
+            worktree_diff_open: false,
+            worktree_diff_summary: None,
+            worktree_status_msg: None,
+            attachments: Vec::new(),
+            code_quotes: Vec::new(),
+            editing_queue_item: None,
+            handoff_preview_open: false,
+            handoff_disabled_sections: HashSet::new(),
+            diff_viewed_files: HashSet::new(),
+            diff_show_all_repo: false,
+            diff_split_view: false,
+            diff_multibuffer_mode: false,
+            diff_multibuffer_hunks: Vec::new(),
+            git_publish_entries: Vec::new(),
+            git_publish_branch: String::new(),
+            git_publish_base: "main".into(),
+            git_publish_title: cx.new(|cx| InputState::new(window, cx).placeholder("Título del commit o Pull Request…")),
+            git_publish_body: cx.new(|cx| TextareaState::new(window, cx).placeholder("Descripción del PR…")),
+            git_publish_draft_pr: false,
+            git_publish_busy: false,
+            git_publish_notice: None,
+            active_preset_id: None,
+            active_preset_instructions: None,
+            blind_compare: None,
+            blind_compare_prompt: cx.new(|cx| InputState::new(window, cx).placeholder("Prompt para comparar 2 modelos a ciegas…")),
+            diff_line_comments: Vec::new(),
+            diff_comment_target: None,
+            diff_comment_input: cx.new(|cx| InputState::new(window, cx).placeholder("Comentario sobre esta línea…")),
+            pending_attachments: 0,
+            attach_notice: None,
+            remote: if skills::app_data_dir().join("remote_enabled").exists() { orchestrator_runtime::remote_server::Remote::start().ok() } else { None },
+            remote_address,
+            remote_pairing: None,
+            remote_notice: None,
+            remote_qr_force_4g: false,
+            equipos_show_cloud_login: false,
+            equipos_show_advanced: false,
+            relay_probe_busy: false,
+            relay_probe_result: None,
+            remote_trusted_code: false,
+            remote_profile: None,
+            peers,
+            copied_turn: None,
+            turn_checks: HashMap::new(),
+            expanded_user_turns: HashSet::new(),
+            expanded_subagent_stacks: HashSet::new(),
+            structuring_prompt_ai: false,
+            prompt_opt_seq: 0,
+            prompt_opt_notice: None,
+            delegated: Vec::new(),
+            agent_timers: orchestrator_runtime::timers::list_timers(None),
+            active_processes: Vec::new(),
+            subagent_cache: HashMap::new(),
+            subagent_view: None,
+            turn_run_ids: HashMap::new(),
+            command_output: String::new(),
+            compact_busy: false,
+            last_stream_save: std::time::Instant::now(),
+            game_mode: orchestrator_runtime::offload::is_game_mode(),
+            diff_loading: false,
+            diff_files: Vec::new(),
+            diff_selected_lines: Vec::new(),
+            diff_selected_truncated: false,
+            diff_selected_limit: 140,
+            diff_file_loading: false,
+            diff_seq: 0,
+            diff_file_seq: 0,
+            diff_status_note: None,
+            working_dir,
+            workspace_entries,
+            autocomplete: None,
+            inline_ghost_suggestion: None,
+            prompt_input,
+            chat_list_state: {
+                let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(280.));
+                state.set_follow_mode(gpui::FollowMode::Tail);
+                state
+            },
+            chat_list_key: None,
+            rendered_thread: None,
+            active_modal: None,
+            account_tab: AgentKind::ClaudeCode,
+            account_busy: None,
+            account_choice: [None, None, None, None],
+            account_list: [
+                accounts::list_profiles(AgentKind::ClaudeCode),
+                accounts::list_profiles(AgentKind::CodexCli),
+                Vec::new(),
+                Vec::new(),
+            ],
+            account_telemetry: [None, None, None, None],
+            accounts_refresh_in_flight: false,
+            last_accounts_refresh_at: [None, None, None, None],
+            quota_dirty: false,
+            account_notice: None,
+            agy_code_input,
+            _agy_code_sub,
+            agy_login_status: accounts::agy_login_status(),
+            agy_login_handled_gen: 0,
+            agy_clipboard_baseline: None,
+            agy_last_auto_code: None,
+            user_profile: orchestrator_runtime::user_profile::load_user_profile(),
+            avatar_revision: 0,
+            profile_name_input,
+            profile_email_input,
+            profile_notice: None,
+            cloud_config,
+            cloud_session,
+            cloud_busy: false,
+            cloud_notice: None,
+            cloud_show_config: false,
+            cloud_auth_mode: 0,
+            cloud_otp_sent: false,
+            cloud_email_input,
+            cloud_password_input,
+            cloud_otp_input,
+            cloud_sb_url_input,
+            cloud_sb_key_input,
+            privacy_config,
+            privacy_show_json: false,
+            privacy_json_preview: String::new(),
+            privacy_notice: None,
+            last_cloud_announce: None,
+            last_telemetry_check: None,
+            sidebar_menu_scroll: ScrollHandle::new(),
+            github_user: None,
+            bridge_state: bridges::load_state(),
+            custom_bridges: bridges::load_custom_bridges(),
+            bridge_edit: None,
+            bridge_input: None,
+            bridge_notice: None,
+            bridge_category_filter: None,
+            bridge_search_input,
+            _bridge_search_sub,
+            show_new_bridge_form: false,
+            new_bridge_name,
+            new_bridge_cmd,
+            new_bridge_args,
+            new_model_engine: AgentKind::OpenCode,
+            new_model_id,
+            new_model_label,
+            new_model_hint,
+            model_search_input,
+            quick_search_input,
+            palette_input,
+            model_provider_tab: None,
+            model_picker_browse: false,
+            model_specialty_filter: None,
+            model_notice: None,
+            skills: skills_list,
+            skill_notice: None,
+            show_new_skill_form: false,
+            new_skill_name,
+            new_skill_desc,
+            new_skill_body,
+            history_items: Vec::new(),
+            history_loading: false,
+            history_filter: HistoryFilter::All,
+            voice_recorder: None,
+            voice_busy: false,
+            voice_error: None,
+            bug_logs: orchestrator_runtime::diagnostics::load_recent(80)
+                .into_iter()
+                .filter_map(|mut diag| {
+                    diag.category = orchestrator_runtime::diagnostics::reclassify(&diag)?;
+                    diag.turn_prompt = clip_chars(diag.turn_prompt.trim(), 300);
+                    Some(diag)
+                })
+                .rev()
+                .enumerate()
+                .map(|(ix, diag)| BugReportEntry { id: usize::MAX - ix, kind: None, diag })
+                .collect(),
+            bug_copied: false,
+            bug_copied_id: None,
+            bug_notice: None,
+            expanded_bug_ids: HashSet::new(),
+            bug_filter: None,
+            bug_search_input,
+            _bug_search_sub,
+            bug_group_dupes: true,
+            unseen_bug_count: 0,
+            expanded_failures: HashSet::new(),
+            ui_jank_state: std::cell::RefCell::new((std::time::Instant::now(), 0, 0, 0)),
+            delegation_logged: HashSet::new(),
+            pair_check: PairCheck::Idle,
+            pair_origin: None,
+            usage_per_model: initial_usage,
+            usage_events: accounts::load_usage_events(),
+            usage_period: accounts::UsagePeriod::Day,
+            peer_stats: Vec::new(),
+            telemetry_events: orchestrator_runtime::telemetry::load_events(),
+            eval_cases: orchestrator_runtime::telemetry::load_eval_cases(),
+            split_thread: None,
+            vpn_info: VpnTunnelInfo::default(),
+            vpn_policy: VpnGuardPolicy::Disabled,
+            vpn_banner: None,
+            vpn_banner_task: None,
+            _event_bridge_task,
+            _auto_resume_task,
+            draft_save_task: None,
+            draft_revision: 0,
+            draft_was_empty: true,
+            copy_parts_cache: std::cell::RefCell::new(HashMap::new()),
+            steps_scroll_handles: std::cell::RefCell::new(HashMap::new()),
+            _input_sub,
+            _keystroke_sub,
+            _model_search_sub,
+            renaming_thread: None,
+            hovered_sidebar_row: None,
+            hovered_folder_ix: None,
+            hovered_user_turn: None,
+            hovered_queue_item: None,
+            timeline_hovered: false,
+            timeline_hover_slot: None,
+            failover_attempted_turns: HashSet::new(),
+            engine_fail_cooldowns: [None, None, None, None],
+            expanded_folder_all: HashSet::new(),
+            show_all_recents: false,
+            recents_collapsed: false,
+            sidebar_width: 244.0,
+            sidebar_drag_preview: None,
+            right_panel_width: 380.0,
+            right_panel_drag_preview: None,
+            tasks_jsonl_mtimes: HashMap::new(),
+            cockpit_repo_root: bridges::detect_cockpit_repo_root(),
+            pending_md_break: HashSet::new(),
+            pending_steer_attachments: HashMap::new(),
+            rename_thread_input,
+            _rename_thread_sub,
+            roblox_explorer,
+        };
+        let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
+        if !onboarding_done.exists() && app.threads.is_empty() {
+            if !has_saved_ws {
+                let status = orchestrator_runtime::updater::inspect_onboarding_status();
+                if !status.agy_installed && !status.claude_installed && !status.codex_installed {
+                    app.simple_mode = true;
+                    app.auto_mode = true;
+                }
+            }
+            app.active_modal = Some(ActiveModal::Onboarding);
+        }
+        app.refresh_all_accounts_telemetry(cx);
+        app.sync_discovered_models_async(cx);
+        app
+    }
+
+}

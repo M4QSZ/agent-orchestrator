@@ -1,0 +1,212 @@
+import SwiftUI
+
+/// Pantalla raíz de Cockpit Mobile iOS en paridad 1:1 con Cockpit Android:
+/// sin barra superior en bienvenida, indicador de transporte monocromo adaptativo
+/// (icono puro en retrato, píldora completa en horizontal), cajón lateral y hojas modales.
+struct ContentView: View {
+    @EnvironmentObject var store: CockpitStore
+    @StateObject private var voice = VoiceDictationManager()
+
+    var body: some View {
+        let _ = store.themeRevision
+        let inWelcome = store.node == nil && !store.localAiMode
+
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+
+            ZStack(alignment: .leading) {
+                CockpitTheme.bg.ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    if !inWelcome {
+                        topBar(isLandscape: isLandscape)
+                    }
+                    if inWelcome {
+                        PairingWelcomeView()
+                    } else {
+                        ChatView()
+                        ComposerDockView(voice: voice, isLandscape: isLandscape)
+                    }
+                }
+
+                if store.showDrawer {
+                    Color.black.opacity(0.60)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = false } }
+                    SidebarDrawerView()
+                        .transition(.move(edge: .leading))
+                }
+
+                if let toast = store.toastMessage {
+                    VStack {
+                        Spacer()
+                        Text(toast)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(CockpitTheme.ink)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(CockpitTheme.elevated)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                            .cornerRadius(12)
+                            .padding(.bottom, 86)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: store.showDrawer)
+        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
+        .sheet(isPresented: $store.showNodesSheet) {
+            NodesSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showLinkPcsSheet) {
+            LinkPcsSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showAiControlsSheet) {
+            AiControlsSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showLocalAiControlSheet) {
+            LocalAiControlSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showThemePickerSheet) {
+            ThemePickerSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showCloudAccountSheet) {
+            CloudAccountSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showManualPairingSheet) {
+            ManualPairingSheetView(
+                prefillUrl: store.manualPrefillUrl,
+                prefillHost: store.manualPrefillHost
+            ).environmentObject(store)
+        }
+        .sheet(item: $store.pendingQrPayload) { payload in
+            QrConfirmSheetView(payload: payload).environmentObject(store)
+        }
+        .fullScreenCover(isPresented: $store.showQrScanner) {
+            QrScannerSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showUsageSheet) {
+            UsageSheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showModifiedFilesSheet) {
+            ModifiedFilesSheetView().environmentObject(store)
+        }
+        .sheet(item: $store.pendingDeviceRequest) { req in
+            DeviceRequestSheetView(request: req).environmentObject(store)
+        }
+        .sheet(isPresented: $store.showLocalAiKeySheet) {
+            LocalAiKeySheetView().environmentObject(store)
+        }
+        .alert(
+            store.errorAlert?.title ?? "Aviso",
+            isPresented: Binding(
+                get: { store.errorAlert != nil },
+                set: { if !$0 { store.errorAlert = nil } }
+            )
+        ) {
+            Button("Entendido", role: .cancel) { store.errorAlert = nil }
+        } message: {
+            Text(store.errorAlert?.message ?? "")
+        }
+    }
+
+    private func topBar(isLandscape: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundColor(CockpitTheme.ink)
+                    .frame(width: 40, height: 40)
+            }
+
+            Button {
+                if store.proMode && store.node != nil && !store.localAiMode {
+                    store.showUsageSheet = true
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    Text(store.headerTitle)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(CockpitTheme.ink)
+                        .lineLimit(1)
+                    if let sub = store.headerStatusLine {
+                        Text(sub)
+                            .font(.system(size: 11))
+                            .foregroundColor(CockpitTheme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.plain)
+
+            if store.proMode && !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
+                Button {
+                    store.showModifiedFilesSheet = true
+                } label: {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 16))
+                        .foregroundColor(CockpitTheme.muted)
+                        .frame(width: 34, height: 34)
+                }
+            }
+
+            transportButton(isLandscape: isLandscape)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(CockpitTheme.bg)
+    }
+
+    private func transportButton(isLandscape: Bool) -> some View {
+        let iconName: String = {
+            if store.localAiMode { return "xmark" }
+            if store.node == nil { return "desktopcomputer" }
+            if !store.isConnected { return "wifi.slash" }
+            return store.isUsingRelay ? "cellularbars" : "wifi"
+        }()
+        let iconColor = (store.isConnected || store.localAiMode) ? CockpitTheme.ink : CockpitTheme.muted
+        let labelText: String = {
+            if store.localAiMode { return "Salir" }
+            if store.node == nil { return "Sin PC" }
+            if !store.isConnected { return "Sin conexión" }
+            return store.isUsingRelay ? "Datos · \(store.transportHostName)" : "Wi-Fi · \(store.transportHostName)"
+        }()
+
+        return Button {
+            if store.localAiMode {
+                store.exitLocalAiMode()
+            } else {
+                store.showNodesSheet = true
+            }
+        } label: {
+            if isLandscape {
+                HStack(spacing: 6) {
+                    Image(systemName: iconName)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(iconColor)
+                    Text(labelText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(iconColor)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(CockpitTheme.card)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(CockpitTheme.border, lineWidth: 1))
+                .cornerRadius(16)
+            } else {
+                Image(systemName: iconName)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(iconColor)
+                    .frame(width: 36, height: 36)
+            }
+        }
+    }
+}

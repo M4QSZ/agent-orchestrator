@@ -1,0 +1,180 @@
+//! Pruebas unitarias de delegación de subagentes, reportes y resolución de alias.
+
+use super::*;
+use orchestrator_core::AgentKind;
+
+#[test]
+fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
+    for (engine, kind) in [("claude", AgentKind::ClaudeCode), ("codex", AgentKind::CodexCli),
+        ("agy", AgentKind::Antigravity), ("opencode", AgentKind::OpenCode)] {
+        assert_eq!(parse_delegate_target(engine, Some("example-model")).unwrap(), (kind, "example-model".into()));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("child")).unwrap();
+    assert_eq!(delegate_project(dir.path(), Some(".")).unwrap(), dir.path());
+    assert_eq!(
+        delegate_project(dir.path(), Some("child")).unwrap().canonicalize().unwrap(),
+        dir.path().join("child").canonicalize().unwrap()
+    );
+    assert!(delegate_project(dir.path(), Some("..")).is_err());
+    assert!(delegate_project(dir.path(), Some(&other_dir.path().to_string_lossy())).is_err());
+
+    assert_eq!(parse_delegate_target("gpt", None).unwrap().0, AgentKind::CodexCli);
+    assert_eq!(parse_delegate_target("gemini", None).unwrap().0, AgentKind::Antigravity);
+    assert_eq!(normalize_antigravity_delegate_model("gemini-4-hydrogen", &[]), "gemini-4-hydrogen-medium");
+    assert_eq!(normalize_antigravity_delegate_model("gemini-4-hydrogen-high", &[]), "gemini-4-hydrogen-high");
+    assert_eq!(normalize_antigravity_delegate_model("example-model", &[]), "example-model");
+
+    // Short model aliases resolve cleanly with engine inference and explicit engine override.
+    assert_eq!(resolve_delegate_model_alias("auto", "hydrogen"), ("antigravity".into(), "gemini-4-hydrogen-medium".into()));
+    assert_eq!(resolve_delegate_model_alias("auto", "hydrogen-low"), ("antigravity".into(), "gemini-4-hydrogen-low".into()));
+    assert_eq!(resolve_delegate_model_alias("auto", "neon"), ("antigravity".into(), "gemini-4-neon-medium".into()));
+    assert_eq!(resolve_delegate_model_alias("auto", "opus"), ("claude".into(), "claude-opus-5-5".into()));
+    assert_eq!(resolve_delegate_model_alias("antigravity", "opus"), ("antigravity".into(), "claude-opus-5-5-medium".into()));
+    assert_eq!(resolve_delegate_model_alias("auto", "sol"), ("codex".into(), "gpt-6.2-sol".into()));
+
+    // Capture paths (`media_0.jpg`) are always prioritized and never truncated behind 8 other files.
+    let mut many_files: Vec<String> = (0..10).map(|i| format!("src/file_{i}.rs")).collect();
+    many_files.push("C:/Users/demo/AppData/Local/Temp/media_0.jpg".into());
+    let cap_report = format_delegated_report(
+        "[Subagente: Antigravity (gemini-4-hydrogen-medium) · modo: solo lectura · 10ms]",
+        true,
+        &agent_runner::DelegatedResult {
+            output: "Capturado".into(),
+            exit_code: Some(0),
+            analyzed_files: many_files,
+            ..Default::default()
+        },
+    );
+    assert!(cap_report.contains("C:/Users/demo/AppData/Local/Temp/media_0.jpg"));
+    assert!(cap_report.contains("(+2)"));
+
+    // Background delegate jobs persist and are queryable through `cockpit_tasks`.
+    let test_id = format!("bg-test{}", std::process::id());
+    save_bg_delegate_job(&BackgroundDelegateJob {
+        task_id: test_id.clone(),
+        status: "completed".into(),
+        engine: "Antigravity".into(),
+        model: "gemini-4-hydrogen-medium".into(),
+        mode: "edición".into(),
+        working_dir: ".".into(),
+        task_preview: "Render test".into(),
+        started_at_utc: 1,
+        finished_at_utc: Some(2),
+        elapsed_ms: Some(1200),
+        timeout_secs: 300,
+        ok: Some(true),
+        report: Some("OK media_0.jpg".into()),
+        modified_files: Vec::new(),
+        analyzed_files: vec!["C:/tmp/media_0.jpg".into()],
+        tool_steps: Vec::new(),
+        input_tokens: 100,
+        output_tokens: 20,
+        owner_pid: Some(std::process::id()),
+    });
+    let got = handle_cockpit_tasks(&json!({"action": "get", "id": test_id}));
+    let txt = got["content"][0]["text"].as_str().unwrap();
+    assert!(txt.contains("OK media_0.jpg"));
+
+    // Polling two bg delegates back-to-back must NOT trip LoopGuard (period-2 false positive fix).
+    let _guard = compact_status_tests::loop_guard_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    reset_session_loop_guard();
+    for _ in 0..3 {
+        let p1 = call_tool("cockpit_tasks", &json!({"action": "delegate_status", "id": test_id}), false);
+        assert_ne!(p1.get("isError").and_then(Value::as_bool), Some(true), "p1={p1}");
+        let p2 = call_tool("cockpit_tasks", &json!({"action": "delegate_status", "id": "bg-other"}), false);
+        assert!(!p2["content"][0]["text"].as_str().unwrap().contains("LoopGuard TRIPPED"));
+    }
+    let multi = call_tool(
+        "cockpit_tasks",
+        &json!({"action": "delegate_status", "ids": [test_id, "bg-missing"]}),
+        false,
+    );
+    let multi_txt = multi["content"][0]["text"].as_str().unwrap();
+    assert!(multi_txt.contains("OK media_0.jpg") && multi_txt.contains("not_found"));
+
+    // Alternating successful external-bridge live audits (e.g. Roblox ui_audit <-> perf_check
+    // across external execute_luau edits) must NOT false-positive LoopGuard period-2.
+    reset_session_loop_guard();
+    let ok_out = json!({ "content": [{ "type": "text", "text": "audit ok" }] });
+    let ui_args = json!({ "action": "ui_audit", "datamodel_type": "Client" });
+    let perf_args = json!({ "action": "perf_check", "datamodel_type": "Client" });
+    for _ in 0..4 {
+        let a = apply_loop_guard("cockpit_roblox_audit", &ui_args, ok_out.clone());
+        let b = apply_loop_guard("cockpit_roblox_audit", &perf_args, ok_out.clone());
+        assert_ne!(a.get("isError").and_then(Value::as_bool), Some(true));
+        assert_ne!(b.get("isError").and_then(Value::as_bool), Some(true));
+    }
+    // Consecutive errors on external-bridge probes MUST still trigger LoopGuard (not bypassed).
+    let err_out = err_text("Studio disconnected".into());
+    let _ = apply_loop_guard("cockpit_roblox_audit", &ui_args, err_out.clone());
+    let _ = apply_loop_guard("cockpit_roblox_audit", &ui_args, err_out.clone());
+    let degraded = apply_loop_guard("cockpit_roblox_audit", &ui_args, err_out.clone());
+    assert!(
+        degraded["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("[LoopGuard DEGRADED]"),
+        "degraded={degraded}"
+    );
+    let tripped = apply_loop_guard("cockpit_roblox_audit", &perf_args, err_out);
+    assert!(
+        tripped["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("[LoopGuard TRIPPED]"),
+        "tripped={tripped}"
+    );
+    reset_session_loop_guard();
+
+    // Dead owner_pid on a persisted "running" job reconciles cleanly to "interrupted".
+    let mut orphan = BackgroundDelegateJob {
+        task_id: format!("bg-orphan{}", std::process::id()),
+        status: "running".into(),
+        engine: "Codex CLI".into(),
+        model: "gpt-6.2-sol".into(),
+        mode: "edición".into(),
+        working_dir: ".".into(),
+        task_preview: "Interrupted task".into(),
+        started_at_utc: 1,
+        finished_at_utc: None,
+        elapsed_ms: None,
+        timeout_secs: 300,
+        ok: None,
+        report: None,
+        modified_files: Vec::new(),
+        analyzed_files: Vec::new(),
+        tool_steps: Vec::new(),
+        input_tokens: 0,
+        output_tokens: 0,
+        owner_pid: Some(u32::MAX - 7),
+    };
+    assert!(reconcile_orphaned_bg_job(&mut orphan));
+    assert_eq!(orphan.status, "interrupted");
+    assert_eq!(orphan.ok, Some(false));
+    assert!(orphan.report.as_deref().unwrap_or("").contains("Interrumpido"));
+    reset_session_loop_guard();
+    let _ = std::fs::remove_file(bg_delegate_path(&test_id));
+
+    let report = format_delegated_report(
+        "[Subagente: Antigravity (gemini-4-hydrogen-medium) · modo: edición · 1 editados · 10ms · tok: 1 in / 2 out]",
+        false,
+        &agent_runner::DelegatedResult {
+            output: "Listo".into(),
+            exit_code: Some(0),
+            modified_files: vec!["crates/ui/src/app.rs".into()],
+            analyzed_files: vec!["crates/runtime/src/mcp_server.rs".into()],
+            tool_steps: vec!["Editando · crates/ui/src/app.rs".into()],
+            diff_summary: Some(" crates/ui/src/app.rs | 4 ++--".into()),
+            ..Default::default()
+        },
+    );
+    assert!(report.contains("modo: edición"));
+    assert!(report.contains("Archivos modificados (1): crates/ui/src/app.rs"));
+    assert!(report.contains("Resumen diff:"));
+    assert!(report.contains("Archivos revisados (1): crates/runtime/src/mcp_server.rs"));
+    assert!(report.contains("Acciones (1): Editando"));
+}

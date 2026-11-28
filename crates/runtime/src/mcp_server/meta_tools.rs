@@ -1,0 +1,295 @@
+//! Metaherramientas MCP (`cockpit_tool_search`, `cockpit_batch`) y mensajería entre sesiones.
+
+use super::*;
+
+pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    let summary_only = args.get("summary_only").and_then(Value::as_bool).unwrap_or(query.is_empty());
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if summary_only { 80 } else { 5 }).clamp(1, 100) as usize;
+    let tokens: Vec<&str> = query.split_whitespace().filter(|t| !t.is_empty()).collect();
+    // MCP-Zero (#55/#56): search minified catalog; Layer 1 returns ultra-compact `name: <=8 words`, Layer 2 returns full schemas.
+    let all = minify_tool_definitions(apply_mcp_mode(tool_definitions_for_depth_full(allow_pc_control, depth), "full"));
+    let mut scored: Vec<(usize, Value)> = all
+        .into_iter()
+        .filter_map(|tool| {
+            let name = tool["name"].as_str().unwrap_or("").to_ascii_lowercase();
+            let desc = tool["description"].as_str().unwrap_or("").to_ascii_lowercase();
+            let score = if tokens.is_empty() {
+                1
+            } else {
+                tokens.iter().fold(0usize, |acc, tok| {
+                    acc + usize::from(name.contains(tok)) * 3 + usize::from(desc.contains(tok))
+                })
+            };
+            (score > 0).then_some((score, tool))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    if summary_only {
+        let rows: Vec<Vec<String>> = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, t)| {
+                let name = t["name"].as_str().unwrap_or("").to_string();
+                let short_desc: String = t["description"]
+                    .as_str()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                vec![name, short_desc]
+            })
+            .collect();
+        return ok_text(crate::toon::encode_table("tools_l1", &["tool", "brief"], &rows));
+    }
+    let matches: Vec<Value> = scored.into_iter().take(limit).map(|(_, t)| t).collect();
+    ok_text(serde_json::to_string(&matches).unwrap_or_default())
+}
+
+pub(super) fn handle_batch(args: &Value, allow_pc_control: bool, depth: u32) -> Value {
+    let Some(steps) = args.get("steps").and_then(Value::as_array) else {
+        return err_text("Missing `steps` array".into());
+    };
+    if steps.is_empty() {
+        return err_text("`steps` cannot be empty".into());
+    }
+    let stop_on_error = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
+    const MAX_TOTAL_CHARS: usize = 8_192;
+
+    struct BatchStepIn {
+        idx: usize,
+        tool: String,
+        step_id: String,
+        step_args: Value,
+        max_chars: usize,
+        canon_path: Option<String>,
+    }
+
+    struct BatchStepOut {
+        tool: String,
+        canon_path: Option<String>,
+        label: String,
+        clipped: String,
+        is_err: bool,
+    }
+
+    let mut parsed: Vec<BatchStepIn> = Vec::new();
+    for (idx, step) in steps.iter().take(12).enumerate() {
+        let tool = step.get("tool").and_then(Value::as_str).unwrap_or("");
+        if tool.is_empty() || tool == "cockpit_batch" {
+            return err_text(format!("Invalid batch step tool `{tool}`"));
+        }
+        let step_id = step.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let step_args = step.get("args").cloned().unwrap_or_else(|| json!({}));
+        let max_chars = step.get("max_chars").and_then(Value::as_u64).unwrap_or(1_800) as usize;
+        let canon_path = step_args.get("path").and_then(Value::as_str).map(|p| {
+            std::fs::canonicalize(p)
+                .map(|c| c.to_string_lossy().to_string())
+                .unwrap_or_else(|_| p.to_string())
+        });
+        parsed.push(BatchStepIn {
+            idx,
+            tool: tool.to_string(),
+            step_id,
+            step_args,
+            max_chars,
+            canon_path,
+        });
+    }
+
+    let format_step = |step: BatchStepIn, res: Value| -> BatchStepOut {
+        let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let text = res["content"][0]["text"].as_str().unwrap_or("");
+        let filtered_buf;
+        let effective = if text.len() > 1_200
+            && matches!(
+                step.tool.as_str(),
+                "cockpit_terminal_status" | "pc_run_command_queued" | "cockpit_self_rebuild"
+            )
+        {
+            let f = crate::cli_filter::filter_cli_output(Some(&step.tool), text, Some(step.max_chars));
+            crate::telemetry::record_token_saving("cli_filter", text.len(), f.text.len(), &step.tool);
+            filtered_buf = f.text;
+            filtered_buf.as_str()
+        } else {
+            text
+        };
+        let clipped: String = effective.chars().take(step.max_chars).collect();
+        let label = if step.step_id.is_empty() {
+            format!("#{} {}", step.idx + 1, step.tool)
+        } else {
+            format!("{} ({})", step.step_id, step.tool)
+        };
+        BatchStepOut {
+            tool: step.tool,
+            canon_path: step.canon_path,
+            label,
+            clipped,
+            is_err,
+        }
+    };
+
+    let mut results: Vec<BatchStepOut> = Vec::new();
+    let mut aborted_err = false;
+    let mut i = 0usize;
+    let mut iter_steps = parsed.into_iter().peekable();
+    while let Some(first) = iter_steps.next() {
+        let _ = i;
+        if first.tool == "cockpit_delegate_agent"
+            && iter_steps.peek().is_some_and(|next| next.tool == "cockpit_delegate_agent")
+        {
+            // Run consecutive `cockpit_delegate_agent` steps in parallel (bounded by `resource_guard` slots)
+            // while preserving original step order in the returned batch report.
+            let mut group = vec![first];
+            while iter_steps.peek().is_some_and(|next| next.tool == "cockpit_delegate_agent") {
+                if let Some(next) = iter_steps.next() {
+                    group.push(next);
+                }
+            }
+            let handles: Vec<_> = group
+                .into_iter()
+                .map(|step| {
+                    std::thread::spawn(move || {
+                        let res = call_tool_with_depth(&step.tool, &step.step_args, allow_pc_control, depth);
+                        (step, res)
+                    })
+                })
+                .collect();
+            let mut any_err = false;
+            for h in handles {
+                if let Ok((step, res)) = h.join() {
+                    let out = format_step(step, res);
+                    if out.is_err {
+                        any_err = true;
+                    }
+                    results.push(out);
+                }
+            }
+            if any_err && stop_on_error {
+                aborted_err = true;
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        let res = call_tool_with_depth(&first.tool, &first.step_args, allow_pc_control, depth);
+        let out = format_step(first, res);
+        let is_err = out.is_err;
+        results.push(out);
+        if is_err && stop_on_error {
+            aborted_err = true;
+            break;
+        }
+        i += 1;
+    }
+
+    // Observation pruning: if a later `fs_patch` succeeded on file X, collapse earlier read steps on X.
+    for patch_idx in 0..results.len() {
+        if results[patch_idx].tool == "fs_patch"
+            && !results[patch_idx].is_err
+            && let Some(patched_path) = results[patch_idx].canon_path.clone()
+        {
+            for prev in &mut results[..patch_idx] {
+                if !prev.is_err
+                    && matches!(prev.tool.as_str(), "fs_read_range" | "fs_skeleton")
+                    && prev.canon_path.as_deref() == Some(patched_path.as_str())
+                {
+                    prev.clipped = format!(
+                        "[Colapsado: lectura previa reemplazada por fs_patch exitoso en paso #{}]",
+                        patch_idx + 1
+                    );
+                }
+            }
+        }
+    }
+
+    let mut out = String::new();
+    for item in results {
+        let entry = format!("== {} ==\n{}\n", item.label, item.clipped);
+        if out.len() + entry.len() > MAX_TOTAL_CHARS {
+            let rem = MAX_TOTAL_CHARS.saturating_sub(out.len());
+            out.push_str(&entry.chars().take(rem).collect::<String>());
+            out.push_str("\n...[batch output capped at 8KB]");
+            break;
+        }
+        out.push_str(&entry);
+    }
+    if aborted_err {
+        err_text(out)
+    } else {
+        ok_text(out)
+    }
+}
+
+
+pub(super) fn current_thread_identity() -> String {
+    std::env::var("COCKPIT_THREAD_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("pid:{}", std::process::id()))
+}
+
+pub(super) fn handle_list_peers() -> serde_json::Value {
+    let own = current_thread_identity();
+    let peers: Vec<serde_json::Value> = crate::coordination::active_sessions()
+        .into_iter()
+        .map(|s| {
+            json!({
+                "thread_id": s.thread_id,
+                "run_id": s.run_id,
+                "engine": s.engine,
+                "model": s.model,
+                "working_dir": s.working_dir,
+                "modified_files": s.modified_files,
+                "self": s.thread_id == own,
+            })
+        })
+        .collect();
+    let locks = crate::coordination::active_file_locks();
+    let inbox = crate::coordination::read_peer_messages(&own, false);
+    ok_text(
+        serde_json::to_string_pretty(&json!({
+            "self_thread": own,
+            "peers": peers,
+            "file_locks": locks,
+            "inbox_pending": inbox,
+        }))
+        .unwrap_or_else(|_| "{}".into()),
+    )
+}
+
+pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value {
+    let own = current_thread_identity();
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("send");
+    match action {
+        "read" | "consume" => {
+            let msgs = crate::coordination::read_peer_messages(&own, action == "consume");
+            ok_text(
+                serde_json::to_string_pretty(&json!({
+                    "thread": own,
+                    "consumed": action == "consume",
+                    "messages": msgs,
+                }))
+                .unwrap_or_else(|_| "[]".into()),
+            )
+        }
+        _ => {
+            let Some(to) = args.get("to_thread").and_then(|v| v.as_str()) else {
+                return err_text("Missing `to_thread` for action=send".into());
+            };
+            let Some(body) = args.get("body").and_then(|v| v.as_str()) else {
+                return err_text("Missing `body` for action=send".into());
+            };
+            let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("note");
+            match crate::coordination::send_peer_message(&own, to, kind, body) {
+                Ok(msg) => ok_text(format!(
+                    "Peer message `{}` delivered to `{}` ({}).",
+                    msg.id, msg.to_thread, msg.kind
+                )),
+                Err(e) => err_text(e),
+            }
+        }
+    }
+}
+

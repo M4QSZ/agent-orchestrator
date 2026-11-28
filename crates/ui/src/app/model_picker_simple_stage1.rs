@@ -1,0 +1,304 @@
+//! Etapa 1 del selector de IA en Modo Simple: tarjeta activa y deslizador de ritmo en 3 niveles.
+
+use super::*;
+
+pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    view_browse: Entity<AgentCockpitApp>,
+    cur_m: ActiveModel,
+    auto_mode: bool,
+    auto_preview: Option<(AgentKind, String, String)>,
+    pace_ix: usize,
+    telemetry_snap: &[Option<accounts::AccountTelemetry>; 4],
+    is_dark: bool,
+    muted: gpui::Hsla,
+    fg: gpui::Hsla,
+    hairline: gpui::Rgba,
+    hairline_strong: gpui::Rgba,
+    surface_subtle: gpui::Rgba,
+    surface_elevated: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    cc_track_bg: gpui::Rgba,
+    free_col: gpui::Rgba,
+    pop_cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let _ = (hairline_strong, surface_subtle, surface_elevated);
+    let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
+    let _ = &tint;
+    let friendly_provider = |m: &ActiveModel| -> &'static str {
+        match m.kind {
+            AgentKind::ClaudeCode => "Claude",
+            AgentKind::CodexCli => "ChatGPT / Codex",
+            AgentKind::Antigravity => "Google Gemini",
+            AgentKind::OpenCode => {
+                if m.id.starts_with("github-copilot/") { "GitHub Copilot" }
+                else if m.id.starts_with("openrouter/") { "OpenRouter (gratis)" }
+                else { "IA gratis" }
+            }
+        }
+    };
+                let cur_brand_hint = format!("{} {}", cur_m.id, cur_m.label);
+                let cur_brand = crate::usage_ring::brand_accent_for_model(
+                    cur_m.kind,
+                    &cur_brand_hint,
+                    is_dark,
+                );
+                let cur_rem = if auto_mode {
+                    None
+                } else {
+                    AgentCockpitApp::model_remaining_pct(&telemetry_snap, cur_m.kind, &cur_m.id)
+                };
+                let hero_title = if auto_mode {
+                    "Automático".to_string()
+                } else {
+                    cur_m.label.clone()
+                };
+                let hero_sub = if auto_mode {
+                    match &auto_preview {
+                        Some((_, _, lbl)) => format!("Usará {lbl} · subagentes auto"),
+                        None => "Elige la mejor IA y subagentes por ti".into(),
+                    }
+                } else {
+                    format!("{} · subagentes auto si conviene", friendly_provider(&cur_m))
+                };
+
+                let pace_steps: [(&'static str, &'static str); 3] = [
+                    ("Rápido", "Respuestas directas y veloces para preguntas simples"),
+                    ("Equilibrado", "El mejor balance entre velocidad y calidad"),
+                    ("Profundo", "Piensa a fondo y coordina subagentes para tareas difíciles"),
+                ];
+                let fill_frac = ((pace_ix + 1) as f32 / 3.0).clamp(0.0, 1.0);
+                let fill_bg = if pace_ix == 0 {
+                    if is_dark { rgba(0xffffff18) } else { rgba(0x00000010) }
+                } else {
+                    if is_dark { rgba(0xffffff26) } else { rgba(0x00000018) }
+                };
+                let fill_edge = if is_dark { rgba(0xffffff42) } else { rgba(0x00000028) };
+                let dot_filled = if is_dark { rgba(0xffffff44) } else { rgba(0x00000030) };
+                let dot_empty = if is_dark { rgba(0xffffff24) } else { rgba(0x0000001e) };
+                let is_full = pace_ix >= 2;
+
+                v_flex()
+                    .w(px(308.))
+                    .p(px(2.))
+                    .gap_2p5()
+                    .child(
+                        h_flex()
+                            .id("simple-model-stage-drilldown")
+                            .w_full()
+                            .px_2()
+                            .py_1p5()
+                            .rounded(px(10.))
+                            .items_center()
+                            .justify_between()
+                            .gap_2p5()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .tooltip(|w, cx| {
+                                make_wrapped_tooltip("Elegir entre tus IAs conectadas".into(), w, cx)
+                            })
+                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                view_browse.update(cx, |this, cx| {
+                                    this.model_picker_browse = true;
+                                    cx.notify();
+                                });
+                            }))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .size(px(24.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(if auto_mode {
+                                                if let Some((ak, aid, albl)) = &auto_preview {
+                                                    let ahint = format!("{aid} {albl}");
+                                                    let acol = crate::usage_ring::brand_accent_for_model(
+                                                        *ak,
+                                                        &ahint,
+                                                        is_dark,
+                                                    );
+                                                    crate::usage_ring::provider_mark_for_model(
+                                                        *ak,
+                                                        &ahint,
+                                                        acol,
+                                                        21.,
+                                                    )
+                                                } else {
+                                                    Icon::new(LucideIconName::Sparkles)
+                                                        .size(px(18.))
+                                                        .text_color(free_col)
+                                                        .into_any_element()
+                                                }
+                                            } else {
+                                                crate::usage_ring::provider_mark_for_model(
+                                                    cur_m.kind,
+                                                    &cur_brand_hint,
+                                                    cur_brand,
+                                                    22.,
+                                                )
+                                                .into_any_element()
+                                            }),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(1.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .truncate()
+                                                    .child(hero_title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(muted)
+                                                    .truncate()
+                                                    .child(hero_sub),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when_some(cur_rem, |row, rem| {
+                                        let r_col = crate::usage_ring::remaining_color(rem);
+                                        row.child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(div().size(px(5.)).rounded_full().bg(r_col))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(r_col)
+                                                        .child(format!("{rem:.0}%")),
+                                                ),
+                                        )
+                                    })
+                                    .child(Icon::new(LucideIconName::ChevronRight).size(px(14.)).text_color(muted)),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .px_1()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child("Ritmo"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(muted)
+                                            .child(pace_steps[pace_ix].0),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(36.))
+                                    .rounded_xl()
+                                    .bg(cc_track_bg)
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left_0()
+                                            .w(gpui::relative(fill_frac))
+                                            .rounded_xl()
+                                            .bg(fill_bg)
+                                            .when(!is_full, |d| d.border_r_1().border_color(fill_edge)),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .relative()
+                                            .size_full()
+                                            .items_center()
+                                            .children(pace_steps.into_iter().enumerate().map(|(s_ix, (lbl, tip))| {
+                                                let is_cur = s_ix == pace_ix;
+                                                let is_filled = s_ix < pace_ix;
+                                                let vs_down = view.clone();
+                                                let vs_drag = view.clone();
+                                                div()
+                                                    .id(("simple-pace-stop", s_ix))
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .when(!is_cur, |seg| seg.hover(move |s| s.bg(hover_bg)))
+                                                    .tooltip(move |w, cx| {
+                                                        make_wrapped_tooltip(format!("{lbl} — {tip}"), w, cx)
+                                                    })
+                                                    .on_mouse_down(MouseButton::Left, pop_cx.listener(move |_, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        vs_down.update(cx, |this, cx| {
+                                                            if this.simple_pace_index() != s_ix {
+                                                                this.set_simple_pace(s_ix);
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    }))
+                                                    .on_mouse_move(pop_cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
+                                                        if ev.pressed_button == Some(MouseButton::Left) {
+                                                            vs_drag.update(cx, |this, cx| {
+                                                                if this.simple_pace_index() != s_ix {
+                                                                    this.set_simple_pace(s_ix);
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                        }
+                                                    }))
+                                                    .child(if is_cur {
+                                                        div()
+                                                            .text_size(px(11.5))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(if is_dark {
+                                                                gpui::rgb_to_hsla(rgb(0xffffff))
+                                                            } else {
+                                                                fg
+                                                            })
+                                                            .child(lbl)
+                                                            .into_any_element()
+                                                    } else {
+                                                        div()
+                                                            .size(px(3.5))
+                                                            .rounded_full()
+                                                            .bg(if is_filled { dot_filled } else { dot_empty })
+                                                            .into_any_element()
+                                                    })
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+}

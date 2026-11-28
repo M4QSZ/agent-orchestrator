@@ -1,0 +1,309 @@
+//! Resúmenes legibles en español y formato compacto deduplicado para portapapeles.
+
+use super::{Category, Entry, FailureKind, classify_failure, redact_secrets};
+
+/// Resumen comprensible de un fallo para mostrar en tarjetas de la interfaz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanSummary {
+    pub tag: &'static str,
+    pub title: String,
+    pub hint: &'static str,
+}
+
+fn clip_str(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in text.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Elimina páginas HTML extensas y espacios redundantes para mantener bajos los tokens y legible la UI.
+pub fn sanitize_error_snippet(raw: &str, max_chars: usize) -> String {
+    let redacted = redact_secrets(raw);
+    let lower = redacted.to_ascii_lowercase();
+    let trimmed = if let Some(idx) = lower.find("<!doctype").or_else(|| lower.find("<html")) {
+        let prefix = redacted[..idx].trim();
+        if prefix.is_empty() {
+            "[HTML omitido]".to_string()
+        } else {
+            format!("{prefix} [HTML omitido]")
+        }
+    } else {
+        redacted
+    };
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() > max_chars && collapsed.starts_with("[Subagente:") {
+        let header_end = collapsed.find(']').map(|i| i + 1);
+        let tail_marker = ["[Error:", "[Timeout tras", "[Subagente detenido", "[Salida sin éxito"]
+            .iter()
+            .filter_map(|m| collapsed.find(m))
+            .min();
+        if let (Some(h_end), Some(m_idx)) = (header_end, tail_marker)
+            && m_idx >= h_end
+            && m_idx + 1 > max_chars / 2
+        {
+            let head = &collapsed[..h_end];
+            let cause = &collapsed[m_idx..];
+            let combined = format!("{head} {cause}");
+            return clip_str(&combined, max_chars);
+        }
+    }
+    clip_str(&collapsed, max_chars)
+}
+
+/// Genera un resumen claro en español para entender de un vistazo el motivo de cada error.
+pub fn humanize_entry(entry: &Entry) -> HumanSummary {
+    let msg_low = entry.message.to_ascii_lowercase();
+    match entry.category {
+        Category::Delegation => {
+            if msg_low.contains("requires approval") || msg_low.contains("approval policy") {
+                HumanSummary {
+                    tag: "Delegación",
+                    title: "Subagente bloqueado por política de permisos".into(),
+                    hint: "Activa el modo Coordinador para permitir que el motor delegue subagentes.",
+                }
+            } else if msg_low.contains("timeout") || msg_low.contains("límite de tiempo") {
+                HumanSummary {
+                    tag: "Delegación · Timeout",
+                    title: "El subagente superó el tiempo límite".into(),
+                    hint: "Usa background: true (hasta 1200s) o divide la subtarea en pasos más cortos.",
+                }
+            } else {
+                match classify_failure(&entry.message) {
+                    FailureKind::Quota => HumanSummary {
+                        tag: "Delegación · Cuota",
+                        title: "El subagente alcanzó su límite de uso".into(),
+                        hint: "Espera el reinicio de cuota del motor destino o delega a otro motor disponible.",
+                    },
+                    FailureKind::Credits => HumanSummary {
+                        tag: "Delegación · Créditos",
+                        title: "El subagente no tiene créditos suficientes".into(),
+                        hint: "Cambia a un modelo gratis o revisa el saldo de la cuenta destino.",
+                    },
+                    FailureKind::Access => HumanSummary {
+                        tag: "Delegación · Auth",
+                        title: "Sesión rechazada en el motor del subagente".into(),
+                        hint: "Vuelve a iniciar sesión en Cuentas para ese motor.",
+                    },
+                    _ => HumanSummary {
+                        tag: "Delegación",
+                        title: "Falló la llamada al subagente".into(),
+                        hint: "Verifica si el motor destino tiene cuota disponible y sesión activa.",
+                    },
+                }
+            }
+        }
+        Category::Permission => HumanSummary {
+            tag: "Permisos",
+            title: "Comando bloqueado por el perfil de permisos".into(),
+            hint: "Si confías en la tarea, cambia el perfil de permisos; si no, ignóralo.",
+        },
+        Category::Supabase => HumanSummary {
+            tag: "Supabase",
+            title: "Error en el puente o consulta de Supabase".into(),
+            hint: "Revisa el token, el proyecto activo o el estado del puente MCP de Supabase.",
+        },
+        Category::Agent => humanize_agent_failure(entry, &msg_low),
+    }
+}
+
+fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
+    match classify_failure(&entry.message) {
+        FailureKind::Region => HumanSummary {
+            tag: "Región / VPN",
+            title: "Servicio bloqueado por región o país".into(),
+            hint: "Conecta Proton VPN (Solo App) a un país admitido y reintenta.",
+        },
+        FailureKind::Credits => HumanSummary {
+            tag: "Sin créditos",
+            title: "Cuenta sin saldo o plan inactivo".into(),
+            hint: "Cambia a un modelo gratis o revisa la suscripción de esta cuenta.",
+        },
+        FailureKind::Quota => HumanSummary {
+            tag: "Límite / Cuota",
+            title: "Límite temporal de uso alcanzado".into(),
+            hint: "Espera el reinicio de cuota o cambia temporalmente a otro motor.",
+        },
+        FailureKind::Context => HumanSummary {
+            tag: "Contexto lleno",
+            title: "El historial superó el tamaño máximo de contexto".into(),
+            hint: "Compacta el chat o abre una conversación nueva.",
+        },
+        FailureKind::Access => {
+            if msg_low.contains("403") || msg_low.contains("cloudflare") || msg_low.contains("<html") {
+                HumanSummary {
+                    tag: "403 / Bloqueo",
+                    title: "El servidor rechazó la petición (HTTP 403)".into(),
+                    hint: "Suele ser Cloudflare, IP bloqueada o VPN. Prueba activar/cambiar VPN o reintentar.",
+                }
+            } else {
+                HumanSummary {
+                    tag: "Sesión / Auth",
+                    title: "Credencial o sesión rechazada (401/Auth)".into(),
+                    hint: "Vuelve a iniciar sesión en el panel de Cuentas para este motor.",
+                }
+            }
+        }
+        FailureKind::Interrupted => HumanSummary {
+            tag: "Interrumpido",
+            title: "Se cerró la app o la PC mientras respondía".into(),
+            hint: "Escribe o reanuda el chat para continuar donde quedó.",
+        },
+        FailureKind::Other => humanize_other_failure(entry, msg_low),
+    }
+}
+
+fn humanize_other_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
+    if msg_low.contains("edit datamodel is not available in play mode")
+        || (msg_low.contains("play mode")
+            && entry.tool.as_deref().is_some_and(|t| t.contains("roblox")))
+    {
+        return HumanSummary {
+            tag: "Roblox · Play",
+            title: "Roblox Studio está en modo Play (no permite editar)".into(),
+            hint: "Detén el Playtest (Stop) en Roblox Studio antes de ejecutar cambios en modo Edit.",
+        };
+    }
+    if msg_low.contains("studio_id") && msg_low.contains("not connected") {
+        return HumanSummary {
+            tag: "Roblox · Sesión",
+            title: "La instancia de Roblox Studio se desconectó o recargó".into(),
+            hint: "Confirma que el place siga abierto en Studio; la IA debe refrescar con `list_roblox_studios`.",
+        };
+    }
+    const NET_MARKERS: &[&str] = &[
+        "timeout",
+        "timed out",
+        "reconnecting",
+        "connection reset",
+        "connection refused",
+        "broken pipe",
+        "unexpected eof",
+        "dns",
+        "network",
+    ];
+    if NET_MARKERS.iter().any(|m| msg_low.contains(m)) {
+        HumanSummary {
+            tag: "Red / Conexión",
+            title: "Se cortó la conexión o expiró el tiempo de espera".into(),
+            hint: "Revisa tu conexión/VPN y vuelve a intentar.",
+        }
+    } else if let Some(tool) = entry.tool.as_deref().filter(|t| !t.trim().is_empty()) {
+        let short_tool = tool.rsplit('/').next().unwrap_or(tool);
+        HumanSummary {
+            tag: "Herramienta",
+            title: format!("Falló la herramienta `{short_tool}`"),
+            hint: "Verifica que el puente MCP o programa externo esté abierto y conectado.",
+        }
+    } else if msg_low.contains("sin completar la respuesta") {
+        HumanSummary {
+            tag: "Sin respuesta",
+            title: "El motor terminó sin devolver respuesta".into(),
+            hint: "Reintenta el turno o expande el detalle técnico para ver el código de salida.",
+        }
+    } else {
+        HumanSummary {
+            tag: "Fallo CLI",
+            title: "El motor devolvió un error técnico".into(),
+            hint: "Expande para ver el detalle técnico o copia el reporte compacto.",
+        }
+    }
+}
+
+/// Genera un reporte compacto y deduplicado optimizado para gastar pocos tokens al pegarlo en una IA.
+pub fn format_compact_report(entries: &[Entry]) -> String {
+    if entries.is_empty() {
+        return "### Cockpit · Detector de bugs\nSin errores registrados.\n".into();
+    }
+    struct Group<'a> {
+        entry: &'a Entry,
+        count: usize,
+        clean_msg: String,
+        tag: &'static str,
+    }
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    for entry in entries {
+        let summary = humanize_entry(entry);
+        let clean_msg = sanitize_error_snippet(&entry.message, 220);
+        if let Some(existing) = groups.iter_mut().find(|g| {
+            g.entry.category == entry.category
+                && g.entry.engine == entry.engine
+                && g.entry.model == entry.model
+                && g.tag == summary.tag
+                && g.clean_msg == clean_msg
+        }) {
+            existing.count += 1;
+        } else {
+            groups.push(Group {
+                entry,
+                count: 1,
+                clean_msg,
+                tag: summary.tag,
+            });
+        }
+    }
+
+    let mut buf = if groups.len() == entries.len() {
+        format!("### Cockpit · Bugs ({})\n", entries.len())
+    } else {
+        format!(
+            "### Cockpit · Bugs ({} únicos / {} totales)\n",
+            groups.len(),
+            entries.len()
+        )
+    };
+    for g in groups {
+        let d = g.entry;
+        let count_prefix = if g.count > 1 {
+            format!("x{} · ", g.count)
+        } else {
+            String::new()
+        };
+        let exit = d
+            .exit_code
+            .map(|c| format!("exit {c}"))
+            .unwrap_or_else(|| "exit n/a".into());
+        buf.push_str(&format!(
+            "\n- [{}{}] [{}] {} / {} ({} · {})\n  Error: {}\n",
+            count_prefix, d.timestamp, g.tag, d.engine, d.model, exit, d.mode, g.clean_msg
+        ));
+        if let Some(tool) = &d.tool {
+            let args_part = d
+                .arguments
+                .as_deref()
+                .filter(|a| !a.trim().is_empty())
+                .map(|a| format!(" · Args: {}", sanitize_error_snippet(a, 160)))
+                .unwrap_or_default();
+            buf.push_str(&format!("  Tool: {tool}{args_part}\n"));
+        }
+        if !d.turn_prompt.trim().is_empty() {
+            buf.push_str(&format!(
+                "  Turno: {}\n",
+                sanitize_error_snippet(&d.turn_prompt, 140)
+            ));
+        }
+        let mut kept_tail: Vec<String> = Vec::new();
+        for line in &d.raw_tail {
+            let clean = sanitize_error_snippet(line, 160);
+            if clean.is_empty() || clean == g.clean_msg || kept_tail.contains(&clean) {
+                continue;
+            }
+            kept_tail.push(clean);
+            if kept_tail.len() >= 3 {
+                break;
+            }
+        }
+        if !kept_tail.is_empty() {
+            buf.push_str("  Tail:\n");
+            for line in kept_tail {
+                buf.push_str(&format!("    {line}\n"));
+            }
+        }
+    }
+    buf
+}

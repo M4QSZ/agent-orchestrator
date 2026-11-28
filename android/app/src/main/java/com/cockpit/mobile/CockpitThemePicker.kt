@@ -1,0 +1,158 @@
+package com.cockpit.mobile
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.Toast
+
+/**
+ * Selector nativo de las 18 apariencias de Cockpit (4 categorías),
+ * toggle de Acento Monocromo y sincronización automática con Cockpit Desktop.
+ */
+internal fun CockpitActivity.openThemePickerSheet() {
+    val activeSpec = CockpitTheme.currentSpec
+    showSheet(
+        "Apariencia",
+        "${activeSpec.name} · ${if (themeSyncWithDesktop) "Sincronizado con PC" else "Manual"}",
+    ) { dialog, body ->
+        // 1. Toggle: Igualar tema de Cockpit Desktop automáticamente
+        val syncRow = sheetOptionCard(
+            title = "Igualar con Cockpit Desktop",
+            subtitle = if (themeSyncWithDesktop) {
+                "Activo: al cambiar el tema en tu PC, Android se actualiza solo"
+            } else {
+                "Desactivado: usa tu propio tema independiente en el teléfono"
+            },
+            selectedItem = themeSyncWithDesktop,
+            badgeText = if (themeSyncWithDesktop) "AUTO" else "MANUAL",
+            badgeFg = if (themeSyncWithDesktop) CockpitTheme.accent else CockpitTheme.muted,
+            badgeBg = if (themeSyncWithDesktop) CockpitTheme.accentTint else CockpitTheme.elevated,
+            leadingIcon = CockpitIcon.MONITOR,
+        ) {
+            themeSyncWithDesktop = !themeSyncWithDesktop
+            store.put("mobile_theme_sync", if (themeSyncWithDesktop) "1" else "0")
+            if (themeSyncWithDesktop) {
+                val remoteTheme = snapshot.optJSONObject("theme")
+                if (remoteTheme != null) {
+                    val rid = remoteTheme.optString("id").takeIf { it.isNotBlank() }
+                    val rmono = remoteTheme.optBoolean("monochrome_accent", false)
+                    if (rid != null) {
+                        applyThemeAndRebuild(rid, rmono, persistManual = false)
+                    }
+                }
+            }
+            dialog.dismiss()
+            Toast.makeText(
+                this,
+                if (themeSyncWithDesktop) "Sincronizando tema con tu PC" else "Tema independiente en el teléfono",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        body.addView(syncRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        // 2. Toggle: Acento monocromo (idéntico al modal de Desktop)
+        val monoNow = CockpitTheme.monochromeAccent
+        val monoRow = sheetOptionCard(
+            title = "Acento monocromo",
+            subtitle = "Botones y CTA neutros estilo Graphite sobre cualquier paleta",
+            selectedItem = monoNow,
+            badgeText = if (monoNow) "ON" else "OFF",
+            badgeFg = if (monoNow) CockpitTheme.accent else CockpitTheme.muted,
+            badgeBg = if (monoNow) CockpitTheme.accentTint else CockpitTheme.elevated,
+            leadingIcon = CockpitIcon.SPARKLES,
+        ) {
+            themeSyncWithDesktop = false
+            store.put("mobile_theme_sync", "0")
+            applyThemeAndRebuild(CockpitTheme.currentId, !monoNow, persistManual = true)
+            dialog.dismiss()
+        }
+        body.addView(monoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        // 3. Las 18 paletas agrupadas en las 4 categorías exactas de Desktop
+        for (cat in ThemeCategory.entries) {
+            val items = CockpitTheme.presets.filter { it.category == cat }
+            body.addView(
+                sectionHeader(cat.title, "${items.size}"),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(2) },
+            )
+            body.addView(
+                text(cat.subtitle, 11, CockpitTheme.muted).apply {
+                    setPadding(dp(2), 0, dp(2), dp(6))
+                },
+            )
+            for (spec in items) {
+                val isCur = spec.id == CockpitTheme.currentId
+                val cardRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(
+                        if (isCur) CockpitTheme.activeBg else CockpitTheme.card,
+                        if (isCur) CockpitTheme.accent else CockpitTheme.border,
+                        12,
+                    )
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener {
+                        themeSyncWithDesktop = false
+                        store.put("mobile_theme_sync", "0")
+                        applyThemeAndRebuild(spec.id, CockpitTheme.monochromeAccent, persistManual = true)
+                        dialog.dismiss()
+                    }
+                }
+
+                // Mini preview de 3 capas (sidebar + bg + primary)
+                val preview = row().apply {
+                    background = cardDrawable(spec.bg, spec.border, 8)
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                preview.addView(
+                    View(this).apply { background = cardDrawable(spec.sidebar, Color.TRANSPARENT, 4) },
+                    LinearLayout.LayoutParams(dp(10), dp(26)).apply { rightMargin = dp(3) },
+                )
+                val miniRight = column().apply { gravity = Gravity.CENTER_VERTICAL }
+                miniRight.addView(
+                    View(this).apply { background = cardDrawable(spec.card, spec.border, 3) },
+                    LinearLayout.LayoutParams(dp(22), dp(10)).apply { bottomMargin = dp(3) },
+                )
+                miniRight.addView(
+                    View(this).apply { background = cardDrawable(if (monoNow) spec.fg else spec.primary, Color.TRANSPARENT, 3) },
+                    LinearLayout.LayoutParams(dp(16), dp(6)),
+                )
+                preview.addView(miniRight)
+                cardRow.addView(preview, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(11) })
+
+                val info = column()
+                info.addView(text(spec.name, 14, CockpitTheme.ink).apply {
+                    if (isCur) typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                val swatchRow = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, 0)
+                }
+                val effPrim = if (monoNow) spec.fg else spec.primary
+                for (col in listOf(spec.sidebar, spec.bg, spec.card, effPrim, spec.ok, spec.err)) {
+                    swatchRow.addView(
+                        View(this).apply { background = cardDrawable(col, spec.border, 3) },
+                        LinearLayout.LayoutParams(dp(11), dp(11)).apply { rightMargin = dp(4) },
+                    )
+                }
+                info.addView(swatchRow)
+                cardRow.addView(info, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+                cardRow.addView(
+                    badgePill(
+                        if (isCur) "Activo" else spec.tag,
+                        if (isCur) CockpitTheme.accent else CockpitTheme.muted,
+                        if (isCur) CockpitTheme.accentTint else CockpitTheme.elevated,
+                        if (isCur) CockpitTheme.accentBorder else CockpitTheme.border,
+                    ),
+                )
+                body.addView(cardRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            }
+        }
+    }
+}

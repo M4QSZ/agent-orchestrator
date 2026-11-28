@@ -1,0 +1,280 @@
+package com.cockpit.mobile
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+/**
+ * Construcción de las tres secciones fijas de la pantalla principal de Android:
+ * barra superior, tarjeta de bienvenida/emparejamiento y compositor flotante inferior.
+ */
+
+internal fun CockpitActivity.buildTopBar(): LinearLayout {
+    topBar = column().apply {
+        setBackgroundColor(CockpitTheme.bg)
+        setPadding(dp(10), dp(10), dp(12), dp(8))
+    }
+    val topRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+
+    menuBtnIcon = iconView(CockpitIcon.MENU, 20, CockpitTheme.ink)
+    menuBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 20)
+        addView(menuBtnIcon, LinearLayout.LayoutParams(dp(20), dp(20)))
+        setOnClickListener { openChatsDrawer() }
+    }
+    topRow.addView(menuBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+    val titleCol = column().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setOnClickListener {
+            if (proMode && node != null) showUsageDialog() else openChatsDrawer()
+        }
+    }
+    hostTitle = text("Cockpit", 16, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    statusLine = text("", 11, CockpitTheme.muted).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        visibility = View.GONE
+    }
+    titleCol.addView(hostTitle, LinearLayout.LayoutParams(-1, -2))
+    titleCol.addView(statusLine, LinearLayout.LayoutParams(-1, -2))
+    topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
+
+    headerDiffBtn = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 16)
+        visibility = View.GONE
+        addView(iconView(CockpitIcon.FILE_DIFF, 17, CockpitTheme.muted), LinearLayout.LayoutParams(dp(17), dp(17)))
+        setOnClickListener { showActiveModifiedFilesSheet() }
+    }
+    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(4) })
+
+    deviceTransportIcon = iconView(CockpitIcon.WIFI, 18, CockpitTheme.muted)
+    devicePillLabel = text("", 12, CockpitTheme.muted).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        visibility = View.GONE
+    }
+    devicePill = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(Color.TRANSPARENT, Color.TRANSPARENT, 18)
+        addView(deviceTransportIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
+        addView(devicePillLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        setOnClickListener { if (localAiMode) exitLocalAiMode() else showNodes() }
+    }
+    topRow.addView(devicePill, LinearLayout.LayoutParams(dp(36), dp(36)))
+    topBar.addView(topRow)
+    return topBar
+}
+
+internal fun CockpitActivity.buildPairingView(): ScrollView {
+    pairingScroll = ScrollView(this).apply {
+        isFillViewport = true
+        visibility = View.GONE
+    }
+    // Entrada integrada directo al lienzo (sin tarjeta ni marcos)
+    val pairingWrap = column().apply {
+        setBackgroundColor(CockpitTheme.bg)
+        setPadding(dp(24), dp(28), dp(24), dp(24))
+    }
+
+    // Aire superior para centrar la marca de forma orgánica
+    pairingWrap.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+
+    // Marca minimalista: logo Cockpit real en puro B/N, sin caja ni borde
+    val brandBox = column().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(0, dp(16), 0, dp(24))
+    }
+    brandBox.addView(
+        iconView(CockpitIcon.COCKPIT_LOGO, 48, CockpitTheme.ink),
+        LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(16) },
+    )
+    brandBox.addView(text("Cockpit", 26, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = -0.025f
+        gravity = Gravity.CENTER
+    })
+    brandBox.addView(text("Conecta tu PC o empieza aquí", 13, CockpitTheme.muted).apply {
+        gravity = Gravity.CENTER
+        setPadding(0, dp(5), 0, 0)
+    })
+    pairingWrap.addView(brandBox, LinearLayout.LayoutParams(-1, -2))
+
+    // Resultados de descubrimiento Wi-Fi inline (integrados sin recuadro pesado)
+    discoveryHint = text("", 12, CockpitTheme.muted).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(2), dp(6), dp(2), dp(6))
+        visibility = View.GONE
+    }
+    pairingWrap.addView(discoveryHint, LinearLayout.LayoutParams(-1, -2))
+    discoveryContainer = column()
+    pairingWrap.addView(discoveryContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+    pairingWrap.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1.15f))
+
+    // Zona inferior al alcance del pulgar: acciones limpias directo sobre el fondo
+    val lanBtn = iconPillButton(
+        CockpitIcon.WIFI,
+        "Buscar PC en Wi-Fi",
+        CockpitTheme.primaryFg,
+        CockpitTheme.primaryBg,
+        CockpitTheme.primaryBg,
+        15,
+        bold = true,
+    ) { discoverLanInline() }.apply {
+        minimumHeight = dp(52)
+        background = cardDrawable(CockpitTheme.primaryBg, CockpitTheme.primaryBg, 26)
+    }
+    pairingWrap.addView(lanBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+    val altRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    val primaryQrBtn = iconPillButton(
+        CockpitIcon.QR,
+        "Escanear QR",
+        CockpitTheme.ink,
+        CockpitTheme.elevated,
+        Color.TRANSPARENT,
+        13,
+        bold = true,
+    ) { scanPairing() }.apply {
+        minimumHeight = dp(46)
+        background = cardDrawable(CockpitTheme.elevated, Color.TRANSPARENT, 23)
+    }
+    val manualBtn = iconPillButton(
+        CockpitIcon.KEYBOARD,
+        "Código",
+        CockpitTheme.ink,
+        CockpitTheme.elevated,
+        Color.TRANSPARENT,
+        13,
+        bold = false,
+    ) { showPairing() }.apply {
+        minimumHeight = dp(46)
+        background = cardDrawable(CockpitTheme.elevated, Color.TRANSPARENT, 23)
+    }
+    altRow.addView(primaryQrBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+    altRow.addView(manualBtn, LinearLayout.LayoutParams(0, -2, 1f))
+    pairingWrap.addView(altRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+
+    // Separador sutil y filas planas integradas directamente en la pantalla (sin tarjeta)
+    pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(4) })
+    pairingWrap.addView(minimalListRow(
+        CockpitIcon.SHIELD,
+        "Sesión Cockpit",
+        cloudSessionEmail() ?: "Sin QR",
+    ) { showCloudAccountSheet() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
+    pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(32) })
+    pairingWrap.addView(minimalListRow(
+        CockpitIcon.SPARKLES,
+        "Usar sin PC",
+        "IA local",
+    ) { openLocalAiChat() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
+    pairingWrap.addView(divider(), LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { leftMargin = dp(32) })
+    pairingWrap.addView(minimalListRow(
+        CockpitIcon.LAYERS,
+        "Apariencia",
+        CockpitTheme.currentSpec.shortName,
+    ) { openThemePickerSheet() }.apply { setPadding(dp(4), dp(13), dp(4), dp(13)) })
+
+    pairingScroll.addView(pairingWrap)
+    return pairingScroll
+}
+
+internal fun CockpitActivity.buildComposerDock(): LinearLayout {
+    dockContainer = column().apply {
+        setBackgroundColor(CockpitTheme.dockBg)
+        setPadding(dp(12), dp(6), dp(12), dp(12))
+    }
+    val composerCard = column().apply {
+        background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 22)
+        setPadding(dp(14), dp(8), dp(10), dp(8))
+    }
+    input = EditText(this).apply {
+        hint = "Escribe un mensaje…"
+        setTextColor(CockpitTheme.ink)
+        setHintTextColor(CockpitTheme.dim)
+        textSize = 15f
+        background = null
+        maxLines = 5
+        minHeight = dp(38)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setPadding(dp(2), dp(6), dp(4), dp(8))
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateSendStopUi()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+    }
+    composerCard.addView(input, LinearLayout.LayoutParams(-1, -2))
+    composerCard.addView(View(this).apply { setBackgroundColor(CockpitTheme.border) }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1))).apply { bottomMargin = dp(8) })
+
+    val actionRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+    val leftControls = row().apply { gravity = Gravity.CENTER_VERTICAL }
+
+    aiPillIcon = iconView(CockpitIcon.SPARKLES, 13, CockpitTheme.ink)
+    aiPillLabel = text("Auto", 12, CockpitTheme.ink).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    aiPillPace = text("", 11, CockpitTheme.muted).apply { maxLines = 1; visibility = View.GONE }
+    aiPill = row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 16)
+        setPadding(dp(10), dp(6), dp(9), dp(6))
+        addView(aiPillIcon, LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(5) })
+        addView(aiPillLabel, LinearLayout.LayoutParams(-2, -2))
+        addView(aiPillPace, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+        addView(iconView(CockpitIcon.CHEVRON_DOWN, 12, CockpitTheme.muted), LinearLayout.LayoutParams(dp(12), dp(12)).apply { leftMargin = dp(4) })
+        setOnClickListener { openAiControlSheet() }
+    }
+    leftControls.addView(aiPill, LinearLayout.LayoutParams(-2, dp(32)))
+
+    val leftScroll = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(leftControls)
+    }
+    actionRow.addView(leftScroll, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+    voiceBtn = iconCircleButton(CockpitIcon.MIC, CockpitTheme.muted, Color.TRANSPARENT, Color.TRANSPARENT) { startVoice() }
+    actionRow.addView(voiceBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(4) })
+
+    steerChipIcon = iconView(CockpitIcon.COMPASS, 16, CockpitTheme.ink)
+    steerChipLabel = text("Guiar", 12, CockpitTheme.ink, bold = true).apply {
+        maxLines = 1
+        visibility = View.GONE
+    }
+    steerChip = row().apply {
+        gravity = Gravity.CENTER
+        background = cardDrawable(CockpitTheme.elevated, CockpitTheme.hairlineStrong, 18)
+        visibility = View.GONE
+        addView(steerChipIcon, LinearLayout.LayoutParams(dp(16), dp(16)))
+        addView(steerChipLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        setOnClickListener { steerNow() }
+    }
+    actionRow.addView(steerChip, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) })
+
+    sendBtn = iconCircleButton(CockpitIcon.ARROW_UP, CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg) { send() }
+    actionRow.addView(sendBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+    composerCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2))
+    dockContainer.addView(composerCard, LinearLayout.LayoutParams(-1, -2))
+    return dockContainer
+}
