@@ -1,7 +1,9 @@
-//! Modal selector de apariencia y paletas (18 presets en 4 grupos + acento monocromo).
+//! Modal selector de apariencia y paletas (18 presets en 4 grupos + acento monocromo + alto contraste).
 
 use super::*;
-use crate::theme::{ThemeCategory, ThemePreset, ThemeSpec, hex_rgba, rgba_with_alpha};
+use crate::theme::{
+    ThemeCategory, ThemePreset, ThemeSpec, hex_rgba, resolve_theme_spec, rgba_with_alpha,
+};
 
 impl AgentCockpitApp {
     pub(in crate::app) fn set_theme_preset(
@@ -11,9 +13,27 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_theme_options(preset, monochrome_accent, self.theme_high_contrast, window, cx);
+    }
+
+    pub(in crate::app) fn set_theme_options(
+        &mut self,
+        preset: ThemePreset,
+        monochrome_accent: bool,
+        high_contrast: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.theme_preset = preset;
         self.theme_monochrome_accent = monochrome_accent;
-        crate::theme::apply_theme_preset(preset, monochrome_accent, Some(window), cx);
+        self.theme_high_contrast = high_contrast;
+        crate::theme::apply_theme_preset(
+            preset,
+            monochrome_accent,
+            high_contrast,
+            Some(window),
+            cx,
+        );
         self.save_workspace_snapshot();
         cx.notify();
     }
@@ -37,8 +57,11 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let active_preset = self.theme_preset;
         let mono_now = self.theme_monochrome_accent;
-        let active_spec = active_preset.spec();
-        let is_default = active_preset == ThemePreset::CockpitGraphite && !mono_now;
+        let hc_now = self.theme_high_contrast;
+        let lang = self.ui_language;
+        let active_spec_owned = resolve_theme_spec(active_preset.spec(), mono_now, hc_now);
+        let active_spec = &active_spec_owned;
+        let is_default = active_preset == ThemePreset::CockpitGraphite && !mono_now && !hc_now;
 
         let mut section_els: Vec<gpui::AnyElement> = Vec::with_capacity(ThemeCategory::ALL.len());
         for cat in ThemeCategory::ALL {
@@ -46,7 +69,7 @@ impl AgentCockpitApp {
             let mut card_els: Vec<gpui::AnyElement> = Vec::with_capacity(presets.len());
             for preset in presets {
                 card_els.push(
-                    self.render_palette_card(preset, preset == active_preset, mono_now, cx)
+                    self.render_palette_card(preset, preset == active_preset, mono_now, hc_now, cx)
                         .into_any_element(),
                 );
             }
@@ -163,9 +186,14 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .tooltip(|w, cx| {
+                                    .tooltip(move |w, cx| {
                                         make_wrapped_tooltip(
-                                            "Mantiene fondos y semánticos del tema, usando botones y CTA neutros estilo Graphite.".into(),
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Adapts accents, selection, and status colors to a monochrome scale in the active theme's own hue.",
+                                                "Adapta acentos, selección y semánticos a una escala monocromática en el matiz propio del tema activo.",
+                                            )
+                                            .into(),
                                             w,
                                             cx,
                                         )
@@ -183,7 +211,7 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(fg)
-                                            .child("Acento monocromo"),
+                                            .child(crate::i18n::tr(lang, "Monochrome", "Monocromático")),
                                     )
                                     .child(menu_pill_badge(
                                         if mono_now { "ON" } else { "OFF" },
@@ -194,6 +222,102 @@ impl AgentCockpitApp {
                                         muted,
                                     )),
                             )
+                            .child(
+                                h_flex()
+                                    .id("theme-hc-toggle")
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(9.))
+                                    .bg(if hc_now { pal.pill_active_bg } else { pal.pill_bg })
+                                    .border_1()
+                                    .border_color(if hc_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::tr(
+                                                lang,
+                                                "WCAG AAA high contrast adapted to each of the 18 themes' own color hue (dark and light).",
+                                                "Alto contraste (WCAG AAA) adaptado al color propio de cada uno de los 18 temas (oscuros y claros).",
+                                            )
+                                            .into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.set_theme_options(
+                                            this.theme_preset,
+                                            this.theme_monochrome_accent,
+                                            !this.theme_high_contrast,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(lang, "High contrast", "Alto contraste")),
+                                    )
+                                    .child(menu_pill_badge(
+                                        if hc_now { "AAA" } else { "OFF" },
+                                        hc_now,
+                                        true,
+                                        pal.is_dark,
+                                        fg,
+                                        muted,
+                                    )),
+                            )
+                            .child({
+                                let lang_now = self.ui_language;
+                                let is_en = lang_now == crate::i18n::UiLanguage::En;
+                                h_flex()
+                                    .id("theme-lang-toggle")
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(9.))
+                                    .bg(if is_en { pal.pill_active_bg } else { pal.pill_bg })
+                                    .border_1()
+                                    .border_color(if is_en { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::tr(
+                                                lang_now,
+                                                "Switch interface language between English (EN) and Spanish (ES).",
+                                                "Cambiar idioma de la interfaz entre Español (ES) e Inglés (EN).",
+                                            )
+                                            .into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.ui_language = this.ui_language.toggle();
+                                        this.save_workspace_snapshot();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(lang_now, "Language", "Idioma")),
+                                    )
+                                    .child(menu_pill_badge(
+                                        if is_en { "EN" } else { "ES" },
+                                        is_en,
+                                        true,
+                                        pal.is_dark,
+                                        fg,
+                                        muted,
+                                    ))
+                            })
                             .when(!is_default, |row| {
                                 row.child(
                                     Button::new("theme-reset-graphite")
@@ -202,8 +326,9 @@ impl AgentCockpitApp {
                                         .label("Original")
                                         .tooltip("Volver a Cockpit Graphite (Original)")
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_theme_preset(
+                                            this.set_theme_options(
                                                 ThemePreset::CockpitGraphite,
+                                                false,
                                                 false,
                                                 window,
                                                 cx,
@@ -221,13 +346,15 @@ impl AgentCockpitApp {
         preset: ThemePreset,
         selected: bool,
         mono_now: bool,
+        hc_now: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let s = preset.spec();
+        let spec_owned = resolve_theme_spec(preset.spec(), mono_now, hc_now);
+        let s = &spec_owned;
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let eff_primary = if mono_now { s.fg } else { s.primary };
+        let eff_primary = s.primary;
         let card_border: gpui::Hsla = if selected {
             cx.theme().primary
         } else {

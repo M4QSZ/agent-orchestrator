@@ -4,24 +4,9 @@ use std::collections::HashSet;
 
 use super::apply::{ActivePalette, resolved_primary};
 use super::presets::{ALL_PRESETS, ThemeCategory, ThemePreset};
-
-fn rel_lum(hex: u32) -> f64 {
-    let ch = |shift: u32| -> f64 {
-        let v = ((hex >> shift) & 0xff) as f64 / 255.0;
-        if v <= 0.03928 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-}
-
-fn contrast_ratio(a: u32, b: u32) -> f64 {
-    let l1 = rel_lum(a);
-    let l2 = rel_lum(b);
-    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
-}
+use super::transform::{
+    contrast_ratio, high_contrast_spec, monochrome_spec, resolve_theme_spec, rgb_to_hsl,
+};
 
 #[test]
 fn catalog_has_exact_18_presets_in_4_groups() {
@@ -75,4 +60,121 @@ fn everforest_primary_distinct_from_ok_and_graphite_is_exact_default() {
 
     let ef = ThemePreset::EverforestDark.spec();
     assert_ne!(ef.primary, ef.ok);
+}
+
+#[test]
+fn high_contrast_mode_meets_wcag_aaa_and_preserves_theme_identity() {
+    for preset in ALL_PRESETS {
+        let hc = high_contrast_spec(preset.spec());
+        assert!(
+            contrast_ratio(hc.fg, hc.bg) >= 12.5,
+            "{} HC fg/bg too low: {:.2}",
+            hc.name,
+            contrast_ratio(hc.fg, hc.bg)
+        );
+        assert!(
+            contrast_ratio(hc.muted, hc.bg) >= 7.0,
+            "{} HC muted/bg too low: {:.2}",
+            hc.name,
+            contrast_ratio(hc.muted, hc.bg)
+        );
+        assert!(
+            contrast_ratio(hc.border, hc.card) >= 3.5,
+            "{} HC border/card too low: {:.2}",
+            hc.name,
+            contrast_ratio(hc.border, hc.card)
+        );
+        for (label, c) in [
+            ("ok", hc.ok),
+            ("warn", hc.warn),
+            ("err", hc.err),
+            ("sel", hc.sel),
+        ] {
+            let ref_surf = if hc.is_dark { hc.card } else { hc.bg };
+            assert!(
+                contrast_ratio(c, ref_surf) >= 6.8,
+                "{} HC {label} contrast too low: {:.2}",
+                hc.name,
+                contrast_ratio(c, ref_surf)
+            );
+        }
+        for mono in [false, true] {
+            let res = resolve_theme_spec(preset.spec(), mono, true);
+            let cta_ratio = contrast_ratio(res.primary_fg, res.primary);
+            assert!(
+                cta_ratio >= 7.0,
+                "{} HC (mono={mono}) CTA too low: {cta_ratio:.2}",
+                res.name
+            );
+            let (p, p_fg) = resolved_primary(&hc, mono);
+            assert!(
+                contrast_ratio(p_fg, p) >= 4.5,
+                "{} HC resolved_primary (mono={mono}) too low",
+                hc.name
+            );
+            let active = ActivePalette::from_preset_opts(preset, mono, true);
+            assert_eq!(active.is_dark, hc.is_dark);
+            assert_eq!(active.monochrome, mono);
+            assert!(active.high_contrast);
+        }
+    }
+
+    // Los temas oscuros en Alto Contraste conservan identidades distintas (no colapsan a negro/blanco).
+    let hc_tokyo = high_contrast_spec(ThemePreset::TokyoNight.spec());
+    let hc_gruvbox = high_contrast_spec(ThemePreset::GruvboxDark.spec());
+    let hc_everforest = high_contrast_spec(ThemePreset::EverforestDark.spec());
+    let hc_rose = high_contrast_spec(ThemePreset::RosePine.spec());
+    assert_ne!(hc_tokyo.bg, hc_gruvbox.bg);
+    assert_ne!(hc_everforest.bg, hc_rose.bg);
+    assert_ne!(hc_tokyo.fg, hc_gruvbox.fg);
+    assert_ne!(hc_tokyo.border, hc_everforest.border);
+
+    // Los 3 temas claros en Alto Contraste también conservan sus superficies y tintas propias.
+    let hc_paper = high_contrast_spec(ThemePreset::PaperLight.spec());
+    let hc_tday = high_contrast_spec(ThemePreset::TokyoNightDay.spec());
+    let hc_latte = high_contrast_spec(ThemePreset::CatppuccinLatte.spec());
+    assert_ne!(hc_paper.bg, hc_tday.bg);
+    assert_ne!(hc_tday.bg, hc_latte.bg);
+    assert_ne!(hc_paper.fg, hc_tday.fg);
+    assert_ne!(hc_tday.primary, hc_latte.primary);
+}
+
+#[test]
+fn monochrome_mode_adapts_to_each_theme_and_desaturates_accents() {
+    for preset in ALL_PRESETS {
+        let base = preset.spec();
+        let mono = monochrome_spec(base, false);
+        for (label, hex) in [
+            ("primary", mono.primary),
+            ("sel", mono.sel),
+            ("ok", mono.ok),
+            ("warn", mono.warn),
+            ("err", mono.err),
+        ] {
+            let (_, sat, _) = rgb_to_hsl(hex);
+            assert!(
+                sat <= 0.22,
+                "{} mono {label} ({hex:#06x}) still too saturated: {sat:.2}",
+                base.name
+            );
+        }
+        assert!(contrast_ratio(mono.primary_fg, mono.primary) >= 5.0);
+        // Incluso en Graphite/Obsidian/Paper, activar monocromo transforma los semánticos/sel.
+        assert_ne!(mono.ok, base.ok, "{} mono did not transform ok", base.name);
+        assert_ne!(mono.sel, base.sel, "{} mono did not transform sel", base.name);
+
+        let active = ActivePalette::from_preset_opts(preset, true, false);
+        assert!(active.monochrome);
+        assert!(!active.high_contrast);
+        assert_eq!(active.ok_hex, mono.ok);
+        assert_eq!(active.err_hex, mono.err);
+    }
+
+    // Monocromático conserva el matiz propio de cada tema (Tokyo frío != Gruvbox cálido != Graphite neutro).
+    let m_tokyo = monochrome_spec(ThemePreset::TokyoNight.spec(), false);
+    let m_gruvbox = monochrome_spec(ThemePreset::GruvboxDark.spec(), false);
+    let m_graphite = monochrome_spec(ThemePreset::CockpitGraphite.spec(), false);
+    assert_ne!(m_tokyo.primary, m_gruvbox.primary);
+    assert_ne!(m_tokyo.primary, m_graphite.primary);
+    assert_ne!(m_gruvbox.ok, m_tokyo.ok);
 }

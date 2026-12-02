@@ -188,3 +188,43 @@ fn impacted_tests_hint_resolves_crate_and_module_for_rust_and_python() {
     assert!(py_hint.contains("pytest -q tests/test_parser.py"), "py_hint={py_hint}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn extracts_luau_go_and_highlights_syntax_tokens() {
+    let luau = r#"local Players = game:GetService("Players")
+export type PlayerData = {
+    coins: number,
+}
+local function awardCoins(player: Player, amount: number)
+    if amount > 0 then
+        print("ok")
+    end
+end
+"#;
+    let skel = extract_skeleton(Path::new("server/economy.luau"), luau, false, None);
+    assert!(skel.contains("export type PlayerData"), "skel={skel}");
+    assert!(skel.contains("[L5-L9] local function awardCoins"), "skel={skel}");
+
+    let go = "package main\nfunc Serve(port int) error {\n    return nil\n}\n";
+    let go_skel = extract_skeleton(Path::new("main.go"), go, false, None);
+    assert!(go_skel.contains("[L2-L4] func Serve(port int) error"), "go_skel={go_skel}");
+
+    let spans = highlight_code_line("demo.rs", "pub fn run(x: usize) -> String { \"ok\" } // hi");
+    assert!(spans.iter().any(|s| s.kind == TokenKind::Keyword && s.text.contains("pub")));
+    assert!(spans.iter().any(|s| s.kind == TokenKind::Function && s.text == "run"));
+    assert!(spans.iter().any(|s| s.kind == TokenKind::Type && s.text == "String"));
+    assert!(spans.iter().any(|s| s.kind == TokenKind::String && s.text == "\"ok\""));
+    assert!(spans.iter().any(|s| s.kind == TokenKind::Comment && s.text.contains("// hi")));
+
+    // Multiline stateful highlighting: block comment + Rust raw string + JS template literal.
+    let mut st = HighlightState::Normal;
+    let l1 = highlight_code_line_stateful("demo.rs", "/* start comment", &mut st);
+    assert_eq!(st, HighlightState::BlockComment);
+    assert!(l1.iter().all(|s| s.kind == TokenKind::Comment));
+    let l2 = highlight_code_line_stateful("demo.rs", "middle */ let s = r#\"raw", &mut st);
+    assert_eq!(st, HighlightState::RustRawString(1));
+    assert!(l2.iter().any(|s| s.kind == TokenKind::Keyword && s.text == "let"));
+    let l3 = highlight_code_line_stateful("demo.rs", "line2\"#; // done", &mut st);
+    assert_eq!(st, HighlightState::Normal);
+    assert!(l3.iter().any(|s| s.kind == TokenKind::String && s.text.contains("line2\"#")));
+}

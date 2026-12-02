@@ -8,19 +8,7 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let (identity, subtitle, initial, avatar_path) = self.resolved_user_identity();
         let has_avatar = avatar_path.is_some();
-
-        let bridges_on = self.bridge_state.values().filter(|s| s.enabled).count()
-            + self.custom_bridges.iter().filter(|c| c.enabled).count();
-        let skills_count = self.skills.len();
-        let bug_count = self.bug_logs.len();
-        let has_threads = !self.threads.is_empty();
-        let vpn_app_on = self.vpn_info.state.is_protected();
         let simple_mode_now = self.simple_mode;
-        let pc_ctrl_now = self.pc_control;
-        let self_repo = self.cockpit_repo_root.clone();
-        let in_self_repo = self_repo
-            .as_ref()
-            .is_some_and(|r| r == &self.working_dir);
         let view = cx.entity().clone();
         let pal = crate::theme::current_palette();
         let avatar_bg = pal.pill_active_bg;
@@ -136,17 +124,7 @@ impl AgentCockpitApp {
                         profile_initial: initial,
                         profile_avatar_path: avatar_path,
                         avatar_rev,
-                        simple_mode_now,
-                        pc_ctrl_now,
-                        bridges_on,
-                        skills_count,
-                        bug_count,
-                        has_threads,
-                        vpn_app_on,
-                        theme_short_name: self.theme_preset.spec().short_name,
                         is_fullscreen,
-                        self_repo,
-                        in_self_repo,
                     },
                 ),
             )
@@ -212,29 +190,4 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                 ),
         )
         .child(menu_pill_badge("Perfil", false, false, dark_now, pfg, pm))
-}
-
-pub(in crate::app) fn render_footer_menu_scroll_hint(
-    sep_col: gpui::Rgba,
-    pm: gpui::Hsla,
-) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .pt_1()
-        .border_t_1()
-        .border_color(sep_col)
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .child(
-            Icon::new(LucideIconName::ChevronDown)
-                .size(px(10.5))
-                .text_color(gpui::Hsla { alpha: 0.62, ..pm }),
-        )
-        .child(
-            div()
-                .text_size(px(10.))
-                .text_color(gpui::Hsla { alpha: 0.68, ..pm })
-                .child("Desliza para ver más opciones"),
-        )
 }

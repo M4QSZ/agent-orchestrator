@@ -7,6 +7,7 @@ use crate::skills::app_data_dir;
 
 use super::servers::{build_all_servers, servers_to_claude_json};
 use super::sync::{sync_antigravity_config_mcp, sync_opencode_config_mcp};
+use super::sync_clients::{sync_claude_config_mcp, sync_codex_config_mcp};
 use super::types::{BridgeState, CustomBridge, State};
 
 fn state_path() -> PathBuf {
@@ -156,6 +157,8 @@ pub fn regenerate_mcp_file(
     }
     sync_opencode_config_mcp(&servers);
     sync_antigravity_config_mcp(state, &servers);
+    sync_codex_config_mcp(&servers);
+    sync_claude_config_mcp(&servers);
     Ok(())
 }
 

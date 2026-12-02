@@ -1,4 +1,4 @@
-//! Pila desplegable de subagentes delegados por turno dentro del feed principal.
+//! Pila desplegable minimalista de subagentes delegados por turno dentro del feed principal.
 
 use super::*;
 
@@ -11,367 +11,504 @@ impl AgentCockpitApp {
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let col = v_flex().w_full().min_w_0();
-                                    let turn_id = turn.id;
-                                    let stack_expanded = self.expanded_subagent_stacks.contains(&turn_id);
-                                    let sub_total = delegated.len();
-                                    let running_n = delegated
-                                        .iter()
-                                        .filter(|s| !matches!(s.status.as_str(), "Listo" | "Interrumpido" | "Error"))
-                                        .count();
-                                    let error_n = delegated
-                                        .iter()
-                                        .filter(|s| matches!(s.status.as_str(), "Interrumpido" | "Error"))
-                                        .count();
-                                    let total_in: u64 = delegated.iter().map(|s| s.input_tokens).sum();
-                                    let total_out: u64 = delegated.iter().map(|s| s.output_tokens).sum();
-                                    let total_mods: usize = delegated.iter().map(|s| s.modified_files.len()).sum();
-                                    let any_running = running_n > 0;
-                                    let any_error = error_n > 0;
-                                    let (pill_bg, pill_fg, status_label) = if any_running {
-                                        (
-                                            if is_dark { rgba(0xffffff12) } else { rgba(0x0000000c) },
-                                            if is_dark { rgb(0xe4e4e7) } else { rgb(0x27272a) },
-                                            if sub_total == 1 {
-                                                delegated[0].status.clone()
-                                            } else {
-                                                format!("{running_n}/{sub_total} activos")
-                                            },
+        let turn_id = turn.id;
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let primary = cx.theme().primary;
+        let divider = pal.hairline;
+        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
+        let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
+        let selected_row_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000c) };
+
+        let stack_expanded = self.expanded_subagent_stacks.contains(&turn_id);
+        let sub_total = delegated.len();
+        let running_n = delegated
+            .iter()
+            .filter(|s| !matches!(s.status.as_str(), "Listo" | "Interrumpido" | "Error"))
+            .count();
+        let error_n = delegated
+            .iter()
+            .filter(|s| matches!(s.status.as_str(), "Interrumpido" | "Error"))
+            .count();
+        let total_tok: u64 = delegated.iter().map(|s| s.input_tokens + s.output_tokens).sum();
+        let total_mods: usize = delegated.iter().map(|s| s.modified_files.len()).sum();
+        let any_running = running_n > 0;
+        let any_error = error_n > 0;
+
+        let single_has_steps = sub_total == 1 && !delegated[0].activity.is_empty();
+        let can_expand = sub_total > 1 || single_has_steps;
+        let has_body = can_expand && stack_expanded;
+
+        // Deduplicated clean model/agent brand marks (by actual model brand, not distributor CLI).
+        let mut unique_marks: Vec<(&'static str, AgentKind, String, gpui::Rgba)> = Vec::new();
+        let mut extra_brands = 0usize;
+        for session in &delegated {
+            let s_kind = Self::subagent_engine_kind(&session.engine, &session.model);
+            let brand_key = crate::usage_ring::provider_brand_key(s_kind, &session.model);
+            if !unique_marks.iter().any(|(b, _, _, _)| *b == brand_key) {
+                if unique_marks.len() < 6 {
+                    let s_brand =
+                        crate::usage_ring::brand_accent_for_model(s_kind, &session.model, is_dark);
+                    unique_marks.push((brand_key, s_kind, session.model.clone(), s_brand));
+                } else {
+                    extra_brands += 1;
+                }
+            }
+        }
+
+        let stack_title = if sub_total == 1 {
+            delegated[0]
+                .model
+                .rsplit('/')
+                .next()
+                .unwrap_or(&delegated[0].model)
+                .to_string()
+        } else {
+            format!("{sub_total} subagentes")
+        };
+
+        let inline_subtitle: Option<(String, gpui::Hsla)> = if sub_total == 1 {
+            let s = delegated[0];
+            if any_running {
+                s.activity
+                    .last()
+                    .map(|act| {
+                        let (verb, summary) = Self::split_activity_step(act);
+                        let line = match summary {
+                            Some(rest) if !rest.is_empty() => format!("{verb} · {}", clip_chars(&rest, 48)),
+                            _ => clip_chars(&verb, 56),
+                        };
+                        (line, muted)
+                    })
+            } else if any_error {
+                Some((s.status.clone(), err_col))
+            } else {
+                None
+            }
+        } else if any_running {
+            Some((format!("{running_n}/{sub_total} activos"), muted))
+        } else if any_error {
+            Some((
+                if error_n == 1 {
+                    "1 error".to_string()
+                } else {
+                    format!("{error_n} errores")
+                },
+                err_col,
+            ))
+        } else {
+            None
+        };
+
+        let mut right_parts: Vec<String> = Vec::new();
+        if total_mods > 0 {
+            right_parts.push(if total_mods == 1 {
+                "1 editado".to_string()
+            } else {
+                format!("{total_mods} editados")
+            });
+        }
+        if total_tok > 0 {
+            right_parts.push(format!("{} tok", fmt_tokens(total_tok)));
+        }
+        let right_summary = right_parts.join(" · ");
+
+        let single_run_id = (sub_total == 1).then(|| delegated[0].run_id.clone());
+        let single_run_id_hdr = single_run_id.clone();
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .when(has_body, |card| {
+                card.rounded_xl()
+                    .border_1()
+                    .border_color(pal.border)
+                    .bg(cx.theme().sidebar)
+            })
+            .child(
+                // Minimal frameless header matching `render_turn_activity_section`
+                h_flex()
+                    .id(gpui::SharedString::from(format!("subagent-stack-{turn_id}")))
+                    .w_full()
+                    .px(if has_body { px(12.) } else { px(10.) })
+                    .py(if has_body { px(8.) } else { px(5.5) })
+                    .when(has_body, |h| h.rounded_tl(px(11.)).rounded_tr(px(11.)))
+                    .when(!has_body, |h| {
+                        h.rounded(px(9.))
+                            .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
+                    })
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(header_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if can_expand {
+                            if !this.expanded_subagent_stacks.remove(&turn_id) {
+                                this.expanded_subagent_stacks.insert(turn_id);
+                            }
+                        } else if let Some(ref rid) = single_run_id_hdr {
+                            this.right_panel_changes_open = false;
+                            this.right_panel_media_open = false;
+                            this.subagent_view = Some(rid.clone());
+                            this.right_panel_open = true;
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(if any_running {
+                                        crate::usage_ring::orbital_arc(
+                                            ("sub-stack-arc", turn_id),
+                                            13.,
+                                            primary,
+                                            is_dark,
                                         )
                                     } else if any_error {
-                                        (
-                                            rgba(0xef444420),
-                                            rgb(0xef4444),
-                                            if sub_total == 1 {
-                                                delegated[0].status.clone()
-                                            } else {
-                                                format!("{error_n} con error")
-                                            },
+                                        Icon::new(LucideIconName::Close)
+                                            .size(px(11.5))
+                                            .text_color(err_col)
+                                            .into_any_element()
+                                    } else {
+                                        Icon::new(LucideIconName::Check)
+                                            .size(px(11.5))
+                                            .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
+                                            .into_any_element()
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .children(unique_marks.into_iter().map(|(_, k, model, brand)| {
+                                        crate::usage_ring::provider_mark_for_model(k, &model, brand, 13.)
+                                    }))
+                                    .when(extra_brands > 0, |r| {
+                                        r.child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(muted)
+                                                .child(format!("+{extra_brands}")),
                                         )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_weight(if any_running || has_body {
+                                        gpui::FontWeight::MEDIUM
                                     } else {
-                                        (
-                                            if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) },
-                                            if is_dark { rgb(0xa1a1aa) } else { rgb(0x52525b) },
-                                            if sub_total == 1 {
-                                                "Listo".to_string()
-                                            } else {
-                                                format!("{sub_total} listos")
-                                            },
-                                        )
-                                    };
-                                    let stack_title = if sub_total == 1 {
-                                        delegated[0].model.rsplit('/').next().unwrap_or(&delegated[0].model).to_string()
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if any_running || has_body {
+                                        fg
                                     } else {
-                                        format!("{sub_total} subagentes")
-                                    };
-                                    let mods_summary = if total_mods == 0 {
-                                        String::new()
+                                        gpui::Hsla { alpha: 0.84, ..fg }
+                                    })
+                                    .child(stack_title),
+                            )
+                            .when_some(inline_subtitle, |row, (sub_txt, sub_col)| {
+                                row.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .text_color(sub_col)
+                                        .child(format!("· {sub_txt}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1p5()
+                            .text_size(px(10.5))
+                            .text_color(muted)
+                            .when(!right_summary.is_empty(), |r| r.child(right_summary))
+                            .when_some(single_run_id, |r, rid| {
+                                r.child(
+                                    h_flex()
+                                        .id(gpui::SharedString::from(format!("sub-open-single-{turn_id}")))
+                                        .items_center()
+                                        .px_1()
+                                        .py(px(1.))
+                                        .rounded_md()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(header_hover).text_color(fg))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.right_panel_changes_open = false;
+                                            this.right_panel_media_open = false;
+                                            this.subagent_view = Some(rid.clone());
+                                            this.right_panel_open = true;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(LucideIconName::ChevronRight)
+                                                .size(px(12.))
+                                                .text_color(muted),
+                                        ),
+                                )
+                            })
+                            .when(can_expand, |r| {
+                                r.child(
+                                    Icon::new(if has_body {
+                                        LucideIconName::ChevronUp
                                     } else {
-                                        format!(" · {total_mods} editados")
-                                    };
-                                    let border = cx.theme().border;
-                                    let ring_bg = cx.theme().sidebar;
-                                    let logo_bg = if is_dark { rgba(0x1f2430ff) } else { rgba(0xf3f4f6ff) };
-                                    let logo_border = border;
-                                    let any_selected = delegated.iter().any(|s| {
-                                        self.subagent_view.as_deref() == Some(s.run_id.as_str())
-                                            && self.right_panel_open
-                                    });
+                                        LucideIconName::ChevronDown
+                                    })
+                                    .size(px(12.5))
+                                    .text_color(muted),
+                                )
+                            }),
+                    ),
+            )
+            .when(has_body && sub_total == 1, |card| {
+                // Single subagent expanded: render only its unified step list (zero duplicate header).
+                let session = delegated[0];
+                let sub_running = !matches!(session.status.as_str(), "Listo" | "Interrumpido" | "Error");
+                let sub_error = matches!(session.status.as_str(), "Interrumpido" | "Error");
+                let tail_skip = session.activity.len().saturating_sub(5);
+                let tail_total = session.activity.len().saturating_sub(tail_skip);
+                card.child(
+                    v_flex()
+                        .w_full()
+                        .px_1p5()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(divider)
+                        .gap(px(2.))
+                        .children(session.activity.iter().skip(tail_skip).enumerate().map(|(idx, act)| {
+                            let is_last = idx + 1 == tail_total;
+                            let (label, summary) = Self::split_activity_step(act);
+                            Self::render_unified_step_row(
+                                tail_skip + idx + 1,
+                                sub_running && is_last,
+                                sub_error && is_last,
+                                label,
+                                summary,
+                                is_dark,
+                                fg,
+                                muted,
+                                primary,
+                            )
+                        })),
+                )
+            })
+            .when(has_body && sub_total > 1, |card| {
+                // Multi-subagent expanded: flat, borderless rows inside one clean unified card.
+                card.child(
+                    v_flex()
+                        .w_full()
+                        .px_1p5()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(divider)
+                        .gap(px(2.))
+                        .children(delegated.iter().enumerate().map(|(s_ix, session)| {
+                            let run_id = session.run_id.clone();
+                            let is_selected = self.subagent_view.as_deref() == Some(run_id.as_str())
+                                && self.right_panel_open;
+                            let sub_running = !matches!(
+                                session.status.as_str(),
+                                "Listo" | "Interrumpido" | "Error"
+                            );
+                            let sub_error = matches!(session.status.as_str(), "Interrumpido" | "Error");
+                            let sub_kind = Self::subagent_engine_kind(&session.engine, &session.model);
+                            let sub_brand = crate::usage_ring::brand_accent_for_model(
+                                sub_kind,
+                                &session.model,
+                                is_dark,
+                            );
+                            let short_sub_model = session
+                                .model
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&session.model)
+                                .to_string();
+                            let row_tok = session.input_tokens + session.output_tokens;
+                            let row_note = if sub_running {
+                                session.activity.last().map(|act| {
+                                    let (verb, summary) = Self::split_activity_step(act);
+                                    match summary {
+                                        Some(rest) if !rest.is_empty() => {
+                                            format!("{verb} · {}", clip_chars(&rest, 44))
+                                        }
+                                        _ => clip_chars(&verb, 52),
+                                    }
+                                })
+                            } else if sub_error {
+                                Some(session.status.clone())
+                            } else if !session.modified_files.is_empty() {
+                                let n = session.modified_files.len();
+                                Some(if n == 1 {
+                                    "1 editado".to_string()
+                                } else {
+                                    format!("{n} editados")
+                                })
+                            } else {
+                                None
+                            };
+                            let live_steps_skip = session.activity.len().saturating_sub(2);
+                            let live_steps_total = if sub_running {
+                                session.activity.len().saturating_sub(live_steps_skip)
+                            } else {
+                                0
+                            };
 
-                                    col.child(
+                            v_flex()
+                                .w_full()
+                                .gap(px(1.))
+                                .child(
+                                    h_flex()
+                                        .id(gpui::SharedString::from(format!("subagent-row-{run_id}")))
+                                        .w_full()
+                                        .px_2()
+                                        .py(px(4.5))
+                                        .rounded_lg()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .when(is_selected, |r| r.bg(selected_row_bg))
+                                        .hover(move |s| s.bg(header_hover))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.right_panel_changes_open = false;
+                                            this.right_panel_media_open = false;
+                                            this.subagent_view = Some(run_id.clone());
+                                            this.right_panel_open = true;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            h_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .size(px(15.))
+                                                        .flex_shrink_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(if sub_running {
+                                                            crate::usage_ring::orbital_arc(
+                                                                (
+                                                                    "sub-card-arc",
+                                                                    turn_id.wrapping_mul(32).wrapping_add(s_ix),
+                                                                ),
+                                                                12.,
+                                                                primary,
+                                                                is_dark,
+                                                            )
+                                                        } else if sub_error {
+                                                            Icon::new(LucideIconName::Close)
+                                                                .size(px(10.5))
+                                                                .text_color(err_col)
+                                                                .into_any_element()
+                                                        } else {
+                                                            Icon::new(LucideIconName::Check)
+                                                                .size(px(10.5))
+                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                                                .into_any_element()
+                                                        }),
+                                                )
+                                                .child(crate::usage_ring::provider_mark_for_model(
+                                                    sub_kind,
+                                                    &session.model,
+                                                    sub_brand,
+                                                    12.5,
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_size(px(11.5))
+                                                        .font_weight(if sub_running || is_selected {
+                                                            gpui::FontWeight::MEDIUM
+                                                        } else {
+                                                            gpui::FontWeight::NORMAL
+                                                        })
+                                                        .text_color(if sub_running || is_selected {
+                                                            fg
+                                                        } else {
+                                                            gpui::Hsla { alpha: 0.84, ..fg }
+                                                        })
+                                                        .child(short_sub_model),
+                                                )
+                                                .when_some(row_note, |r, note| {
+                                                    r.child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .text_size(px(11.))
+                                                            .text_color(if sub_error { err_col } else { muted })
+                                                            .truncate()
+                                                            .child(format!("· {note}")),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .text_size(px(10.))
+                                                .text_color(muted)
+                                                .when(row_tok > 0, |r| r.child(fmt_tokens(row_tok)))
+                                                .child(
+                                                    Icon::new(LucideIconName::ChevronRight)
+                                                        .size(px(11.5))
+                                                        .text_color(gpui::Hsla { alpha: 0.55, ..muted }),
+                                                ),
+                                        ),
+                                )
+                                .when(live_steps_total > 0, |item| {
+                                    item.child(
                                         v_flex()
                                             .w_full()
-                                            .gap_1p5()
-                                            .child(
-                                                // Sleek monochrome inline stacked subagent bar
-                                                h_flex()
-                                                    .id(gpui::SharedString::from(format!("subagent-stack-{turn_id}")))
-                                                    .overflow_hidden()
-                                                    .w_full()
-                                                    .justify_between()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .rounded_xl()
-                                                    .border_1()
-                                                    .border_color(if any_selected {
-                                                        gpui::rgb_to_hsla(if is_dark { rgba(0xffffff38) } else { rgba(0x00000030) })
-                                                    } else {
-                                                        border
-                                                    })
-                                                    .bg(ring_bg)
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .cursor_pointer()
-                                                    .hover(|style| style.bg(cx.theme().accent))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        if !this.expanded_subagent_stacks.remove(&turn_id) {
-                                                            this.expanded_subagent_stacks.insert(turn_id);
-                                                        }
-                                                        cx.notify();
-                                                    }))
-                                                    .child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .min_w_0()
-                                                            .child(
-                                                                h_flex()
-                                                                    .flex_shrink_0()
-                                                                    .items_center()
-                                                                    .children(delegated.iter().enumerate().map(|(ix, session)| {
-                                                                        let rid = session.run_id.clone();
-                                                                        let s_kind = Self::subagent_engine_kind(&session.engine, &session.model);
-                                                                        let s_brand = crate::usage_ring::brand_accent_for_model(s_kind, &session.model, is_dark);
-                                                                        let s_selected = self.subagent_view.as_deref() == Some(rid.as_str()) && self.right_panel_open;
-                                                                        div()
-                                                                            .id(gpui::SharedString::from(format!("subagent-logo-{turn_id}-{rid}")))
-                                                                            .flex_shrink_0()
-                                                                            .when(ix > 0, |d| d.ml(px(-7.)))
-                                                                            .size(px(24.))
-                                                                            .rounded_full()
-                                                                            .bg(logo_bg)
-                                                                            .border_2()
-                                                                            .border_color(if s_selected {
-                                                                                gpui::rgb_to_hsla(if is_dark { rgba(0xffffff55) } else { rgba(0x00000044) })
-                                                                            } else {
-                                                                                logo_border
-                                                                            })
-                                                                            .flex()
-                                                                            .items_center()
-                                                                            .justify_center()
-                                                                            .cursor_pointer()
-                                                                            .hover(move |s| s.border_color(if is_dark { rgba(0xffffff55) } else { rgba(0x00000044) }))
-                                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                                cx.stop_propagation();
-                                                                                this.right_panel_changes_open = false;
-                                                                                this.right_panel_media_open = false;
-                                                                                this.subagent_view = Some(rid.clone());
-                                                                                this.right_panel_open = true;
-                                                                                cx.notify();
-                                                                            }))
-                                                                            .child(crate::usage_ring::provider_mark_for_model(
-                                                                                s_kind,
-                                                                                &session.model,
-                                                                                s_brand,
-                                                                                13.,
-                                                                            ))
-                                                                    })),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                                    .truncate()
-                                                                    .child(stack_title),
-                                                            )
-                                                            .child(
-                                                                h_flex()
-                                                                    .flex_shrink_0()
-                                                                    .items_center()
-                                                                    .gap_1()
-                                                                    .px_1p5()
-                                                                    .py(px(1.))
-                                                                    .rounded_full()
-                                                                    .bg(pill_bg)
-                                                                    .when(any_running, |r| {
-                                                                        r.child(crate::usage_ring::orbital_arc(
-                                                                            ("sub-stack-arc", turn_id),
-                                                                            11.,
-                                                                            gpui::rgb_to_hsla(pill_fg),
-                                                                            is_dark,
-                                                                        ))
-                                                                    })
-                                                                    .child(
-                                                                        div()
-                                                                            .text_size(px(10.))
-                                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                                            .text_color(pill_fg)
-                                                                            .child(status_label),
-                                                                    ),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        h_flex()
-                                                            .flex_shrink_0()
-                                                            .items_center()
-                                                            .gap_1p5()
-                                                            .text_size(px(10.))
-                                                            .text_color(muted)
-                                                            .child(format!(
-                                                                "{} in / {} out{mods_summary}",
-                                                                fmt_tokens(total_in),
-                                                                fmt_tokens(total_out)
-                                                            ))
-                                                            .child(
-                                                                Icon::new(if stack_expanded {
-                                                                    LucideIconName::ChevronUp
-                                                                } else {
-                                                                    LucideIconName::ChevronDown
-                                                                })
-                                                                .size(px(13.))
-                                                                .text_color(muted),
-                                                            ),
-                                                    ),
-                                            )
-                                            .when(stack_expanded, |stack_box| {
-                                                stack_box.children(delegated.iter().enumerate().map(|(s_ix, session)| {
-                                                    let run_id = session.run_id.clone();
-                                                    let sub_running = !matches!(session.status.as_str(), "Listo" | "Interrumpido" | "Error");
-                                                    let sub_error = matches!(session.status.as_str(), "Interrumpido" | "Error");
-                                                    let sub_kind = Self::subagent_engine_kind(&session.engine, &session.model);
-                                                    let sub_brand = crate::usage_ring::brand_accent_for_model(sub_kind, &session.model, is_dark);
-                                                    let sub_badge_bg = if is_dark { rgba(0xffffff0b) } else { rgba(0x00000008) };
-                                                    let sub_badge_border = if is_dark { rgba(0xffffff16) } else { rgba(0x00000014) };
-                                                    let (c_pill_bg, c_pill_fg) = if sub_running {
-                                                        (
-                                                            if is_dark { rgba(0xffffff12) } else { rgba(0x0000000c) },
-                                                            if is_dark { rgb(0xe4e4e7) } else { rgb(0x27272a) },
+                                            .pl_5()
+                                            .gap(px(1.))
+                                            .children(
+                                                session
+                                                    .activity
+                                                    .iter()
+                                                    .skip(live_steps_skip)
+                                                    .enumerate()
+                                                    .map(|(idx, act)| {
+                                                        let is_last = idx + 1 == live_steps_total;
+                                                        let (label, summary) = Self::split_activity_step(act);
+                                                        Self::render_unified_step_row(
+                                                            live_steps_skip + idx + 1,
+                                                            sub_running && is_last,
+                                                            sub_error && is_last,
+                                                            label,
+                                                            summary,
+                                                            is_dark,
+                                                            fg,
+                                                            muted,
+                                                            primary,
                                                         )
-                                                    } else if sub_error {
-                                                        (rgba(0xef444420), rgb(0xef4444))
-                                                    } else {
-                                                        (
-                                                            if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) },
-                                                            if is_dark { rgb(0xa1a1aa) } else { rgb(0x52525b) },
-                                                        )
-                                                    };
-                                                    let mod_note = if session.modified_files.is_empty() {
-                                                        String::new()
-                                                    } else {
-                                                        format!(" · {} editados", session.modified_files.len())
-                                                    };
-                                                    let short_sub_model = session
-                                                        .model
-                                                        .rsplit('/')
-                                                        .next()
-                                                        .unwrap_or(&session.model)
-                                                        .to_string();
-                                                    let tail_skip = session.activity.len().saturating_sub(4);
-                                                    let tail_total = session.activity.len().saturating_sub(tail_skip);
-                                                    v_flex()
-                                                        .id(gpui::SharedString::from(format!("subagent-row-{run_id}")))
-                                                        .w_full()
-                                                        .gap_1()
-                                                        .rounded_xl()
-                                                        .border_1()
-                                                        .border_color(border)
-                                                        .bg(cx.theme().sidebar)
-                                                        .px_2p5()
-                                                        .py_2()
-                                                        .cursor_pointer()
-                                                        .hover(|style| style.bg(cx.theme().accent))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.right_panel_changes_open = false;
-                                                            this.right_panel_media_open = false;
-                                                            this.subagent_view = Some(run_id.clone());
-                                                            this.right_panel_open = true;
-                                                            cx.notify();
-                                                        }))
-                                                        .child(
-                                                            h_flex()
-                                                                .w_full()
-                                                                .justify_between()
-                                                                .items_center()
-                                                                .gap_2()
-                                                                .text_xs()
-                                                                .child(
-                                                                    h_flex()
-                                                                        .items_center()
-                                                                        .gap_2()
-                                                                        .min_w_0()
-                                                                        .child(
-                                                                            div()
-                                                                                .flex_shrink_0()
-                                                                                .size(px(22.))
-                                                                                .rounded_md()
-                                                                                .bg(sub_badge_bg)
-                                                                                .border_1()
-                                                                                .border_color(sub_badge_border)
-                                                                                .flex()
-                                                                                .items_center()
-                                                                                .justify_center()
-                                                                                .child(crate::usage_ring::provider_mark_for_model(
-                                                                                    sub_kind,
-                                                                                    &session.model,
-                                                                                    sub_brand,
-                                                                                    13.,
-                                                                                )),
-                                                                        )
-                                                                        .child(
-                                                                            div()
-                                                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                                                .truncate()
-                                                                                .child(short_sub_model),
-                                                                        )
-                                                                        .child(
-                                                                            h_flex()
-                                                                                .flex_shrink_0()
-                                                                                .items_center()
-                                                                                .gap_1()
-                                                                                .px_1p5()
-                                                                                .py(px(1.))
-                                                                                .rounded_full()
-                                                                                .bg(c_pill_bg)
-                                                                                .when(sub_running, |r| {
-                                                                                    r.child(crate::usage_ring::orbital_arc(
-                                                                                        ("sub-card-arc", turn_id.wrapping_mul(32).wrapping_add(s_ix)),
-                                                                                        11.,
-                                                                                        gpui::rgb_to_hsla(c_pill_fg),
-                                                                                        is_dark,
-                                                                                    ))
-                                                                                })
-                                                                                .child(
-                                                                                    div()
-                                                                                        .text_size(px(10.))
-                                                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                                                        .text_color(c_pill_fg)
-                                                                                        .child(session.status.clone()),
-                                                                                ),
-                                                                        ),
-                                                                )
-                                                                .child(
-                                                                    h_flex()
-                                                                        .flex_shrink_0()
-                                                                        .items_center()
-                                                                        .gap_1p5()
-                                                                        .text_size(px(10.))
-                                                                        .text_color(muted)
-                                                                        .child(format!(
-                                                                            "{}{} · {} / {}",
-                                                                            session.engine,
-                                                                            mod_note,
-                                                                            fmt_tokens(session.input_tokens),
-                                                                            fmt_tokens(session.output_tokens)
-                                                                        ))
-                                                                        .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Detalle ›")),
-                                                                ),
-                                                        )
-                                                        .when(tail_total > 0, |card| {
-                                                            card.child(
-                                                                v_flex()
-                                                                    .w_full()
-                                                                    .pt_1()
-                                                                    .border_t_1()
-                                                                    .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x0000000e) })
-                                                                    .gap(px(2.))
-                                                                    .children(session.activity.iter().skip(tail_skip).enumerate().map(|(idx, act)| {
-                                                                        let is_last = idx + 1 == tail_total;
-                                                                        let (label, summary) = Self::split_activity_step(act);
-                                                                        Self::render_unified_step_row(
-                                                                            tail_skip + idx + 1,
-                                                                            sub_running && is_last,
-                                                                            sub_error && is_last,
-                                                                            label,
-                                                                            summary,
-                                                                            is_dark,
-                                                                            cx.theme().foreground,
-                                                                            muted,
-                                                                        )
-                                                                    })),
-                                                            )
-                                                        })
-                                                }))
-                                            }),
+                                                    }),
+                                            ),
                                     )
+                                })
+                        })),
+                )
+            })
     }
 }

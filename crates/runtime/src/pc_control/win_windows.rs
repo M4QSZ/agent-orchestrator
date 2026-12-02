@@ -2,46 +2,92 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
-use std::sync::Once;
+use std::io::Write as _;
+use std::sync::{LazyLock, Mutex, Once};
 
 use super::types::WindowInfo;
 use super::win_ffi::{
-    CloseHandle, CreateToolhelp32Snapshot, EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE,
-    EVENT_OBJECT_SHOW, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, OBJID_WINDOW,
-    Process32FirstW, Process32NextW, ProcessEntry32W, Rect, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWinEventHook, SetWindowPos, ShowWindow,
-    ShowWindowAsync, TH32CS_SNAPPROCESS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    ensure_dpi_aware,
+    CloseHandle, CreateToolhelp32Snapshot, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EnumWindows,
+    GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, OBJID_WINDOW, Process32FirstW, Process32NextW, ProcessEntry32W,
+    Rect, SW_HIDE, SW_RESTORE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWinEventHook, SetWindowPos, ShowWindow, ShowWindowAsync,
+    TH32CS_SNAPPROCESS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, ensure_dpi_aware,
 };
-use crate::bridges::run_exec_hidden::process_creation_time;
+use crate::bridges::run_exec_hidden::{
+    ensure_self_tracking_job, is_pid_in_any_cockpit_job, process_creation_time,
+};
 use crate::pc_overlay::win_ffi::{DispatchMessageW, GetMessageW, MSG, POINT, TranslateMessage};
+
+const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+const CONSOLE_LOG_MAX_BYTES: u64 = 256 * 1024;
+static LOGGED_CONSOLES: LazyLock<Mutex<HashSet<(usize, u32)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub(super) fn is_console_window_class(class_name: &str) -> bool {
     matches!(class_name, "ConsoleWindowClass" | "PseudoConsoleWindow")
 }
 
-fn console_window_pid(hwnd: *mut c_void) -> Option<u32> {
+fn console_window_pid_opts(hwnd: *mut c_void, require_visible: bool) -> Option<u32> {
     let mut class = [0u16; 96];
     let mut pid = 0;
     unsafe {
-        if IsWindowVisible(hwnd) == 0 {
+        let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        if len <= 0 {
             return None;
         }
-        let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
-        if len <= 0 || !is_console_window_class(&String::from_utf16_lossy(&class[..len as usize])) {
+        let cls = String::from_utf16_lossy(&class[..len as usize]);
+        let is_classic = is_console_window_class(&cls);
+        let is_wt = cls == "CASCADIA_HOSTING_WINDOW_CLASS";
+        if !is_classic && !is_wt {
+            return None;
+        }
+        if require_visible && IsWindowVisible(hwnd) == 0 {
             return None;
         }
         let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        if is_classic {
+            return Some(pid);
+        }
+        // Windows 11 terminal delegation: only match if strictly inside a Cockpit Job Object
+        // (never touches user Windows Terminal or standalone `agy`).
+        if is_pid_in_any_cockpit_job(pid) {
+            return Some(pid);
+        }
     }
-    (pid != 0).then_some(pid)
+    None
 }
 
-fn process_parents() -> HashMap<u32, u32> {
+fn console_window_pid(hwnd: *mut c_void) -> Option<u32> {
+    console_window_pid_opts(hwnd, true)
+}
+
+/// Mueve fuera de pantalla y oculta de inmediato una ventana de consola descendiente de Cockpit.
+fn banish_console_window(hwnd: *mut c_void) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            -32_000,
+            -32_000,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+        );
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = ShowWindowAsync(hwnd, SW_HIDE);
+    }
+}
+
+fn process_snapshot() -> (HashMap<u32, u32>, HashMap<u32, String>) {
     let mut parent_of = HashMap::new();
+    let mut name_of = HashMap::new();
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snap.is_null() || snap == (-1isize) as *mut c_void {
-        return parent_of;
+        return (parent_of, name_of);
     }
     unsafe {
         let mut entry: ProcessEntry32W = std::mem::zeroed();
@@ -49,11 +95,104 @@ fn process_parents() -> HashMap<u32, u32> {
         let mut found = Process32FirstW(snap, &mut entry);
         while found != 0 {
             parent_of.insert(entry.th32_process_id, entry.th32_parent_process_id);
+            let nul = entry
+                .sz_exe_file
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.sz_exe_file.len());
+            let exe = String::from_utf16_lossy(&entry.sz_exe_file[..nul]);
+            name_of.insert(entry.th32_process_id, exe);
             found = Process32NextW(snap, &mut entry);
         }
         let _ = CloseHandle(snap);
     }
-    parent_of
+    (parent_of, name_of)
+}
+
+fn process_parents() -> HashMap<u32, u32> {
+    process_snapshot().0
+}
+
+fn format_ancestor_chain(
+    start_pid: u32,
+    parent_of: &HashMap<u32, u32>,
+    name_of: &HashMap<u32, String>,
+) -> String {
+    let mut parts = Vec::new();
+    let mut cur = start_pid;
+    let mut visited = HashSet::new();
+    for _ in 0..8 {
+        if cur == 0 || !visited.insert(cur) {
+            break;
+        }
+        let name = name_of
+            .get(&cur)
+            .map(String::as_str)
+            .unwrap_or("?");
+        parts.push(format!("{name}({cur})"));
+        let Some(&parent) = parent_of.get(&cur) else {
+            break;
+        };
+        cur = parent;
+    }
+    parts.join(" <- ")
+}
+
+fn log_caught_console_window(
+    source: &str,
+    hwnd: *mut c_void,
+    pid: u32,
+    in_job: bool,
+    descendant: bool,
+    action: &str,
+    parent_of: &HashMap<u32, u32>,
+    name_of: &HashMap<u32, String>,
+) {
+    if cfg!(test) {
+        return;
+    }
+    let key = (hwnd as usize, pid);
+    if let Ok(mut set) = LOGGED_CONSOLES.lock() {
+        if set.len() > 2048 {
+            set.clear();
+        }
+        if !set.insert(key) {
+            return;
+        }
+    }
+    let (cls, title) = unsafe {
+        let mut cbuf = [0u16; 96];
+        let clen = GetClassNameW(hwnd, cbuf.as_mut_ptr(), cbuf.len() as i32).max(0) as usize;
+        let mut tbuf = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, tbuf.as_mut_ptr(), tbuf.len() as i32).max(0) as usize;
+        (
+            String::from_utf16_lossy(&cbuf[..clen]),
+            String::from_utf16_lossy(&tbuf[..tlen]),
+        )
+    };
+    let chain = format_ancestor_chain(pid, parent_of, name_of);
+    let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+    let line = format!(
+        "[{ts}] src={source} action={action} in_job={in_job} desc={descendant} hwnd=0x{:x} cls={cls} pid={pid} title={title:?} chain=[{chain}]\n",
+        hwnd as usize
+    );
+    let log_path = crate::skills::app_data_dir().join("console-catcher.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::metadata(&log_path)
+        .map(|m| m.len() > CONSOLE_LOG_MAX_BYTES)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::write(&log_path, "");
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 pub(super) fn is_pid_descendant(
@@ -88,11 +227,34 @@ pub(super) fn is_pid_descendant(
     false
 }
 
+fn is_pid_or_ancestor_in_cockpit_job(target_pid: u32, parent_of: &HashMap<u32, u32>) -> bool {
+    let mut cur = target_pid;
+    for _ in 0..16 {
+        if cur == 0 {
+            break;
+        }
+        if is_pid_in_any_cockpit_job(cur) {
+            return true;
+        }
+        let Some(&parent) = parent_of.get(&cur) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    false
+}
+
 fn is_pid_descendant_of_cockpit(
     target_pid: u32,
     extra_roots: &[u32],
     parent_of: &HashMap<u32, u32>,
 ) -> bool {
+    if is_pid_or_ancestor_in_cockpit_job(target_pid, parent_of) {
+        return true;
+    }
     is_pid_descendant(target_pid, extra_roots, parent_of, |child, parent| {
         // The snapshot retains numeric parent PIDs after exit. Reject a link
         // if that PID now belongs to a process created after the child.
@@ -138,15 +300,25 @@ pub(super) fn hide_new_console_windows_for_roots(
     ignored_hwnds: &mut HashSet<usize>,
 ) -> usize {
     let mut hidden = 0;
-    let parent_of = std::cell::OnceCell::new();
+    let snap = std::cell::OnceCell::new();
     for (hwnd, pid) in visible_consoles() {
-        if !ignored_hwnds.contains(&(hwnd as usize))
-            && is_pid_descendant_of_cockpit(pid, root_pids, parent_of.get_or_init(process_parents))
-            && console_window_pid(hwnd) == Some(pid)
-        {
-            unsafe {
-                let _ = ShowWindowAsync(hwnd, SW_HIDE);
-            }
+        if ignored_hwnds.contains(&(hwnd as usize)) {
+            continue;
+        }
+        // Fast path (~10 µs): kernel Job Object membership without CreateToolhelp32Snapshot.
+        if is_pid_in_any_cockpit_job(pid) {
+            banish_console_window(hwnd);
+            let (parent_of, name_of) = snap.get_or_init(process_snapshot);
+            log_caught_console_window("POLL", hwnd, pid, true, true, "HIDDEN", parent_of, name_of);
+            hidden += 1;
+            continue;
+        }
+        let (parent_of, name_of) = snap.get_or_init(process_snapshot);
+        let in_job = is_pid_or_ancestor_in_cockpit_job(pid, parent_of);
+        let desc = in_job || is_pid_descendant_of_cockpit(pid, root_pids, parent_of);
+        if desc {
+            banish_console_window(hwnd);
+            log_caught_console_window("POLL", hwnd, pid, in_job, desc, "HIDDEN", parent_of, name_of);
             hidden += 1;
         }
     }
@@ -160,7 +332,7 @@ pub(super) fn hide_console_windows_for_roots(root_pids: &[u32]) -> usize {
 
 unsafe extern "system" fn win_event_console_cb(
     _hook: *mut c_void,
-    _event: u32,
+    event: u32,
     hwnd: *mut c_void,
     id_object: i32,
     id_child: i32,
@@ -170,13 +342,36 @@ unsafe extern "system" fn win_event_console_cb(
     if hwnd.is_null() || id_object != OBJID_WINDOW || id_child != 0 {
         return;
     }
-    if let Some(pid) = console_window_pid(hwnd)
-        && is_pid_descendant_of_cockpit(pid, &[], &process_parents())
-        && console_window_pid(hwnd) == Some(pid)
-    {
-        unsafe {
-            let _ = ShowWindowAsync(hwnd, SW_HIDE);
-        }
+    // En EVENT_OBJECT_CREATE la consola aún no es visible: interceptarla aquí evita el parpadeo del frame 1.
+    let require_visible = event != EVENT_OBJECT_CREATE;
+    let Some(pid) = console_window_pid_opts(hwnd, require_visible) else {
+        return;
+    };
+    let src = match event {
+        EVENT_OBJECT_CREATE => "CREATE",
+        EVENT_OBJECT_SHOW => "SHOW",
+        EVENT_SYSTEM_FOREGROUND => "FOREGROUND",
+        _ => "EVENT",
+    };
+
+    // Fast path (~10 µs): pertenencia directa al Job Object del kernel antes de cualquier snapshot o disco.
+    if is_pid_in_any_cockpit_job(pid) {
+        banish_console_window(hwnd);
+        tracing::debug!(pid, src, "Instantly banished Cockpit job console window");
+        let (parent_of, name_of) = process_snapshot();
+        log_caught_console_window(src, hwnd, pid, true, true, "HIDDEN", &parent_of, &name_of);
+        return;
+    }
+
+    let (parent_of, name_of) = process_snapshot();
+    let in_job = is_pid_or_ancestor_in_cockpit_job(pid, &parent_of);
+    let desc = in_job || is_pid_descendant_of_cockpit(pid, &[], &parent_of);
+    if desc {
+        banish_console_window(hwnd);
+        tracing::debug!(pid, src, "Hiding Cockpit descendant console window");
+        log_caught_console_window(src, hwnd, pid, in_job, desc, "HIDDEN", &parent_of, &name_of);
+    } else if event == EVENT_OBJECT_SHOW {
+        log_caught_console_window(src, hwnd, pid, in_job, desc, "EXTERNAL", &parent_of, &name_of);
     }
 }
 
@@ -184,9 +379,19 @@ unsafe extern "system" fn win_event_console_cb(
 pub(super) fn start_windows_console_suppressor() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
+        // Registra el proceso actual en un Job de seguimiento heredable por todo el árbol hijo/nieto.
+        let _ = ensure_self_tracking_job();
         let _ = std::thread::Builder::new()
             .name("cockpit-win-console-suppressor".into())
             .spawn(|| {
+                unsafe extern "system" {
+                    fn GetCurrentThread() -> *mut c_void;
+                    fn SetThreadPriority(h_thread: *mut c_void, priority: i32) -> i32;
+                }
+                const THREAD_PRIORITY_HIGHEST: i32 = 2;
+                unsafe {
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+                }
                 let _ = hide_console_windows_for_roots(&[std::process::id()]);
                 unsafe {
                     let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -199,9 +404,9 @@ pub(super) fn start_windows_console_suppressor() {
                         0,
                         flags,
                     );
-                    let _h2 = SetWinEventHook(
-                        EVENT_OBJECT_NAMECHANGE,
-                        EVENT_OBJECT_NAMECHANGE,
+                    let _h3 = SetWinEventHook(
+                        EVENT_SYSTEM_FOREGROUND,
+                        EVENT_SYSTEM_FOREGROUND,
                         std::ptr::null_mut(),
                         win_event_console_cb,
                         0,

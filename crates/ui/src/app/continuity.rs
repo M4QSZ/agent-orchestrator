@@ -58,9 +58,10 @@ impl AgentCockpitApp {
             .filter(|t| !t.turns.is_empty())
             .is_some_and(|t| t.compact_pending);
 
+        let has_live_voice = self.live_voice.has_top_hud();
         let has_live = !visible_timers.is_empty() || !visible_procs.is_empty();
         let has_queue = !active_queue.is_empty();
-        if !has_live && !has_queue && !is_interrupted && !has_compact_pending {
+        if !has_live_voice && !has_live && !has_queue && !is_interrupted && !has_compact_pending {
             return None;
         }
 
@@ -75,11 +76,11 @@ impl AgentCockpitApp {
         let stop_glyph_col = if is_dark { rgba(0xffffff84) } else { rgba(0x0000006e) };
 
         let mut tray = v_flex()
-            .mx(px(12.))
+            .mx(px(16.))
             .min_w_0()
             .occlude()
-            .rounded_tl(px(13.))
-            .rounded_tr(px(13.))
+            .rounded_tl(px(14.))
+            .rounded_tr(px(14.))
             .border_t_1()
             .border_l_1()
             .border_r_1()
@@ -89,9 +90,15 @@ impl AgentCockpitApp {
 
         let mut section_count = 0usize;
 
+        // 0. Live Voice docked strip integrated directly onto the composer
+        if has_live_voice {
+            tray = tray.child(self.render_live_voice_dock_strip(cx));
+            section_count += 1;
+        }
+
         // 1. Live active processes + agent timers (slim unified docked strip)
         if has_live {
-            tray = tray.child(self.render_continuity_live_block(
+            let live_block = self.render_continuity_live_block(
                 visible_procs,
                 visible_timers,
                 is_dark,
@@ -103,7 +110,13 @@ impl AgentCockpitApp {
                 stop_hover_bg,
                 stop_glyph_col,
                 cx,
-            ));
+            );
+            tray = tray.child(
+                div()
+                    .w_full()
+                    .when(section_count > 0, |d| d.border_t_1().border_color(hairline))
+                    .child(live_block),
+            );
             section_count += 1;
         }
 

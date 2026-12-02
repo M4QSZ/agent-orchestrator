@@ -34,6 +34,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_screenshot",
+                "annotations": {"readOnlyHint": true, "idempotentHint": true},
                 "description": "Capture the Windows desktop or a cropped region as compact JPEG. Prefer `pc_ui_tree` first for native apps; set `diff_prev:true` to return only the changed bounding box or UNCHANGED (0 vision tokens).",
                 "inputSchema": {
                     "type": "object",
@@ -56,6 +57,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
             }),
             json!({
                 "name": "pc_list_windows",
+                "annotations": {"readOnlyHint": true, "idempotentHint": true},
                 "description": "List all visible Windows desktop applications with their title, bounds (x, y, width, height), minimized state, and active flag.",
                 "inputSchema": { "type": "object", "properties": {} }
             }),

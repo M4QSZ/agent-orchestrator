@@ -3,7 +3,297 @@
 use super::*;
 
 impl AgentCockpitApp {
+    /// Drena solicitudes IPC locales (`cockpit_offload(action:'dispatch_local')`) escritas en disco
+    /// por agentes MCP para abrir o continuar chats reales en esta misma PC incluso sin servidor LAN activo.
+    pub(in crate::app) fn tick_local_dispatch(&mut self, cx: &mut Context<Self>) {
+        let requests = orchestrator_runtime::offload::drain_local_dispatches(6);
+        if requests.is_empty() {
+            return;
+        }
+        for req in requests {
+            let inherited_model = self.current_model();
+            let inherited_auto = self.automatic_model();
+            let inherited_effort = self.current_effort();
+            let inherited_access = self.current_access();
+            let existing = self.threads.iter().any(|t| t.id == req.thread_id);
+            if !existing {
+                let folder = req
+                    .project
+                    .as_deref()
+                    .and_then(|wanted| {
+                        self.remote_project_dir(wanted).or_else(|| {
+                            let p = PathBuf::from(wanted);
+                            p.is_dir().then_some(p)
+                        })
+                    })
+                    .unwrap_or_else(|| self.working_dir.clone());
+                let title = req
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| make_chat_title(&req.prompt));
+                self.ensure_project_open(&folder);
+                let mut thread = ChatThread::blank(
+                    req.thread_id,
+                    title,
+                    folder,
+                    inherited_model.kind,
+                    inherited_model.label.clone(),
+                );
+                thread.permission_profile = req.profile.unwrap_or(inherited_access);
+                thread.model_selection = Some(SavedModelSelection {
+                    kind: inherited_model.kind,
+                    id: inherited_model.id.clone(),
+                    label: inherited_model.label.clone(),
+                    automatic: inherited_auto,
+                    coordinator: self.coordinator_mode,
+                    effort: inherited_effort.map(str::to_owned),
+                });
+                self.threads.insert(0, thread);
+                if req.focus {
+                    self.active_thread = Some(req.thread_id);
+                }
+                self.save_workspace_snapshot();
+            } else if req.focus {
+                self.active_thread = Some(req.thread_id);
+            }
+
+            let req_effort = saved_effort(req.effort.as_deref());
+            let raw_model = req.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let explicit_auto = raw_model.is_some_and(|s| s.eq_ignore_ascii_case("auto"));
+            let wanted_model = raw_model.filter(|s| {
+                !s.eq_ignore_ascii_case("auto")
+                    && !s.eq_ignore_ascii_case("default")
+                    && !s.eq_ignore_ascii_case("current")
+            });
+            let (model, auto_eff) = if let Some(wanted) = wanted_model {
+                let avail = self.available_models();
+                let wanted_low = wanted.to_ascii_lowercase();
+                let m = avail
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(wanted) || m.label.eq_ignore_ascii_case(wanted))
+                    .or_else(|| {
+                        avail.iter().find(|m| {
+                            m.id.to_ascii_lowercase().contains(&wanted_low)
+                                || m.label.to_ascii_lowercase().contains(&wanted_low)
+                        })
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| self.current_model());
+                (m, None)
+            } else if explicit_auto {
+                if let Some(dec) = self.live_routing_preview(&req.prompt, false)
+                    && let Some(found) = self
+                        .available_models()
+                        .into_iter()
+                        .find(|m| m.kind == dec.kind && m.id == dec.model_id)
+                {
+                    (found, Some(dec.effort))
+                } else {
+                    (self.current_model(), self.current_effort())
+                }
+            } else {
+                // Respect the user's currently selected model (only auto-route if Auto Mode is actually ON).
+                let (chosen, chosen_eff, _) = self.resolve_model_for_send(&req.prompt, false);
+                (chosen, chosen_eff)
+            };
+            let effort = req_effort.or(auto_eff);
+
+            let is_busy = self
+                .threads
+                .iter()
+                .find(|t| t.id == req.thread_id)
+                .is_some_and(|t| t.should_enqueue_message());
+            if is_busy {
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == req.thread_id) {
+                    th.queued_prompts.push(QueuedPrompt {
+                        text: req.prompt,
+                        attachments: Vec::new(),
+                        model_kind: model.kind,
+                        model_id: model.id.to_string(),
+                        model_label: model.label.to_string(),
+                        effort,
+                        routing_reason: Some("Chat local (agente)".into()),
+                    });
+                }
+                self.save_workspace_snapshot();
+            } else {
+                let kind = model.kind;
+                self.remote_profile = req.profile.or(Some(PermissionProfile::AcceptEdits));
+                self.dispatch_turn_in_thread(
+                    Some(req.thread_id),
+                    req.prompt,
+                    model,
+                    kind,
+                    kind_slot(kind),
+                    Vec::new(),
+                    effort,
+                    Some("Chat local (agente)".into()),
+                    cx,
+                );
+                self.remote_profile = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Drena cambios de configuración escritos por la herramienta MCP `cockpit_settings`
+    /// y los aplica en vivo sobre la UI de Cockpit sin reiniciar.
+    pub(in crate::app) fn tick_settings_ipc(&mut self, cx: &mut Context<Self>) {
+        let patches = orchestrator_runtime::app_settings::drain_patches(12);
+        if patches.is_empty() {
+            return;
+        }
+        let mut theme_dirty = false;
+        let mut bridges_dirty = false;
+        let mut pc_dirty = false;
+        for patch in patches {
+            if let Some(v) = patch.simple_mode {
+                self.simple_mode = v;
+            }
+            if let Some(v) = patch.simple_fast_mode {
+                self.simple_fast_mode = v;
+            }
+            if let Some(v) = patch.auto_mode {
+                self.set_model_selection(None, v, self.current_effort());
+            }
+            if let Some(v) = patch.coordinator_mode {
+                self.coordinator_mode = v;
+            }
+            if let Some(v) = patch.auto_include_go {
+                self.auto_include_go = v;
+            }
+            if let Some(v) = patch.game_mode {
+                self.game_mode = v;
+                let _ = orchestrator_runtime::offload::set_game_mode(v);
+            }
+            if let Some(v) = patch.caveman_mode {
+                self.caveman_mode = v;
+            }
+            if let Some(v) = patch.lean_mcp {
+                self.lean_mcp = v;
+            }
+            if let Some(v) = patch.browser {
+                self.browser = v;
+            }
+            if let Some(v) = patch.pc_control {
+                self.pc_control = v;
+                pc_dirty = true;
+            }
+            if let Some(v) = patch.sidebar_open {
+                self.sidebar_open = v;
+            }
+            if let Some(v) = patch.right_panel_open {
+                self.right_panel_open = v;
+            }
+            if let Some(v) = patch.isolate_next_chat_worktree {
+                self.isolate_next_chat_worktree = v;
+            }
+            if let Some(ref theme_id) = patch.theme_preset {
+                self.theme_preset = crate::theme::ThemePreset::from_id(theme_id);
+                theme_dirty = true;
+            }
+            if let Some(v) = patch.theme_monochrome_accent {
+                self.theme_monochrome_accent = v;
+                theme_dirty = true;
+            }
+            if let Some(v) = patch.theme_high_contrast {
+                self.theme_high_contrast = v;
+                theme_dirty = true;
+            }
+            if let Some(ref lang_code) = patch.ui_language {
+                self.ui_language = crate::i18n::UiLanguage::from_code(lang_code);
+            }
+            if let Some(ref prof) = patch.permission_profile {
+                let target = match prof.as_str() {
+                    "read_only" => Some(PermissionProfile::SafeReadOnly),
+                    "accept_edits" => Some(PermissionProfile::AcceptEdits),
+                    "full_access" => Some(PermissionProfile::FullAutoBypass),
+                    _ => None,
+                };
+                if let Some(p) = target {
+                    self.set_access(p);
+                }
+            }
+            if let Some(ref eff) = patch.effort {
+                let target = match eff.as_str() {
+                    "low" => Some("low"),
+                    "medium" => Some("medium"),
+                    "high" => Some("high"),
+                    "xhigh" => Some("xhigh"),
+                    "max" => Some("max"),
+                    "ultra" => Some("ultra"),
+                    _ => None,
+                };
+                self.set_model_selection(None, self.automatic_model(), target);
+            }
+            if let Some(ref wanted_model) = patch.model {
+                if wanted_model.eq_ignore_ascii_case("auto") {
+                    self.set_model_selection(None, true, self.current_effort());
+                } else if let Some(ix) = self.available_models().iter().position(|m| {
+                    m.id.eq_ignore_ascii_case(wanted_model)
+                        || m.label.eq_ignore_ascii_case(wanted_model)
+                }) {
+                    self.set_model_selection(Some(ix), false, self.current_effort());
+                }
+            }
+            if let Some(ref wanted_preset) = patch.preset {
+                let clean = wanted_preset.trim();
+                if clean.is_empty()
+                    || clean.eq_ignore_ascii_case("none")
+                    || clean.eq_ignore_ascii_case("off")
+                {
+                    self.active_preset_id = None;
+                    self.active_preset_instructions = None;
+                } else {
+                    let proj = self
+                        .active_thread_ref()
+                        .map(|t| t.working_dir.clone())
+                        .unwrap_or_else(|| self.working_dir.clone());
+                    if let Some(found) = orchestrator_runtime::presets::list_presets(Some(&proj), None)
+                        .into_iter()
+                        .find(|p| {
+                            p.id.eq_ignore_ascii_case(clean)
+                                || p.name.eq_ignore_ascii_case(clean)
+                        })
+                    {
+                        self.apply_preset_profile(&found, cx);
+                    }
+                }
+            }
+            if patch.reload_bridges.unwrap_or(false) {
+                bridges_dirty = true;
+            }
+        }
+        if theme_dirty {
+            crate::theme::apply_theme_preset(
+                self.theme_preset,
+                self.theme_monochrome_accent,
+                self.theme_high_contrast,
+                None,
+                cx,
+            );
+        }
+        if pc_dirty {
+            let st = self.bridge_state.clone();
+            let pc = self.pc_control;
+            std::thread::spawn(move || {
+                let _ = bridges::save_state_with_pc(&st, pc);
+            });
+        }
+        if bridges_dirty {
+            self.bridge_state = bridges::load_state();
+            self.custom_bridges = bridges::load_custom_bridges();
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
     pub(in crate::app) fn tick_remote(&mut self, cx: &mut Context<Self>) {
+        self.tick_local_dispatch(cx);
+        self.tick_settings_ipc(cx);
         use orchestrator_runtime::remote_server::Action;
         let Some(remote) = self.remote.clone() else { return; };
         if remote.should_publish_snapshot() {
@@ -122,6 +412,7 @@ impl AgentCockpitApp {
                 "theme": {
                     "id": self.theme_preset.id(),
                     "monochrome_accent": self.theme_monochrome_accent,
+                    "high_contrast": self.theme_high_contrast,
                 },
                 "user_profile": {
                     "display_name": prof_name,

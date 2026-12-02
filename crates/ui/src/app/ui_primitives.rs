@@ -32,28 +32,37 @@ pub(in crate::app) fn floating_palette(_is_dark: bool) -> FloatingPalette {
 
 /// Quiet uppercase section header inside unified menus.
 pub(in crate::app) fn menu_section_header(title: impl Into<gpui::SharedString>, muted: gpui::Hsla) -> impl IntoElement {
+    let hc = crate::theme::current_palette().high_contrast;
     div()
         .px_2p5()
         .pt_1()
         .pb_1()
         .text_size(px(10.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(gpui::Hsla { alpha: 0.68, ..muted })
+        .text_color(if hc { muted } else { gpui::Hsla { alpha: 0.68, ..muted } })
         .child(title.into())
 }
 
 /// Quiet uppercase section label without horizontal padding, for cards inside floating modals.
 pub(in crate::app) fn modal_section_label(title: impl Into<gpui::SharedString>, muted: gpui::Hsla) -> impl IntoElement {
+    let hc = crate::theme::current_palette().high_contrast;
     div()
         .text_size(px(10.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(gpui::Hsla { alpha: 0.70, ..muted })
+        .text_color(if hc { muted } else { gpui::Hsla { alpha: 0.70, ..muted } })
         .child(title.into())
 }
 
-/// Subtle inset section surface for cards inside floating modals (matches modern monochrome aesthetic).
+/// Subtle inset section surface for cards inside floating modals (adapts to theme + HC).
 pub(in crate::app) fn modal_surface_bg(is_dark: bool) -> gpui::Rgba {
-    if is_dark { rgba(0xffffff06) } else { rgba(0x00000004) }
+    let pal = crate::theme::current_palette();
+    if pal.high_contrast {
+        pal.pill_bg
+    } else if is_dark {
+        pal.row_hover
+    } else {
+        pal.pill_bg
+    }
 }
 
 /// Subtle inset KPI / row surface nested inside a modal section card.
@@ -72,7 +81,7 @@ pub(in crate::app) fn menu_divider(is_dark: bool) -> impl IntoElement {
     div().my_1().mx_1p5().h(px(1.)).bg(pal.hairline)
 }
 
-/// Unified pill badge for menu rows (monochrome neutral or subtle active accent).
+/// Unified pill badge for menu rows (adapts to active theme, monochrome & high contrast).
 pub(in crate::app) fn menu_pill_badge(
     text: impl Into<gpui::SharedString>,
     active: bool,
@@ -83,9 +92,18 @@ pub(in crate::app) fn menu_pill_badge(
 ) -> impl IntoElement {
     let pal = floating_palette(is_dark);
     let theme_pal = crate::theme::current_palette();
-    let (bg, col) = if active && green_tint {
+    let (bg, col) = if active && green_tint && theme_pal.monochrome {
+        (theme_pal.primary, gpui::rgb_to_hsla(theme_pal.primary_fg))
+    } else if active && green_tint {
+        let alpha = if theme_pal.high_contrast {
+            if is_dark { 0.24 } else { 0.18 }
+        } else if is_dark {
+            0.16
+        } else {
+            0.14
+        };
         (
-            crate::theme::rgba_with_alpha(theme_pal.ok_hex, if is_dark { 0.16 } else { 0.14 }),
+            crate::theme::rgba_with_alpha(theme_pal.ok_hex, alpha),
             gpui::rgb_to_hsla(theme_pal.ok),
         )
     } else if active {
@@ -99,6 +117,13 @@ pub(in crate::app) fn menu_pill_badge(
         .py(px(1.5))
         .rounded_full()
         .bg(bg)
+        .when(theme_pal.high_contrast, |d| {
+            d.border_1().border_color(if active {
+                theme_pal.primary
+            } else {
+                theme_pal.border
+            })
+        })
         .text_size(px(10.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(col)

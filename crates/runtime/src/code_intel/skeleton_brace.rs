@@ -1,19 +1,23 @@
 //! Extractor de esqueletos estructurales para lenguajes basados en llaves
-//! (Rust, TypeScript/JavaScript y Kotlin/Java).
+//! (Rust, TypeScript/JavaScript, Kotlin/Java, Go, C/C++, C# y Swift).
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum BraceLang {
     Rust,
     TsJs,
     KotlinJava,
+    Go,
+    CFamily,
 }
 
 fn is_decl_start(trimmed: &str, lang: BraceLang) -> bool {
     match lang {
         BraceLang::Rust => {
             trimmed.starts_with("pub ")
+                || trimmed.starts_with("pub(")
                 || trimmed.starts_with("fn ")
                 || trimmed.starts_with("async fn ")
+                || trimmed.starts_with("const fn ")
                 || trimmed.starts_with("unsafe fn ")
                 || trimmed.starts_with("struct ")
                 || trimmed.starts_with("enum ")
@@ -49,6 +53,38 @@ fn is_decl_start(trimmed: &str, lang: BraceLang) -> bool {
                 || trimmed.starts_with("suspend fun ")
                 || trimmed.starts_with("public ")
         }
+        BraceLang::Go => {
+            trimmed.starts_with("func ")
+                || trimmed.starts_with("type ")
+                || trimmed.starts_with("const ")
+                || trimmed.starts_with("var ")
+        }
+        BraceLang::CFamily => {
+            trimmed.starts_with("namespace ")
+                || trimmed.starts_with("class ")
+                || trimmed.starts_with("struct ")
+                || trimmed.starts_with("enum ")
+                || trimmed.starts_with("interface ")
+                || trimmed.starts_with("protocol ")
+                || trimmed.starts_with("extension ")
+                || trimmed.starts_with("actor ")
+                || trimmed.starts_with("record ")
+                || trimmed.starts_with("func ")
+                || trimmed.starts_with("public ")
+                || trimmed.starts_with("private ")
+                || trimmed.starts_with("protected ")
+                || trimmed.starts_with("internal ")
+                || trimmed.starts_with("static ")
+                || trimmed.starts_with("virtual ")
+                || trimmed.starts_with("template")
+                || (trimmed.contains('(')
+                    && trimmed.ends_with('{')
+                    && !trimmed.starts_with("if")
+                    && !trimmed.starts_with("for")
+                    && !trimmed.starts_with("while")
+                    && !trimmed.starts_with("switch")
+                    && !trimmed.starts_with("catch"))
+        }
     }
 }
 
@@ -59,10 +95,16 @@ fn is_import_line(trimmed: &str, lang: BraceLang) -> bool {
             trimmed.starts_with("import ") || trimmed.starts_with("export * from ")
         }
         BraceLang::KotlinJava => trimmed.starts_with("import ") || trimmed.starts_with("package "),
+        BraceLang::Go => trimmed.starts_with("package ") || trimmed.starts_with("import "),
+        BraceLang::CFamily => {
+            trimmed.starts_with("#include ")
+                || trimmed.starts_with("using ")
+                || trimmed.starts_with("import ")
+        }
     }
 }
 
-fn brace_delta(line: &str) -> i32 {
+pub(super) fn brace_delta(line: &str) -> i32 {
     let mut delta = 0i32;
     let mut in_str = false;
     let mut quote = '\0';
@@ -160,6 +202,7 @@ pub(super) fn skeleton_brace_lang(
                 || sig.contains("trait ")
                 || sig.starts_with("mod ")
                 || sig.starts_with("pub mod ")
+                || (sig.starts_with("pub(") && sig.contains(" mod "))
                 || sig.starts_with("class ")
                 || sig.starts_with("export class ")
                 || sig.starts_with("object ");

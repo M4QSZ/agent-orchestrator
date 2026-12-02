@@ -107,6 +107,29 @@ pub fn run_delegated_subagent(
     timeout_secs: u64,
 ) -> Result<DelegatedResult> {
     ensure_cli_installed(spec.kind)?;
+    let hook_target = spec
+        .model
+        .as_deref()
+        .unwrap_or("auto")
+        .to_string();
+    let mut pre_hook_warnings: Vec<String> = Vec::new();
+    if spec.working_dir.join(".cockpit").join("hooks.json").is_file() {
+        let start_out = crate::hooks::run_lifecycle_hooks(
+            &spec.working_dir,
+            crate::hooks::HookEvent::SubagentStart,
+            &hook_target,
+            &serde_json::json!({
+                "engine": format!("{:?}", spec.kind).to_ascii_lowercase(),
+                "model": spec.model,
+            }),
+        );
+        if let Some(blocked) = start_out.blocked {
+            bail!("{blocked}");
+        }
+        if let Some(note) = start_out.format_notes() {
+            pre_hook_warnings.push(note);
+        }
+    }
     crate::resource_guard::start();
     let read_only = spec.permission_profile == PermissionProfile::SafeReadOnly;
     let strip_offline_roblox = !cfg!(test) && !crate::bridges::is_roblox_studio_running();
@@ -158,6 +181,7 @@ pub fn run_delegated_subagent(
         std::thread::sleep(std::time::Duration::from_millis(350));
     };
     let mut runtime_warnings = permit.warnings.clone();
+    runtime_warnings.extend(pre_hook_warnings);
     let waited_ms = wait_started.elapsed().as_millis() as u64;
     if waited_ms >= 1000 && !exclusive_bridges.is_empty() {
         runtime_warnings.push(format!(
@@ -201,8 +225,19 @@ pub fn run_delegated_subagent(
                     .any(|b| crate::bridges::normalize_bridge_id(b) == "cockpit")
         });
 
-    let mut cmd = std::process::Command::new(&program);
-    cmd.args(&args)
+    #[cfg(windows)]
+    let (spawn_program, spawn_args) =
+        if let Some(shim) = crate::bridges::agent_hidden_exec_shim() {
+            crate::bridges::wrap_windows_stdio_hidden(&program, &args, &shim)
+                .unwrap_or_else(|| (program.clone(), args.clone()))
+        } else {
+            (program.clone(), args.clone())
+        };
+    #[cfg(not(windows))]
+    let (spawn_program, spawn_args) = (program.clone(), args.clone());
+
+    let mut cmd = std::process::Command::new(&spawn_program);
+    cmd.args(&spawn_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -331,6 +366,21 @@ pub fn run_delegated_subagent(
     }
     let cap = out_shared.lock().map(|g| g.clone()).unwrap_or_default();
     let err_lines = err_shared.lock().map(|g| g.clone()).unwrap_or_default();
+    if spec.working_dir.join(".cockpit").join("hooks.json").is_file() {
+        let stop_out = crate::hooks::run_lifecycle_hooks(
+            &spec.working_dir,
+            crate::hooks::HookEvent::SubagentStop,
+            &hook_target,
+            &serde_json::json!({
+                "engine": format!("{:?}", spec.kind).to_ascii_lowercase(),
+                "exit_code": exit_code,
+                "timed_out": timed_out,
+            }),
+        );
+        if let Some(note) = stop_out.format_notes() {
+            runtime_warnings.push(note);
+        }
+    }
 
     Ok(finalize_delegated_result(
         &spec,

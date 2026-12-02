@@ -19,6 +19,7 @@ mod app;
 mod assets;
 mod bridge_icons;
 mod catalog;
+mod i18n;
 mod markdown_table;
 mod pairing;
 mod probe;
@@ -37,6 +38,15 @@ use orchestrator_runtime::OrchestratorRuntime;
 use crate::app::AgentCockpitApp;
 use crate::assets::CockpitAssets;
 pub(crate) use crate::theme::{apply_codex_dark_theme, hex_hsla};
+
+pub(crate) fn showcase_mode() -> bool {
+    std::env::var("COCKPIT_SHOWCASE").as_deref() == Ok("1")
+        && std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_some()
+}
+
+pub(crate) fn window_title() -> &'static str {
+    if showcase_mode() { "Cockpit Demo" } else { "Cockpit" }
+}
 
 /// Instala un hook global de pánico que guarda backtraces en `crash.log` dentro de `app_data_dir()`.
 fn install_panic_logger() {
@@ -83,9 +93,29 @@ fn main() {
             &args[pos + 1..],
         ));
     }
+    if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
+        std::process::exit(orchestrator_runtime::updater::run_self_update_cli(
+            &args[pos + 1..],
+        ));
+    }
+    if args.iter().any(|a| a == "--open-lan-firewall") {
+        std::process::exit(orchestrator_runtime::remote_server::run_open_lan_firewall_cli());
+    }
     if args.iter().any(|a| a == "--mcp-bridge") {
         let allow_pc = args.iter().any(|a| a == "--pc-control");
         orchestrator_runtime::mcp_server::run_stdio(allow_pc);
+        std::process::exit(0);
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--mcp-http") {
+        let port = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(48622);
+        let allow_pc = args.iter().any(|a| a == "--pc-control");
+        if let Err(e) = orchestrator_runtime::mcp_server::run_streamable_http_blocking(port, allow_pc) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
         std::process::exit(0);
     }
     if args.iter().any(|a| a == "--claude-hook") {
@@ -152,11 +182,11 @@ fn main() {
             ..TitleBar::window_options()
         };
         if let Some(tb) = options.titlebar.as_mut() {
-            tb.title = Some("Cockpit".into());
+            tb.title = Some(window_title().into());
         }
 
         gpui_kit::open_window(options, cx, |window, cx| {
-            window.set_window_title("Cockpit");
+            window.set_window_title(window_title());
             let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
             let app_for_close = app_entity.clone();
             window.on_window_should_close(cx, move |_window, cx| {

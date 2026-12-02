@@ -31,6 +31,15 @@ pub(super) fn is_excluded_process(exe_stem: &str, cmd_line_lower: &str) -> bool 
         || cmd_line_lower.contains("supercollider-mcp")
         || cmd_line_lower.contains("davinci-resolve-mcp")
         || cmd_line_lower.contains("cockpit-audio-studio-mcp")
+        || cmd_line_lower.contains("mcp_entry.cjs")
+        || cmd_line_lower.contains("mcp_entry.mjs")
+        || cmd_line_lower.contains("mcp_entry.js")
+        || cmd_line_lower.contains("mcp.bat")
+        || cmd_line_lower.contains("agy-node.cmd")
+        || cmd_line_lower.contains("sidecar_sdk")
+        || cmd_line_lower.contains("node_repl")
+        || ((cmd_line_lower.contains("sidecars/") || cmd_line_lower.contains("sidecars\\"))
+            && cmd_line_lower.contains("mcp"))
         || (cmd_line_lower.contains("npx-cli.js") && cmd_line_lower.contains("mcp"))
     {
         return true;

@@ -31,7 +31,6 @@ impl AgentCockpitApp {
         const LONG_PASTE_BYTES: usize = 4_000;
         const LONG_PASTE_LINES: usize = 80;
         let mut sources = Vec::new();
-        let mut pasted_long_text = false;
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(img) => sources.push(AttachmentSource::ClipboardImage(img.bytes.clone())),
@@ -42,7 +41,6 @@ impl AgentCockpitApp {
                         || txt.as_bytes().iter().filter(|&&b| b == b'\n').count() >= LONG_PASTE_LINES
                     {
                         sources.push(AttachmentSource::ClipboardText(txt.to_string()));
-                        pasted_long_text = true;
                     }
                 }
             }
@@ -51,9 +49,6 @@ impl AgentCockpitApp {
             return false;
         }
         self.stage_attachments(sources, cx);
-        if pasted_long_text {
-            self.attach_notice = Some("Texto largo adjuntado como .txt para evitar lag.".into());
-        }
         true
     }
 
@@ -205,6 +200,8 @@ impl AgentCockpitApp {
         self.subagent_view = None;
         self.right_panel_media_open = false;
         self.right_panel_roblox_open = false;
+        self.right_panel_terminal_open = false;
+        self.right_panel_preview_open = false;
         self.right_panel_changes_open = true;
         self.right_panel_open = true;
         self.refresh_changes_diff(cx);
@@ -229,6 +226,8 @@ impl AgentCockpitApp {
         self.subagent_view = None;
         self.right_panel_media_open = false;
         self.right_panel_roblox_open = false;
+        self.right_panel_terminal_open = false;
+        self.right_panel_preview_open = false;
         self.right_panel_changes_open = true;
         self.right_panel_open = true;
         self.refresh_changes_diff(cx);

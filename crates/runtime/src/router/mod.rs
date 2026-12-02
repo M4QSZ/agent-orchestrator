@@ -10,6 +10,7 @@ mod classify;
 mod failover;
 mod heuristics;
 mod live_bench;
+mod prompt_structurer;
 mod prompt_tools;
 mod subagents;
 mod types;
@@ -43,10 +44,12 @@ pub use failover::{
 };
 pub use heuristics::{break_even, evaluate_abstention, recommend_dynamic_effort};
 pub use live_bench::{detect_live_proxy_url, run_live_benchmark_suite};
+pub use prompt_structurer::{
+    LocalStructureOutcome, structure_prompt_zero_cost, structure_prompt_zero_cost_in_dir,
+};
 pub use prompt_tools::{
     build_blind_diff_review_prompt, build_prompt_optimizer_instruction, clean_ai_optimized_prompt,
     coordinator_context, optimize_prompt_with_ai, recommend_topology, simple_coordinator_context,
-    structure_prompt_zero_cost,
 };
 pub use subagents::{pick_auto_subagent, pick_auto_subagent_for, recommend_subagent_matrix};
 pub use types::{

@@ -35,6 +35,60 @@ impl Remote {
                 json!({"error":"cross-origin request blocked"}),
             );
         }
+        if method == Method::GET && path == "/.well-known/mcp.json" {
+            let host_hdr = host.unwrap_or("127.0.0.1:48621");
+            let ep = format!("http://{host_hdr}/mcp");
+            let rep = crate::mcp_server::dispatch_mcp_http("GET", &path, None, &[], &ep, false);
+            return crate::mcp_server::into_hyper_response(rep);
+        }
+        if (method == Method::POST || method == Method::DELETE) && path == "/mcp" {
+            let ep = format!("http://{}/mcp", host.unwrap_or("127.0.0.1:48621"));
+            let sid = request
+                .headers()
+                .get("mcp-session-id")
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string);
+            let bearer = request
+                .headers()
+                .get(hyper::header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|h| h.strip_prefix("Bearer "))
+                .map(str::to_string);
+            let allowed = peer_ip.is_loopback()
+                || device(&self.lock_state(), bearer.as_deref()).is_some();
+            if !allowed {
+                return reply(
+                    StatusCode::UNAUTHORIZED,
+                    json!({ "error": "MCP HTTP requires loopback or paired Bearer token" }),
+                );
+            }
+            let body_bytes = if method == Method::POST {
+                match Limited::new(request.into_body(), 2 * 1024 * 1024).collect().await {
+                    Ok(c) => c.to_bytes().to_vec(),
+                    Err(_) => return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null),
+                }
+            } else {
+                Vec::new()
+            };
+            let m_str = method.as_str().to_string();
+            let rep = tokio::task::spawn_blocking(move || {
+                crate::mcp_server::dispatch_mcp_http(
+                    &m_str,
+                    "/mcp",
+                    sid.as_deref(),
+                    &body_bytes,
+                    &ep,
+                    false,
+                )
+            })
+            .await
+            .unwrap_or(crate::mcp_server::McpHttpReply {
+                status: 500,
+                session_id: None,
+                body: Some(json!({ "error": "MCP worker failed" })),
+            });
+            return crate::mcp_server::into_hyper_response(rep);
+        }
         if method == Method::GET && path == "/" {
             return Response::builder()
                 .status(StatusCode::OK)

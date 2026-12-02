@@ -138,6 +138,7 @@ impl AgentCockpitApp {
         is_dark: bool,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
+        accent: gpui::Hsla,
     ) -> impl IntoElement {
         let active_row_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) };
         let badge: gpui::AnyElement = if is_running_step {
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
                 .child(crate::usage_ring::orbital_arc(
                     ("step-orbital", step_num),
                     12.5,
-                    fg,
+                    accent,
                     is_dark,
                 ))
                 .into_any_element()

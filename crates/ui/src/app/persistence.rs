@@ -18,8 +18,47 @@ impl AgentCockpitApp {
         workspace_state::save_workspace_state_durable(&snap);
     }
 
+    pub(in crate::app) fn build_app_settings_snapshot(
+        &self,
+    ) -> orchestrator_runtime::app_settings::AppSettingsSnapshot {
+        let model = self.current_model();
+        let profile = match self.current_access() {
+            PermissionProfile::SafeReadOnly => "read_only",
+            PermissionProfile::AcceptEdits => "accept_edits",
+            PermissionProfile::FullAutoBypass => "full_access",
+        };
+        orchestrator_runtime::app_settings::AppSettingsSnapshot {
+            simple_mode: self.simple_mode,
+            simple_fast_mode: self.simple_fast_mode,
+            auto_mode: self.automatic_model(),
+            coordinator_mode: self.coordinator_mode,
+            auto_include_go: self.auto_include_go,
+            game_mode: self.game_mode,
+            caveman_mode: self.caveman_mode,
+            lean_mcp: self.lean_mcp,
+            browser: self.browser,
+            pc_control: self.pc_control,
+            sidebar_open: self.sidebar_open,
+            right_panel_open: self.right_panel_open,
+            isolate_next_chat_worktree: self.isolate_next_chat_worktree,
+            theme_preset: self.theme_preset.id().to_string(),
+            theme_monochrome_accent: self.theme_monochrome_accent,
+            theme_high_contrast: self.theme_high_contrast,
+            ui_language: self.ui_language.code().to_string(),
+            permission_profile: profile.to_string(),
+            effort: self.current_effort().unwrap_or("auto").to_string(),
+            model_id: model.id.to_string(),
+            model_label: model.label.to_string(),
+            active_preset_id: self.active_preset_id.clone(),
+        }
+    }
+
     pub(in crate::app) fn save_workspace_snapshot(&self) {
         let snap = self.build_workspace_snapshot();
+        let settings_snap = self.build_app_settings_snapshot();
+        std::thread::spawn(move || {
+            let _ = orchestrator_runtime::app_settings::save_snapshot(&settings_snap);
+        });
         // Indexa el hilo activo en SQLite FTS5 en segundo plano solo cuando no está en streaming
         // y hubo cambios reales en los turnos (evita reescribir FTS5 cada 12s en disco).
         if let Some(active_id) = self.active_thread
@@ -143,6 +182,7 @@ impl AgentCockpitApp {
                 worktree: t.worktree.clone(),
                 action_plan: t.action_plan.clone(),
                 action_plan_collapsed: t.action_plan_collapsed,
+                marathon: t.marathon.clone(),
                 turns: t
                     .turns
                     .iter()
@@ -201,6 +241,8 @@ impl AgentCockpitApp {
             simple_fast_mode: self.simple_fast_mode,
             theme_preset: self.theme_preset.id().to_string(),
             theme_monochrome_accent: self.theme_monochrome_accent,
+            theme_high_contrast: self.theme_high_contrast,
+            ui_language: self.ui_language.code().to_string(),
             threads: saved_threads,
         }
     }
@@ -248,12 +290,9 @@ impl AgentCockpitApp {
             self.inline_ghost_suggestion = next_ghost;
         }
         if !ac_notified && (ghost_changed || was_empty != is_empty) {
-            let needs_button_swap = self
-                .active_thread_ref()
-                .is_some_and(|t| t.is_running() || !t.queued_prompts.is_empty());
-            if ghost_changed || needs_button_swap {
-                cx.notify();
-            }
+            // Always notify when empty <-> non-empty changes so the unified Voice/Send
+            // action button and the prompt structurer button update in every chat.
+            cx.notify();
         }
 
         self.draft_revision = self.draft_revision.wrapping_add(1);
@@ -344,6 +383,7 @@ impl AgentCockpitApp {
         self.prompt_input.update(cx, |i, cx| {
             i.set_value(&target, window, cx);
         });
+        self.sync_live_voice_context();
     }
 
     pub(in crate::app) fn sync_tray_attention_badge(&self) {

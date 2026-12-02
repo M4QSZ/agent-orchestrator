@@ -16,24 +16,15 @@ use super::store::{
 };
 use crate::agent_runner::resolve_executable_for_pty;
 
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 fn run_hidden_cli_stdout(kind: AgentKind, args: &[&str]) -> Option<String> {
     let args_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let (program, cmd_args) = resolve_executable_for_pty(kind.executable_name(), &args_vec);
-    let mut cmd = std::process::Command::new(&program);
-    cmd.args(&cmd_args)
-        .stdin(std::process::Stdio::null())
+    let mut cmd = crate::bridges::hidden_console_command(&program, &cmd_args);
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env("NO_COLOR", "1")
         .env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1");
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     let out = cmd.output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }

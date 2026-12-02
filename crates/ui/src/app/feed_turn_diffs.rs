@@ -161,7 +161,7 @@ impl AgentCockpitApp {
                                                                 })),
                                                         )
                                                         .child(
-                                                            gpui_kit::component::clipboard::Clipboard::new(("copy-diff-single", turn.id))
+                                                            Clipboard::new(("copy-diff-single", turn.id))
                                                                 .xsmall()
                                                                 .tooltip("Copiar ruta")
                                                                 .value(single_diff),
@@ -252,7 +252,7 @@ impl AgentCockpitApp {
                                                                     }))
                                                             })
                                                             .child(
-                                                                gpui_kit::component::clipboard::Clipboard::new(("copy-diffs-all", turn.id))
+                                                                Clipboard::new(("copy-diffs-all", turn.id))
                                                                     .xsmall()
                                                                     .tooltip("Copiar reporte de cambios")
                                                                     .value(all_diffs_report),
@@ -263,8 +263,6 @@ impl AgentCockpitApp {
                                                 div()
                                                     .id(("mod-files-list", turn.id))
                                                     .w_full()
-                                                    .max_h(px(280.))
-                                                    .overflow_y_scroll()
                                                     .child(
                                                         v_flex()
                                                             .w_full()
@@ -354,7 +352,7 @@ impl AgentCockpitApp {
                                                                                     div()
                                                                                         .text_size(px(10.5))
                                                                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                                                                        .text_color(if is_dark { rgb(0x86efac) } else { rgb(0x15803d) })
+                                                                                        .text_color(ok_col)
                                                                                         .child(format!("+{f_add}")),
                                                                                 )
                                                                             })
@@ -363,12 +361,12 @@ impl AgentCockpitApp {
                                                                                     div()
                                                                                         .text_size(px(10.5))
                                                                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                                                                        .text_color(if is_dark { rgb(0xfca5a5) } else { rgb(0xb91c1c) })
+                                                                                        .text_color(err_col)
                                                                                         .child(format!("-{f_del}")),
                                                                                 )
                                                                             })
                                                                             .child(
-                                                                                gpui_kit::component::clipboard::Clipboard::new(("copy-diff-file", turn.id * 64 + mf_ix))
+                                                                                Clipboard::new(("copy-diff-file", turn.id * 64 + mf_ix))
                                                                                     .xsmall()
                                                                                     .tooltip("Copiar cambio o ruta de este archivo")
                                                                                     .value(single_diff),
@@ -376,6 +374,9 @@ impl AgentCockpitApp {
                                                                     ),
                                                             )
                                                             .when_some(mf.snippet.clone(), |bx, snip| {
+                                                                let snip_bg = cx.theme().sidebar;
+                                                                let tint_a = if pal.high_contrast { 0.16 } else { 0.11 };
+                                                                let bar_a = if pal.high_contrast { 0.90 } else { 0.72 };
                                                                 bx.child(
                                                                     div()
                                                                         .id(("diff-snip-scroll", turn.id * 64 + mf_ix))
@@ -385,7 +386,7 @@ impl AgentCockpitApp {
                                                                         .when(is_last_row, |s| {
                                                                             s.rounded_bl(px(11.)).rounded_br(px(11.))
                                                                         })
-                                                                        .bg(rgb(0x0b101b))
+                                                                        .bg(snip_bg)
                                                                         .border_t_1()
                                                                         .border_color(row_divider)
                                                                         .py_1()
@@ -399,13 +400,13 @@ impl AgentCockpitApp {
                                                                                     let is_del = ln.starts_with('-') && !ln.starts_with("---");
                                                                                     let is_hunk = ln.starts_with("@@");
                                                                                     let (clr, row_bg, left_bar) = if is_add {
-                                                                                        (rgb(0x86efac), rgba(0x22c55e1c), rgba(0x22c55ecc))
+                                                                                        (pal.ok, crate::theme::rgba_with_alpha(pal.ok_hex, tint_a), crate::theme::rgba_with_alpha(pal.ok_hex, bar_a))
                                                                                     } else if is_del {
-                                                                                        (rgb(0xfca5a5), rgba(0xef44441c), rgba(0xef4444cc))
+                                                                                        (pal.err, crate::theme::rgba_with_alpha(pal.err_hex, tint_a), crate::theme::rgba_with_alpha(pal.err_hex, bar_a))
                                                                                     } else if is_hunk {
-                                                                                        (rgb(0x93c5fd), rgba(0x3b82f618), rgba(0x3b82f699))
+                                                                                        (pal.sel, crate::theme::rgba_with_alpha(pal.sel_hex, tint_a), crate::theme::rgba_with_alpha(pal.sel_hex, bar_a))
                                                                                     } else {
-                                                                                        (rgb(0xcbd5e1), rgba(0x00000000), rgba(0x00000000))
+                                                                                        (pal.fg, rgba(0x00000000), rgba(0x00000000))
                                                                                     };
                                                                                     div()
                                                                                         .w_full()

@@ -267,48 +267,15 @@ pub(super) fn handle_self_rebuild(args: &Value) -> Value {
         ));
     }
 
-    #[cfg(windows)]
-    {
-        let script = repo_root.join("scripts").join("apply-self-update.ps1");
-        if !script.is_file() {
-            return err_text(format!("Falta script updater en `{}`", script.display()));
-        }
-
-        let mut ps = std::process::Command::new("powershell");
-        ps.args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            &script.to_string_lossy(),
-            "-RepoRoot",
-            &repo_root.to_string_lossy(),
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP so the updater survives MCP exit.
-        ps.creation_flags(0x0800_0000 | 0x0000_0200);
-        match ps.spawn() {
-            Ok(_) => ok_text(format!(
-                "Tests y `cargo check` pasaron. Actualización release + reinicio de Cockpit lanzado en segundo plano.\nLog: %LOCALAPPDATA%\\agent-orchestrator\\self-update.log\nRepo: {}",
-                repo_root.display()
-            )),
-            Err(e) => err_text(format!("Tests/check OK, pero falló lanzar apply-self-update.ps1: {e}")),
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        match run_hidden_cargo(&repo_root, &["build", "--release", "-p", "orchestrator-ui"]) {
-            Ok(out) => ok_text(format!(
-                "Tests, `cargo check` y compilación release completados en Unix/macOS.\nRepo: {}\n{out}",
-                repo_root.display()
-            )),
-            Err(e) => err_text(format!("Tests/check OK, pero falló `cargo build --release`: {e}")),
-        }
+    match crate::updater::spawn_detached_self_update(&repo_root, true) {
+        Ok(log_path) => ok_text(format!(
+            "Tests y `cargo check` pasaron. Actualización release + reinicio nativo de Cockpit lanzado en segundo plano (0 PowerShell).\nLog: {}\nRepo: {}",
+            log_path.display(),
+            repo_root.display()
+        )),
+        Err(e) => err_text(format!(
+            "Tests/check OK, pero falló lanzar actualizador nativo `--apply-update`: {e}"
+        )),
     }
 }
 

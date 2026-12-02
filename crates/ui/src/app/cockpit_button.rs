@@ -1,0 +1,281 @@
+//! Wrappers transparentes sobre `Button` y `Clipboard` de `gpui_kit` para unificar todos
+//! los tooltips con el estilo moderno redondeado (`make_wrapped_tooltip` / hover cards).
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, AnyView, App, ClickEvent, ClipboardItem, ElementId, InteractiveElement,
+    Interactivity, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window,
+};
+use gpui_kit::assets::IconName as LucideIconName;
+use gpui_kit::base::Disableable;
+use gpui_kit::component::{
+    Icon, Selectable, Sizable, Size,
+    button::{Button as KitButton, ButtonRounded, ButtonVariant, ButtonVariants},
+};
+
+use super::tooltips_hover::make_wrapped_tooltip;
+
+/// Drop-in replacement for `gpui_kit::component::button::Button` whose `.tooltip(...)`
+/// renders Cockpit's sleek rounded hover tooltip (`make_wrapped_tooltip`) instead of the
+/// legacy flat `Tooltip::new` box.
+#[derive(IntoElement)]
+pub(crate) struct Button(KitButton);
+
+#[allow(dead_code)]
+impl Button {
+    pub(crate) fn new(id: impl Into<ElementId>) -> Self {
+        Self(KitButton::new(id))
+    }
+
+    pub(crate) fn outline(mut self) -> Self {
+        self.0 = self.0.outline();
+        self
+    }
+
+    pub(crate) fn rounded(mut self, rounded: impl Into<ButtonRounded>) -> Self {
+        self.0 = self.0.rounded(rounded);
+        self
+    }
+
+    pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.0 = self.0.label(label);
+        self
+    }
+
+    pub(crate) fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.0 = self.0.icon(icon.into());
+        self
+    }
+
+    pub(crate) fn loading(mut self, loading: bool) -> Self {
+        self.0 = self.0.loading(loading);
+        self
+    }
+
+    pub(crate) fn compact(mut self) -> Self {
+        self.0 = self.0.compact();
+        self
+    }
+
+    pub(crate) fn dropdown_caret(mut self, caret: bool) -> Self {
+        self.0 = self.0.dropdown_caret(caret);
+        self
+    }
+
+    pub(crate) fn toggled(mut self, toggled: bool) -> Self {
+        self.0 = self.0.toggled(toggled);
+        self
+    }
+
+    pub(crate) fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.0 = self.0.tab_stop(tab_stop);
+        self
+    }
+
+    pub(crate) fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.0 = self.0.on_click(handler);
+        self
+    }
+
+    pub(crate) fn on_hover(
+        mut self,
+        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.0 = self.0.on_hover(handler);
+        self
+    }
+
+    /// Unified sleek Cockpit tooltip matching the rounded floating card style.
+    pub(crate) fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        let tip = tooltip.into().to_string();
+        if !tip.trim().is_empty() {
+            self.0
+                .interactivity()
+                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx));
+        }
+        self
+    }
+
+    /// Custom rich hover view (e.g. `make_model_hover_card`) attached directly to the button.
+    pub(crate) fn tooltip_view(
+        mut self,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        self.0.interactivity().tooltip(build);
+        self
+    }
+}
+
+impl Disableable for Button {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.0 = self.0.disabled(disabled);
+        self
+    }
+}
+
+impl Selectable for Button {
+    fn selected(mut self, selected: bool) -> Self {
+        self.0 = self.0.selected(selected);
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.0.is_selected()
+    }
+
+    fn open(mut self, open: bool) -> Self {
+        self.0 = self.0.open(open);
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+}
+
+impl Sizable for Button {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.0 = self.0.with_size(size);
+        self
+    }
+
+    fn prepare_for_toolbar(mut self) -> Self {
+        self.0 = self.0.prepare_for_toolbar();
+        self
+    }
+}
+
+impl ButtonVariants for Button {
+    fn with_variant(mut self, variant: ButtonVariant) -> Self {
+        self.0 = self.0.with_variant(variant);
+        self
+    }
+}
+
+impl Styled for Button {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl ParentElement for Button {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.0.extend(elements);
+    }
+}
+
+impl InteractiveElement for Button {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        self.0
+    }
+}
+
+#[derive(Default)]
+struct ClipboardState {
+    copied: bool,
+}
+
+/// Drop-in replacement for `gpui_kit::component::clipboard::Clipboard` that uses Cockpit's
+/// unified `Button` so copy buttons also display the sleek rounded tooltip.
+#[derive(IntoElement)]
+pub(crate) struct Clipboard {
+    id: ElementId,
+    value: SharedString,
+    tooltip_text: Option<SharedString>,
+    size: Size,
+    on_copied: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
+}
+
+#[allow(dead_code)]
+impl Clipboard {
+    pub(crate) fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            value: SharedString::default(),
+            tooltip_text: None,
+            size: Size::XSmall,
+            on_copied: None,
+        }
+    }
+
+    pub(crate) fn value(mut self, value: impl Into<SharedString>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    pub(crate) fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip_text = Some(tooltip.into());
+        self
+    }
+
+    pub(crate) fn on_copied<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(SharedString, &mut Window, &mut App) + 'static,
+    {
+        self.on_copied = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl Sizable for Clipboard {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.size = size.into();
+        self
+    }
+}
+
+impl RenderOnce for Clipboard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui::prelude::FluentBuilder as _;
+
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| ClipboardState::default());
+        let copied = state.read(cx).copied;
+        let value = self.value.clone();
+        let on_copied = self.on_copied.clone();
+
+        Button::new(self.id)
+            .icon(if copied {
+                LucideIconName::Check
+            } else {
+                LucideIconName::Copy
+            })
+            .ghost()
+            .with_size(self.size)
+            .when_some(self.tooltip_text, |btn, text| btn.tooltip(text))
+            .when(!copied, |btn| {
+                btn.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
+                    state.update(cx, |s, cx| {
+                        s.copied = true;
+                        cx.notify();
+                    });
+                    if let Some(cb) = &on_copied {
+                        cb(value.clone(), window, cx);
+                    }
+                    let state_reset = state.clone();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(Duration::from_secs(2)).await;
+                        _ = state_reset.update(cx, |s, cx| {
+                            s.copied = false;
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                })
+            })
+    }
+}
+

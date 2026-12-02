@@ -8,9 +8,22 @@ on:
 
 jobs:
   rust-check-and-test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libvulkan-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libfontconfig1-dev \
+            libzstd-dev libsqlite3-dev
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -21,8 +34,8 @@ jobs:
       - name: Run core & runtime unit tests
         run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
 
-      - name: Check desktop UI crate
-        run: cargo check -p orchestrator-ui
+      - name: Run desktop UI unit tests
+        run: cargo test -p orchestrator-ui --lib --no-run && cargo check -p orchestrator-ui
 
   web-and-scripts:
     runs-on: ubuntu-latest

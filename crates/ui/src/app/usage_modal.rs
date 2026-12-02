@@ -80,322 +80,454 @@ impl AgentCockpitApp {
         let green_col = theme_pal.ok;
         let amber_col = theme_pal.warn;
         let sky_col = if is_dark { rgb(0x38bdf8) } else { rgb(0x0369a1) };
+        let lang = self.ui_language;
+        let active_session_stats = self.active_thread_ref().and_then(|t| {
+            let total: u64 = t.turns.iter().map(|turn| turn.usage.total_for(turn.kind)).sum();
+            let input: u64 = t.turns.iter().map(|turn| turn.usage.input).sum();
+            let output: u64 = t.turns.iter().map(|turn| turn.usage.output).sum();
+            let cache: u64 = t.turns.iter().map(|turn| turn.usage.cache).sum();
+            let (api_usd, _) = thread_api_cost_breakdown(t);
+            let turns_n = t.turns.iter().filter(|turn| !turn.is_user).count();
+            (total > 0).then_some((total, input, output, cache, api_usd, turns_n))
+        });
+
+        let active_tab = self.usage_tab;
+        let tabs = [
+            (UsageModalTab::Quotas, crate::i18n::tr(lang, "Quotas", "Cuotas")),
+            (UsageModalTab::Savings, crate::i18n::tr(lang, "Savings", "Ahorro")),
+            (UsageModalTab::Performance, crate::i18n::tr(lang, "Performance", "Rendimiento")),
+        ];
+        let row_hover = pal.row_hover;
 
         v_flex()
             .gap_3p5()
-            // --- RESUMEN GLOBAL ACUMULADO (PC + LAPTOP · AHORRO REAL TOTAL) ---
+            // --- BARRA DE SECCIONES LIMPIA (Cuotas | Ahorro | Rendimiento) + Acciones clave ---
             .child(
-                v_flex()
-                    .p_3p5()
-                    .gap_3()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(surface)
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
                     .child(
                         h_flex()
+                            .p(px(3.))
+                            .gap(px(2.))
+                            .rounded_full()
+                            .bg(surface)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .children(tabs.into_iter().enumerate().map(|(ix, (tab, label))| {
+                                let sel = active_tab == tab;
+                                div()
+                                    .id(("usage-modal-tab", ix))
+                                    .px_3()
+                                    .py(px(4.))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .text_size(px(11.5))
+                                    .font_weight(if sel {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .when(sel, |d| {
+                                        d.bg(pal.row_active)
+                                            .border_1()
+                                            .border_color(pal.row_active_border)
+                                            .text_color(fg)
+                                    })
+                                    .when(!sel, |d| {
+                                        d.border_1()
+                                            .border_color(rgba(0x00000000))
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(row_hover).text_color(fg))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.usage_tab = tab;
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                Button::new("usage-modal-open-benchmarks")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Sparkles)
+                                    .label("Benchmarks")
+                                    .tooltip("Abrir apartado dedicado de Benchmarks, ranking de valor y comparativa real")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_modal = Some(ActiveModal::Benchmarks);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("usage-modal-refresh")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_all_accounts_telemetry_force(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            // --- SECCIÓN 1: CUOTAS EN VIVO + SESIÓN ACTUAL + SALUD PRE-FLIGHT ---
+            .when(active_tab == UsageModalTab::Quotas, |col| {
+                let checks = [
+                    accounts::preflight_engine_health(AgentKind::ClaudeCode, self.account_telemetry[0].as_ref()),
+                    accounts::preflight_engine_health(AgentKind::CodexCli, self.account_telemetry[1].as_ref()),
+                    accounts::preflight_engine_health(AgentKind::Antigravity, self.account_telemetry[2].as_ref()),
+                    accounts::preflight_engine_health(AgentKind::OpenCode, self.account_telemetry[3].as_ref()),
+                ];
+                col.when_some(active_session_stats, |inner, (s_tot, s_in, s_out, s_cache, s_usd, s_turns)| {
+                    inner.child(
+                        h_flex()
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(10.))
+                            .bg(surface)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .items_center()
                             .justify_between()
-                            .items_start()
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w(px(240.))
-                                    .gap_0p5()
-                                    .child(modal_section_label(
-                                        format!(
-                                            "RESUMEN GLOBAL · {device_count} EQUIPO{}",
-                                            if device_count == 1 { "" } else { "S" }
-                                        ),
-                                        muted,
-                                    ))
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(status_dot(theme_pal.ok))
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(px(11.))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
-                                            .child("Ahorro Real Acumulado"),
+                                            .child(crate::i18n::tr(lang, "Current session", "Sesión actual")),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.))
-                                            .text_color(muted)
-                                            .child(if self.peer_stats.is_empty() {
-                                                if persisted_total > 0 {
-                                                    format!(
-                                                        "Histórico local: {} tok · ${:.4} directo · actualiza para sumar equipos conectados",
-                                                        fmt_tokens(persisted_total),
-                                                        persisted_cost
-                                                    )
-                                                } else {
-                                                    "Histórico total de esta PC · actualiza para sumar equipos conectados en Equipos".into()
-                                                }
-                                            } else {
-                                                let peers_lbl: Vec<String> = self
-                                                    .peer_stats
-                                                    .iter()
-                                                    .map(|p| format!("{} (${:.2})", p.host, p.api_equivalent_usd))
-                                                    .collect();
-                                                format!("Este equipo (${:.2}) + {}", global_local.api_equivalent_usd, peers_lbl.join(" + "))
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .child(
-                                        Button::new("usage-modal-open-benchmarks")
-                                            .xsmall()
-                                            .outline()
-                                            .icon(LucideIconName::Sparkles)
-                                            .label("Benchmarks")
-                                            .tooltip("Abrir apartado dedicado de Benchmarks, ranking de valor y comparativa real")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.active_modal = Some(ActiveModal::Benchmarks);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("usage-modal-observatory")
-                                            .xsmall()
-                                            .outline()
-                                            .icon(LucideIconName::ExternalLink)
-                                            .label("Observatorio")
-                                            .tooltip("Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)")
-                                            .on_click(cx.listener(|this, _, _, _| {
-                                                let repo = orchestrator_runtime::bridges::detect_cockpit_repo_root()
-                                                    .unwrap_or_else(|| this.working_dir.clone());
-                                                std::thread::spawn(move || {
-                                                    let script = repo.join("scripts").join("build_observatory.py");
-                                                    let html = repo.join("docs").join("cockpit-observatory.html");
-                                                    if script.is_file() {
-                                                        run_hidden_python(&script, &repo);
-                                                    }
-                                                    if html.is_file() {
-                                                        open_path_in_system(&html);
-                                                    }
-                                                });
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("usage-modal-sanitize")
-                                            .xsmall()
-                                            .ghost()
-                                            .label("Depurar")
-                                            .tooltip("Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Ok((n, _, _)) = accounts::sanitize_legacy_usage_stats_from_events() {
-                                                    this.usage_per_model = accounts::load_usage_stats()
-                                                        .into_iter()
-                                                        .map(|(k, u)| (k, UsageTotals {
-                                                            input: u.input,
-                                                            output: u.output,
-                                                            cache: u.cache,
-                                                            thinking: u.thinking,
-                                                            cost: u.cost,
-                                                            has_cost: u.has_cost,
-                                                            turns: u.turns,
-                                                        }))
-                                                        .collect();
-                                                    this.account_notice = Some(format!("Historial depurado ({n} modelos recalculados)."));
-                                                    cx.notify();
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("usage-modal-refresh")
-                                            .xsmall()
-                                            .primary()
-                                            .icon(LucideIconName::RefreshCw)
-                                            .label("Actualizar cuotas")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.refresh_all_accounts_telemetry_force(cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2p5()
-                            .flex_wrap()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w(px(160.))
-                                    .p_2p5()
-                                    .gap_0p5()
-                                    .rounded(px(10.))
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.5)).text_color(muted).child("Valor API Global"))
-                                    .child(
-                                        div()
-                                            .text_lg()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!("${global_api_usd:.2}")),
-                                    )
-                                    .child(div().text_size(px(10.)).text_color(muted).child(format!(
-                                        "{} tok · {}t",
-                                        fmt_tokens(global_tokens),
-                                        global_turns
-                                    ))),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w(px(160.))
-                                    .p_2p5()
-                                    .gap_0p5()
-                                    .rounded(px(10.))
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro KV-Cache"))
-                                    .child(
-                                        div()
-                                            .text_lg()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!("+${global_cache_saved_usd:.2}")),
-                                    )
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Descuento 90–95% caché")),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w(px(180.))
-                                    .p_2p5()
-                                    .gap_0p5()
-                                    .rounded(px(10.))
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro Neto Global"))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .text_lg()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(format!("+${global_net_saved_usd:.2}")),
-                                            )
-                                            .when(global_roi > 0.0, |row| {
-                                                row.child(menu_pill_badge(
-                                                    format!("{global_roi:.1}x ROI"),
-                                                    true,
-                                                    true,
-                                                    is_dark,
-                                                    fg,
-                                                    muted,
-                                                ))
-                                            }),
-                                    )
-                                    .child(div().text_size(px(10.)).text_color(muted).child(format!(
-                                        "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
-                                        global_tel.total_tool_calls,
-                                        global_tel.quota_failovers,
-                                        fmt_tokens(global_tel.total_tokens_saved)
-                                    ))),
-                            ),
-                    )
-                    .child({
-                        let checks = [
-                            accounts::preflight_engine_health(AgentKind::ClaudeCode, self.account_telemetry[0].as_ref()),
-                            accounts::preflight_engine_health(AgentKind::CodexCli, self.account_telemetry[1].as_ref()),
-                            accounts::preflight_engine_health(AgentKind::Antigravity, self.account_telemetry[2].as_ref()),
-                            accounts::preflight_engine_health(AgentKind::OpenCode, self.account_telemetry[3].as_ref()),
-                        ];
-                        h_flex()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(pal.hairline)
-                            .items_center()
-                            .gap_1p5()
-                            .flex_wrap()
-                            .child(modal_section_label("SALUD PRE-FLIGHT", muted))
-                            .children(checks.into_iter().map(|pf| {
-                                let dot = if pf.healthy { theme_pal.ok } else { theme_pal.err };
-                                let label = if pf.healthy {
-                                    pf.kind_label.to_string()
-                                } else {
-                                    format!("{}: {}", pf.kind_label, pf.reason.unwrap_or_else(|| "Revisar".into()))
-                                };
-                                h_flex()
-                                    .px_2()
-                                    .py(px(2.5))
-                                    .gap_1p5()
-                                    .items_center()
-                                    .rounded_full()
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .child(status_dot(dot))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(if pf.healthy { fg } else { gpui::rgb_to_hsla(theme_pal.err) })
-                                            .child(label),
-                                    )
-                            }))
-                    }),
-            )
-            // --- CUOTAS EN VIVO POR MOTOR (MISMO ESTILO QUE TOOLTIP CUOTA DISPONIBLE) ---
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .child(modal_section_label("CUOTA DISPONIBLE POR MOTOR", muted))
+                                            .text_color(fg)
+                                            .child(format!("{} tok", fmt_tokens(s_tot))),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(muted)
-                                    .child("Claude 5h/7d · Codex .codex · Antigravity · OpenCode + Copilot"),
+                                    .child(format!(
+                                        "{} in · {} out · {} cache · {}t{}",
+                                        fmt_tokens(s_in),
+                                        fmt_tokens(s_out),
+                                        fmt_tokens(s_cache),
+                                        s_turns,
+                                        if s_usd > 0.005 { format!(" · ~${s_usd:.2} API") } else { String::new() }
+                                    )),
                             ),
                     )
-                    .child(render_usage_2x2_grid(
-                        "full",
-                        &claude_t,
-                        &codex_t,
-                        &agy_t,
-                        &oc_t,
-                        &self.usage_per_model,
-                        &engine_tips,
-                        8,
-                        true,
-                        is_dark,
-                        card_bg,
-                        track_bg,
-                        border,
-                        muted,
-                    )),
-            )
-            // --- ESTADÍSTICAS Y COSTO API CONDENSADO (Benchmarks ahora tiene su apartado dedicado) ---
-            .child(self.render_usage_stats_section(
-                &period_summary,
-                persisted_total,
-                persisted_cost,
-                &persisted_usage_snap,
-                is_dark,
-                card_bg,
-                border,
-                muted,
-                green_col,
-                amber_col,
-                sky_col,
-                cx,
-            ))
+                })
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(modal_section_label("CUOTA DISPONIBLE POR MOTOR", muted))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .children(checks.into_iter().enumerate().map(|(ix, pf)| {
+                                            let dot = if pf.healthy { theme_pal.ok } else { theme_pal.warn };
+                                            let label = if pf.healthy {
+                                                pf.kind_label.to_string()
+                                            } else {
+                                                format!(
+                                                    "{} · {}",
+                                                    pf.kind_label,
+                                                    crate::i18n::tr(lang, "Connect", "Conectar")
+                                                )
+                                            };
+                                            h_flex()
+                                                .id(("pf-health-pill", ix))
+                                                .px_2()
+                                                .py(px(2.5))
+                                                .gap_1p5()
+                                                .items_center()
+                                                .rounded_full()
+                                                .bg(tile_bg)
+                                                .border_1()
+                                                .border_color(pal.hairline)
+                                                .when(!pf.healthy, |el| {
+                                                    el.cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.active_modal = Some(ActiveModal::Accounts);
+                                                            cx.notify();
+                                                        }))
+                                                })
+                                                .child(status_dot(dot))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(if pf.healthy { fg } else { muted })
+                                                        .child(label),
+                                                )
+                                        })),
+                                ),
+                        )
+                        .child(render_usage_2x2_grid(
+                            "full",
+                            &claude_t,
+                            &codex_t,
+                            &agy_t,
+                            &oc_t,
+                            &self.usage_per_model,
+                            &engine_tips,
+                            5,
+                            true,
+                            is_dark,
+                            card_bg,
+                            track_bg,
+                            border,
+                            muted,
+                        )),
+                )
+            })
+            // --- SECCIÓN 2: AHORRO REAL ACUMULADO (MULTI-EQUIPO + KV-CACHE + ROI) ---
+            .when(active_tab == UsageModalTab::Savings, |col| {
+                col.child(
+                    v_flex()
+                        .p_3p5()
+                        .gap_3()
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .bg(surface)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_start()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(240.))
+                                        .gap_0p5()
+                                        .child(modal_section_label(
+                                            format!(
+                                                "RESUMEN GLOBAL · {device_count} EQUIPO{}",
+                                                if device_count == 1 { "" } else { "S" }
+                                            ),
+                                            muted,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(fg)
+                                                .child("Ahorro Real Acumulado"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(muted)
+                                                .child(if self.peer_stats.is_empty() {
+                                                    if persisted_total > 0 {
+                                                        format!(
+                                                            "Histórico local: {} tok · ${:.4} directo · actualiza para sumar equipos conectados",
+                                                            fmt_tokens(persisted_total),
+                                                            persisted_cost
+                                                        )
+                                                    } else {
+                                                        "Histórico total de esta PC · actualiza para sumar equipos conectados en Equipos".into()
+                                                    }
+                                                } else {
+                                                    let peers_lbl: Vec<String> = self
+                                                        .peer_stats
+                                                        .iter()
+                                                        .map(|p| format!("{} (${:.2})", p.host, p.api_equivalent_usd))
+                                                        .collect();
+                                                    format!("Este equipo (${:.2}) + {}", global_local.api_equivalent_usd, peers_lbl.join(" + "))
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(
+                                            Button::new("usage-modal-observatory")
+                                                .xsmall()
+                                                .outline()
+                                                .icon(LucideIconName::ExternalLink)
+                                                .label("Observatorio")
+                                                .tooltip("Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)")
+                                                .on_click(cx.listener(|this, _, _, _| {
+                                                    let repo = orchestrator_runtime::bridges::detect_cockpit_repo_root()
+                                                        .unwrap_or_else(|| this.working_dir.clone());
+                                                    std::thread::spawn(move || {
+                                                        let script = repo.join("scripts").join("build_observatory.py");
+                                                        let html = repo.join("docs").join("cockpit-observatory.html");
+                                                        if script.is_file() {
+                                                            run_hidden_python(&script, &repo);
+                                                        }
+                                                        if html.is_file() {
+                                                            open_path_in_system(&html);
+                                                        }
+                                                    });
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("usage-modal-sanitize")
+                                                .xsmall()
+                                                .outline()
+                                                .label(crate::i18n::tr(lang, "Clean", "Depurar"))
+                                                .tooltip("Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    if let Ok((n, _, _)) = accounts::sanitize_legacy_usage_stats_from_events() {
+                                                        this.usage_per_model = accounts::load_usage_stats()
+                                                            .into_iter()
+                                                            .map(|(k, u)| (k, UsageTotals {
+                                                                input: u.input,
+                                                                output: u.output,
+                                                                cache: u.cache,
+                                                                thinking: u.thinking,
+                                                                cost: u.cost,
+                                                                has_cost: u.has_cost,
+                                                                turns: u.turns,
+                                                            }))
+                                                            .collect();
+                                                        this.account_notice = Some(format!("Historial depurado ({n} modelos recalculados)."));
+                                                        cx.notify();
+                                                    }
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2p5()
+                                .flex_wrap()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(160.))
+                                        .p_2p5()
+                                        .gap_0p5()
+                                        .rounded(px(10.))
+                                        .bg(tile_bg)
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .child(div().text_size(px(10.5)).text_color(muted).child("Valor API Global"))
+                                        .child(
+                                            div()
+                                                .text_lg()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(fg)
+                                                .child(format!("${global_api_usd:.2}")),
+                                        )
+                                        .child(div().text_size(px(10.)).text_color(muted).child(format!(
+                                            "{} tok · {}t",
+                                            fmt_tokens(global_tokens),
+                                            global_turns
+                                        ))),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(160.))
+                                        .p_2p5()
+                                        .gap_0p5()
+                                        .rounded(px(10.))
+                                        .bg(tile_bg)
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro KV-Cache"))
+                                        .child(
+                                            div()
+                                                .text_lg()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(fg)
+                                                .child(format!("+${global_cache_saved_usd:.2}")),
+                                        )
+                                        .child(div().text_size(px(10.)).text_color(muted).child("Descuento 90–95% caché")),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(180.))
+                                        .p_2p5()
+                                        .gap_0p5()
+                                        .rounded(px(10.))
+                                        .bg(tile_bg)
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .child(div().text_size(px(10.5)).text_color(muted).child("Ahorro Neto Global"))
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_lg()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(fg)
+                                                        .child(format!("+${global_net_saved_usd:.2}")),
+                                                )
+                                                .when(global_roi > 0.0, |row| {
+                                                    row.child(menu_pill_badge(
+                                                        format!("{global_roi:.1}x ROI"),
+                                                        true,
+                                                        true,
+                                                        is_dark,
+                                                        fg,
+                                                        muted,
+                                                    ))
+                                                }),
+                                        )
+                                        .child(div().text_size(px(10.)).text_color(muted).child(format!(
+                                            "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
+                                            global_tel.total_tool_calls,
+                                            global_tel.quota_failovers,
+                                            fmt_tokens(global_tel.total_tokens_saved)
+                                        ))),
+                                ),
+                        ),
+                )
+            })
+            // --- SECCIÓN 3: RENDIMIENTO, LATENCIAS Y DESGLOSE POR PERÍODO ---
+            .when(active_tab == UsageModalTab::Performance, |col| {
+                col.child(self.render_usage_stats_section(
+                    &period_summary,
+                    persisted_total,
+                    persisted_cost,
+                    &persisted_usage_snap,
+                    is_dark,
+                    card_bg,
+                    border,
+                    muted,
+                    green_col,
+                    amber_col,
+                    sky_col,
+                    cx,
+                ))
+            })
     }
 
     pub(in crate::app) fn render_benchmarks_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {

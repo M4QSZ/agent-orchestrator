@@ -12,9 +12,64 @@ impl AgentCockpitApp {
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let active_dir = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let trust_status = orchestrator_runtime::hooks::check_workspace_trust(&active_dir);
+        let trust_dir_click = active_dir.clone();
         v_flex()
             .w_full()
             .gap_1p5()
+            .when(trust_status.needs_user_approval(), |col| {
+                let msg = match trust_status {
+                    orchestrator_runtime::hooks::TrustStatus::HooksModified => {
+                        "`.cockpit/hooks.json` cambió desde tu última aprobación — hooks pausados por seguridad."
+                    }
+                    _ => "Este proyecto define hooks en `.cockpit/hooks.json` (pausados hasta aprobar confianza).",
+                };
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .px_2p5()
+                        .py_1()
+                        .gap_2()
+                        .rounded_lg()
+                        .bg(if is_dark { rgba(0xf59e0b16) } else { rgba(0xf59e0b18) })
+                        .border_1()
+                        .border_color(hairline)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(Icon::new(LucideIconName::TriangleAlert).size(px(12.)).text_color(crate::theme::current_palette().warn))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(10.5))
+                                        .text_color(cx.theme().foreground)
+                                        .child(msg),
+                                ),
+                        )
+                        .child(
+                            Button::new("trust-workspace-banner-btn")
+                                .xsmall()
+                                .primary()
+                                .label("Confiar")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let _ = orchestrator_runtime::hooks::trust_workspace(&trust_dir_click);
+                                    this.attach_notice = Some("Workspace aprobado para `.cockpit/hooks.json`.".into());
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .when(preparing_attachments, |col| {
                 col.child(div().text_xs().text_color(muted).child("Preparando adjuntos…"))
             })

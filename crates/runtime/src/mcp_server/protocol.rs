@@ -220,30 +220,58 @@ pub(super) fn handle_request_with_depth(
     depth: u32,
 ) -> Value {
     match method {
-        "initialize" => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": {
-                    "name": "cockpit",
-                    "version": env!("CARGO_PKG_VERSION")
-                },
-                "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing & `cockpit_tool_search(summary_only:true)` for the full tool index. BRIDGES & SKILLS: `cockpit_list_connections`, `cockpit_toggle_bridge` (enable/disable any MCP bridge by id/alias on user request), `cockpit_use_skill` (activate/load any installed /skill on natural-language request), `cockpit_save_skill`. CODE: `fs_fast_context` (parallel search), `fs_skeleton`, `fs_read_range(compact/focus_query/hashline)`, `fs_patch(verify:true)`, `cockpit_docs_lookup` (exact Cargo.lock/node_modules APIs), `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes` (`__COCKPIT_PROBE__` inject/clean), `cockpit_diff_radar` (risk heatmap), `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve` (`novelty_radar` OEIS+arXiv+Mathlib Loogle, `math_solve` Z3+SymPy+CaDiCaL/PySAT+NetworkX+PySR `use_pysr:true`, `sat_solve` CaDiCaL195 hard combinatorics, `music_render` MIDI/WAV+FluidSynth+Pedalboard+Matchering, `music_analyze` Librosa MIR BPM/Key/LUFS/clipping, `audio_to_midi` BasicPitch/pyin from voice.rs, `visual_feedback` 2x2 spectrogram/piano-roll/plot PNG, `faust_dsp` equation->audio/C++, `music_score` LilyPond/Music21 PDF, `best`/`log` .cockpit/lab_log.jsonl, `playbook`). ROBLOX: `cockpit_roblox_audit` (`audit` 10-rule leaks/RemoteEvent security/DataStore/boundary, `lune`, `rojo`, `level_gen` BFS-solvable obby/dungeon, `vfx_flipbook` alpha ParticleEmitter PNG, `sfx_variants`, `pack_sprites`). BLENDER 3D: `cockpit_blender_audit` (`art_style`/`plan_3d`/`checkpoint`/`undo`/`spawn_kit`/`mesh_op`/`place_relative`/`scene_measure`/`quad_view`/`topology_xray`/`audit`/`polish`/`cage_atlas`/`layout_fix`/`lods`/`setup_ik`/`retarget_r15`/`contact_sheet`/`articulate`). VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
-            }
-        }),
+        "initialize" => {
+            let requested = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("2024-11-05");
+            let negotiated = match requested {
+                "2026-07-28" | "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05" => requested,
+                _ => "2026-07-28",
+            };
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": negotiated,
+                    "capabilities": {
+                        "tools": { "listChanged": false },
+                        "prompts": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
+                        "tasks": { "list": {}, "cancel": {} }
+                    },
+                    "serverInfo": {
+                        "name": "cockpit",
+                        "version": env!("CARGO_PKG_VERSION")
+                    },
+                    "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
+                }
+            })
+        }
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-        "tools/list" => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": { "tools": tool_definitions_for_depth(allow_pc_control, depth) }
-        }),
+        "server/discover" => handle_server_discover(id),
+        "tasks/list" => handle_tasks_list(id),
+        "tasks/get" => handle_tasks_get(id, params),
+        "tasks/cancel" => handle_tasks_cancel(id, params),
+        "prompts/list" => handle_prompts_list(id),
+        "prompts/get" => handle_prompts_get(id, params),
+        "resources/list" => handle_resources_list(id),
+        "resources/read" => handle_resources_read(id, params),
+        "tools/list" => {
+            let mut tools = tool_definitions_for_depth(allow_pc_control, depth);
+            enrich_tool_annotations(&mut tools);
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "tools": tools }
+            })
+        }
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let started = Instant::now();
             let mut result = call_tool_with_depth(name, &args, allow_pc_control, depth);
+            attach_structured_content(&mut result);
             inject_pending_user_steer(name, &mut result);
             let elapsed_ms = started.elapsed().as_millis() as u64;
             maybe_record_mcp_call(name, &args, &result, elapsed_ms);

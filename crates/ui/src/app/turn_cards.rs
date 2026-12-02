@@ -4,12 +4,12 @@ use super::*;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_copy_bar(&self, turn: &ChatTurn, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
-        let chip_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) };
-        let chip_border = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
-        let hover_bg = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
+        let pal = crate::theme::current_palette();
+        let chip_bg = pal.pill_bg;
+        let chip_border = pal.border;
+        let hover_bg = pal.row_hover;
         let turn_id = turn.id;
         let copied = self.copied_turn.is_some_and(|(id, at)| id == turn_id && at.elapsed() < std::time::Duration::from_secs(2));
         let parts = self.cached_copy_parts(turn_id, &turn.markdown_text);
@@ -282,24 +282,19 @@ impl AgentCockpitApp {
         let is_warn = matches!(kind, FailureKind::Quota | FailureKind::Credits | FailureKind::Context);
         let is_error = !is_interrupted && !is_warn;
         let expanded = self.expanded_failures.contains(&turn_id);
-        let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
+        let is_dark = pal.is_dark;
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
-        let card_bg = if is_dark { rgba(0xffffff06) } else { rgba(0x00000004) };
-        let card_border = if is_dark { rgba(0xffffff14) } else { rgba(0x00000012) };
-        let tag_bg = if is_dark { rgba(0xffffff0f) } else { rgba(0x0000000c) };
+        let card_bg = pal.pill_bg;
+        let card_border = pal.border;
+        let tag_bg = pal.pill_active_bg;
         let (icon_name, icon_color): (LucideIconName, gpui::Hsla) = if is_interrupted {
             (LucideIconName::Square, muted)
         } else if is_warn {
-            (
-                LucideIconName::TriangleAlert,
-                gpui::rgb_to_hsla(if is_dark { rgb(0xfbbf24) } else { rgb(0xd97706) }),
-            )
+            (LucideIconName::TriangleAlert, gpui::rgb_to_hsla(pal.warn))
         } else {
-            (
-                LucideIconName::TriangleAlert,
-                gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) }),
-            )
+            (LucideIconName::TriangleAlert, gpui::rgb_to_hsla(pal.err))
         };
         let redacted_err = orchestrator_runtime::diagnostics::redact_secrets(error);
         let first_line = redacted_err
@@ -437,7 +432,7 @@ impl AgentCockpitApp {
                             )
                             .when(!full_copy.trim().is_empty(), |row| {
                                 row.child(
-                                    gpui_kit::component::clipboard::Clipboard::new(("turn-error-copy", turn_id))
+                                    Clipboard::new(("turn-error-copy", turn_id))
                                         .xsmall()
                                         .tooltip("Copiar error y últimas líneas de consola")
                                         .value(full_copy),

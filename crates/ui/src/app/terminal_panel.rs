@@ -1,0 +1,328 @@
+//! Panel derecho de Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
+
+use super::*;
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn open_terminal_panel(&mut self, cx: &mut Context<Self>) {
+        if self.right_panel_open && self.right_panel_terminal_open {
+            self.right_panel_terminal_open = false;
+            self.right_panel_open = false;
+            self.terminal_poll_task = None;
+            cx.notify();
+            return;
+        }
+        self.subagent_view = None;
+        self.right_panel_changes_open = false;
+        self.right_panel_media_open = false;
+        self.right_panel_roblox_open = false;
+        self.right_panel_preview_open = false;
+        self.right_panel_terminal_open = true;
+        self.right_panel_open = true;
+        self.ensure_embedded_terminal_started();
+        self.start_terminal_poll(cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn start_terminal_poll(&mut self, cx: &mut Context<Self>) {
+        if self.terminal_poll_task.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |weak_self, cx| {
+            let mut last_rev = 0u64;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                let keep_going = weak_self
+                    .update(cx, |this, cx| {
+                        if !this.right_panel_open || !this.right_panel_terminal_open {
+                            this.terminal_poll_task = None;
+                            return false;
+                        }
+                        if let Some(ref term) = this.embedded_terminal {
+                            let rev = term.revision();
+                            if rev != last_rev {
+                                last_rev = rev;
+                                this.terminal_scroll.scroll_to_bottom();
+                                cx.notify();
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self.terminal_poll_task = Some(task);
+    }
+
+    pub(in crate::app) fn ensure_embedded_terminal_started(&mut self) {
+        let target_dir = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let needs_spawn = self
+            .embedded_terminal
+            .as_ref()
+            .is_none_or(|t| !t.snapshot(5).running || t.working_dir() != target_dir.as_path());
+        if needs_spawn {
+            match orchestrator_runtime::embedded_terminal::EmbeddedTerminal::spawn(&target_dir) {
+                Ok(term) => {
+                    self.embedded_terminal = Some(std::sync::Arc::new(term));
+                    self.terminal_notice = None;
+                }
+                Err(e) => {
+                    self.terminal_notice = Some(e);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn send_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cmd = self.terminal_input.read(cx).value().trim().to_string();
+        if cmd.is_empty() {
+            return;
+        }
+        self.ensure_embedded_terminal_started();
+        self.start_terminal_poll(cx);
+        if let Some(ref term) = self.embedded_terminal {
+            if let Err(e) = term.send_command(&cmd) {
+                self.terminal_notice = Some(e);
+            } else {
+                self.terminal_notice = None;
+            }
+        }
+        self.terminal_input.update(cx, |inp, cx| inp.set_value("", window, cx));
+        self.terminal_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let snap = self
+            .embedded_terminal
+            .as_ref()
+            .map(|t| t.snapshot(220))
+            .unwrap_or_default();
+        let dir_label = snap
+            .working_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "worktree".into());
+
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(Icon::new(LucideIconName::Terminal).size(px(13.)).text_color(cx.theme().primary))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .truncate()
+                                    .child(format!("Terminal · {dir_label}")),
+                            )
+                            .child(menu_pill_badge(
+                                if snap.running { "LIVE" } else { "OFF" },
+                                snap.running,
+                                false,
+                                pal.is_dark,
+                                fg,
+                                muted,
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .when(!snap.running, |r| {
+                                r.child(
+                                    Button::new("term-restart")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Reiniciar")
+                                        .tooltip("Reiniciar shell interactiva en esta carpeta")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.embedded_terminal = None;
+                                            this.ensure_embedded_terminal_started();
+                                            this.start_terminal_poll(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("term-ctrl-c")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Ctrl+C")
+                                    .tooltip("Enviar interrupción (SIGINT) al proceso activo")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(ref t) = this.embedded_terminal {
+                                            let _ = t.send_ctrl_c();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("term-to-chat")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Al chat")
+                                    .tooltip("Pegar salida filtrada ($0 tokens extra) al compositor")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(ref t) = this.embedded_terminal {
+                                            let tail = t.filtered_tail_for_chat(80);
+                                            if !tail.trim().is_empty() {
+                                                let snippet = format!("```text\n{tail}\n```\n");
+                                                this.prompt_input.update(cx, |inp, cx| {
+                                                    let cur = inp.value().to_string();
+                                                    let next = if cur.is_empty() { snippet } else { format!("{cur}\n{snippet}") };
+                                                    inp.set_value(&next, window, cx);
+                                                });
+                                            }
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("term-clear")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Limpiar")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(ref t) = this.embedded_terminal {
+                                            t.clear_buffer();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("term-close")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Close)
+                                    .tooltip("Cerrar y liberar PTY")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.embedded_terminal = None;
+                                        this.terminal_poll_task = None;
+                                        this.right_panel_terminal_open = false;
+                                        this.right_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .when(!snap.detected_urls.is_empty(), |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .px_3()
+                        .py_1p5()
+                        .gap_1p5()
+                        .border_b_1()
+                        .border_color(pal.hairline)
+                        .bg(pal.pill_bg)
+                        .children(snap.detected_urls.iter().enumerate().map(|(ix, url)| {
+                            let url_open = url.clone();
+                            Button::new(("term-url-pill", ix))
+                                .xsmall()
+                                .outline()
+                                .label(format!("Abrir {url}"))
+                                .on_click(cx.listener(move |_, _, _, _| {
+                                    let _ = orchestrator_runtime::live_preview::detach_preview_url(&url_open);
+                                }))
+                        })),
+                )
+            })
+            .when_some(self.terminal_notice.clone(), |col, msg| {
+                col.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(10.5))
+                        .text_color(pal.err)
+                        .child(msg),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
+                            .id("embedded-terminal-scroll")
+                            .track_scroll(&self.terminal_scroll)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .p_2p5()
+                            .pr_3()
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(10.5))
+                            .text_color(fg)
+                            .child(if snap.lines.is_empty() {
+                                div()
+                                    .text_color(muted)
+                                    .child("Shell lista. Escribe un comando abajo y pulsa Enter o Enviar.")
+                                    .into_any_element()
+                            } else {
+                                v_flex()
+                                    .w_full()
+                                    .gap(px(1.))
+                                    .children(snap.lines.into_iter().map(|line| {
+                                        div().w_full().whitespace_normal().child(line)
+                                    }))
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        Scrollbar::vertical(&self.terminal_scroll)
+                            .id("embedded-terminal-scrollbar")
+                            .mode(ScrollbarMode::Hover),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .p_2()
+                    .gap_1p5()
+                    .border_t_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.terminal_input).small()))
+                    .child(
+                        Button::new("term-send-btn")
+                            .small()
+                            .primary()
+                            .label("Enviar")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.send_terminal_input(window, cx);
+                            })),
+                    ),
+            )
+    }
+}

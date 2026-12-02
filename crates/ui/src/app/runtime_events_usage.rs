@@ -75,11 +75,15 @@ impl AgentCockpitApp {
                 };
                 self.telemetry_events.push(tool_ev.clone());
                 std::thread::spawn(move || orchestrator_runtime::telemetry::append_event(&tool_ev));
+                if tool_name == "cockpit_settings" {
+                    self.tick_settings_ipc(cx);
+                }
                 if matches!(
                     tool_name.as_str(),
                     "cockpit_add_connection"
                         | "cockpit_toggle_bridge"
                         | "cockpit_remove_connection"
+                        | "cockpit_settings"
                         | "cockpit_save_skill"
                         | "cockpit_add_model"
                         | "cockpit_sync_antigravity"

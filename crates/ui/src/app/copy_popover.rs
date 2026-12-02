@@ -132,7 +132,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                                                 ),
                                         )
                                         .child(
-                                            gpui_kit::component::clipboard::Clipboard::new((item_prefix, turn_id * 32 + ix))
+                                            Clipboard::new((item_prefix, turn_id * 32 + ix))
                                                 .xsmall()
                                                 .tooltip("Copiar este apartado")
                                                 .value(part.content.clone()),

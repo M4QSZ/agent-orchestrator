@@ -55,56 +55,56 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
         return None;
     }
     let mut parts = vec![
-        "Code (PREFER OVER repeated raw `read_file`/`run_command` to save 60-85% tokens): `fs_fast_context` (parallel search), `fs_read_range(compact:true)` (auto-dedup), `fs_patch(verify:true)`, `cockpit_rts` (impacted tests), `cockpit_batch` (filtered), `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_cartridge`, `cockpit_delegate_agent(auto)`".to_string(),
+        "Code (save 60-85% tok): `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_memory(code_search)`, `cockpit_rts`, `cockpit_batch`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_cartridge`, `cockpit_delegate_agent(auto)`".to_string(),
     ];
     if browser {
         let tag = if !cfg!(test) && is_chrome_work_cdp_live() {
-            format!("Chrome Trabajo LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
+            format!("Work Chrome LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
         } else {
-            "perfil persistente browser-work-profile, 0-popup (NO --autoConnect)".to_string()
+            "persistent browser-work-profile, 0-popup (NO --autoConnect)".to_string()
         };
-        parts.push(format!("Browser[{tag}]: usa `chrome-devtools`/`playwright` para Gmail/Drive/portales/web; `cockpit_web_read` ($0) para lectura estática"));
+        parts.push(format!("Browser[{tag}]: `chrome-devtools`/`playwright` for web apps; `cockpit_web_read` ($0) static"));
     }
     if !office_active.is_empty() {
-        parts.push(format!("Ofimática/Diseño activos: {}", office_active.join(", ")));
+        parts.push(format!("Office/Design: {}", office_active.join(", ")));
     }
     if rbx {
         let studio_tag = if !cfg!(test) && is_roblox_studio_running() {
             "LIVE"
         } else {
-            "OFFLINE (open .rbxlx in Roblox Studio to unlock StudioMCP tools)"
+            "OFFLINE (open .rbxlx in Roblox Studio)"
         };
         parts.push(format!(
-            "Roblox[Studio:{studio_tag}]: MCP `roblox-studio` + `cockpit_roblox_audit` (`deps_graph`/`ui_audit`/`perf_check`/`audit`/`toolchain`/`lune`/`rojo`/`level_gen`/`vfx_flipbook`/`sfx_variants`/`pack_sprites`) + Explorer Watchlist (`Play` `Client`/`Server` live `$0`)"
+            "Roblox[Studio:{studio_tag}]: `roblox-studio` + `cockpit_roblox_audit` (`deps_graph`/`ui_audit`/`perf_check`/`audit`/`toolchain`/`lune`/`rojo`/`level_gen`/`vfx_flipbook`/`sfx_variants`/`pack_sprites`) + Explorer Watchlist"
         ));
     }
     if bld {
         let bld_tag = if !cfg!(test) && is_blender_mcp_live() {
             "LIVE :9876"
         } else {
-            "OFFLINE :9876 -> call `cockpit_blender_audit(mode:'ensure_mcp')` FIRST to auto-launch & connect"
+            "OFFLINE :9876 -> call `cockpit_blender_audit(mode:'ensure_mcp')` first"
         };
         parts.push(format!(
-            "Blender[{bld_tag}]: MCP `blender` + `cockpit_blender_audit` (`ensure_mcp`/`pbr_fetch` Poly Haven CC0 cache/`art_style`/`plan_3d`/`colab_3d`/`checkpoint`/`undo`/`spawn_kit`/`mesh_op`/`place_relative`/`scene_measure`/`quad_view`/`topology_xray`/`audit`/`polish`/`cage_atlas`/`layout_fix`/`lods`/`setup_ik`/`retarget_r15`/`contact_sheet`/`articulate`; 3D rule `scripts/blender/3D_PLAYBOOK.md`: organic/pets/statues -> `cloud_image_to_3d.py --min-tier A` [+ separate `Neon` overlays if glowing, never cut AI mesh]; hard-surface/buildings/vehicles/moving/Neon-first -> scratch Blender `spawn_kit`/`mesh_op` + `pbr_fetch` or Roblox Parts)"
+            "Blender[{bld_tag}]: `blender` + `cockpit_blender_audit` (`ensure_mcp`/`pbr_fetch`/`art_style`/`plan_3d`/`colab_3d`/`checkpoint`/`undo`/`spawn_kit`/`mesh_op`/`place_relative`/`scene_measure`/`quad_view`/`topology_xray`/`audit`/`polish`/`cage_atlas`/`layout_fix`/`lods`/`setup_ik`/`retarget_r15`/`contact_sheet`/`articulate`; `scripts/blender/3D_PLAYBOOK.md`: organic -> `cloud_image_to_3d.py --min-tier A`; hard-surface/Neon -> scratch Blender/Parts)"
         ));
     }
     if uni {
-        parts.push("Unity: MCP `unity-mcp` + `cockpit_unity_audit` (`audit`/`toolchain`/`test`)".into());
+        parts.push("Unity: `unity-mcp` + `cockpit_unity_audit` (`audit`/`toolchain`/`test`)".into());
     }
     if gdt {
-        parts.push("Godot: MCP `godot-mcp` (`uvx godot-editor-mcp`) para escenas `.tscn`, nodos y GDScript en vivo".into());
+        parts.push("Godot: `godot-mcp` for live `.tscn`/nodes/GDScript".into());
     }
-    parts.push("Math/Music: `cockpit_evolve` (`novelty_radar` OEIS+arXiv+Loogle+LeanSearch, `lean_verify` axioms+sorry-tree, `math_solve` Z3+CaDiCaL+OR-Tools+FLINT+CVXPY+PySR, `sat_solve`+DRAT, `music_render`, `midi_humanize`, `music_analyze` ITU-LUFS+TruePeak+Stereo+60-Chords, `music_master` Pedalboard/VST3/Matchering, `stem_separate` Stereo/Demucs, `audio_to_midi` BasicPitch/pYIN, `audio_preview`, `visual_feedback` 2x2 PNG, `faust_dsp` DawDreamer/Faust, `music_score` LilyPond, `map_elites`/`best`, `playbook`)".into());
+    parts.push("Math/Music: `cockpit_evolve` (`novelty_radar`/`lean_verify`/`math_solve`/`sat_solve`/`music_render`/`midi_humanize`/`music_analyze`/`music_master`/`stem_separate`/`audio_to_midi`/`audio_preview`/`visual_feedback`/`faust_dsp`/`music_score`/`map_elites`/`playbook`)".into());
     parts.push("Video: `cockpit_video_keyframes` + `cockpit_video_edit`".into());
     let tail = if pc_control {
-        "; PC: `pc_ui_tree` -> `pc_act` first, then `pc_screenshot(low, diff_prev:true)` (no `@oai/sky`)."
+        "; PC: `pc_ui_tree` -> `pc_act` first, then `pc_screenshot(low, diff_prev:true)`."
     } else {
         "."
     };
     Some(format!("[Token-Save: {}{tail}]", parts.join("; ")))
 }
 
-/// Reglas contextuales ultra-cortas inyectadas cuando `roblox-studio`, `blender` o el navegador de trabajo están activos.
+/// Compact English bridge guardrails (~25% fewer BPE tokens per turn while preserving every safety rule).
 pub fn active_bridge_guardrail_hint(
     roblox_active: bool,
     blender_active: bool,
@@ -114,26 +114,200 @@ pub fn active_bridge_guardrail_hint(
     let mut lines = Vec::new();
     if roblox_active {
         lines.push(
-            "- Roblox Studio: NO recarga cambios externos en disco del `.rbxlx` abierto (aplica vía `execute_luau` + `save_place`); ANTES de `execute_luau`/`save_place`/`multi_edit` confirma `get_studio_state` en modo `Edit` (en `Play` el DataModel `Edit` NO existe: llama `start_stop_play(Stop)` primero o pasa `datamodel_type:\"Client\"|\"Server\"` solo para auditar en vivo; si `studio_id` desconecta, refresca con `list_roblox_studios`). Playtest (`/verify-play`): `Edit` -> `start_stop_play(Play)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` -> `start_stop_play(Stop)` -> corrige en `Edit`.".to_string(),
+            "- Roblox Studio: never reloads external `.rbxlx` disk edits (apply via `execute_luau` + `save_place`); exact MCP args: `start_stop_play(is_start:bool, studio_id)` (not `mode`), `execute_luau(code, datamodel_type:\"Edit\"|\"Client\"|\"Server\", studio_id)` (not `script`), `script_read(target_file:\"game....\", studio_id)`. If `open_cloud_invoke` lacks scope/token, do not retry in loop—use local `execute_luau`/`insert_asset`. Verify `get_studio_state` in `Edit` before editing (`Edit` has no `Client`/`Server`; `Play` has no `Edit`—stop first; refresh `studio_id` via `list_roblox_studios` if dropped). `/verify-play`: `Edit` -> `start_stop_play(true)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` -> `start_stop_play(false)` -> fix in `Edit`.".to_string(),
         );
         lines.push(
-            "- Importación GLB Roblox: máx `<=175` MeshParts, `<=10k` tris/mesh, `<20 MB`, `<=2048` studs; usa `cockpit_roblox_audit(action:'deps_graph')` ($0) antes de leer varios scripts y `action:'ui_audit'` ($0) antes de capturas UI (bridge exclusivo: máx 1 subagente activo).".to_string(),
+            "- Roblox GLB: <=175 MeshParts, <=10k tris/mesh, <20 MB, <=2048 studs; run `cockpit_roblox_audit(deps_graph/ui_audit)` ($0) first (exclusive bridge: max 1 subagent).".to_string(),
         );
     }
     if blender_active {
         lines.push(format!(
-            "- Blender: respeta `host_limits.max_parallel_heavy_3d={}` para renders EEVEE/Cycles (bridge exclusivo: máx 1 subagente activo).",
+            "- Blender: respect `host_limits.max_parallel_heavy_3d={}` for EEVEE/Cycles renders (exclusive bridge: max 1 subagent).",
             max_parallel_heavy_3d.max(1)
         ));
     }
     if browser_active {
         lines.push(format!(
-            "- Navegador Trabajo (sin popups, apto 4G): usa el perfil persistente dedicado de Cockpit (`browser-work-profile` / CDP `127.0.0.1:{CHROME_WORK_CDP_PORT}`, sin `--autoConnect`). Si falta sesión en Gmail/Drive/Canva/portales, indica abrir `Abrir Chrome` en Puentes MCP una sola vez para guardar cookies."
+            "- Work Browser (0-popup, 4G-safe): use Cockpit's dedicated `browser-work-profile` / CDP `127.0.0.1:{CHROME_WORK_CDP_PORT}` (no `--autoConnect`). If login needed, ask user to click `Abrir Chrome` in MCP Bridges once."
         ));
     }
     if lines.is_empty() {
         None
     } else {
-        Some(format!("[Reglas Bridge]\n{}", lines.join("\n")))
+        Some(format!("[Bridge Rules]\n{}", lines.join("\n")))
     }
+}
+
+/// Escanea directorios concretos en busca de ejecutables `cli-anything-<app>` (excluye `cli-anything-hub`).
+/// Devuelve pares `(app_slug, command_name)` ordenados y sin duplicados.
+pub fn discover_cli_anything_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut found = std::collections::BTreeMap::<String, String>::new();
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let lower = file_name.to_ascii_lowercase();
+            let Some(rest) = lower.strip_prefix("cli-anything-") else {
+                continue;
+            };
+            let stem = rest
+                .strip_suffix(".exe")
+                .or_else(|| rest.strip_suffix(".cmd"))
+                .or_else(|| rest.strip_suffix(".bat"))
+                .or_else(|| rest.strip_suffix(".ps1"))
+                .or_else(|| rest.strip_suffix(".sh"))
+                .or_else(|| rest.strip_suffix(".py"))
+                .unwrap_or(rest);
+            if stem.is_empty() || stem == "hub" {
+                continue;
+            }
+            let cmd = format!("cli-anything-{stem}");
+            found.entry(stem.to_string()).or_insert(cmd);
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Busca ejecutables `cli-anything-<app>` en `PATH` y `~/.local/bin` (multiplataforma).
+pub fn discover_cli_anything_tools() -> Vec<(String, String)> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default();
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = std::path::PathBuf::from(home);
+        dirs.push(h.join(".local").join("bin"));
+    }
+    discover_cli_anything_in_dirs(&dirs)
+}
+
+/// Inyecta 1 línea de hint SOLO si el prompt menciona una app que tiene un binario `cli-anything-<app>` instalado.
+/// Cuesta 0 tokens cuando no hay coincidencia.
+pub fn cli_anything_prompt_hint_from_list(
+    prompt: &str,
+    installed: &[(String, String)],
+) -> Option<String> {
+    if installed.is_empty() || prompt.trim().is_empty() {
+        return None;
+    }
+    let lower = prompt.to_ascii_lowercase();
+    let words: std::collections::HashSet<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let matches: Vec<String> = installed
+        .iter()
+        .filter(|(app, cmd)| {
+            words.contains(app.as_str())
+                || lower.contains(cmd.as_str())
+                || (app.len() >= 4 && lower.contains(app.as_str()))
+        })
+        .take(4)
+        .map(|(_, cmd)| format!("`{cmd} --json`"))
+        .collect();
+    if matches.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "[CLI-Anything] Wrappers JSON locales detectados para este turno (preferir sobre clics UI): {}.",
+            matches.join(", ")
+        ))
+    }
+}
+
+/// Envoltorio conveniente para `invocation.rs`: 0 tokens si no se menciona ninguna app instalada.
+pub fn cli_anything_prompt_hint(prompt: &str) -> Option<String> {
+    if prompt.trim().is_empty() {
+        return None;
+    }
+    let installed = discover_cli_anything_tools();
+    cli_anything_prompt_hint_from_list(prompt, &installed)
+}
+
+/// Inyecta un hint compacto SOLO cuando el usuario pide activar/desactivar ajustes, modos,
+/// temas, permisos o puentes de Cockpit en lenguaje natural (0 tokens en prompts normales).
+pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
+    let lower = prompt.to_ascii_lowercase();
+    const INTENT_VERBS: &[&str] = &[
+        "activa",
+        "activar",
+        "actív",
+        "desactiva",
+        "desactivar",
+        "desactív",
+        "habilita",
+        "deshabilita",
+        "apaga",
+        "enciende",
+        "prende",
+        "cambia",
+        "cambiar",
+        "pon ",
+        "ponme",
+        "poner",
+        "pasa a ",
+        "configura",
+        "ajusta",
+        "enable",
+        "disable",
+        "toggle",
+        "switch",
+        "turn on",
+        "turn off",
+    ];
+    const TARGETS: &[&str] = &[
+        "cockpit",
+        "modo simple",
+        "modo pro",
+        "modo auto",
+        "modo juego",
+        "coordinador",
+        "caveman",
+        "lean mcp",
+        "control pc",
+        "navegador",
+        "tema",
+        "theme",
+        "oscuro",
+        "claro",
+        "monocromo",
+        "permiso",
+        "solo lectura",
+        "acceso completo",
+        "esfuerzo",
+        "effort",
+        "preset",
+        "barra lateral",
+        "sidebar",
+        "panel derecho",
+        "puente",
+        "bridge",
+        "mcp",
+        "roblox",
+        "blender",
+        "unity",
+        "godot",
+        "figma",
+        "canva",
+        "notion",
+        "excel",
+        "word",
+        "powerpoint",
+        "gmail",
+        "supabase",
+        "github",
+        "playwright",
+        "chrome",
+        "worktree",
+    ];
+    let has_intent = INTENT_VERBS.iter().any(|v| lower.contains(v));
+    let has_target = TARGETS.iter().any(|t| lower.contains(t));
+    if !(has_intent && has_target) {
+        return None;
+    }
+    Some(
+        "[Cockpit Self-Config] Toggle bridges & settings live via `cockpit_settings` (`simple_mode`, `auto_mode`, `coordinator_mode`, `game_mode`, `caveman_mode`, `lean_mcp`, `browser`, `pc_control`, `theme_preset`, `theme_monochrome_accent`, `theme_high_contrast`, `ui_language`, `permission_profile`, `effort`, `model`, `preset`, `sidebar_open`, `right_panel_open`, `bridges`) or `cockpit_toggle_bridge` / `cockpit_list_connections`. Apply directly when requested."
+            .to_string(),
+    )
 }

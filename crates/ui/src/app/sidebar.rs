@@ -36,8 +36,10 @@ impl AgentCockpitApp {
         }
         let can_close_project = project_folders.len() > 1;
 
-        let row_hover_bg = if is_dark { rgba(0xffffff09) } else { rgba(0x00000006) };
+        let pal = crate::theme::current_palette();
+        let row_hover_bg = pal.row_hover;
 
+        let lang = self.ui_language;
         let new_chat_shortcut = if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" };
 
         v_flex()
@@ -132,14 +134,14 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::MessageSquare)
-                                    .tooltip("Nuevo chat sin carpeta")
+                                    .tooltip(crate::i18n::tr(lang, "New chat without folder", "Nuevo chat sin carpeta"))
                                     .on_click(cx.listener(|this, _, window, cx| this.new_general_chat(window, cx))),
                             )
                             .child(
                                 Button::new("sidebar-collapse-btn")
                                     .xsmall()
                                     .ghost()
-                                    .tooltip("Ocultar panel de chats")
+                                    .tooltip(crate::i18n::tr(lang, "Hide chats sidebar", "Ocultar panel de chats"))
                                     .child(
                                         Icon::empty()
                                             .data(PANEL_LEFT_OPEN_SVG)
@@ -183,7 +185,12 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .gap_2()
                                             .child(Icon::new(LucideIconName::Plus).size(px(13.5)).text_color(muted))
-                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).child("Chat nuevo")),
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .child(crate::i18n::tr(lang, "New chat", "Chat nuevo")),
+                                            ),
                                     )
                                     .when(!self.simple_mode, |row| {
                                         row.child(
@@ -221,7 +228,7 @@ impl AgentCockpitApp {
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(section_label_col)
-                                                        .child("Fijados"),
+                                                        .child(crate::i18n::tr(lang, "Pinned", "Fijados")),
                                                 )
                                                 .children(pinned_threads.into_iter().map(|t| {
                                                     self.render_sidebar_thread_row(t, 0, is_dark, cx)
@@ -244,14 +251,14 @@ impl AgentCockpitApp {
                                                                 .text_size(px(10.5))
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(section_label_col)
-                                                                .child("Proyectos"),
+                                                                .child(crate::i18n::tr(lang, "Projects", "Proyectos")),
                                                         )
                                                         .child(
                                                             Button::new("projects-add-inline")
                                                                 .xsmall()
                                                                 .ghost()
                                                                 .icon(LucideIconName::Plus)
-                                                                .tooltip("Agregar carpeta de proyecto")
+                                                                .tooltip(crate::i18n::tr(lang, "Add project folder", "Agregar carpeta de proyecto"))
                                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                                     this.add_project_folder_dialog(window, cx);
                                                                 })),
@@ -288,9 +295,9 @@ impl AgentCockpitApp {
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(section_label_col)
                                                         .child(if self.simple_mode {
-                                                            "Mis conversaciones"
+                                                            crate::i18n::tr(lang, "My conversations", "Mis conversaciones")
                                                         } else {
-                                                            "Recientes"
+                                                            crate::i18n::tr(lang, "Recent", "Recientes")
                                                         }),
                                                 )
                                                 .children(
@@ -317,9 +324,12 @@ impl AgentCockpitApp {
                                                                 cx.notify();
                                                             }))
                                                             .child(if hidden_recents > 0 {
-                                                                format!("Ver todos ({total_recents})")
+                                                                format!(
+                                                                    "{} ({total_recents})",
+                                                                    crate::i18n::tr(lang, "Show all", "Ver todos")
+                                                                )
                                                             } else {
-                                                                "Mostrar menos".to_string()
+                                                                crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
                                                             }),
                                                     )
                                                 }),

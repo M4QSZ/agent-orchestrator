@@ -111,7 +111,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         );
         "#,
     )
-    .map_err(|e| format!("Error inicializando esquema SQLite FTS5: {e}"))
+    .map_err(|e| format!("Error inicializando esquema SQLite FTS5: {e}"))?;
+    crate::memory_semantic::init_semantic_tables(conn)
 }
 
 fn build_fts_query(raw: &str) -> Option<String> {
@@ -171,6 +172,15 @@ pub fn remember_in(
         .map_err(|e| format!("Error insertando memoria: {e}"))?;
         conn.last_insert_rowid()
     };
+
+    let vec_blob = crate::memory_semantic::encode_vec(&crate::memory_semantic::embed_text(&format!(
+        "{title} {content} {}",
+        tags.trim()
+    )));
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO memory_vectors(memory_id, dim, vec, provider) VALUES (?1, ?2, ?3, 'local-hybrid-256')",
+        params![id, crate::memory_semantic::EMBED_DIM as i64, vec_blob],
+    );
 
     Ok(MemoryEntry {
         id,
@@ -237,7 +247,69 @@ pub fn recall_in(
     for row in rows.flatten() {
         out.push(row);
     }
-    Ok(out)
+
+    // Fusión híbrida RRF: complementa FTS5 BM25 con similitud coseno local (256 dims ES/EN).
+    let q_vec = crate::memory_semantic::embed_text(query);
+    let mut by_id: std::collections::HashMap<i64, MemoryEntry> =
+        out.iter().cloned().map(|m| (m.id, m)).collect();
+    let bm25_ids: Vec<i64> = out.iter().map(|m| m.id).collect();
+    let cand_sql = if proj_scope.is_some() {
+        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec
+         FROM memories m LEFT JOIN memory_vectors v ON v.memory_id = m.id
+         WHERE m.scope = 'global' OR m.scope = ?1
+         ORDER BY m.updated_at_utc DESC LIMIT 200"
+    } else {
+        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec
+         FROM memories m LEFT JOIN memory_vectors v ON v.memory_id = m.id
+         ORDER BY m.updated_at_utc DESC LIMIT 200"
+    };
+    let mut sem_scored: Vec<(i64, f32)> = Vec::new();
+    if let Ok(mut cstmt) = conn.prepare(cand_sql) {
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Option<Vec<u8>>)> {
+            Ok((map_memory_row(row)?, row.get(7)?))
+        };
+        let iter = if let Some(ref ps) = proj_scope {
+            cstmt.query_map(params![ps], map_row)
+        } else {
+            cstmt.query_map([], map_row)
+        };
+        if let Ok(mapped) = iter {
+            for (entry, blob) in mapped.flatten() {
+                let ev = match blob {
+                    Some(b) if !b.is_empty() => crate::memory_semantic::decode_vec(&b),
+                    _ => crate::memory_semantic::embed_text(&format!(
+                        "{} {} {}",
+                        entry.title, entry.content, entry.tags
+                    )),
+                };
+                let sim = crate::memory_semantic::cosine_similarity(&q_vec, &ev);
+                if sim >= 0.22 {
+                    sem_scored.push((entry.id, sim));
+                    by_id.entry(entry.id).or_insert(entry);
+                }
+            }
+        }
+    }
+    if sem_scored.is_empty() {
+        return Ok(out);
+    }
+    sem_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let sem_ids: Vec<i64> = sem_scored.into_iter().map(|(id, _)| id).collect();
+    let fused_ids = crate::memory_semantic::rrf_fuse(&bm25_ids, &sem_ids, limit.clamp(1, 50));
+    Ok(fused_ids
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect())
+}
+
+pub fn search_code_semantic(
+    project_root: &Path,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<crate::memory_semantic::CodeChunkHit>, String> {
+    let mut conn = open_db(&default_db_path())?;
+    let scope = normalize_project_scope(project_root);
+    crate::memory_semantic::search_code_chunks_in(&mut conn, project_root, &scope, query, limit)
 }
 
 pub fn recall(
@@ -293,6 +365,7 @@ pub fn list_memories(scope: Option<&str>, limit: usize) -> Result<Vec<MemoryEntr
 
 pub fn forget_in(db_path: &Path, id: i64) -> Result<bool, String> {
     let conn = open_db(db_path)?;
+    let _ = conn.execute("DELETE FROM memory_vectors WHERE memory_id = ?1", params![id]);
     let n = conn
         .execute("DELETE FROM memories WHERE id = ?1", params![id])
         .map_err(|e| format!("Error eliminando memoria #{id}: {e}"))?;
@@ -505,6 +578,32 @@ mod tests {
         let hits = search_threads_in(&tmp, "SQLite VRAM", 10).unwrap();
         assert!(!hits.is_empty());
         assert_eq!(hits[0].thread_id, "thread-42");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn hybrid_semantic_recall_matches_conceptual_bilingual_queries_without_exact_words() {
+        let tmp = std::env::temp_dir().join(format!(
+            "cockpit_hybrid_sem_{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let entry = remember_in(
+            &tmp,
+            "global",
+            "architecture",
+            "OAuth JWT login flow",
+            "Use PKCE tokens and short-lived cookies for user authentication.",
+            "sso,auth",
+        )
+        .unwrap();
+
+        // Query in Spanish with zero exact words from title/content/tags.
+        let hits = recall_in(&tmp, "inicio sesion credenciales clave", None, 5).unwrap();
+        assert!(
+            hits.iter().any(|m| m.id == entry.id),
+            "expected conceptual hybrid match, got={hits:?}"
+        );
         let _ = std::fs::remove_file(&tmp);
     }
 }

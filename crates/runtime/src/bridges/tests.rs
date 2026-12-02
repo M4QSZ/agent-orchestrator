@@ -172,3 +172,35 @@ fn sync_stable_mcp_binary_copies_and_updates_atomically() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_anything_discovery_and_self_config_hints_are_lazy() {
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit_cli_anything_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("cli-anything-gimp.exe"), b"").unwrap();
+    std::fs::write(dir.join("cli-anything-obs"), b"").unwrap();
+    std::fs::write(dir.join("cli-anything-hub.exe"), b"").unwrap();
+    std::fs::write(dir.join("unrelated.exe"), b"").unwrap();
+
+    let found = discover_cli_anything_in_dirs(&[dir.clone()]);
+    assert_eq!(
+        found,
+        vec![
+            ("gimp".into(), "cli-anything-gimp".into()),
+            ("obs".into(), "cli-anything-obs".into()),
+        ]
+    );
+    assert!(cli_anything_prompt_hint_from_list("corrige este bug en rust", &found).is_none());
+    let gimp_hint = cli_anything_prompt_hint_from_list("recorta el sprite con gimp", &found).unwrap();
+    assert!(gimp_hint.contains("cli-anything-gimp --json"));
+
+    assert!(cockpit_self_config_hint("explica cómo funciona serde en rust").is_none());
+    assert!(cockpit_self_config_hint("activa el puente de blender").is_some());
+    assert!(cockpit_self_config_hint("cambia el tema a dracula y pon modo simple").is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

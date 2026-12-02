@@ -164,7 +164,7 @@ impl AgentCockpitApp {
                                             ),
                                     )
                                     .child(
-                                        gpui_kit::component::clipboard::Clipboard::new("copy-cockpit-stats-report")
+                                        Clipboard::new("copy-cockpit-stats-report")
                                             .xsmall()
                                             .tooltip("Copiar reporte comparativo en Markdown")
                                             .value(export_report),

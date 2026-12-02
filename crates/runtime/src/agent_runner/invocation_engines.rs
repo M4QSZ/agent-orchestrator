@@ -188,6 +188,7 @@ pub(super) fn codex_bridge_args(
                     "cockpit_add_connection",
                     "cockpit_toggle_bridge",
                     "cockpit_remove_connection",
+                    "cockpit_settings",
                     "cockpit_add_model",
                 ]);
             }

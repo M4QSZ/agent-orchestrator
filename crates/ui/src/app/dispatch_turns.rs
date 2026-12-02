@@ -349,6 +349,17 @@ impl AgentCockpitApp {
         } else {
             status_hint
         };
+        // Fold earlier turn checklists down to 1-line bars when a new turn continues an active plan.
+        if self.threads[t_ix].action_plan.as_ref().is_some_and(|p| {
+            let (d, tot) = p.leaf_counts();
+            tot > 0 && (d < tot || !p.reopened_labels().is_empty())
+        }) {
+            for earlier in &mut self.threads[t_ix].turns {
+                if earlier.task_plan.is_some() {
+                    earlier.show_tasks = false;
+                }
+            }
+        }
         let assistant_turn_ix = self.threads[t_ix].turns.len();
         self.threads[t_ix].turns.push(ChatTurn {
             id: assistant_turn_id,

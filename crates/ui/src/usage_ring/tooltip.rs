@@ -1,6 +1,6 @@
 //! Tooltip accesible de cuotas disponibles para Claude, Codex, Antigravity y OpenCode.
 
-use gpui::{ParentElement, Styled, div, prelude::FluentBuilder as _, px, rgb};
+use gpui::{ParentElement, Styled, div, prelude::FluentBuilder as _, px};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use orchestrator_core::AgentKind;
 use orchestrator_runtime::accounts::AccountTelemetry;
@@ -71,22 +71,22 @@ pub fn tooltip(
             (
                 AgentKind::ClaudeCode,
                 "Claude",
-                if is_dark { rgb(0xd97757) } else { rgb(0xc6613f) },
+                crate::catalog::kind_accent(AgentKind::ClaudeCode, is_dark),
             ),
             (
                 AgentKind::CodexCli,
                 "Codex",
-                if is_dark { rgb(0xf4f4f5) } else { rgb(0x18181b) },
+                crate::catalog::kind_accent(AgentKind::CodexCli, is_dark),
             ),
             (
                 AgentKind::Antigravity,
                 "Antigravity",
-                if is_dark { rgb(0x5b95ff) } else { rgb(0x1a73e8) },
+                crate::catalog::kind_accent(AgentKind::Antigravity, is_dark),
             ),
             (
                 AgentKind::OpenCode,
                 "OpenCode",
-                if is_dark { rgb(0xe4e4e7) } else { rgb(0x27272a) },
+                crate::catalog::kind_accent(AgentKind::OpenCode, is_dark),
             ),
         ];
 
@@ -104,9 +104,13 @@ pub fn tooltip(
                         div()
                             .text_size(px(10.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(gpui::Hsla {
-                                alpha: 0.7,
-                                ..muted
+                            .text_color(if pal.high_contrast {
+                                muted
+                            } else {
+                                gpui::Hsla {
+                                    alpha: 0.7,
+                                    ..muted
+                                }
                             })
                             .child("CUOTA DISPONIBLE"),
                     )

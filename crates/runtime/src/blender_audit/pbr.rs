@@ -1,7 +1,7 @@
 //! Buscador y descargador nativo en Rust de texturas PBR CC0 de Poly Haven (0 Python).
 //!
 //! Cachea mapas (`albedo`, `normal_gl`, `roughness`, `ao`) en `<project_root>/.cockpit/pbr_cache/<id>_<res>/`
-//! con el mismo `manifest.json` que espera Blender `bpy` (`scripts/blender/pbr_fetch.py`).
+//! con el `manifest.json` que espera Blender `bpy`.
 
 use std::collections::BTreeMap;
 use std::fs;

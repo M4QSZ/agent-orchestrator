@@ -523,7 +523,7 @@ pub fn test_bridge_command(command_or_url: &str) -> Result<String, String> {
     }
 }
 
-pub(super) fn stable_cockpit_mcp_target() -> PathBuf {
+pub(crate) fn stable_cockpit_mcp_target() -> PathBuf {
     crate::skills::app_data_dir()
         .join("bin")
         .join(if cfg!(windows) { "cockpit-mcp.exe" } else { "cockpit-mcp" })

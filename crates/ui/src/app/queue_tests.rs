@@ -201,3 +201,21 @@ fn subagent_file_dedup_normalizes_verbatim_and_relative_paths() {
     );
     assert_eq!(dedup, vec!["src/main.rs", "artifacts/build/script.py"]);
 }
+
+#[test]
+fn interrupt_and_send_advances_queue_while_manual_stop_stays_paused() {
+    use super::runtime_events_complete::should_advance_queue_on_complete;
+
+    // "Enviar de una vez / Interrumpir y enviar": interrupted=true y manually_stopped=true => DEBE avanzar.
+    assert!(should_advance_queue_on_complete(true, true, false, true, false, false));
+    assert!(should_advance_queue_on_complete(true, true, true, true, false, false));
+    // Detener manual (Stop): interrupted=false, manually_stopped=true => NO debe avanzar.
+    assert!(!should_advance_queue_on_complete(false, true, false, true, false, false));
+    // Turno normal terminado con cola sin pausa => DEBE avanzar.
+    assert!(should_advance_queue_on_complete(false, false, false, true, false, false));
+    // Cola pausada, vacía, failover o auto-resume => NO debe avanzar.
+    assert!(!should_advance_queue_on_complete(false, false, true, true, false, false));
+    assert!(!should_advance_queue_on_complete(true, true, false, false, false, false));
+    assert!(!should_advance_queue_on_complete(true, true, false, true, true, false));
+    assert!(!should_advance_queue_on_complete(true, true, false, true, false, true));
+}

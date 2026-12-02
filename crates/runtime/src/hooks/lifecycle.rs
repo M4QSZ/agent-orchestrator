@@ -1,19 +1,72 @@
-//! Carga y ejecución de hooks `PreToolUse` y `OnFileEdit` definidos en `.cockpit/hooks.json`.
+//! Carga y ejecución de hooks de ciclo de vida definidos en `.cockpit/hooks.json`,
+//! protegidos por Workspace Trust y sandbox multiplataforma a nivel de SO.
 
 use std::path::Path;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use super::glob::glob_matches;
+use super::handlers::{HookEvent, LifecycleHook, run_lifecycle_hooks};
+use super::sandbox::{SandboxPolicy, run_sandboxed_command};
+use super::trust::is_workspace_trusted_for_execution;
 
-/// Configuración raíz de `.cockpit/hooks.json`.
+/// Configuración raíz de `.cockpit/hooks.json` (retrocompatible + ciclo de vida completo 2026).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HooksConfig {
     #[serde(default)]
     pub pre_tool_use: Vec<PreToolRule>,
     #[serde(default)]
     pub on_file_edit: Vec<FileEditHook>,
+    #[serde(default)]
+    pub session_start: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub pre_tool_use_hooks: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub post_tool_use: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub permission_request: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub pre_compact: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub subagent_start: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub subagent_stop: Vec<LifecycleHook>,
+    #[serde(default)]
+    pub stop: Vec<LifecycleHook>,
+}
+
+impl HooksConfig {
+    /// Indica si la configuración contiene al menos un comando de shell o webhook HTTP ejecutable.
+    pub fn has_executable_hooks(&self) -> bool {
+        if self.on_file_edit.iter().any(|h| !h.command.trim().is_empty()) {
+            return true;
+        }
+        [
+            &self.session_start,
+            &self.pre_tool_use_hooks,
+            &self.post_tool_use,
+            &self.permission_request,
+            &self.pre_compact,
+            &self.subagent_start,
+            &self.subagent_stop,
+            &self.stop,
+        ]
+        .into_iter()
+        .any(|list| list.iter().any(LifecycleHook::is_executable))
+    }
+
+    pub fn hooks_for_event(&self, event: HookEvent) -> &[LifecycleHook] {
+        match event {
+            HookEvent::SessionStart => &self.session_start,
+            HookEvent::PreToolUse => &self.pre_tool_use_hooks,
+            HookEvent::PostToolUse => &self.post_tool_use,
+            HookEvent::PermissionRequest => &self.permission_request,
+            HookEvent::PreCompact => &self.pre_compact,
+            HookEvent::SubagentStart => &self.subagent_start,
+            HookEvent::SubagentStop => &self.subagent_stop,
+            HookEvent::Stop => &self.stop,
+        }
+    }
 }
 
 /// Regla evaluada antes de ejecutar una herramienta MCP o de sistema.
@@ -55,58 +108,69 @@ pub fn load_hooks(project_root: &Path) -> HooksConfig {
         .unwrap_or_default()
 }
 
-/// Evalúa las reglas `pre_tool_use` de `.cockpit/hooks.json` antes de ejecutar una herramienta.
+/// Evalúa las reglas `pre_tool_use` y handlers `PreToolUse` de `.cockpit/hooks.json`.
 pub fn check_pre_tool_use(
     project_root: &Path,
     tool_name: &str,
     args: &serde_json::Value,
 ) -> Result<(), String> {
     let cfg = load_hooks(project_root);
-    if cfg.pre_tool_use.is_empty() {
-        return Ok(());
-    }
-    let serialized_low = args.to_string().to_ascii_lowercase();
-    let arg_path = args
-        .get("path")
-        .and_then(|v| v.as_str())
-        .map(|raw| {
-            let p = Path::new(raw);
-            p.strip_prefix(project_root)
-                .unwrap_or(p)
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
-        .unwrap_or_default();
+    if !cfg.pre_tool_use.is_empty() {
+        let serialized_low = args.to_string().to_ascii_lowercase();
+        let arg_path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|raw| {
+                let p = Path::new(raw);
+                p.strip_prefix(project_root)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .unwrap_or_default();
 
-    for rule in cfg.pre_tool_use {
-        let tool_ok = rule.tool.trim() == "*" || rule.tool.eq_ignore_ascii_case(tool_name);
-        if !tool_ok {
-            continue;
-        }
-        let pattern_hit = !rule.block_pattern.trim().is_empty()
-            && serialized_low.contains(&rule.block_pattern.trim().to_ascii_lowercase());
-        let glob_hit = rule
-            .block_glob
-            .as_deref()
-            .filter(|g| !g.trim().is_empty())
-            .is_some_and(|g| !arg_path.is_empty() && glob_matches(g, &arg_path));
-        if pattern_hit || glob_hit {
-            let why = rule
-                .reason
+        for rule in cfg.pre_tool_use {
+            let tool_ok = rule.tool.trim() == "*" || rule.tool.eq_ignore_ascii_case(tool_name);
+            if !tool_ok {
+                continue;
+            }
+            let pattern_hit = !rule.block_pattern.trim().is_empty()
+                && serialized_low.contains(&rule.block_pattern.trim().to_ascii_lowercase());
+            let glob_hit = rule
+                .block_glob
                 .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Bloqueado por `.cockpit/hooks.json` (PreToolUse)");
-            return Err(format!("Hook PreToolUse bloqueó `{tool_name}`: {why}"));
+                .filter(|g| !g.trim().is_empty())
+                .is_some_and(|g| !arg_path.is_empty() && glob_matches(g, &arg_path));
+            if pattern_hit || glob_hit {
+                let why = rule
+                    .reason
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Bloqueado por `.cockpit/hooks.json` (PreToolUse)");
+                return Err(format!("Hook PreToolUse bloqueó `{tool_name}`: {why}"));
+            }
+        }
+    }
+    if !cfg.pre_tool_use_hooks.is_empty() {
+        let outcome = run_lifecycle_hooks(project_root, HookEvent::PreToolUse, tool_name, args);
+        if let Some(reason) = outcome.blocked {
+            return Err(reason);
         }
     }
     Ok(())
 }
 
-/// Ejecuta los hooks `on_file_edit` coincidentes con `edited_file` sin mostrar consola en Windows.
+/// Ejecuta los hooks `on_file_edit` coincidentes bajo Workspace Trust + sandbox del SO.
 pub fn run_on_file_edit(project_root: &Path, edited_file: &Path) -> Option<String> {
     let cfg = load_hooks(project_root);
     if cfg.on_file_edit.is_empty() {
         return None;
+    }
+    if !is_workspace_trusted_for_execution(project_root) {
+        return Some(
+            "[Hooks OnFileEdit omitidos por Workspace Trust — ejecuta `/trust` para aprobar `.cockpit/hooks.json`]"
+                .to_string(),
+        );
     }
     let rel = edited_file
         .strip_prefix(project_root)
@@ -123,33 +187,29 @@ pub fn run_on_file_edit(project_root: &Path, edited_file: &Path) -> Option<Strin
         if cmd_line.trim().is_empty() {
             continue;
         }
-        let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
-            c.args(["/C", &cmd_line]);
-            c
-        } else {
-            let mut c = Command::new("sh");
-            c.args(["-c", &cmd_line]);
-            c
-        };
-        cmd.current_dir(project_root);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        match cmd.output() {
-            Ok(out) if out.status.success() => notes.push(format!("✓ `{}`", hook.command)),
+        match run_sandboxed_command(
+            project_root,
+            &cmd_line,
+            &[
+                ("COCKPIT_HOOK_EVENT", "on_file_edit"),
+                ("COCKPIT_EDITED_FILE", &file_str),
+            ],
+            SandboxPolicy::default(),
+        ) {
+            Ok(out) if out.success() => notes.push(format!("✓ `{}`", hook.command)),
             Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr);
-                let first: String = err
-                    .trim()
-                    .lines()
-                    .next()
-                    .unwrap_or("exit != 0")
-                    .chars()
-                    .take(90)
-                    .collect();
+                let first: String = if out.timed_out {
+                    "timeout sandbox".to_string()
+                } else {
+                    out.stderr
+                        .trim()
+                        .lines()
+                        .next()
+                        .unwrap_or("exit != 0")
+                        .chars()
+                        .take(90)
+                        .collect()
+                };
                 notes.push(format!("✗ `{}` ({first})", hook.command));
             }
             Err(e) => notes.push(format!("✗ `{}` ({e})", hook.command)),

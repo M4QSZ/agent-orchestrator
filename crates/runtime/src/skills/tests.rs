@@ -68,5 +68,14 @@ fn parses_frontmatter_and_expands_skill() {
     assert!(!named.contains("/demo-skill"));
     let untouched = expand_skills_in_prompt("run /nope now", &root);
     assert_eq!(untouched, "run /nope now");
+
+    assert!(found.iter().any(|s| s.name == "cli-anything"));
+    assert!(found.iter().any(|s| s.name == "mcp-builder"));
+    let cli_skill = expand_named_skill("cli-anything", &root).unwrap();
+    assert!(cli_skill.contains("cli-anything-hub"));
+    let mcp_skill = expand_named_skill("mcp-builder", &root).unwrap();
+    assert!(mcp_skill.contains("cockpit_add_connection"));
+    let slash_expanded = expand_skills_in_prompt("usa /cli-anything para obs", &root);
+    assert!(slash_expanded.contains("CLI-Anything"));
     let _ = std::fs::remove_dir_all(&root);
 }

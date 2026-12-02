@@ -1,0 +1,202 @@
+//! Voz en Vivo (Live Voice) nativa sobre Gemini Live API (`gemini-3.8-live`).
+//!
+//! Arquitectura modular (`<=300` líneas por archivo):
+//! - [`protocol`]: cliente WebSocket (`BidiGenerateContent`), `setup`, barge-in, `goAway`, tools `NON_BLOCKING`.
+//! - [`audio`]: captura/reproducción PCM en tiempo real con `cpal` + downmix/resampler + ring buffer.
+//! - [`session`]: máquina de estados, reconexión con `sessionResumption` y eventos `flume` hacia la UI.
+
+pub mod audio;
+pub mod protocol;
+pub mod resample;
+pub mod session;
+pub mod tools;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_LIVE_MODEL: &str = "gemini-3.8-live";
+pub const LIVE_VOICE_VOICES: &[&str] = &["Aoede", "Puck", "Charon", "Kore", "Fenrir"];
+pub const LIVE_VOICE_CONFIG_FILE: &str = "live_voice_config.json";
+
+/// Modo de captura de micrófono durante una sesión de Voz en Vivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveVoiceMode {
+    /// Pulsar/alternar para hablar (por defecto: evita eco con altavoces).
+    #[default]
+    PushToTalk,
+    /// Micrófono abierto continuo con detección de voz en servidor (ideal con auriculares).
+    Continuous,
+}
+
+/// Estado observable de la máquina de estados de Voz en Vivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveVoiceState {
+    #[default]
+    Disconnected,
+    Connecting,
+    Listening,
+    Speaking,
+    ExecutingTool,
+    Error,
+}
+
+/// Preferencias persistidas de Voz en Vivo + clave BYOK opcional.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveVoiceConfig {
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default = "default_voice")]
+    pub voice_name: String,
+    #[serde(default)]
+    pub mode: LiveVoiceMode,
+    /// Clave BYOK opcional guardada localmente; si está vacía se usa `GEMINI_API_KEY` del entorno.
+    #[serde(default)]
+    pub api_key: String,
+    /// Silencia automáticamente el micrófono mientras Gemini reproduce audio (útil con altavoces).
+    #[serde(default = "default_true")]
+    pub speaker_echo_guard: bool,
+}
+
+fn default_model() -> String {
+    DEFAULT_LIVE_MODEL.to_string()
+}
+
+fn default_voice() -> String {
+    "Aoede".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LiveVoiceConfig {
+    fn default() -> Self {
+        Self {
+            model: default_model(),
+            voice_name: default_voice(),
+            mode: LiveVoiceMode::PushToTalk,
+            api_key: String::new(),
+            speaker_echo_guard: true,
+        }
+    }
+}
+
+/// Eventos enviados por el motor Live Voice hacia la UI GPUI a través de `flume`.
+#[derive(Debug, Clone)]
+pub enum LiveVoiceEvent {
+    StateChanged(LiveVoiceState),
+    InputTranscript(String),
+    OutputTranscript(String),
+    ToolDispatched { tool: String, summary: String },
+    Notice(String),
+    Error(String),
+}
+
+/// Comandos de control enviados desde la UI hacia la sesión activa.
+#[derive(Debug, Clone)]
+pub enum LiveVoiceCommand {
+    /// En modo PTT o mute manual: activa/pausa envío de audio y manda `audioStreamEnd` al pausar.
+    SetMicActive(bool),
+    /// Silencia/reactiva la reproducción de voz del asistente en los altavoces.
+    SetSpeakerMuted(bool),
+    SetMode(LiveVoiceMode),
+    SetEchoGuard(bool),
+    UpdateContext {
+        thread_id: Option<String>,
+        working_dir: PathBuf,
+    },
+    Stop,
+}
+
+/// Contexto del chat activo que se inyecta en `dispatch_to_cockpit`.
+#[derive(Debug, Clone)]
+pub struct LiveVoiceContext {
+    pub thread_id: Option<String>,
+    pub working_dir: PathBuf,
+}
+
+pub fn config_path() -> PathBuf {
+    crate::skills::app_data_dir().join(LIVE_VOICE_CONFIG_FILE)
+}
+
+pub fn load_config() -> LiveVoiceConfig {
+    load_config_from(&config_path())
+}
+
+pub fn load_config_from(path: &std::path::Path) -> LiveVoiceConfig {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return LiveVoiceConfig::default();
+    };
+    let mut cfg: LiveVoiceConfig = serde_json::from_str(&raw).unwrap_or_default();
+    if cfg.model.trim().is_empty() {
+        cfg.model = default_model();
+    }
+    if !LIVE_VOICE_VOICES.contains(&cfg.voice_name.as_str()) {
+        cfg.voice_name = default_voice();
+    }
+    cfg
+}
+
+pub fn save_config(cfg: &LiveVoiceConfig) -> Result<(), String> {
+    save_config_to(&config_path(), cfg)
+}
+
+pub fn save_config_to(path: &std::path::Path, cfg: &LiveVoiceConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("No se pudo crear carpeta config: {e}"))?;
+    }
+    let body = serde_json::to_string_pretty(cfg).map_err(|e| format!("Serialización config falló: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body).map_err(|e| format!("No se pudo guardar config temporal: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("No se pudo actualizar live_voice_config.json: {e}"))
+}
+
+/// Resuelve la clave efectiva BYOK (configuración guardada -> variable de entorno `GEMINI_API_KEY`).
+pub fn resolve_api_key(cfg: &LiveVoiceConfig) -> Result<(String, &'static str), String> {
+    resolve_api_key_with(cfg, |name| std::env::var(name).ok())
+}
+
+pub fn resolve_api_key_with(
+    cfg: &LiveVoiceConfig,
+    env_lookup: impl Fn(&str) -> Option<String>,
+) -> Result<(String, &'static str), String> {
+    let saved = cfg.api_key.trim();
+    if !saved.is_empty() {
+        validate_key(saved)?;
+        return Ok((saved.to_string(), "saved"));
+    }
+    if let Some(env_val) = env_lookup("GEMINI_API_KEY") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            validate_key(trimmed)?;
+            return Ok((trimmed.to_string(), "env"));
+        }
+    }
+    Err("Falta GEMINI_API_KEY (BYOK). Pégala en los ajustes de Voz en Vivo o defínela como variable de entorno.".into())
+}
+
+fn validate_key(key: &str) -> Result<(), String> {
+    if key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("GEMINI_API_KEY contiene espacios o caracteres de control inválidos.".into());
+    }
+    Ok(())
+}
+
+/// Oculta la clave para mostrarla de forma segura en la interfaz (`AIza...9f2K`).
+pub fn mask_api_key(key: &str) -> String {
+    let trimmed = key.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 8 {
+        return "••••••••".to_string();
+    }
+    let prefix: String = chars.iter().take(4).collect();
+    let suffix: String = chars.iter().skip(chars.len() - 4).collect();
+    format!("{prefix}••••{suffix}")
+}
+
+pub use session::{LiveVoiceHandle, start_session};

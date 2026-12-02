@@ -52,22 +52,82 @@ pub fn lan_firewall_rule_exists() -> bool {
     }
 }
 
-/// Abre los puertos TCP `PORT` + UDP `DISCOVERY_PORT` usando elevación nativa (UAC en Windows, `pkexec` en Linux).
-pub fn open_lan_firewall_elevated() -> Result<(), String> {
+/// Aplica las reglas de firewall TCP `PORT` + UDP `DISCOVERY_PORT` directamente (modo elevado `--open-lan-firewall`).
+pub fn run_open_lan_firewall_cli() -> i32 {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        let ps_cmd = format!(
-            "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -Command & {{ netsh advfirewall firewall add rule name=''Cockpit Remote LAN'' dir=in action=allow protocol=TCP localport={PORT} profile=private; netsh advfirewall firewall add rule name=''Cockpit Remote Discovery'' dir=in action=allow protocol=UDP localport={DISCOVERY_PORT} profile=private }}'"
-        );
-        std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let run_netsh = |args: &[&str]| {
+            std::process::Command::new("netsh")
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(0x0800_0000)
+                .status()
+                .ok()
+                .is_some_and(|s| s.success())
+        };
+        let tcp_port = format!("localport={PORT}");
+        let udp_port = format!("localport={DISCOVERY_PORT}");
+        let tcp_ok = run_netsh(&["advfirewall", "firewall", "show", "rule", "name=Cockpit Remote LAN"])
+            || run_netsh(&[
+                "advfirewall", "firewall", "add", "rule",
+                "name=Cockpit Remote LAN", "dir=in", "action=allow",
+                "protocol=TCP", &tcp_port, "profile=private",
+            ]);
+        let udp_ok = run_netsh(&["advfirewall", "firewall", "show", "rule", "name=Cockpit Remote Discovery"])
+            || run_netsh(&[
+                "advfirewall", "firewall", "add", "rule",
+                "name=Cockpit Remote Discovery", "dir=in", "action=allow",
+                "protocol=UDP", &udp_port, "profile=private",
+            ]);
+        if tcp_ok && udp_ok { 0 } else { 1 }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        0
+    }
+}
+
+/// Abre los puertos TCP `PORT` + UDP `DISCOVERY_PORT` usando elevación nativa (`ShellExecuteW("runas")` en Windows sin PowerShell, `pkexec` en Linux).
+pub fn open_lan_firewall_elevated() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let op: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = exe
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let params: Vec<u16> = "--open-lan-firewall\0".encode_utf16().collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                0,
+                op.as_ptr(),
+                file.as_ptr(),
+                params.as_ptr(),
+                std::ptr::null(),
+                0, // SW_HIDE
+            )
+        };
+        if rc > 32 {
+            Ok(())
+        } else {
+            Err(format!("No se pudo abrir la elevación del firewall (ShellExecuteW={rc})."))
+        }
     }
     #[cfg(target_os = "linux")]
     {

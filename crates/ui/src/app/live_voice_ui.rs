@@ -1,0 +1,368 @@
+//! Integración GPUI de Voz en Vivo (Gemini 3.8 Live · BYOK) en el composer sin sobrecargarlo.
+
+use super::*;
+use orchestrator_runtime::live_voice::{
+    self, LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceHandle,
+    LiveVoiceMode, LiveVoiceState,
+};
+
+pub(in crate::app) const LIVE_VOICE_WAVE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2.5 6.5V9.5M5.25 4.2V11.8M8 2.5V13.5M10.75 4.8V11.2M13.5 6.8V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#;
+
+pub(in crate::app) const COMPASS_STEER_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M10.6 5.4L8.95 8.95L5.4 10.6L7.05 7.05L10.6 5.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>"#;
+
+pub(in crate::app) const SPEAKER_ON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M7.5 3.6L4.6 6H2.5V10H4.6L7.5 12.4V3.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M10.2 5.6C10.95 6.25 11.4 7.08 11.4 8C11.4 8.92 10.95 9.75 10.2 10.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M12.2 4C13.35 5.02 14 6.45 14 8C14 9.55 13.35 10.98 12.2 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
+
+pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M7.5 3.6L4.6 6H2.5V10H4.6L7.5 12.4V3.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M10.5 6L14 9.5M14 6L10.5 9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
+
+pub(in crate::app) struct LiveVoiceUiState {
+    pub config: LiveVoiceConfig,
+    pub state: LiveVoiceState,
+    pub mic_active: bool,
+    pub speaker_muted: bool,
+    pub collapsed: bool,
+    pub started_at: Option<std::time::Instant>,
+    pub handle: Option<LiveVoiceHandle>,
+    pub event_task: Option<Task<()>>,
+    pub timer_task: Option<Task<()>>,
+    pub input_transcript: String,
+    pub output_transcript: String,
+    pub input_turn_done: bool,
+    pub output_turn_done: bool,
+    pub notice: Option<String>,
+    pub error: Option<String>,
+    pub show_settings: bool,
+    pub key_input: Entity<InputState>,
+}
+
+impl LiveVoiceUiState {
+    pub fn new(window: &mut Window, cx: &mut Context<AgentCockpitApp>) -> Self {
+        let config = live_voice::load_config();
+        let key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Pega tu GEMINI_API_KEY de Google AI Studio (AIza…)")
+        });
+        Self {
+            config,
+            state: LiveVoiceState::Disconnected,
+            mic_active: false,
+            speaker_muted: false,
+            collapsed: false,
+            started_at: None,
+            handle: None,
+            event_task: None,
+            timer_task: None,
+            input_transcript: String::new(),
+            output_transcript: String::new(),
+            input_turn_done: false,
+            output_turn_done: false,
+            notice: None,
+            error: None,
+            show_settings: false,
+            key_input,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.handle.is_some()
+            && !matches!(self.state, LiveVoiceState::Disconnected | LiveVoiceState::Error)
+    }
+
+    pub fn has_top_hud(&self) -> bool {
+        self.handle.is_some() || self.error.is_some()
+    }
+
+    pub fn elapsed_label(&self) -> Option<String> {
+        let secs = self.started_at?.elapsed().as_secs();
+        Some(format!("{}:{:02}", secs / 60, secs % 60))
+    }
+}
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn open_live_voice_modal(&mut self, cx: &mut Context<Self>) {
+        self.live_voice.show_settings = true;
+        self.active_modal = Some(ActiveModal::LiveVoice);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_live_voice(&mut self, cx: &mut Context<Self>) {
+        if self.live_voice.handle.is_some() {
+            self.stop_live_voice(cx);
+            return;
+        }
+        if live_voice::resolve_api_key(&self.live_voice.config).is_err() {
+            self.live_voice.error = None;
+            self.live_voice.notice = Some(
+                crate::i18n::tr(
+                    self.ui_language,
+                    "Paste your GEMINI_API_KEY (Free Tier or pay-as-you-go) to start Live Voice.",
+                    "Pega tu GEMINI_API_KEY (Free Tier o pago por uso) para hablar en vivo.",
+                )
+                .into(),
+            );
+            self.open_live_voice_modal(cx);
+            return;
+        }
+        self.start_live_voice(cx);
+    }
+
+    pub(in crate::app) fn start_live_voice(&mut self, cx: &mut Context<Self>) {
+        self.stop_live_voice(cx);
+        let ctx = LiveVoiceContext {
+            thread_id: self.active_thread.map(|id| id.to_string()),
+            working_dir: self.current_project(),
+        };
+        let cfg = self.live_voice.config.clone();
+        match live_voice::start_session(cfg.clone(), ctx) {
+            Ok(handle) => {
+                let rx = handle.events.clone();
+                self.live_voice.mic_active = cfg.mode == LiveVoiceMode::Continuous;
+                self.live_voice.speaker_muted = false;
+                self.live_voice.collapsed = false;
+                self.live_voice.started_at = Some(std::time::Instant::now());
+                self.live_voice.state = LiveVoiceState::Connecting;
+                self.live_voice.error = None;
+                self.live_voice.notice = None;
+                self.live_voice.show_settings = false;
+                if self.active_modal == Some(ActiveModal::LiveVoice) {
+                    self.active_modal = None;
+                }
+                self.live_voice.input_transcript.clear();
+                self.live_voice.output_transcript.clear();
+                self.live_voice.input_turn_done = false;
+                self.live_voice.output_turn_done = false;
+                self.live_voice.handle = Some(handle);
+                self.live_voice.event_task = Some(cx.spawn(async move |weak, cx| {
+                    while let Ok(ev) = rx.recv_async().await {
+                        let ok = weak.update(cx, |this, cx| {
+                            this.apply_live_voice_event(ev, cx);
+                        });
+                        if ok.is_err() {
+                            break;
+                        }
+                    }
+                }));
+                self.live_voice.timer_task = Some(cx.spawn(async move |weak, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        let keep = weak
+                            .update(cx, |this, cx| {
+                                if this.live_voice.handle.is_some() {
+                                    cx.notify();
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                }));
+                cx.notify();
+            }
+            Err(err) => {
+                self.live_voice.state = LiveVoiceState::Error;
+                self.live_voice.error = Some(err);
+                self.open_live_voice_modal(cx);
+            }
+        }
+    }
+
+    pub(in crate::app) fn stop_live_voice(&mut self, cx: &mut Context<Self>) {
+        if let Some(h) = self.live_voice.handle.take() {
+            h.stop();
+        }
+        self.live_voice.event_task = None;
+        self.live_voice.timer_task = None;
+        self.live_voice.started_at = None;
+        self.live_voice.mic_active = false;
+        self.live_voice.speaker_muted = false;
+        self.live_voice.input_turn_done = false;
+        self.live_voice.output_turn_done = false;
+        self.live_voice.state = LiveVoiceState::Disconnected;
+        cx.notify();
+    }
+
+    fn apply_live_voice_event(&mut self, ev: LiveVoiceEvent, cx: &mut Context<Self>) {
+        match ev {
+            LiveVoiceEvent::StateChanged(st) => {
+                self.live_voice.state = st;
+                if matches!(st, LiveVoiceState::Listening) && !self.live_voice.output_transcript.is_empty() {
+                    self.live_voice.output_turn_done = true;
+                }
+                if matches!(st, LiveVoiceState::Speaking) {
+                    self.live_voice.input_turn_done = true;
+                }
+                if matches!(st, LiveVoiceState::Disconnected) {
+                    self.live_voice.handle = None;
+                    self.live_voice.timer_task = None;
+                    self.live_voice.started_at = None;
+                    self.live_voice.mic_active = false;
+                    self.live_voice.speaker_muted = false;
+                }
+            }
+            LiveVoiceEvent::InputTranscript(txt) => {
+                if self.live_voice.input_turn_done {
+                    self.live_voice.input_transcript.clear();
+                    self.live_voice.input_turn_done = false;
+                }
+                self.live_voice.input_transcript =
+                    append_live_transcript(&self.live_voice.input_transcript, &txt, 400);
+            }
+            LiveVoiceEvent::OutputTranscript(txt) => {
+                if self.live_voice.output_turn_done {
+                    self.live_voice.output_transcript.clear();
+                    self.live_voice.output_turn_done = false;
+                }
+                self.live_voice.output_transcript =
+                    append_live_transcript(&self.live_voice.output_transcript, &txt, 2400);
+            }
+            LiveVoiceEvent::ToolDispatched { summary, .. } => {
+                self.live_voice.notice = Some(format!("Enviado a Cockpit: {summary}"));
+            }
+            LiveVoiceEvent::Notice(msg) => self.live_voice.notice = Some(msg),
+            LiveVoiceEvent::Error(err) => {
+                self.live_voice.error = Some(err);
+                self.live_voice.handle = None;
+                self.live_voice.timer_task = None;
+                self.live_voice.started_at = None;
+                self.live_voice.mic_active = false;
+                self.live_voice.speaker_muted = false;
+                self.live_voice.state = LiveVoiceState::Error;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_live_voice_mic(&mut self, cx: &mut Context<Self>) {
+        let next = !self.live_voice.mic_active;
+        self.live_voice.mic_active = next;
+        if let Some(ref h) = self.live_voice.handle {
+            h.send(LiveVoiceCommand::SetMicActive(next));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_live_voice_speaker(&mut self, cx: &mut Context<Self>) {
+        let next = !self.live_voice.speaker_muted;
+        self.live_voice.speaker_muted = next;
+        if let Some(ref h) = self.live_voice.handle {
+            h.send(LiveVoiceCommand::SetSpeakerMuted(next));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_live_voice_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.live_voice.collapsed = !self.live_voice.collapsed;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_live_voice_mode(&mut self, cx: &mut Context<Self>) {
+        let next = match self.live_voice.config.mode {
+            LiveVoiceMode::PushToTalk => LiveVoiceMode::Continuous,
+            LiveVoiceMode::Continuous => LiveVoiceMode::PushToTalk,
+        };
+        self.live_voice.config.mode = next;
+        self.live_voice.mic_active = next == LiveVoiceMode::Continuous;
+        let _ = live_voice::save_config(&self.live_voice.config);
+        if let Some(ref h) = self.live_voice.handle {
+            h.send(LiveVoiceCommand::SetMode(next));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn sync_live_voice_context(&self) {
+        if let Some(ref h) = self.live_voice.handle {
+            h.send(LiveVoiceCommand::UpdateContext {
+                thread_id: self.active_thread.map(|id| id.to_string()),
+                working_dir: self.current_project(),
+            });
+        }
+    }
+
+    /// Botón unificado circular perfecto (26x26) en el composer cuando el input está vacío (inicia/cuelga Voz en Vivo).
+    pub(in crate::app) fn render_unified_voice_action_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.live_voice.is_active();
+        let lang = self.ui_language;
+        let theme_pal = crate::theme::current_palette();
+        let (btn_bg, btn_hover, icon_color) = if active {
+            let ok_hsla = gpui::rgb_to_hsla(theme_pal.ok);
+            (
+                ok_hsla,
+                gpui::Hsla { alpha: 0.86, ..ok_hsla },
+                cx.theme().button_primary_foreground,
+            )
+        } else {
+            (
+                cx.theme().button_primary,
+                cx.theme().button_primary_hover,
+                cx.theme().button_primary_foreground,
+            )
+        };
+        let tip: String = if active {
+            crate::i18n::tr(
+                lang,
+                "Live Voice active\nClick to hang up · Type above to send directly to chat",
+                "Voz en Vivo activa\nClic para colgar · Escribe arriba para enviar por chat",
+            )
+            .into()
+        } else {
+            crate::i18n::tr(
+                lang,
+                "Live Voice\nClick to talk live · Type above to send by chat",
+                "Voz en Vivo\nClic para hablar en vivo · Escribe arriba para enviar por chat",
+            )
+            .into()
+        };
+
+        div()
+            .id("comp-action-voice")
+            .flex_shrink_0()
+            .size(px(26.))
+            .rounded_full()
+            .bg(btn_bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(btn_hover))
+            .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_live_voice(cx);
+            }))
+            .child(
+                Icon::empty()
+                    .data(LIVE_VOICE_WAVE_SVG)
+                    .size(px(14.))
+                    .text_color(icon_color),
+            )
+    }
+}
+
+fn append_live_transcript(existing: &str, delta: &str, max_chars: usize) -> String {
+    if delta.is_empty() {
+        return existing.to_string();
+    }
+    let no_space_before = delta
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '\'' | '"'));
+    let no_space_after = existing
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_whitespace() || matches!(c, '¡' | '¿' | '(' | '[' | '\'' | '"'));
+    let mut combined = if existing.is_empty() || no_space_before || no_space_after {
+        format!("{existing}{delta}")
+    } else {
+        format!("{existing} {delta}")
+    };
+    let total = combined.chars().count();
+    if total > max_chars {
+        let skip = total - max_chars;
+        if let Some((byte_ix, _)) = combined.char_indices().nth(skip) {
+            combined = combined[byte_ix..].trim_start().to_string();
+        }
+    }
+    combined
+}

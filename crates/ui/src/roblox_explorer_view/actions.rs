@@ -23,6 +23,8 @@ impl AgentCockpitApp {
         self.subagent_view = None;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
+        self.right_panel_terminal_open = false;
+        self.right_panel_preview_open = false;
         self.right_panel_roblox_open = true;
         self.right_panel_open = true;
 

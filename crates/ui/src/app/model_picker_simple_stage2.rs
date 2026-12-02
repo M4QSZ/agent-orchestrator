@@ -71,6 +71,18 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                 .cloned()
                 .collect();
 
+            let pal = crate::theme::current_palette();
+            let primary = pop_cx.theme().primary;
+            let sel_bg = gpui::Hsla {
+                alpha: if pal.high_contrast { 0.22 } else if is_dark { 0.13 } else { 0.10 },
+                ..primary
+            };
+            let sel_border = gpui::Hsla {
+                alpha: if pal.high_contrast { 0.85 } else { 0.0 },
+                ..primary
+            };
+            let transparent = gpui::Hsla { alpha: 0.0, ..primary };
+            let _ = (hairline_strong, surface_elevated, surface_subtle);
             let render_simple_row = |ix: usize, m: ActiveModel| {
                 let is_sel = !auto_mode && Some(ix) == selected_ix;
                 let v = view.clone();
@@ -87,12 +99,12 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                 h_flex()
                     .id(("simple-pick-model", ix))
                     .w_full()
-                    .px_2p5()
-                    .py(px(6.5))
-                    .rounded(px(9.))
+                    .px_2()
+                    .py(px(5.5))
+                    .rounded(px(8.5))
                     .border_1()
-                    .border_color(if is_sel { hairline_strong } else { rgba(0x00000000) })
-                    .bg(if is_sel { surface_elevated } else { rgba(0x00000000) })
+                    .border_color(if is_sel { sel_border } else { transparent })
+                    .bg(if is_sel { sel_bg } else { transparent })
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -118,10 +130,20 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             .min_w_0()
                             .items_center()
                             .gap_2()
+                            .when(is_sel, |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .w(px(3.))
+                                        .h(px(16.))
+                                        .rounded_full()
+                                        .bg(primary),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .size(px(20.))
+                                    .size(px(18.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -129,7 +151,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                         m.kind,
                                         &brand_hint,
                                         brand_color,
-                                        18.,
+                                        16.,
                                     )),
                             )
                             .child(
@@ -140,6 +162,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                     .child(
                                         div()
                                             .text_size(px(12.))
+                                            .line_height(px(16.))
                                             .font_weight(if is_sel {
                                                 gpui::FontWeight::SEMIBOLD
                                             } else {
@@ -151,8 +174,13 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(9.5))
-                                            .text_color(muted)
+                                            .text_size(px(10.))
+                                            .line_height(px(13.5))
+                                            .text_color(if pal.high_contrast {
+                                                muted
+                                            } else {
+                                                gpui::Hsla { alpha: 0.78, ..muted }
+                                            })
                                             .truncate()
                                             .child(specialty_line),
                                     ),
@@ -167,11 +195,12 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                 row.child(
                                     div()
                                         .px_1p5()
-                                        .py(px(1.5))
+                                        .py(px(1.))
                                         .rounded_full()
-                                        .bg(tint(free_col, 0.12))
+                                        .bg(tint(free_col, 0.13))
                                         .text_size(px(9.))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .line_height(px(12.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(free_col)
                                         .child("Gratis"),
                                 )
@@ -179,14 +208,16 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             .when_some(low_rem, |row, rem| {
                                 row.child(
                                     div()
+                                        .font_family(crate::theme::MONO_FONT)
                                         .text_size(px(9.5))
+                                        .line_height(px(13.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(crate::usage_ring::remaining_color(rem))
                                         .child(format!("{rem:.0}%")),
                                 )
                             })
                             .when(is_sel, |row| {
-                                row.child(Icon::new(LucideIconName::Check).size(px(13.)).text_color(fg))
+                                row.child(Icon::new(LucideIconName::Check).size(px(13.)).text_color(primary))
                             }),
                     )
             };
@@ -201,15 +232,15 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                         .text_color(gpui::rgb_to_hsla(icon_color))
                         .into_any_element()
                 } else {
-                    crate::usage_ring::provider_mark_by_slug(icon_slug, icon_color, 12.5)
+                    crate::usage_ring::provider_mark_by_slug(icon_slug, icon_color, 11.5)
                 };
                 v_flex()
                     .w_full()
-                    .gap_0p5()
+                    .gap(px(1.))
                     .child(
                         h_flex()
-                            .px_1p5()
-                            .pt_1p5()
+                            .px_2()
+                            .pt_2()
                             .pb_0p5()
                             .items_center()
                             .gap_1p5()
@@ -217,6 +248,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             .child(
                                 div()
                                     .text_size(px(9.5))
+                                    .line_height(px(13.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
                                     .child(title.to_uppercase()),
@@ -232,121 +264,110 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             let has_search = !search_q.is_empty();
 
             v_flex()
-                .w(px(316.))
-                .max_h(px(430.))
-                .p(px(2.))
-                .gap_2()
+                .w(px(320.))
+                .max_h(px(436.))
+                .gap_1p5()
                 .child(
                     h_flex()
                         .w_full()
+                        .h(px(34.))
+                        .px_1()
+                        .pb_1p5()
+                        .border_b_1()
+                        .border_color(hairline)
                         .items_center()
                         .justify_between()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id("simple-stage2-back")
-                                        .size(px(24.))
-                                        .rounded(px(8.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(hover_bg))
-                                        .on_click(pop_cx.listener(move |_, _, _, cx| {
-                                            view_back.update(cx, |this, cx| {
-                                                this.model_picker_browse = false;
-                                                cx.notify();
-                                            });
-                                        }))
-                                        .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.)).text_color(muted)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child("Tus IAs disponibles"),
-                                ),
-                        )
+                        .gap_1()
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .id("simple-stage2-back")
+                                .flex_shrink_0()
+                                .size(px(24.))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
                                 .text_color(muted)
-                                .child(format!("{total_connected} activas")),
-                        ),
-                )
-                .when(show_search, |col| {
-                    col.child(
-                        h_flex()
-                            .w_full()
-                            .h(px(30.))
-                            .px_2p5()
-                            .rounded(px(10.))
-                            .bg(surface_subtle)
-                            .border_1()
-                            .border_color(hairline)
-                            .items_center()
-                            .gap_1p5()
-                            .child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
-                            .child(
+                                .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                    view_back.update(cx, |this, cx| {
+                                        this.model_picker_browse = false;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.))),
+                        )
+                        .when(show_search, |bar| {
+                            bar.child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(&search_ui).xsmall().appearance(false)),
+                                )
+                                .when(has_search, |b| {
+                                    b.child(
+                                        div()
+                                            .id("simple-clear-model-search")
+                                            .flex_shrink_0()
+                                            .size(px(20.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                            .on_click(pop_cx.listener(move |_, _, window, cx| {
+                                                search_clr.update(cx, |i, cx| i.set_value("", window, cx));
+                                            }))
+                                            .child(Icon::new(LucideIconName::Close).size(px(11.))),
+                                    )
+                                })
+                        })
+                        .when(!show_search, |bar| {
+                            bar.child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
-                                    .child(Input::new(&search_ui).xsmall().appearance(false)),
+                                    .text_size(px(12.5))
+                                    .line_height(px(16.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child("Tus IAs disponibles"),
                             )
-                            .when(has_search, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("simple-clear-model-search")
-                                        .size(px(18.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(hover_bg))
-                                        .on_click(pop_cx.listener(move |_, _, window, cx| {
-                                            search_clr.update(cx, |i, cx| i.set_value("", window, cx));
-                                        }))
-                                        .child(Icon::new(LucideIconName::Close).size(px(11.)).text_color(muted)),
-                                )
-                            }),
-                    )
-                })
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .line_height(px(14.))
+                                    .text_color(muted)
+                                    .child(format!("{total_connected} activas")),
+                            )
+                        }),
+                )
                 .child(
                     div()
                         .id("simple-model-pop-scroll")
                         .w_full()
-                        .max_h(px(330.))
+                        .max_h(px(356.))
                         .overflow_y_scroll()
                         .pr_1()
+                        .py(px(2.))
                         .child(
                             v_flex()
                                 .w_full()
-                                .gap_1p5()
+                                .gap_1()
                                 .child(
                                     // Pinned Automático option at top
                                     h_flex()
                                         .id("simple-pick-auto")
                                         .w_full()
-                                        .px_2p5()
-                                        .py(px(7.))
-                                        .rounded(px(9.))
+                                        .px_2()
+                                        .py(px(6.))
+                                        .rounded(px(8.5))
                                         .border_1()
-                                        .border_color(if auto_mode {
-                                            tint(free_col, 0.35)
-                                        } else {
-                                            hairline
-                                        })
-                                        .bg(if auto_mode {
-                                            tint(free_col, if is_dark { 0.12 } else { 0.08 })
-                                        } else {
-                                            surface_subtle
-                                        })
+                                        .border_color(if auto_mode { sel_border } else { transparent })
+                                        .bg(if auto_mode { sel_bg } else { transparent })
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
@@ -372,17 +393,27 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                 .min_w_0()
                                                 .items_center()
                                                 .gap_2()
+                                                .when(auto_mode, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .w(px(3.))
+                                                            .h(px(16.))
+                                                            .rounded_full()
+                                                            .bg(primary),
+                                                    )
+                                                })
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
-                                                        .size(px(20.))
+                                                        .size(px(18.))
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
                                                         .child(
                                                             Icon::new(LucideIconName::Sparkles)
-                                                                .size(px(15.))
-                                                                .text_color(free_col),
+                                                                .size(px(14.))
+                                                                .text_color(if auto_mode { primary } else { gpui::rgb_to_hsla(free_col) }),
                                                         ),
                                                 )
                                                 .child(
@@ -393,13 +424,15 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                         .child(
                                                             div()
                                                                 .text_size(px(12.))
+                                                                .line_height(px(16.))
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(fg)
                                                                 .child("Automático"),
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(9.5))
+                                                                .text_size(px(10.))
+                                                                .line_height(px(13.5))
                                                                 .text_color(muted)
                                                                 .truncate()
                                                                 .child("Elige tu mejor IA y subagentes según la tarea"),
@@ -410,7 +443,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                             row.child(
                                                 Icon::new(LucideIconName::Check)
                                                     .size(px(13.))
-                                                    .text_color(free_col),
+                                                    .text_color(primary),
                                             )
                                         }),
                                 )

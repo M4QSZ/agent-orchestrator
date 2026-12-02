@@ -16,6 +16,14 @@ pub enum FailureKind {
 
 /// Clasifica un mensaje de error en una categoría de fallo conocida sin usar IA.
 pub fn classify_failure(message: &str) -> FailureKind {
+    let trimmed = message.trim_start();
+    // Evita falsos positivos (p. ej. "403" dentro de documentación devuelta por una tool MCP en
+    // eventos NDJSON crudos de Codex `{"type":"item.completed",...,"mcp_tool_call"...}`).
+    if trimmed.starts_with("{\"type\":\"item.")
+        && (trimmed.contains("\"mcp_tool_call\"") || trimmed.contains("\"command_execution\""))
+    {
+        return FailureKind::Other;
+    }
     let lower = message.to_lowercase();
     let has = |markers: &[&str]| markers.iter().any(|marker| lower.contains(marker));
     if has(&[
@@ -79,6 +87,11 @@ pub fn classify_failure(message: &str) -> FailureKind {
         "api_key_expired",
         "invalid api key",
         "invalid or expired api key",
+        "failed to authenticate",
+        "oauth session expired",
+        "session expired",
+        "token expired",
+        "could not be refreshed",
         "access denied",
         "requires an interactive terminal",
     ]) {

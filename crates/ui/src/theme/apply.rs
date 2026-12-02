@@ -5,7 +5,12 @@ use std::sync::{LazyLock, RwLock};
 use gpui::{Hsla, Rgba, hsla, px, rgb, rgba};
 use gpui_kit::component::{Theme, ThemeMode};
 
-use super::presets::{ThemePreset, ThemeSpec};
+use super::presets::ThemePreset;
+#[cfg(test)]
+use super::presets::ThemeSpec;
+use super::transform::{ensure_contrast, rel_luminance, resolve_theme_spec};
+#[cfg(test)]
+use super::transform::{contrast_ratio, monochrome_spec};
 
 /// Convierte un color hexadecimal `0xRRGGBB` y una opacidad `a` (`0.0..=1.0`) a [`Hsla`].
 pub(crate) fn hex_hsla(v: u32, a: f32) -> Hsla {
@@ -62,6 +67,8 @@ pub(crate) fn blend_hex(a: u32, b: u32, t: f32) -> u32 {
 pub(crate) struct ActivePalette {
     pub(crate) preset: ThemePreset,
     pub(crate) is_dark: bool,
+    pub(crate) monochrome: bool,
+    pub(crate) high_contrast: bool,
     pub(crate) card: Rgba,
     pub(crate) popover: Rgba,
     pub(crate) border: Rgba,
@@ -72,21 +79,35 @@ pub(crate) struct ActivePalette {
     pub(crate) pill_bg: Rgba,
     pub(crate) pill_active_bg: Rgba,
     pub(crate) fg: Rgba,
+    pub(crate) primary: Rgba,
+    pub(crate) primary_fg: Rgba,
     pub(crate) ok: Rgba,
     pub(crate) warn: Rgba,
     pub(crate) err: Rgba,
     pub(crate) sel: Rgba,
     pub(crate) ok_hex: u32,
     pub(crate) warn_hex: u32,
+    pub(crate) err_hex: u32,
+    pub(crate) sel_hex: u32,
 }
 
 impl ActivePalette {
-    pub(crate) fn from_preset(preset: ThemePreset, _monochrome_accent: bool) -> Self {
-        let s = preset.spec();
-        if preset == ThemePreset::CockpitGraphite {
+    pub(crate) fn from_preset(preset: ThemePreset, monochrome_accent: bool) -> Self {
+        Self::from_preset_opts(preset, monochrome_accent, false)
+    }
+
+    pub(crate) fn from_preset_opts(
+        preset: ThemePreset,
+        monochrome_accent: bool,
+        high_contrast: bool,
+    ) -> Self {
+        let base = preset.spec();
+        if preset == ThemePreset::CockpitGraphite && !monochrome_accent && !high_contrast {
             return Self {
                 preset,
                 is_dark: true,
+                monochrome: false,
+                high_contrast: false,
                 card: rgb(0x141418),
                 popover: rgb(0x16181c),
                 border: rgba(0xffffff1c),
@@ -96,15 +117,20 @@ impl ActivePalette {
                 row_active_border: rgba(0xffffff1e),
                 pill_bg: rgba(0xffffff0d),
                 pill_active_bg: rgba(0xffffff1c),
-                fg: rgb(s.fg),
-                ok: rgb(s.ok),
-                warn: rgb(s.warn),
-                err: rgb(s.err),
-                sel: rgb(s.sel),
-                ok_hex: s.ok,
-                warn_hex: s.warn,
+                fg: rgb(base.fg),
+                primary: rgb(base.primary),
+                primary_fg: rgb(base.primary_fg),
+                ok: rgb(base.ok),
+                warn: rgb(base.warn),
+                err: rgb(base.err),
+                sel: rgb(base.sel),
+                ok_hex: base.ok,
+                warn_hex: base.warn,
+                err_hex: base.err,
+                sel_hex: base.sel,
             };
         }
+        let s = resolve_theme_spec(base, monochrome_accent, high_contrast);
         let popover_hex = if s.is_dark {
             blend_hex(s.sidebar, s.bg, 0.55)
         } else {
@@ -116,43 +142,76 @@ impl ActivePalette {
             blend_hex(s.card, 0xffffff, 0.55)
         };
         let ink = s.fg;
-        let (b_a, h_a, rh_a, ra_a, rab_a, p_a, pa_a) = if s.is_dark {
+        let (b_a, h_a, rh_a, ra_a, rab_a, p_a, pa_a) = if high_contrast {
+            if s.is_dark {
+                (0.46, 0.30, 0.14, 0.22, 0.52, 0.14, 0.26)
+            } else {
+                (0.50, 0.32, 0.10, 0.17, 0.54, 0.11, 0.22)
+            }
+        } else if s.is_dark {
             (0.14, s.hairline_alpha.max(0.08), 0.06, 0.09, 0.15, 0.06, 0.12)
         } else {
             (0.15, s.hairline_alpha.max(0.10), 0.05, 0.08, 0.16, 0.06, 0.11)
         };
+        let border = if high_contrast {
+            rgb(s.border)
+        } else {
+            rgba_with_alpha(ink, b_a)
+        };
+        let row_active_border = if high_contrast {
+            rgb(s.primary)
+        } else {
+            rgba_with_alpha(ink, rab_a)
+        };
         Self {
             preset,
             is_dark: s.is_dark,
+            monochrome: monochrome_accent,
+            high_contrast,
             card: rgb(floating_card_hex),
             popover: rgb(popover_hex),
-            border: rgba_with_alpha(ink, b_a),
+            border,
             hairline: rgba_with_alpha(s.hairline_rgb, h_a),
             row_hover: rgba_with_alpha(ink, rh_a),
             row_active: rgba_with_alpha(ink, ra_a),
-            row_active_border: rgba_with_alpha(ink, rab_a),
+            row_active_border,
             pill_bg: rgba_with_alpha(ink, p_a),
             pill_active_bg: rgba_with_alpha(ink, pa_a),
             fg: rgb(s.fg),
+            primary: rgb(s.primary),
+            primary_fg: rgb(s.primary_fg),
             ok: rgb(s.ok),
             warn: rgb(s.warn),
             err: rgb(s.err),
             sel: rgb(s.sel),
             ok_hex: s.ok,
             warn_hex: s.warn,
+            err_hex: s.err,
+            sel_hex: s.sel,
         }
     }
 }
 
+#[cfg(test)]
 pub(crate) fn resolved_primary(s: &ThemeSpec, monochrome_accent: bool) -> (u32, u32) {
     if !monochrome_accent {
         return (s.primary, s.primary_fg);
     }
-    if s.is_dark {
-        (s.fg, s.sidebar)
+    let is_hc = contrast_ratio(s.fg, s.bg) >= 12.5 && contrast_ratio(s.muted, s.bg) >= 7.0;
+    let m = monochrome_spec(s, is_hc);
+    (m.primary, m.primary_fg)
+}
+
+fn contrasting_fg_for(bg_hex: u32, theme_bg: u32) -> u32 {
+    let want_light = rel_luminance(bg_hex) <= 0.34;
+    let seed = if want_light {
+        if rel_luminance(theme_bg) > 0.7 { theme_bg } else { 0xffffff }
+    } else if rel_luminance(theme_bg) < 0.15 {
+        theme_bg
     } else {
-        (s.fg, if s.bg == 0xffffff { 0xffffff } else { s.card })
-    }
+        0x09090b
+    };
+    ensure_contrast(seed, bg_hex, 7.0, want_light)
 }
 
 static CURRENT_PALETTE: LazyLock<RwLock<ActivePalette>> = LazyLock::new(|| {
@@ -173,32 +232,56 @@ fn store_current_palette(pal: ActivePalette) {
     }
 }
 
-/// Aplica cualquier [`ThemePreset`] (con opción de acento monocromo) sobre `gpui-kit::Theme`.
+/// Aplica cualquier [`ThemePreset`] (con acento monocromo y modo alto contraste) sobre `gpui-kit::Theme`.
 pub(crate) fn apply_theme_preset(
     preset: ThemePreset,
     monochrome_accent: bool,
+    high_contrast: bool,
     window: Option<&mut gpui::Window>,
     cx: &mut gpui::App,
 ) {
-    let s = preset.spec();
-    let mode = if s.is_dark {
+    let base = preset.spec();
+    let mode = if base.is_dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
     Theme::change(mode, window, cx);
-    let pal = ActivePalette::from_preset(preset, monochrome_accent);
+    let pal = ActivePalette::from_preset_opts(preset, monochrome_accent, high_contrast);
     store_current_palette(pal);
 
-    if preset == ThemePreset::CockpitGraphite && !monochrome_accent {
+    if preset == ThemePreset::CockpitGraphite && !monochrome_accent && !high_contrast {
         apply_codex_dark_theme_exact(cx);
         return;
     }
 
-    let (eff_primary, eff_primary_fg) = resolved_primary(s, monochrome_accent);
+    let resolved = resolve_theme_spec(base, monochrome_accent, high_contrast);
+    let s = &resolved;
+    let eff_primary = s.primary;
+    let eff_primary_fg = s.primary_fg;
     let lift_target = if s.is_dark { 0xffffff } else { 0x000000 };
-    let sec_hover = blend_hex(s.secondary, lift_target, if s.is_dark { 0.06 } else { 0.05 });
-    let sec_active = blend_hex(s.secondary, lift_target, if s.is_dark { 0.11 } else { 0.10 });
+    let sec_hover = blend_hex(
+        s.secondary,
+        lift_target,
+        if high_contrast {
+            if s.is_dark { 0.10 } else { 0.08 }
+        } else if s.is_dark {
+            0.06
+        } else {
+            0.05
+        },
+    );
+    let sec_active = blend_hex(
+        s.secondary,
+        lift_target,
+        if high_contrast {
+            if s.is_dark { 0.16 } else { 0.14 }
+        } else if s.is_dark {
+            0.11
+        } else {
+            0.10
+        },
+    );
     let accent_hex = blend_hex(s.card, lift_target, if s.is_dark { 0.07 } else { 0.06 });
     let popover_hex = if s.is_dark {
         blend_hex(s.sidebar, s.bg, 0.55)
@@ -207,10 +290,31 @@ pub(crate) fn apply_theme_preset(
     };
     let prim_hover = blend_hex(eff_primary, s.bg, 0.12);
     let prim_active = blend_hex(eff_primary, s.bg, 0.22);
+    let danger_hover = blend_hex(s.err, s.bg, 0.12);
+    let danger_active = blend_hex(s.err, s.bg, 0.22);
+    let danger_fg = contrasting_fg_for(s.err, s.bg);
+    let ok_hover = blend_hex(s.ok, s.bg, 0.12);
+    let ok_active = blend_hex(s.ok, s.bg, 0.22);
+    let ok_fg = contrasting_fg_for(s.ok, s.bg);
+    let warn_hover = blend_hex(s.warn, s.bg, 0.12);
+    let warn_active = blend_hex(s.warn, s.bg, 0.22);
+    let warn_fg = contrasting_fg_for(s.warn, s.bg);
     let table_bg = blend_hex(s.sidebar, s.bg, 0.45);
     let table_head = s.secondary;
     let table_even = blend_hex(s.bg, s.card, 0.55);
     let table_hover = sec_hover;
+    let sidebar_fg = if high_contrast {
+        s.fg
+    } else {
+        blend_hex(s.fg, s.muted, 0.16)
+    };
+    let sel_alpha = if high_contrast {
+        if s.is_dark { 0.34 } else { 0.28 }
+    } else if s.is_dark {
+        0.24
+    } else {
+        0.22
+    };
 
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
@@ -218,12 +322,14 @@ pub(crate) fn apply_theme_preset(
         theme.colors.background = hex(s.bg);
         theme.colors.foreground = hex(s.fg);
         theme.colors.title_bar = hex(s.bg);
-        theme.colors.title_bar_border = hex(s.bg);
+        theme.colors.title_bar_border = hex(if high_contrast { s.border } else { s.bg });
         theme.colors.sidebar = hex(s.sidebar);
-        theme.colors.sidebar_foreground = hex(blend_hex(s.fg, s.muted, 0.16));
+        theme.colors.sidebar_foreground = hex(sidebar_fg);
         theme.colors.sidebar_border = hex(s.sidebar_border);
         theme.colors.sidebar_accent = hex(s.sidebar_accent);
         theme.colors.sidebar_accent_foreground = hex(s.fg);
+        theme.colors.sidebar_primary = hex(eff_primary);
+        theme.colors.sidebar_primary_foreground = hex(eff_primary_fg);
         theme.colors.muted = hex(s.card);
         theme.colors.muted_foreground = hex(s.muted);
         theme.colors.secondary = hex(s.secondary);
@@ -237,9 +343,13 @@ pub(crate) fn apply_theme_preset(
         theme.tokens.popover = hex(popover_hex).into();
         theme.colors.border = hex(s.border);
         theme.colors.input = hex(s.border);
+        theme.colors.ring = hex(eff_primary);
+        theme.colors.caret = hex(eff_primary);
+        theme.colors.drag_border = hex(eff_primary);
         theme.colors.list = hex(s.bg);
         theme.colors.list_hover = hex(s.sidebar_accent);
         theme.colors.list_active = hex(sec_hover);
+        theme.colors.list_active_border = hex(if high_contrast { eff_primary } else { s.border });
         theme.colors.button = hex(s.secondary);
         theme.colors.button_hover = hex(sec_hover);
         theme.colors.button_active = hex(sec_active);
@@ -252,13 +362,35 @@ pub(crate) fn apply_theme_preset(
         theme.colors.button_primary_hover = hex(prim_hover);
         theme.colors.button_primary_active = hex(prim_active);
         theme.colors.button_primary_foreground = hex(eff_primary_fg);
+        theme.colors.danger = hex(s.err);
+        theme.colors.danger_hover = hex(danger_hover);
+        theme.colors.danger_active = hex(danger_active);
+        theme.colors.danger_foreground = hex(danger_fg);
+        theme.colors.success = hex(s.ok);
+        theme.colors.success_hover = hex(ok_hover);
+        theme.colors.success_active = hex(ok_active);
+        theme.colors.success_foreground = hex(ok_fg);
+        theme.colors.warning = hex(s.warn);
+        theme.colors.warning_hover = hex(warn_hover);
+        theme.colors.warning_active = hex(warn_active);
+        theme.colors.warning_foreground = hex(warn_fg);
+        theme.colors.info = hex(eff_primary);
+        theme.colors.info_hover = hex(prim_hover);
+        theme.colors.info_active = hex(prim_active);
+        theme.colors.info_foreground = hex(eff_primary_fg);
+        theme.colors.link = hex(eff_primary);
+        theme.colors.link_hover = hex(prim_hover);
+        theme.colors.link_active = hex(prim_active);
+        theme.colors.progress_bar = hex(eff_primary);
+        theme.colors.scrollbar_thumb = hex_hsla(s.fg, if high_contrast { 0.48 } else { 0.22 });
+        theme.colors.scrollbar_thumb_hover = hex_hsla(s.fg, if high_contrast { 0.68 } else { 0.36 });
         theme.colors.table = hex(table_bg);
         theme.colors.table_head = hex(table_head);
         theme.colors.table_head_foreground = hex(s.fg);
         theme.colors.table_even = hex(table_even);
         theme.colors.table_hover = hex(table_hover);
         theme.colors.table_row_border = hex(s.border);
-        theme.colors.selection = hex_hsla(s.sel, if s.is_dark { 0.24 } else { 0.22 });
+        theme.colors.selection = hex_hsla(s.sel, sel_alpha);
     });
 }
 

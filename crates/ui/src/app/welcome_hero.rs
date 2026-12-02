@@ -49,6 +49,9 @@ impl AgentCockpitApp {
             .child(
                 // Hero brand mark + headline + quiet workspace context
                 v_flex()
+                    .w_full()
+                    .max_w(px(720.))
+                    .min_w_0()
                     .items_center()
                     .gap_3p5()
                     .child(
@@ -73,10 +76,11 @@ impl AgentCockpitApp {
                         v_flex()
                             .w_full()
                             .min_w_0()
-                            .items_center()
                             .gap_1()
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
                                     .text_size(px(28.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
@@ -90,6 +94,8 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
                                     .text_xs()
                                     .text_color(muted)
                                     .text_center()
@@ -104,6 +110,8 @@ impl AgentCockpitApp {
                     .when(!simple, |hero| {
                         hero.child(
                             h_flex()
+                                .w_full()
+                                .min_w_0()
                                 .gap_2()
                                 .flex_wrap()
                                 .justify_center()
@@ -169,16 +177,20 @@ impl AgentCockpitApp {
                                     .get(target_ix)
                                     .map(|m| format!("{} {}", m.id, m.label))
                                     .unwrap_or_else(|| title.to_string());
-                                let tip = all_avail
-                                    .get(target_ix)
-                                    .map(|m| self.exact_model_usage_hover(m))
+                                let hero_model = all_avail.get(target_ix).cloned();
+                                let hero_tel = self.account_telemetry[kind_slot(kind)]
+                                    .clone()
                                     .unwrap_or_default();
                                 let selected = !self.automatic_model() && self.selected_model_ix == target_ix;
                                 let brand_color = crate::usage_ring::brand_accent_for_model(kind, &model_hint, is_dark);
 
                                 div()
                                     .id(("hero-model", ix))
-                                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                    .when_some(hero_model, |d, m| {
+                                        d.tooltip(move |w, cx| {
+                                            make_model_hover_card(m.clone(), hero_tel.clone(), w, cx)
+                                        })
+                                    })
                                     .min_w(px(160.))
                                     .px_3()
                                     .py_2p5()
@@ -343,6 +355,9 @@ impl AgentCockpitApp {
                 root.child(
                     // Quiet keyboard shortcuts strip
                     h_flex()
+                        .w_full()
+                        .max_w(px(720.))
+                        .min_w_0()
                         .gap_3()
                         .flex_wrap()
                         .justify_center()

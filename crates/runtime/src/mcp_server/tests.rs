@@ -64,7 +64,7 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     assert!(status_txt.contains("ai_routing_guide"));
     assert!(status_txt.contains("architecture_map"));
     assert!(status_txt.contains("subagent_budget_ranking"));
-    let bench_status = call_tool("cockpit_benchmark_models", &json!({ "action": "status" }), false);
+    let bench_status = call_tool("cockpit_benchmark_models", &json!({ "action": "status", "include_live_usage": false }), false);
     assert!(bench_status["content"][0]["text"].as_str().unwrap().contains("subagent_budget_ranking"));
     let depth1 = handle_request_with_depth(json!(4), "tools/list", &json!({}), false, 1);
     let depth1_names: Vec<&str> = depth1["result"]["tools"]
@@ -92,8 +92,14 @@ fn mcp_modes_skeleton_search_and_batch_respect_security_guards() {
     assert_eq!(code_names, vec!["cockpit_tool_search", "cockpit_batch"]);
 
     let lazy_tools = apply_mcp_mode(full, "lazy");
-    assert!(lazy_tools.len() <= 8);
+    assert!(lazy_tools.len() <= 10);
     assert!(lazy_tools.iter().any(|t| t["name"] == "fs_skeleton"));
+    assert!(lazy_tools.iter().any(|t| t["name"] == "cockpit_settings"));
+
+    let themes = call_tool("cockpit_settings", &json!({ "action": "list_themes" }), false);
+    assert!(themes["content"][0]["text"].as_str().unwrap().contains("tokyo-night"));
+    let cur = call_tool("cockpit_settings", &json!({ "action": "get" }), false);
+    assert!(cur["content"][0]["text"].as_str().unwrap().contains("simple_mode"));
 
     let search = call_tool("cockpit_tool_search", &json!({ "query": "skeleton" }), false);
     assert!(search["content"][0]["text"].as_str().unwrap().contains("fs_skeleton"));
@@ -129,4 +135,86 @@ fn mcp_modes_skeleton_search_and_batch_respect_security_guards() {
     );
     assert_eq!(blocked["isError"], true);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mcp_2025_capabilities_prompts_resources_annotations_and_structured_content() {
+    let init = handle_request(
+        json!(1),
+        "initialize",
+        &json!({ "protocolVersion": "2025-11-25" }),
+        false,
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert!(init["result"]["capabilities"]["prompts"].is_object());
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+
+    let tools = handle_request(json!(2), "tools/list", &json!({}), false);
+    let list = tools["result"]["tools"].as_array().unwrap();
+    let patch_tool = list.iter().find(|t| t["name"] == "fs_patch").unwrap();
+    assert_eq!(patch_tool["annotations"]["destructiveHint"], true);
+    let web_tool = list.iter().find(|t| t["name"] == "cockpit_web_read").unwrap();
+    assert_eq!(web_tool["annotations"]["openWorldHint"], true);
+
+    let prompts = handle_request(json!(3), "prompts/list", &json!({}), false);
+    assert!(prompts["result"]["prompts"].is_array());
+
+    let res_list = handle_request(json!(4), "resources/list", &json!({}), false);
+    let uris: Vec<&str> = res_list["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["uri"].as_str())
+        .collect();
+    assert!(uris.contains(&"cockpit://status"));
+    assert!(uris.contains(&"cockpit://bridges/catalog"));
+    assert!(uris.contains(&"cockpit://workspace/chats"));
+
+    let status_res = handle_request(
+        json!(5),
+        "resources/read",
+        &json!({ "uri": "cockpit://bridges/catalog" }),
+        false,
+    );
+    let catalog_txt = status_res["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(catalog_txt.contains("context7"));
+    assert!(catalog_txt.contains("streamable-http"));
+
+    let mut sample = ok_text(r#"{"ok":true,"count":3}"#.into());
+    attach_structured_content(&mut sample);
+    assert_eq!(sample["structuredContent"]["count"], 3);
+}
+
+#[test]
+fn mcp_http_discover_and_tasks_work() {
+    // 1. /.well-known/mcp.json discovery
+    let disc = dispatch_mcp_http("GET", "/.well-known/mcp.json", None, &[], "http://127.0.0.1:48622/mcp", false);
+    assert_eq!(disc.status, 200);
+    let doc = disc.body.unwrap();
+    assert_eq!(doc["name"], "cockpit");
+    assert_eq!(doc["transports"]["httpJsonRpc"]["stateless"], true);
+    assert_eq!(doc["transports"]["httpJsonRpc"]["sse"], false);
+    assert!(doc.get("acp").is_none());
+
+    // 2. POST /mcp initialize negotiating 2026-07-28 + Mcp-Session-Id header
+    let init_body = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#;
+    let init = dispatch_mcp_http("POST", "/mcp", None, init_body, "http://127.0.0.1:48622/mcp", false);
+    assert_eq!(init.status, 200);
+    assert!(init.session_id.is_some());
+    let init_json = init.body.unwrap();
+    assert_eq!(init_json["result"]["protocolVersion"], "2026-07-28");
+    assert!(init_json["result"]["capabilities"]["tasks"].is_object());
+    assert!(init_json["result"]["capabilities"].get("elicitation").is_none());
+
+    // 3. server/discover and tasks/list via JSON-RPC
+    let discover_rpc = handle_request(json!(2), "server/discover", &json!({}), false);
+    assert_eq!(discover_rpc["result"]["security"]["workspaceTrust"], true);
+    assert_eq!(discover_rpc["result"]["security"]["sandboxScope"], "hooks");
+
+    let tasks_rpc = handle_request(json!(3), "tasks/list", &json!({}), false);
+    assert!(tasks_rpc["result"]["tasks"].is_array());
+
+    // 4. DELETE /mcp closes session cleanly
+    let closed = dispatch_mcp_http("DELETE", "/mcp", init.session_id.as_deref(), &[], "http://127.0.0.1:48622/mcp", false);
+    assert_eq!(closed.status, 204);
 }

@@ -557,6 +557,10 @@ impl AgentCockpitApp {
         let pal = floating_palette(is_dark);
         let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
+        } else if self.right_panel_terminal_open {
+            self.render_terminal_panel(cx).into_any_element()
+        } else if self.right_panel_preview_open {
+            self.render_preview_panel(cx).into_any_element()
         } else if self.right_panel_roblox_open {
             self.render_roblox_explorer_panel(cx).into_any_element()
         } else if self.right_panel_changes_open {
@@ -596,6 +600,8 @@ impl AgentCockpitApp {
         self.subagent_view = None;
         self.right_panel_changes_open = false;
         self.right_panel_roblox_open = false;
+        self.right_panel_terminal_open = false;
+        self.right_panel_preview_open = false;
         self.media_view = Some(path);
         self.right_panel_media_open = true;
         self.right_panel_open = true;

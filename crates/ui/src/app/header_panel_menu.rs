@@ -12,6 +12,8 @@ pub(in crate::app) struct HeaderPanelMenuCtx {
     pub(in crate::app) show_roblox_explorer: bool,
     pub(in crate::app) roblox_active: bool,
     pub(in crate::app) roblox_studio_live: bool,
+    pub(in crate::app) terminal_active: bool,
+    pub(in crate::app) preview_active: bool,
     pub(in crate::app) subagent_active: bool,
     pub(in crate::app) subagent_count: usize,
     pub(in crate::app) account_active: bool,
@@ -38,6 +40,8 @@ pub(in crate::app) fn attach_header_panel_menu(
         show_roblox_explorer,
         roblox_active,
         roblox_studio_live,
+        terminal_active,
+        preview_active,
         subagent_active,
         subagent_count,
         account_active,
@@ -67,6 +71,8 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     let v10 = view.clone();
                                     let v12 = view.clone();
                                     let v13 = view.clone();
+                                    let v14 = view.clone();
+                                    let v15 = view.clone();
                                     let wt_info = active_wt.clone();
                                     let sub_pick_id = latest_subagent_id.clone();
 
@@ -145,6 +151,26 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             }),
                                         ))
                                         .child(panel_row(
+                                            "rp-menu-terminal",
+                                            LucideIconName::Terminal,
+                                            "Terminal interactivo".into(),
+                                            None,
+                                            terminal_active,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v14.update(cx, |this, cx| this.open_terminal_panel(cx));
+                                            }),
+                                        ))
+                                        .child(panel_row(
+                                            "rp-menu-preview",
+                                            LucideIconName::Eye,
+                                            "Live Preview (Desacoplable)".into(),
+                                            Some("0 MB".into()),
+                                            preview_active,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v15.update(cx, |this, cx| this.open_preview_panel(cx));
+                                            }),
+                                        ))
+                                        .child(panel_row(
                                             "rp-menu-timeline",
                                             LucideIconName::List,
                                             "Línea temporal".into(),
@@ -187,6 +213,8 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             this.subagent_view = None;
                                                             this.right_panel_changes_open = false;
                                                             this.right_panel_roblox_open = false;
+                                                            this.right_panel_terminal_open = false;
+                                                            this.right_panel_preview_open = false;
                                                             this.right_panel_media_open = true;
                                                             this.right_panel_open = true;
                                                         }
@@ -212,6 +240,8 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             this.right_panel_changes_open = false;
                                                             this.right_panel_media_open = false;
                                                             this.right_panel_roblox_open = false;
+                                                            this.right_panel_terminal_open = false;
+                                                            this.right_panel_preview_open = false;
                                                             this.subagent_view = Some(sid);
                                                             this.right_panel_open = true;
                                                         }
@@ -228,13 +258,15 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             account_active,
                                             std::rc::Rc::new(move |_, cx| {
                                                 v4.update(cx, |this, cx| {
-                                                    if this.right_panel_open && !this.right_panel_changes_open && !this.right_panel_media_open && !this.right_panel_roblox_open && this.subagent_view.is_none() {
+                                                    if this.right_panel_open && !this.right_panel_changes_open && !this.right_panel_media_open && !this.right_panel_roblox_open && !this.right_panel_terminal_open && !this.right_panel_preview_open && this.subagent_view.is_none() {
                                                         this.right_panel_open = false;
                                                     } else {
                                                         this.subagent_view = None;
                                                         this.right_panel_changes_open = false;
                                                         this.right_panel_media_open = false;
                                                         this.right_panel_roblox_open = false;
+                                                        this.right_panel_terminal_open = false;
+                                                        this.right_panel_preview_open = false;
                                                         this.right_panel_open = true;
                                                     }
                                                     cx.notify();

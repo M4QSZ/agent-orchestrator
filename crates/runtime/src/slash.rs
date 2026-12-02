@@ -40,6 +40,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("inbox", "Abrir bandeja Triage de chats activos (permisos, diffs listos y errores)"),
     ("compare", "Comparativa A/B ciega de 2 modelos con voto y síntesis: /compare <prompt>"),
     ("publish", "Git Publish (Commit / Push / Draft PR desde cualquier rama)"),
+    ("make-tool", "Crear integración para una app o API (CLI-Anything JSON CLI + SKILL.md o MCP con mcp-builder): /make-tool <app o API>"),
+    ("trust", "Workspace Trust para `.cockpit/hooks.json` y sandbox SO: /trust [on|off|status|list]"),
+    ("terminal", "Abrir/cerrar consola PTY ligera del worktree"),
+    ("preview", "Abrir/cerrar Live Preview desacoplable (0 MB WebView)"),
 ];
 
 pub fn parse(text: &str) -> Option<(&str, &str)> {
@@ -74,6 +78,10 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "triage" | "bandeja" => "inbox",
         "comparar" | "ab" => "compare",
         "pr" | "commit" | "publicar" => "publish",
+        "crear-tool" | "crear-mcp" | "maketool" => "make-tool",
+        "confiar" | "sandbox" => "trust",
+        "term" | "shell" | "consola" => "terminal",
+        "vista" | "live-preview" => "preview",
         x => x,
     };
     COMMANDS
@@ -129,6 +137,27 @@ pub fn build_verify_play_prompt(objective: &str) -> String {
     )
 }
 
+/// Construye el flujo `/make-tool <app o API>` que elige entre `CLI-Anything` (CLI JSON + SKILL.md)
+/// o `mcp-builder` (servidor MCP registrado en Cockpit).
+pub fn build_make_tool_prompt(target: &str) -> String {
+    let clean = target.trim();
+    let subject = if clean.is_empty() {
+        "la aplicación o API que indique el usuario (pregúntale cuál si no la mencionó)"
+    } else {
+        clean
+    };
+    format!(
+        "[Make-Tool · CLI-Anything + MCP Builder]\n\
+         Objetivo: Crear una integración limpia y reutilizable en Cockpit para: {subject}.\n\n\
+         Sigue este flujo:\n\
+         1. **Decide el formato óptimo (ahorro de tokens):**\n\
+            - Si es una **app de escritorio local sin API live** (p. ej. OBS, GIMP, Audacity, Inkscape, LibreOffice, Kdenlive): carga la skill `cli-anything` vía `cockpit_use_skill(name:\"cli-anything\")`. Primero verifica si ya existe en `cli-anything-hub`; si no, crea `cli-anything-<app>` con salida `--json`, pruébalo y guárdalo como skill con `cockpit_save_skill` (0 tokens de schema en reposo).\n\
+            - Si es una **API externa, base de datos o servicio interactivo con estado**: carga la skill `mcp-builder` vía `cockpit_use_skill(name:\"mcp-builder\")`. Crea el servidor MCP (Python FastMCP o TS SDK), valida higiene `stdio` + smoke test real y regístralo con `cockpit_add_connection` + `cockpit_sync_antigravity`.\n\
+            - **No dupliques puentes ya integrados en Cockpit:** revisa primero `cockpit_list_connections`; si ya existe un puente oficial (p. ej. `roblox-studio`, `blender`, `chrome-devtools`, `excel`, `figma`, `notion`, `godot-mcp`), simplemente actívalo con `cockpit_toggle_bridge` o `cockpit_settings`.\n\
+         2. Verifica con un test real antes de entregar y resume en pocas líneas cómo usarlo o desactivarlo."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +181,10 @@ mod tests {
         assert_eq!(parse("/riesgo"), Some(("radar", "")));
         assert_eq!(parse("/recuperar 48"), Some(("recover", "48")));
         assert_eq!(parse("/recover"), Some(("recover", "")));
+        assert_eq!(parse("/make-tool obs"), Some(("make-tool", "obs")));
+        assert_eq!(parse("/crear-mcp stripe"), Some(("make-tool", "stripe")));
+        assert!(build_make_tool_prompt("OBS").contains("cli-anything"));
+        assert!(build_make_tool_prompt("OBS").contains("mcp-builder"));
         assert_eq!(parse("/my-skill"), None);
         assert_eq!(parse("hola /help"), None);
         assert_eq!(parse("/home/user/code"), None);

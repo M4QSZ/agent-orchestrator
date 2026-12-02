@@ -68,3 +68,25 @@ fn parses_ram_pct_from_remote_resources_label() {
     );
     assert_eq!(parse_resources_ram_pct("Midiendo recursos…"), None);
 }
+
+#[test]
+fn local_dispatch_rejects_empty_prompt_and_serializes_request() {
+    let err = dispatch_local("   ", None, None, None, None, None, None, false).unwrap_err();
+    assert!(err.contains("Missing `prompt`"));
+    let req = LocalDispatchRequest {
+        id: orchestrator_core::AgentId::new(),
+        thread_id: orchestrator_core::AgentId::new(),
+        prompt: "Ejecuta pruebas".into(),
+        project: Some("C:/Demo".into()),
+        title: Some("Demo".into()),
+        model: Some("auto".into()),
+        effort: Some("high".into()),
+        profile: Some(orchestrator_core::PermissionProfile::AcceptEdits),
+        focus: true,
+        created_at_ms: 12345,
+    };
+    let json = serde_json::to_vec(&req).unwrap();
+    let back: LocalDispatchRequest = serde_json::from_slice(&json).unwrap();
+    assert_eq!(back.prompt, "Ejecuta pruebas");
+    assert!(back.focus);
+}

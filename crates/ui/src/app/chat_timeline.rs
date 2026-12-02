@@ -5,14 +5,18 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_chat_timeline(&self, thread: &ChatThread, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
-        let spine_col = if is_dark { rgba(0xffffff1a) } else { rgba(0x00000016) };
-        let tick_idle = if is_dark { rgba(0xffffff52) } else { rgba(0x00000042) };
-        let tick_landmark = if is_dark { rgba(0xffffff7e) } else { rgba(0x00000068) };
-        let tick_modified = if is_dark { rgba(0xffffff9e) } else { rgba(0x00000080) };
-        let hover_row_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000a) };
-        let active_mono = if is_dark { rgb(0xf4f4f5) } else { rgb(0x18181b) };
-        let active_halo = rgba(0xffffff18);
-        let chevron_hover = if is_dark { rgba(0xffffff14) } else { rgba(0x0000000e) };
+        let pal = crate::theme::current_palette();
+        let primary_rgb = pal.primary;
+        let with_alpha = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
+        let spine_col = pal.hairline;
+        let tick_idle = with_alpha(pal.fg, if is_dark { 0.30 } else { 0.26 });
+        let tick_landmark = with_alpha(pal.fg, if is_dark { 0.52 } else { 0.44 });
+        let tick_modified = with_alpha(primary_rgb, if is_dark { 0.72 } else { 0.68 });
+        let tick_error = with_alpha(pal.err, if is_dark { 0.88 } else { 0.84 });
+        let hover_row_bg = pal.row_hover;
+        let active_mono = primary_rgb;
+        let active_halo = with_alpha(primary_rgb, 0.16);
+        let chevron_hover = pal.row_hover;
 
         let near_bottom = self.chat_list_state.is_following_tail()
             || self.chat_list_state.is_scrolled_to_end().unwrap_or(false)
@@ -281,13 +285,13 @@ impl AgentCockpitApp {
                             (0.86 + prox * 0.14).min(1.0)
                         };
                         let base_col: gpui::Rgba = if is_slot_running {
-                            if is_dark { rgb(0xffffff) } else { rgb(0x09090b) }
+                            primary_rgb
                         } else if is_act {
                             active_mono
                         } else {
                             match slot.kind {
                                 SlotKind::Running => active_mono,
-                                SlotKind::Error => tick_landmark,
+                                SlotKind::Error => tick_error,
                                 SlotKind::Modified => tick_modified,
                                 SlotKind::Normal => {
                                     if slot.is_landmark {

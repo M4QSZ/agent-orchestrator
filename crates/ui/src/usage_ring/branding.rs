@@ -224,13 +224,8 @@ pub fn brand_accent_for_model(kind: AgentKind, model_hint: &str, is_dark: bool) 
     }
 }
 
-/// Resuelve el elemento visual de marca para una combinación específica de motor y modelo.
-pub fn provider_mark_for_model(
-    kind: AgentKind,
-    model_hint: &str,
-    color: gpui::Rgba,
-    size: f32,
-) -> gpui::AnyElement {
+/// Clave canónica de la marca real del modelo/agente (no del distribuidor/CLI).
+pub fn provider_brand_key(kind: AgentKind, model_hint: &str) -> &'static str {
     let lower = model_hint.to_ascii_lowercase();
     if lower.contains("gemini")
         || lower == "google"
@@ -241,24 +236,24 @@ pub fn provider_mark_for_model(
                 || lower.contains("carbon")
                 || lower.contains("flash")))
     {
-        return gemini_four_color_mark(size);
+        return "gemini";
     }
-    let bytes: &'static [u8] = if lower.contains("copilot") {
-        include_bytes!("../../assets/providers/copilot.svg")
+    if lower.contains("copilot") {
+        "copilot"
     } else if lower.contains("deepseek") {
-        include_bytes!("../../assets/providers/deepseek.svg")
+        "deepseek"
     } else if lower.contains("kimi") || lower.contains("moonshot") {
-        include_bytes!("../../assets/providers/kimi.svg")
+        "kimi"
     } else if lower.contains("qwen") || lower.contains("qwq") {
-        include_bytes!("../../assets/providers/qwen.svg")
+        "qwen"
     } else if lower.contains("glm")
         || lower.contains("zhipu")
         || lower.contains("z-ai")
         || lower.contains("chatglm")
     {
-        include_bytes!("../../assets/providers/zhipu.svg")
+        "zhipu"
     } else if lower.contains("nemotron") || lower.contains("nvidia") {
-        include_bytes!("../../assets/providers/nvidia.svg")
+        "nvidia"
     } else if lower.contains("claude")
         || lower.contains("anthropic")
         || lower.contains("haiku")
@@ -266,21 +261,21 @@ pub fn provider_mark_for_model(
         || lower.contains("opus")
         || lower.contains("fable")
     {
-        include_bytes!("../../assets/providers/claude.svg")
+        "claude"
     } else if lower.contains("gemma") {
-        include_bytes!("../../assets/providers/gemma.svg")
+        "gemma"
     } else if lower.contains("llama") || lower.contains("meta/") || lower.contains("meta-") {
-        include_bytes!("../../assets/providers/meta.svg")
+        "meta"
     } else if lower.contains("mistral")
         || lower.contains("codestral")
         || lower.contains("devstral")
         || lower.contains("mixtral")
     {
-        include_bytes!("../../assets/providers/mistral.svg")
+        "mistral"
     } else if lower.contains("cohere") || lower.contains("command-") || lower.contains("north-") {
-        include_bytes!("../../assets/providers/cohere.svg")
+        "cohere"
     } else if lower.contains("ernie") || lower.contains("baidu") {
-        include_bytes!("../../assets/providers/baidu.svg")
+        "baidu"
     } else if lower.contains("gpt")
         || lower.contains("openai")
         || lower.contains("codex")
@@ -288,20 +283,50 @@ pub fn provider_mark_for_model(
         || lower.starts_with("o3")
         || lower.starts_with("o4")
     {
-        include_bytes!("../../assets/providers/openai.svg")
+        "openai"
     } else if lower.contains("grok") || lower.contains("xai") || lower.contains("x-ai") {
-        include_bytes!("../../assets/providers/xai.svg")
+        "xai"
     } else if lower.contains("groq") {
-        include_bytes!("../../assets/providers/groq.svg")
+        "groq"
     } else if lower.contains("openrouter") {
-        include_bytes!("../../assets/providers/openrouter.svg")
+        "openrouter"
     } else {
         match kind {
-            AgentKind::ClaudeCode => include_bytes!("../../assets/providers/claude.svg"),
-            AgentKind::CodexCli => include_bytes!("../../assets/providers/openai.svg"),
-            AgentKind::Antigravity => return antigravity_four_color_mark(size),
-            AgentKind::OpenCode => include_bytes!("../../assets/providers/opencode.svg"),
+            AgentKind::ClaudeCode => "claude",
+            AgentKind::CodexCli => "openai",
+            AgentKind::Antigravity => "antigravity",
+            AgentKind::OpenCode => "opencode",
         }
+    }
+}
+
+/// Resuelve el elemento visual de marca para una combinación específica de motor y modelo.
+pub fn provider_mark_for_model(
+    kind: AgentKind,
+    model_hint: &str,
+    color: gpui::Rgba,
+    size: f32,
+) -> gpui::AnyElement {
+    let bytes: &'static [u8] = match provider_brand_key(kind, model_hint) {
+        "gemini" => return gemini_four_color_mark(size),
+        "antigravity" => return antigravity_four_color_mark(size),
+        "copilot" => include_bytes!("../../assets/providers/copilot.svg"),
+        "deepseek" => include_bytes!("../../assets/providers/deepseek.svg"),
+        "kimi" => include_bytes!("../../assets/providers/kimi.svg"),
+        "qwen" => include_bytes!("../../assets/providers/qwen.svg"),
+        "zhipu" => include_bytes!("../../assets/providers/zhipu.svg"),
+        "nvidia" => include_bytes!("../../assets/providers/nvidia.svg"),
+        "claude" => include_bytes!("../../assets/providers/claude.svg"),
+        "gemma" => include_bytes!("../../assets/providers/gemma.svg"),
+        "meta" => include_bytes!("../../assets/providers/meta.svg"),
+        "mistral" => include_bytes!("../../assets/providers/mistral.svg"),
+        "cohere" => include_bytes!("../../assets/providers/cohere.svg"),
+        "baidu" => include_bytes!("../../assets/providers/baidu.svg"),
+        "openai" => include_bytes!("../../assets/providers/openai.svg"),
+        "xai" => include_bytes!("../../assets/providers/xai.svg"),
+        "groq" => include_bytes!("../../assets/providers/groq.svg"),
+        "openrouter" => include_bytes!("../../assets/providers/openrouter.svg"),
+        _ => include_bytes!("../../assets/providers/opencode.svg"),
     };
     gpui::svg()
         .data(bytes)

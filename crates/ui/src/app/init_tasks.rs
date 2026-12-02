@@ -135,7 +135,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 fast_tick = has_auto_resume
                     || !active_timers.is_empty()
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
-                let should_refresh_quotas = !hidden_after
+                let should_refresh_quotas = !crate::showcase_mode() && !hidden_after
                     && wants_quota_tick
                     && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(600);
                 if should_refresh_quotas {

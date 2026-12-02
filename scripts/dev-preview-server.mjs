@@ -2,7 +2,7 @@
 /**
  * Servidor local de vista previa para Cockpit (puerto 3000).
  * Sirve la web de descarga + mockup fiel (`web/`) en `/`,
- * el Observatorio de Telemetría (`docs/cockpit-observatory.html`) en `/observatory`
+ * un Observatorio ficticio (`web/observatory.html`) en `/observatory`
  * y `/health` en JSON sin dependencias externas de npm.
  */
 
@@ -14,10 +14,9 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const WEB_DIR = path.join(ROOT_DIR, "web");
-const DOCS_DIR = path.join(ROOT_DIR, "docs");
-const OBSERVATORY_HTML = path.join(DOCS_DIR, "cockpit-observatory.html");
+const OBSERVATORY_HTML = path.join(WEB_DIR, "observatory.html");
 const PORT = Number(process.env.PORT || 3000);
-const HOST = "0.0.0.0";
+const HOST = "127.0.0.1";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -61,16 +60,6 @@ const server = http.createServer((req, res) => {
     fs.statSync(webCandidate).isFile()
   ) {
     serveFile(res, webCandidate);
-    return;
-  }
-
-  const docsCandidate = path.resolve(DOCS_DIR, rel);
-  if (
-    docsCandidate.startsWith(DOCS_DIR + path.sep) &&
-    fs.existsSync(docsCandidate) &&
-    fs.statSync(docsCandidate).isFile()
-  ) {
-    serveFile(res, docsCandidate);
     return;
   }
 

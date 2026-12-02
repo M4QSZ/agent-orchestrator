@@ -9,6 +9,10 @@ pub(super) fn handle_offload(args: &Value) -> Value {
     let peer = args.get("peer").and_then(Value::as_str);
     let project = args.get("project").and_then(Value::as_str);
     let thread_id = args.get("thread_id").and_then(Value::as_str);
+    let title = args.get("title").and_then(Value::as_str);
+    let model = args.get("model").and_then(Value::as_str);
+    let effort = args.get("effort").and_then(Value::as_str);
+    let focus = args.get("focus").and_then(Value::as_bool).unwrap_or(false);
     let max_turns = args
         .get("max_turns")
         .and_then(Value::as_u64)
@@ -19,6 +23,14 @@ pub(super) fn handle_offload(args: &Value) -> Value {
                 return err_text("Missing `prompt` for `cockpit_offload(action:'dispatch')`.".into());
             }
             match crate::offload::dispatch_to_peer_ex(prompt, peer, project, thread_id, None) {
+                Ok(val) => ok_text(serde_json::to_string_pretty(&val).unwrap_or_default()),
+                Err(e) => err_text(e),
+            }
+        }
+        "dispatch_local" => {
+            match crate::offload::dispatch_local(
+                prompt, project, thread_id, title, model, effort, None, focus,
+            ) {
                 Ok(val) => ok_text(serde_json::to_string_pretty(&val).unwrap_or_default()),
                 Err(e) => err_text(e),
             }

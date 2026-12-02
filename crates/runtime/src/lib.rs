@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod agent_runner;
+pub mod app_settings;
 pub mod attachments;
 pub mod bridges;
 pub mod cli_filter;
@@ -18,6 +19,7 @@ pub mod proton_vpn;
 pub mod router;
 pub mod skills;
 pub mod voice;
+pub mod live_voice;
 pub mod workspace_state;
 
 pub use orchestrator::{OrchestratorCommand, OrchestratorHandle, OrchestratorRuntime};
@@ -67,7 +69,10 @@ pub mod diff_radar;
 pub mod offload;
 pub mod long_run;
 pub mod http_client;
+pub mod embedded_terminal;
+pub mod live_preview;
 pub mod memory_db;
+pub mod memory_semantic;
 pub mod presets;
 pub mod research;
 pub mod personal_tools;

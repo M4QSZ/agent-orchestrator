@@ -485,7 +485,7 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
-                        gpui_kit::component::clipboard::Clipboard::new(copy_key)
+                        crate::app::CockpitClipboard::new(copy_key)
                             .xsmall()
                             .tooltip("Copiar tabla (Markdown)")
                             .value(md_copy),

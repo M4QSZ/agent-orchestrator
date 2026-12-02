@@ -169,11 +169,45 @@ fn humanize_other_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             hint: "Detén el Playtest (Stop) en Roblox Studio antes de ejecutar cambios en modo Edit.",
         };
     }
+    if (msg_low.contains("server datamodel is not available in edit mode")
+        || msg_low.contains("client datamodel is not available in edit mode"))
+        && entry
+            .tool
+            .as_deref()
+            .is_none_or(|t| t.contains("roblox"))
+    {
+        return HumanSummary {
+            tag: "Roblox · Edit",
+            title: "Roblox Studio está en modo Edit (Client/Server solo existen en Play)".into(),
+            hint: "Usa `datamodel_type:\"Edit\"` en modo Edit, o inicia Playtest antes de consultar `Client`/`Server`.",
+        };
+    }
+    if msg_low.contains("not inside a directory approved for uploads") {
+        return HumanSummary {
+            tag: "Roblox · Open Cloud",
+            title: "Carpeta no aprobada para subir archivos en Roblox Studio".into(),
+            hint: "Añade esa carpeta en Roblox Studio -> Assistant MCP Permissions (directorios aprobados para uploads).",
+        };
+    }
     if msg_low.contains("studio_id") && msg_low.contains("not connected") {
         return HumanSummary {
             tag: "Roblox · Sesión",
             title: "La instancia de Roblox Studio se desconectó o recargó".into(),
             hint: "Confirma que el place siga abierto en Studio; la IA debe refrescar con `list_roblox_studios`.",
+        };
+    }
+    if (msg_low.contains("open cloud")
+        || msg_low.contains("assistant mcp permissions")
+        || (msg_low.contains("scope") && msg_low.contains("has not been granted")))
+        && entry
+            .tool
+            .as_deref()
+            .is_none_or(|t| t.contains("roblox") || t.contains("open_cloud"))
+    {
+        return HumanSummary {
+            tag: "Roblox · Open Cloud",
+            title: "Faltan permisos Open Cloud en Roblox Studio".into(),
+            hint: "Activa los scopes requeridos en Roblox Studio -> Assistant MCP Permissions (o usa herramientas locales Edit/execute_luau).",
         };
     }
     const NET_MARKERS: &[&str] = &[

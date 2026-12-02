@@ -254,3 +254,92 @@ fn mint_risk_scoring_and_tool_poisoning_scanner_detect_attacks() {
         .is_none()
     );
 }
+
+#[test]
+fn workspace_trust_detects_untrusted_approves_and_flags_modified_hooks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = dir.path().join("trusted_workspaces.json");
+    let repo = dir.path().join("cloned-repo");
+    std::fs::create_dir_all(repo.join(".cockpit")).unwrap();
+
+    // Without hooks.json, no approval is needed.
+    assert_eq!(check_workspace_trust_in(&store, &repo), TrustStatus::NoExecutableHooks);
+
+    // Adding executable on_file_edit hook triggers Untrusted.
+    let hooks_path = repo.join(".cockpit").join("hooks.json");
+    std::fs::write(
+        &hooks_path,
+        r#"{"on_file_edit":[{"glob":"**/*.rs","command":"echo hi"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(check_workspace_trust_in(&store, &repo), TrustStatus::Untrusted);
+
+    // Explicit approval makes it Trusted.
+    trust_workspace_in(&store, &repo).unwrap();
+    assert_eq!(check_workspace_trust_in(&store, &repo), TrustStatus::Trusted);
+
+    // Modifying hooks.json (e.g., via git pull) invalidates trust.
+    std::fs::write(
+        &hooks_path,
+        r#"{"on_file_edit":[{"glob":"**/*.rs","command":"echo altered"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(check_workspace_trust_in(&store, &repo), TrustStatus::HooksModified);
+
+    assert!(untrust_workspace_in(&store, &repo).unwrap());
+    assert_eq!(check_workspace_trust_in(&store, &repo), TrustStatus::Untrusted);
+}
+
+#[test]
+fn sandbox_runs_hidden_command_and_lifecycle_hooks_respect_trust_and_block_rules() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join(".cockpit")).unwrap();
+    std::fs::write(
+        dir.path().join(".cockpit").join("hooks.json"),
+        r#"{
+            "pre_tool_use_hooks": [
+                { "matcher": "danger_*", "type": "block", "message": "Declarative stop" }
+            ],
+            "post_tool_use": [
+                { "matcher": "*", "type": "note", "message": "audit-logged" },
+                { "matcher": "*", "type": "command", "command": "echo should-skip-untrusted" }
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    // Declarative block works even without Workspace Trust.
+    assert!(check_pre_tool_use(dir.path(), "danger_rm", &json!({})).is_err());
+
+    // PostToolUse emits note and skips untrusted shell command cleanly.
+    let outcome = run_lifecycle_hooks(dir.path(), HookEvent::PostToolUse, "fs_patch", &json!({}));
+    assert!(outcome.notes.iter().any(|n| n == "audit-logged"));
+    if std::env::var("COCKPIT_TRUST_ALL").ok().as_deref() != Some("1") {
+        assert_eq!(outcome.untrusted_skipped, 1);
+    }
+
+    // Sandboxed command executes cleanly and sets COCKPIT_SANDBOX=1.
+    let cmd = if cfg!(windows) {
+        "echo %COCKPIT_SANDBOX%"
+    } else {
+        "echo $COCKPIT_SANDBOX"
+    };
+    let out = run_sandboxed_command(dir.path(), cmd, &[], SandboxPolicy::default()).unwrap();
+    assert!(out.success(), "stderr={}", out.stderr);
+    assert!(out.stdout.trim().contains('1'), "stdout={}", out.stdout);
+
+    // PreCompact hook fires during compact_context::build_with_cwd.
+    std::fs::write(
+        dir.path().join(".cockpit").join("hooks.json"),
+        r#"{ "pre_compact": [{ "matcher": "*", "type": "note", "message": "keep-decisions" }] }"#,
+    )
+    .unwrap();
+    let turns = [crate::compact_context::HistoryTurn {
+        user: true,
+        text: "Build feature X",
+        error: None,
+        edited_file: None,
+    }];
+    let cap = crate::compact_context::build_with_cwd(&turns, 0, "next", Some(dir.path()));
+    assert!(cap.text.contains("keep-decisions"), "cap={}", cap.text);
+}

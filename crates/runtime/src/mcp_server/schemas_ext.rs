@@ -227,13 +227,17 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["status", "dispatch", "chats", "watch", "game_mode"],
-                        "description": "Default 'status'. 'chats' lists local+remote chats & RAM; 'watch' tracks a thread_id's progress; 'dispatch' starts/continues a remote chat; 'game_mode' reads/toggles Modo Juego."
+                        "enum": ["status", "dispatch", "dispatch_local", "chats", "watch", "game_mode"],
+                        "description": "Default 'status'. 'chats' lists local+remote chats & RAM; 'watch' tracks a thread_id's progress; 'dispatch' starts/continues a remote chat on a paired PC; 'dispatch_local' opens a new visible local chat (or continues thread_id) in Cockpit on THIS PC (great for parallel tasks or fresh context handoffs); 'game_mode' reads/toggles Modo Juego."
                     },
                     "prompt": { "type": "string", "description": "Task or message to evaluate or dispatch." },
                     "peer": { "type": "string", "description": "Optional peer label/id/origin filter." },
-                    "project": { "type": "string", "description": "Optional remote project directory." },
-                    "thread_id": { "type": "string", "description": "Optional chat thread_id to watch or continue on the remote peer." },
+                    "project": { "type": "string", "description": "Optional project directory (local or remote)." },
+                    "thread_id": { "type": "string", "description": "Optional chat thread_id to watch or continue." },
+                    "title": { "type": "string", "description": "Optional chat title when creating a new local chat via 'dispatch_local'." },
+                    "model": { "type": "string", "description": "Optional model id/label override for 'dispatch_local' (omit or 'auto' for Auto routing)." },
+                    "effort": { "type": "string", "description": "Optional reasoning effort ('low'|'medium'|'high'|'max') for 'dispatch_local'." },
+                    "focus": { "type": "boolean", "description": "For 'dispatch_local': switch active tab to the new/target chat (default false)." },
                     "max_turns": { "type": "integer", "description": "Max recent turns to return for 'chats'/'watch' (default 3, max 12)." },
                     "enabled": { "type": "boolean", "description": "For action='game_mode', set true/false (omit to read)." },
                     "force": { "type": "boolean", "description": "Default false." }
@@ -258,6 +262,7 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["status", "run", "traces"], "description": "'status' returns recorded benchmarks + subagent ranking; 'traces' analyzes traces/trace_log.jsonl behavioral fingerprints; 'run' executes real probes." },
+                    "include_live_usage": { "type": "boolean", "description": "For status, query current account quotas (default true). Set false for an offline ranking." },
                     "models": {
                         "type": "array",
                         "description": "Optional list of `engine/model` strings to benchmark when action='run' (defaults to a representative cross-engine set).",

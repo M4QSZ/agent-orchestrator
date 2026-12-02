@@ -41,9 +41,51 @@ pub fn build_ui_audit_luau(target_path: Option<&str>, min_tap_px: u32) -> Result
     let min_tap = min_tap_px.clamp(20, 96);
     let root_setup = if let Some(p) = target_path.map(str::trim).filter(|s| !s.is_empty()) {
         let resolve = build_resolve_instance_luau(p)?;
-        format!("{resolve}local _roots = {{ inst }}\n")
+        let raw_lit = escape_luau_string(p);
+        let stripped = p
+            .strip_prefix("game.")
+            .unwrap_or(p)
+            .strip_prefix("Players.LocalPlayer.PlayerGui.")
+            .or_else(|| p.strip_prefix("PlayerGui."))
+            .or_else(|| p.strip_prefix("StarterGui."))
+            .unwrap_or(p.strip_prefix("game.").unwrap_or(p));
+        let rel_lit = escape_luau_string(stripped);
+        format!(
+            "local _roots = {{}}\n\
+             local _targetNotFound = nil\n\
+             local _okDirect, _directInst = pcall(function()\n{resolve}return inst\nend)\n\
+             if _okDirect and _directInst then\n\
+               table.insert(_roots, _directInst)\n\
+             else\n\
+               local function _walkFrom(base, relPath)\n\
+                 if not base then return nil end\n\
+                 local cur = base\n\
+                 for seg in string.gmatch(relPath, \"[^%.]+\") do\n\
+                   cur = cur and cur:FindFirstChild(seg)\n\
+                 end\n\
+                 return cur or base:FindFirstChild(relPath, true)\n\
+               end\n\
+               local _lp = Players.LocalPlayer\n\
+               local _pg = _lp and _lp:FindFirstChildOfClass(\"PlayerGui\")\n\
+               local _okSg, _sg = pcall(function() return game:GetService(\"StarterGui\") end)\n\
+               local _found = _walkFrom(_pg, {rel_lit}) or _walkFrom(_okSg and _sg or nil, {rel_lit})\n\
+               if _found then\n\
+                 table.insert(_roots, _found)\n\
+               else\n\
+                 local _avail = {{}}\n\
+                 local _scanRoot = _pg or (_okSg and _sg or nil)\n\
+                 if _scanRoot then\n\
+                   for _, ch in ipairs(_scanRoot:GetChildren()) do\n\
+                     if ch:IsA(\"ScreenGui\") then table.insert(_avail, ch.Name) end\n\
+                   end\n\
+                 end\n\
+                 _targetNotFound = string.format(\"No se encontró target_path '%s' en PlayerGui/StarterGui. Disponibles: %s\", {raw_lit}, (#_avail > 0 and table.concat(_avail, \", \") or \"(ninguno)\"))\n\
+               end\n\
+             end\n"
+        )
     } else {
         "local _roots = {}\n\
+         local _targetNotFound = nil\n\
          if RunService:IsRunning() and RunService:IsClient() then\n\
            local lp = Players.LocalPlayer\n\
            local pg = lp and lp:FindFirstChildOfClass(\"PlayerGui\")\n\
@@ -113,6 +155,9 @@ pub fn build_ui_audit_luau(target_path: Option<&str>, min_tap_px: u32) -> Result
          local function pushIssue(sev, kind, path, otherPath, detail)\n\
            if #issues >= MAX_ISSUES then return end\n\
            table.insert(issues, {{ severity = sev, kind = kind, path = path, other_path = otherPath, detail = detail }})\n\
+         end\n\
+         if _targetNotFound then\n\
+           pushIssue(\"warn\", \"target_not_found\", \"PlayerGui\", nil, _targetNotFound)\n\
          end\n\
          local screenGuis = {{}}\n\
          local seenSg = {{}}\n\
@@ -810,6 +855,8 @@ mod tests {
         assert!(ui_code.contains("FindFirstChild(\"MainHUD\")"));
         assert!(ui_code.contains("AbsolutePosition") && ui_code.contains("AbsoluteSize"));
         assert!(ui_code.contains("UIAspectRatioConstraint") && ui_code.contains("TextFits"));
+        let bare_ui = build_ui_audit_luau(Some("Pantalla"), 44).unwrap();
+        assert!(bare_ui.contains("pcall(function()") && bare_ui.contains("_walkFrom(_pg") && bare_ui.contains("target_not_found"));
         let ui_json = r#"Result: {"viewport":[1280,720],"gui_inset":[58,0],"screen_guis_scanned":1,"elements_scanned":14,"issues":[{"severity":"error","kind":"overlap","path":"StarterGui.MainHUD.PlayBtn","other_path":"StarterGui.MainHUD.ShopBtn","detail":"Solape 42% (50x24 px) con StarterGui.MainHUD.ShopBtn"},{"severity":"warn","kind":"missing_aspect_or_scale","path":"StarterGui.MainHUD.Banner","detail":"Size Offset fijo (320,80) sin UIAspectRatioConstraint/UIScale/Layout"}]}"#;
         let ui_rep = parse_ui_audit_output(ui_json, "Client").unwrap();
         assert_eq!(ui_rep.datamodel, "Client");

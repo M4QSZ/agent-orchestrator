@@ -93,6 +93,11 @@ pub fn expand_skills_in_prompt_scoped(
                                 "### Skill: {} (folder: `{base}`)\n{body}",
                                 skill.name
                             ));
+                        } else if let Some(body) = super::builtins::builtin_skill_body(&skill.name) {
+                            blocks.push(format!(
+                                "### Skill: {} (Cockpit builtin)\n{body}",
+                                skill.name
+                            ));
                         }
                     }
                     rewritten.push_str(&format!("(skill: {}){suffix}", skill.name));
@@ -119,15 +124,21 @@ pub fn expand_named_skill(skill_name: &str, working_dir: &Path) -> Option<String
     let skill = discover_skills(working_dir)
         .into_iter()
         .find(|s| s.name.eq_ignore_ascii_case(skill_name))?;
-    let text = std::fs::read_to_string(&skill.path).ok()?;
-    let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
-    let base = skill
-        .path
-        .parent()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    if let Ok(text) = std::fs::read_to_string(&skill.path) {
+        let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+        let base = skill
+            .path
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        return Some(format!(
+            "### Active Skill: {} (folder: `{base}`)\n{body}",
+            skill.name
+        ));
+    }
+    let body = super::builtins::builtin_skill_body(&skill.name)?;
     Some(format!(
-        "### Active Skill: {} (folder: `{base}`)\n{body}",
+        "### Active Skill: {} (Cockpit builtin)\n{body}",
         skill.name
     ))
 }

@@ -1,7 +1,5 @@
 //! Renderizado de la vista detallada de un equipo remoto (hilos, turnos y compositor).
 
-use gpui_kit::component::clipboard::Clipboard;
-
 use super::super::*;
 use super::{element_key, profile_label, status_dot};
 

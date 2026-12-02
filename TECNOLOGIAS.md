@@ -83,7 +83,7 @@ Configurable vía `COCKPIT_MEDIA_STUDIO_DIR` o `media-studio/scripts/pyproject.t
 - **Audio, MIR y Síntesis**: `librosa`, `soundfile`, `midiutil`, `music21`, `basic-pitch`, `pedalboard`, `matchering`, `FluidSynth`, `LilyPond`, `Faust DSP` / `DawDreamer`, `HTDemucs`.
 
 ### 5.3 Blender 3D, Roblox y Unity
-- **Blender 3D**: Scripts Python headless (`asset_polish_roblox.py`, `cloud_image_to_3d.py`, `pbr_fetch.py`), Google Colab (`triposr_colab.ipynb`), modelos Image-to-3D cloud (`Hunyuan3D-2.1`, `TRELLIS.2`, `TripoSG`, `SF3D`, `InstantMesh`, `TripoSR`).
+- **Blender 3D**: Scripts Python headless (`asset_polish_roblox.py`, `cloud_image_to_3d.py`) + caché PBR nativa en Rust (`crates/runtime/src/blender_audit/pbr.rs`), Google Colab (`triposr_colab.ipynb`), modelos Image-to-3D cloud (`Hunyuan3D-2.1`, `TRELLIS.2`, `TripoSG`, `SF3D`, `InstantMesh`, `TripoSR`).
 - **Roblox**: `StudioMCP.exe --stdio` (Explorer en vivo), `Rojo`, `Rokit`, `Selene`, `StyLua`, `Lune`, `Luau`.
 - **Unity 6**: Auditor estático de C#, inspección de `manifest.json` (URP/HDRP/Built-in, Input System, UniTask, Animancer, VContainer, R3, NGO/FishNet), ejecución headless `-batchmode -nographics -runTests`.
 
@@ -102,7 +102,7 @@ Configurable vía `COCKPIT_MEDIA_STUDIO_DIR` o `media-studio/scripts/pyproject.t
 |---|---|---|
 | **Windows Native APIs** | FFI `shell32`, `user32` (`SetCurrentProcessExplicitAppUserModelID`, `LoadImageW`, `EnumThreadWindows`, bandeja del sistema, `CREATE_NO_WINDOW = 0x0800_0000`, UI Automation) | `crates/ui/src/windows_shell.rs`, `tray.rs`, `pc_control.rs`, `pc_overlay.rs` |
 | **Instalador Windows** | Inno Setup 6 (`iscc`) + `winget` | `scripts/installer.iss`, `scripts/build-installer.ps1` |
-| **Auto-actualización** | PowerShell (`pwsh`) | `scripts/apply-self-update.ps1` |
+| **Auto-actualización** | Nativo en Rust (`--apply-update`) | `crates/runtime/src/updater/self_update.rs` |
 | **Soporte Linux** | Bash (`setup-linux.sh`) | `scripts/setup-linux.sh` |
 | **CI/CD y Releases** | GitHub Actions (`windows-latest`, `dtolnay/rust-toolchain`, `Swatinem/rust-cache`, `softprops/action-gh-release`) | `.github/workflows/release.yml` |
 | **Caché de compilación Rust** | `sccache` (detección automática en `RUSTC_WRAPPER`) | `crates/runtime/src/offload/` |

@@ -207,6 +207,7 @@ fn append_readonly_rules(
         "mcp(cockpit/cockpit_add_connection)",
         "mcp(cockpit/cockpit_toggle_bridge)",
         "mcp(cockpit/cockpit_remove_connection)",
+        "mcp(cockpit/cockpit_settings)",
         "mcp(cockpit/cockpit_add_model)",
         "mcp(cockpit/cockpit_save_skill)",
         "mcp(cockpit/cockpit_sync_antigravity)",

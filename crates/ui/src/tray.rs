@@ -224,6 +224,9 @@ mod win {
     /// (including hidden in the `^` system tray), restores and focuses it instead of spawning a
     /// duplicate process that would mark active turns as interrupted.
     pub fn acquire_single_instance_or_activate_existing() -> bool {
+        if std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_some() {
+            return true;
+        }
         let mutex_name = utf16_z("Local\\CockpitAgentOrchestratorSingleInstance");
         unsafe {
             let handle = CreateMutexW(null(), 0, mutex_name.as_ptr());
@@ -342,6 +345,9 @@ mod win {
     }
 
     pub fn init_tray(main_hwnd: isize) {
+        if std::env::var_os("COCKPIT_ALLOW_MULTI_INSTANCE").is_some() {
+            return;
+        }
         if main_hwnd != 0 {
             MAIN_HWND.store(main_hwnd, Ordering::Release);
             orchestrator_runtime::pc_overlay::register_cockpit_window(main_hwnd);

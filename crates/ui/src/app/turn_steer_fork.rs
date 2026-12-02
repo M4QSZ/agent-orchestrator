@@ -412,6 +412,7 @@ impl AgentCockpitApp {
                 needs_attention: None,
                 action_plan: None,
                 action_plan_collapsed: false,
+                marathon: None,
             },
         );
         self.switch_to_thread(new_tid, window, cx);

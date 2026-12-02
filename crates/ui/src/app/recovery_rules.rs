@@ -174,6 +174,7 @@ impl AgentCockpitApp {
                         needs_attention: None,
                         action_plan: None,
                         action_plan_collapsed: false,
+                        marathon: None,
                     };
                     restored.refresh_cached_images();
                     this.threads.insert(0, restored);

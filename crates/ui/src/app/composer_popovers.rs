@@ -5,27 +5,37 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_permissions_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let access = self.current_access();
-        let is_dark = cx.theme().is_dark();
+        let lang = self.ui_language;
         let view = cx.entity().clone();
 
-        let pill_bg = if is_dark { rgba(0xffffff09) } else { rgba(0x00000005) };
-        let pill_border = if is_dark { rgba(0xffffff16) } else { rgba(0x00000012) };
         let access_color = cx.theme().muted_foreground;
         let (access_name, access_icon, tip) = match access {
             PermissionProfile::SafeReadOnly => (
-                "Lectura",
+                crate::i18n::tr(lang, "Read", "Lectura"),
                 LucideIconName::Eye,
-                "Permisos de este chat: Lectura · Solo lee y planea, sin tocar archivos",
+                crate::i18n::tr(
+                    lang,
+                    "Chat permissions: Read · Reads and plans without touching files",
+                    "Permisos de este chat: Lectura · Solo lee y planea, sin tocar archivos",
+                ),
             ),
             PermissionProfile::AcceptEdits => (
-                "Editar",
+                crate::i18n::tr(lang, "Edit", "Editar"),
                 LucideIconName::ShieldCheck,
-                "Permisos de este chat: Editar · Modifica archivos del proyecto",
+                crate::i18n::tr(
+                    lang,
+                    "Chat permissions: Edit · Modifies project files",
+                    "Permisos de este chat: Editar · Modifica archivos del proyecto",
+                ),
             ),
             PermissionProfile::FullAutoBypass => (
                 "Turbo",
                 LucideIconName::Zap,
-                "Permisos de este chat: Turbo · Control total sin pedir permiso (terminal, apps y archivos)",
+                crate::i18n::tr(
+                    lang,
+                    "Chat permissions: Turbo · Full control without asking (terminal, apps & files)",
+                    "Permisos de este chat: Turbo · Control total sin pedir permiso (terminal, apps y archivos)",
+                ),
             ),
         };
 
@@ -39,9 +49,6 @@ impl AgentCockpitApp {
                     .xsmall()
                     .ghost()
                     .rounded_full()
-                    .bg(pill_bg)
-                    .border_1()
-                    .border_color(pill_border)
                     .tooltip(tip)
                     .child(
                         h_flex()
@@ -55,50 +62,64 @@ impl AgentCockpitApp {
             .content(move |_, _, pop_cx| {
                 let dark_now = pop_cx.theme().is_dark();
                 let pal = floating_palette(dark_now);
+                let theme_pal = crate::theme::current_palette();
                 let fg = pop_cx.theme().foreground;
                 let muted = pop_cx.theme().muted_foreground;
+                let primary = pop_cx.theme().primary;
                 let row_hover = pal.row_hover;
+                let sel_bg = gpui::Hsla {
+                    alpha: if theme_pal.high_contrast { 0.22 } else if dark_now { 0.13 } else { 0.10 },
+                    ..primary
+                };
+                let sel_border = gpui::Hsla {
+                    alpha: if theme_pal.high_contrast { 0.85 } else { 0.0 },
+                    ..primary
+                };
+                let transparent = gpui::Hsla { alpha: 0.0, ..primary };
                 let profiles = [
                     (
                         PermissionProfile::SafeReadOnly,
                         LucideIconName::Eye,
-                        "Lectura",
-                        "Solo lee y planea · no toca archivos ni terminal",
+                        crate::i18n::tr(lang, "Read", "Lectura"),
+                        crate::i18n::tr(lang, "Read & plan only · never edits files or terminal", "Solo lee y planea · no toca archivos ni terminal"),
                     ),
                     (
                         PermissionProfile::AcceptEdits,
                         LucideIconName::ShieldCheck,
-                        "Editar",
-                        "Edita archivos del proyecto directamente",
+                        crate::i18n::tr(lang, "Edit", "Editar"),
+                        crate::i18n::tr(lang, "Edits project files directly", "Edita archivos del proyecto directamente"),
                     ),
                     (
                         PermissionProfile::FullAutoBypass,
                         LucideIconName::Zap,
                         "Turbo",
-                        "Control total sin pedir permiso: terminal, apps y PC",
+                        crate::i18n::tr(lang, "Full control without asking: terminal, apps & PC", "Control total sin pedir permiso: terminal, apps y PC"),
                     ),
                 ];
 
                 v_flex()
                     .w(px(286.))
                     .gap(px(2.))
-                    .child(menu_section_header("PERMISOS DE ESTE CHAT", muted))
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "CHAT PERMISSIONS", "PERMISOS DE ESTE CHAT"),
+                        muted,
+                    ))
                     .children(profiles.into_iter().enumerate().map(|(ix, (prof, ic, title, desc))| {
                         let is_sel = access == prof;
                         let v = view.clone();
                         h_flex()
                             .id(("pick-access", ix))
                             .w_full()
-                            .px_2p5()
+                            .px_2()
                             .py(px(7.))
-                            .gap_2p5()
-                            .rounded(px(9.))
+                            .gap_2()
+                            .rounded(px(9.5))
                             .border_1()
-                            .border_color(if is_sel { pal.row_active_border } else { rgba(0x00000000) })
-                            .when(is_sel, |d| d.bg(pal.row_active))
-                            .items_start()
+                            .border_color(if is_sel { sel_border } else { transparent })
+                            .bg(if is_sel { sel_bg } else { transparent })
+                            .items_center()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
+                            .when(!is_sel, |d| d.hover(move |s| s.bg(row_hover)))
                             .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                 v.update(cx, |this, cx| {
                                     this.set_access(prof);
@@ -106,40 +127,52 @@ impl AgentCockpitApp {
                                 });
                                 pop.dismiss(window, cx);
                             }))
+                            .when(is_sel, |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .w(px(3.))
+                                        .h(px(22.))
+                                        .rounded_full()
+                                        .bg(primary),
+                                )
+                            })
                             .child(
-                                div()
-                                    .pt(px(2.))
-                                    .child(Icon::new(ic).size(px(13.)).text_color(if is_sel { fg } else { muted })),
+                                Icon::new(ic).size(px(13.5)).text_color(if is_sel {
+                                    primary
+                                } else {
+                                    muted
+                                }),
                             )
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(px(2.))
+                                    .gap(px(1.5))
                                     .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(if is_sel { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM })
-                                                    .text_color(if is_sel { fg } else { gpui::Hsla { alpha: 0.9, ..fg } })
-                                                    .child(title),
-                                            )
-                                            .when(is_sel, |r| {
-                                                r.child(menu_pill_badge("Activo", true, false, dark_now, fg, muted))
-                                            }),
+                                        div()
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .font_weight(if is_sel { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM })
+                                            .text_color(if is_sel { fg } else { gpui::Hsla { alpha: 0.9, ..fg } })
+                                            .child(title),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(10.5))
-                                            .text_color(gpui::Hsla { alpha: 0.78, ..muted })
+                                            .line_height(px(14.5))
+                                            .text_color(if theme_pal.high_contrast { muted } else { gpui::Hsla { alpha: 0.78, ..muted } })
                                             .whitespace_normal()
                                             .child(desc),
                                     ),
                             )
+                            .when(is_sel, |row| {
+                                row.child(
+                                    Icon::new(LucideIconName::Check)
+                                        .size(px(13.))
+                                        .text_color(primary),
+                                )
+                            })
                     }))
             })
     }
@@ -220,46 +253,52 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_prompt_structure_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let primary = cx.theme().primary;
         let busy = self.structuring_prompt_ai;
         let notice = self.prompt_opt_notice.clone();
-        let btn_bg = if busy {
-            if is_dark { rgba(0x3b82f626) } else { rgba(0x3b82f618) }
-        } else if is_dark {
-            rgba(0xffffff0c)
+        let btn_bg: gpui::Hsla = if busy {
+            gpui::Hsla { alpha: if is_dark { 0.18 } else { 0.14 }, ..primary }
         } else {
-            rgba(0x00000008)
+            gpui::rgb_to_hsla(pal.pill_bg)
         };
-        let btn_border = if busy {
-            if is_dark { rgba(0x60a5fa66) } else { rgba(0x2563eb44) }
-        } else if is_dark {
-            rgba(0xffffff1a)
+        let btn_border: gpui::Hsla = if busy {
+            gpui::Hsla { alpha: 0.45, ..primary }
         } else {
-            rgba(0x00000014)
+            gpui::rgb_to_hsla(pal.border)
         };
         let view = cx.entity().clone();
         let tip = notice
             .clone()
-            .unwrap_or_else(|| "Estructurar u optimizar prompt (Local $0 · IA ES · IA → Inglés -25% tok)".into());
+            .unwrap_or_else(|| "Limpiar y estructurar prompt (Local $0 · IA ES · IA → Inglés -25% tok)".into());
 
         style_menu_popover(
             Popover::new("comp-structure-popover")
                 .anchor(Anchor::BottomRight),
-            cx.theme().is_dark(),
+            is_dark,
         )
             .trigger(
                 Button::new("comp-structure-btn")
                     .xsmall()
                     .ghost()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .p_0()
                     .rounded_full()
                     .bg(btn_bg)
                     .border_1()
                     .border_color(btn_border)
                     .tooltip(tip)
                     .child(if busy {
-                        Spinner::new().xsmall().into_any_element()
+                        crate::usage_ring::orbital_arc(
+                            "comp-structure-arc",
+                            12.5,
+                            cx.theme().primary,
+                            is_dark,
+                        )
                     } else {
                         Icon::new(LucideIconName::Sparkles)
-                            .xsmall()
+                            .size(px(12.5))
                             .text_color(cx.theme().muted_foreground)
                             .into_any_element()
                     }),
@@ -289,14 +328,42 @@ impl AgentCockpitApp {
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v_local.update(cx, |this, cx| {
                                             let cur = this.prompt_input.read(cx).value().to_string();
-                                            let next = router::structure_prompt_zero_cost(&cur);
-                                            if next != cur {
-                                                workspace_state::save_composer_draft_async(next.clone());
+                                            let proj_dir = this.current_project();
+                                            let out = router::structure_prompt_zero_cost_in_dir(
+                                                &cur,
+                                                Some(proj_dir.as_path()),
+                                            );
+                                            if out.changed {
+                                                workspace_state::save_composer_draft_async(out.structured.clone());
                                                 this.prompt_input.update(cx, |i, cx| {
-                                                    i.set_value(&next, window, cx);
+                                                    i.set_value(&out.structured, window, cx);
                                                 });
+                                                let mut parts = vec!["Local ($0)".to_string()];
+                                                if out.task_count > 1 {
+                                                    parts.push(format!("{} tareas", out.task_count));
+                                                }
+                                                if out.resolved_file_count > 0 {
+                                                    parts.push(format!("{} ruta(s) resuelta(s)", out.resolved_file_count));
+                                                } else if out.file_count > 0 {
+                                                    parts.push(format!("{} archivo(s)", out.file_count));
+                                                }
+                                                if out.original_est_tokens > out.structured_est_tokens
+                                                    && out.original_est_tokens > 0
+                                                {
+                                                    let pct = ((out.original_est_tokens - out.structured_est_tokens) * 100)
+                                                        / out.original_est_tokens;
+                                                    if pct > 0 {
+                                                        parts.push(format!(
+                                                            "~{}→{} tok (-{pct}%)",
+                                                            out.original_est_tokens,
+                                                            out.structured_est_tokens
+                                                        ));
+                                                    }
+                                                }
+                                                this.prompt_opt_notice = Some(parts.join(" · "));
+                                            } else {
+                                                this.prompt_opt_notice = Some("Prompt ya limpio y estructurado".into());
                                             }
-                                            this.prompt_opt_notice = Some("Estructurado local ($0)".into());
                                             cx.notify();
                                         });
                                         pop.dismiss(window, cx);
@@ -314,7 +381,7 @@ impl AgentCockpitApp {
                                                             .gap_2()
                                                             .items_center()
                                                             .child(Icon::new(LucideIconName::Zap).size(px(13.)).text_color(muted))
-                                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(gpui::Hsla { alpha: 0.92, ..fg }).child("Estructurar local ($0)")),
+                                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(gpui::Hsla { alpha: 0.92, ..fg }).child("Limpiar y estructurar ($0)")),
                                                     )
                                                     .child(menu_pill_badge("Instantáneo", false, false, dark_now, fg, muted)),
                                             )
@@ -324,7 +391,7 @@ impl AgentCockpitApp {
                                                     .text_size(px(10.5))
                                                     .text_color(gpui::Hsla { alpha: 0.78, ..muted })
                                                     .whitespace_normal()
-                                                    .child("Ordena en GOAL / FILES / CONSTRAINTS / VERIFY sin gastar tokens."),
+                                                    .child("Quita relleno, divide tareas sin duplicar y resuelve rutas reales del proyecto."),
                                             ),
                                     ),
                             )

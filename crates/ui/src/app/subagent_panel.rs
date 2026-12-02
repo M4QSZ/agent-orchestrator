@@ -187,7 +187,7 @@ impl AgentCockpitApp {
                                     )
                                 })
                                 .child(
-                                    gpui_kit::component::clipboard::Clipboard::new((id_prefix, 9999usize))
+                                    Clipboard::new((id_prefix, 9999usize))
                                         .xsmall()
                                         .tooltip("Copiar lista de archivos")
                                         .value(copy_all),
@@ -278,7 +278,7 @@ impl AgentCockpitApp {
                                                     }),
                                             )
                                             .child(
-                                                gpui_kit::component::clipboard::Clipboard::new((id_prefix, ix + 1000))
+                                                Clipboard::new((id_prefix, ix + 1000))
                                                     .xsmall()
                                                     .tooltip("Copiar ruta")
                                                     .value(rel_copy),
@@ -349,7 +349,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .child(
-                                gpui_kit::component::clipboard::Clipboard::new("subagent-report-copy")
+                                Clipboard::new("subagent-report-copy")
                                     .xsmall()
                                     .tooltip("Copiar reporte del subagente")
                                     .value(format_subagent_session_report(session)),
@@ -535,6 +535,7 @@ impl AgentCockpitApp {
                                                 is_dark,
                                                 cx.theme().foreground,
                                                 muted,
+                                                cx.theme().primary,
                                             )
                                         })),
                                 )

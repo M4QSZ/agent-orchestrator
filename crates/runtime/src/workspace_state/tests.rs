@@ -80,6 +80,8 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         simple_fast_mode: false,
         theme_preset: "tokyo-night".into(),
         theme_monochrome_accent: true,
+        theme_high_contrast: true,
+        ui_language: "en".into(),
         threads: vec![SavedThread {
             id: "00000000-0000-0000-0000-000000000001".into(),
             title: "Refactor UI".into(),
@@ -118,6 +120,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             worktree: None,
             action_plan: None,
             action_plan_collapsed: false,
+            marathon: None,
             turns: [
                 "Rate limit reached on OTPM; try again in 23s",
                 "HTTP 403: network_edge_blocked · unsupported region",
@@ -235,6 +238,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             worktree: None,
             action_plan: None,
             action_plan_collapsed: false,
+            marathon: None,
             turns: (0..6).map(make_turn).collect(),
         }],
         ..Default::default()

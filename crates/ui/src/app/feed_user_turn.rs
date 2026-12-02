@@ -241,10 +241,10 @@ impl AgentCockpitApp {
                                                 status_txt.replace("⏳ ", "")
                                             };
                                             let can_send_steer_now = !steer_seen && !thread_interrupting;
-                                            let send_bg = if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) };
-                                            let send_border = if is_dark { rgba(0xffffff22) } else { rgba(0x00000018) };
-                                            let send_hover_bg = if is_dark { rgb(0xececf1) } else { rgb(0x18181c) };
-                                            let send_hover_fg = if is_dark { rgb(0x121215) } else { rgb(0xffffff) };
+                                            let send_bg = pal.pill_bg;
+                                            let send_border = pal.border;
+                                            let send_hover_bg = pal.primary;
+                                            let send_hover_fg = pal.primary_fg;
                                             let fg_col = cx.theme().foreground;
                                             col.child(
                                                 h_flex()
@@ -258,8 +258,8 @@ impl AgentCockpitApp {
                                                             .py_0p5()
                                                             .rounded_full()
                                                             .border_1()
-                                                            .border_color(if is_dark { rgba(0xffffff18) } else { rgba(0x00000014) })
-                                                            .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                            .border_color(pal.border)
+                                                            .bg(pal.pill_bg)
                                                             .child(if steer_seen {
                                                                 Icon::new(LucideIconName::Check)
                                                                     .size(px(10.5))
@@ -336,7 +336,7 @@ impl AgentCockpitApp {
                                                         .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
                                                         .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).text_color(muted).child(part.label.clone()))
                                                         .child(
-                                                            gpui_kit::component::clipboard::Clipboard::new(("user-part-single", turn.id))
+                                                            Clipboard::new(("user-part-single", turn.id))
                                                                 .xsmall()
                                                                 .tooltip("Copiar este apartado")
                                                                 .value(part.content.clone()),
@@ -380,7 +380,7 @@ impl AgentCockpitApp {
                                             )
                                         })
                                         .child(
-                                            gpui_kit::component::clipboard::Clipboard::new(("user-turn-copy", turn.id))
+                                            Clipboard::new(("user-turn-copy", turn.id))
                                                 .xsmall()
                                                 .tooltip("Copiar prompt")
                                                 .value(shown_text.clone()),

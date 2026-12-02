@@ -1,10 +1,9 @@
 //! Estadísticas de 7 días de OpenCode (`stats --json` / tabla) y cuota en vivo de GitHub Copilot.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use orchestrator_core::AgentKind;
 
-use super::profiles::{base_command, platform_shell, shell_flag};
 use super::types::{ModelTokenStat, PlanQuotaWindow};
 
 fn parse_compact_count(raw: &str) -> u64 {
@@ -147,17 +146,15 @@ pub fn parse_github_copilot_quota_json(raw: &str) -> Option<(String, Vec<PlanQuo
 pub(super) fn read_github_copilot_quota(
     proxy: Option<&str>,
 ) -> Option<(String, Vec<PlanQuotaWindow>)> {
-    let mut tok_cmd = Command::new(platform_shell());
+    let (gh_prog, gh_args) = crate::agent_runner::resolve_executable_for_pty(
+        "gh",
+        &["auth".into(), "token".into()],
+    );
+    let mut tok_cmd = crate::bridges::hidden_console_command(&gh_prog, &gh_args);
     tok_cmd
-        .args([shell_flag(), "gh auth token"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        tok_cmd.creation_flags(0x0800_0000);
-    }
     let tok_out = tok_cmd.output().ok()?;
     let token = String::from_utf8_lossy(&tok_out.stdout).trim().to_string();
     if token.is_empty() {
@@ -262,19 +259,34 @@ pub(super) fn read_opencode_stats_7d(
     profile: Option<&str>,
     proxy: Option<&str>,
 ) -> Vec<ModelTokenStat> {
-    let mut cmd = base_command(AgentKind::OpenCode, profile, proxy);
-    cmd.args([
-        shell_flag(),
-        "opencode stats --models --cost --days 7 --json --limit 25",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+    let raw_args: Vec<String> = [
+        "stats",
+        "--models",
+        "--cost",
+        "--days",
+        "7",
+        "--json",
+        "--limit",
+        "25",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect();
+    let (oc_prog, oc_args) =
+        crate::agent_runner::resolve_executable_for_pty("opencode", &raw_args);
+    let mut cmd = crate::bridges::hidden_console_command(&oc_prog, &oc_args);
+    for (k, v) in super::profiles::env_for(AgentKind::OpenCode, profile) {
+        cmd.env(k, v);
     }
+    if let Some(p) = proxy {
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            cmd.env(k, p);
+        }
+        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let Ok(out) = cmd.output() else {
         return Vec::new();
     };

@@ -102,11 +102,12 @@ pub(super) const SW_HIDE: i32 = 0;
 pub(super) const SW_RESTORE: i32 = 9;
 pub(super) const SWP_NOSIZE: u32 = 0x0001;
 pub(super) const SWP_NOMOVE: u32 = 0x0002;
+pub(super) const SWP_NOZORDER: u32 = 0x0004;
 pub(super) const SWP_NOACTIVATE: u32 = 0x0010;
+pub(super) const SWP_HIDEWINDOW: u32 = 0x0080;
 
 pub(super) const EVENT_OBJECT_CREATE: u32 = 0x8000;
 pub(super) const EVENT_OBJECT_SHOW: u32 = 0x8002;
-pub(super) const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
 pub(super) const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 pub(super) const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 pub(super) const OBJID_WINDOW: i32 = 0;

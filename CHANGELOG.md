@@ -2,6 +2,23 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Workspace Trust & Hook Sandbox:** Per-project approval with SHA-256 tamper detection for `.cockpit/hooks.json`, composer 1-click trust banner, `/trust` command, secret-scrubbed env, and OS-specific hook isolation (macOS Seatbelt & Linux Bubblewrap for FS/network; Windows Job Objects for RAM/process caps).
+- **Wired Lifecycle Hooks Engine:** Runtime triggers for `SessionStart`, `PreToolUse`, `PostToolUse`, `OnFileEdit`, `PermissionRequest`, `PreCompact`, `SubagentStart`, `SubagentStop`, and `Stop` with `command`, `http`, `mcp` (with recursion & trust guards), `block`, and `note` handlers.
+- **MCP Stateless HTTP JSON-RPC & Tasks:** `/mcp` + `/.well-known/mcp.json` (`server/discover`), `--mcp-http [port]` standalone mode, `tasks/list|get|cancel`, and `cockpit://security/trust` resource (stateless JSON-RPC without SSE/OAuth 2.1).
+- **Multi-Language Code Intel & Stateful Multiline Diff Highlighting:** Structural extractors expanded to 20+ languages (adding Luau/Lua, Go, C/C++, C#, Swift, Markdown, TOML/YAML/JSON, SQL, CSS, Shell), symbol-level `fs_read_range(symbol)` and `fs_patch(symbol)`, and stateful multiline syntax highlighting (`/* ... */`, `r#"..."#`, `` `...` ``, `"""..."""`) in unified & split diffs.
+- **Hybrid BM25 + Feature-Hashed Vector Memory & Code Search:** Zero-dependency 256-dim bilingual ES/EN feature-hashed vectors with Reciprocal Rank Fusion (RRF) over SQLite FTS5 plus incremental codebase symbol indexing (`cockpit_memory(action:"code_search")`).
+- **Live Voice (BYOK) Top Visual HUD, Unified Composer Action & EN/ES Toggle:** Real-time Gemini Live API audio (`cpal`) with floating top animated audio HUD, minimalist first-run/settings modal, unified Send/Voice primary button, Compass steer icon, `EN`/`ES` UI language switch, lazy per-worktree PTY command console (`/terminal`), detachable 0-MB preview panel (`/preview`), and WCAG AAA High Contrast mode across all 18 themes.
+
+### Fixed
+- Sidebar row hover actions (`actions_mask_bg`) now adapt cleanly to the active theme's sidebar palette instead of hardcoded RGBs.
+- De-cluttered top-right header to show only the quota indicator; moved current-session token stats into the refreshed **Usage & Real Limits** modal with cleaner billion (`B`) formatting and refined 2×2 cards.
+- Chat feed now spans full height behind the floating bottom dock/composer instead of clipping text on contact.
+- Removed nested scroll clipping in the `Archivos modificados` card so every file row is visible and clickable.
+- Expanded right-panel resize range up to `78%` of viewport width and adapted the Stop button to the active theme.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

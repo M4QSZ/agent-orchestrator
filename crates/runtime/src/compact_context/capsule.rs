@@ -167,6 +167,22 @@ pub fn build_with_cwd(
             }
         }
     }
+    if let Some(dir) = cwd
+        && dir.join(".cockpit").join("hooks.json").is_file()
+    {
+        let out_hook = crate::hooks::run_lifecycle_hooks(
+            dir,
+            crate::hooks::HookEvent::PreCompact,
+            "compact_context",
+            &serde_json::json!({
+                "pending_turns": pending.len(),
+                "original_bytes": original_bytes,
+            }),
+        );
+        if let Some(note) = out_hook.format_notes() {
+            append(&mut out, "Hook PreCompact", &note, 360);
+        }
+    }
     if out == HEADING {
         out.clear();
     }

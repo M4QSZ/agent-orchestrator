@@ -23,6 +23,11 @@ impl AgentCockpitApp {
         prompt_override: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Never hot-failover between paid engines (e.g. Gemini <-> Sol) on a network/power outage:
+        // when the user's internet drops, switching providers only burns both quotas blindly.
+        if is_transient_network_drop(err_text) {
+            return false;
+        }
         if prompt_override.is_none() && !router::is_failover_trigger(err_text) {
             return false;
         }
@@ -195,12 +200,26 @@ impl AgentCockpitApp {
             .unwrap_or(&[]);
         let rate_limit = workspace_state::parse_rate_limit_resume_utc(err_text, windows);
         let is_net_drop = rate_limit.is_none() && is_transient_network_drop(err_text);
+        if is_net_drop {
+            // Do NOT blindly auto-retry in 3s on network/power drops — pause to protect quota
+            // until the user explicitly resumes when power/internet is stable.
+            if let Some(thread) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                thread.auto_resume_at = None;
+                thread.auto_resume_prompt = None;
+                thread.queue_paused = true;
+                thread.needs_attention = Some(
+                    "Conexión perdida · pausado para proteger cuota (usa /resume al volver)".to_string(),
+                );
+                if let Some(turn) = thread.turns.get_mut(turn_ix) {
+                    turn.status_reason = Some(
+                        "Conexión perdida · pausado para proteger cuota".to_string(),
+                    );
+                }
+            }
+            return false;
+        }
         let (resume_ts, reason_label) = match rate_limit {
             Some(pair) => pair,
-            None if is_net_drop => (
-                chrono::Utc::now().timestamp() + 3,
-                "Corte de conexión · reintento automático en 3s".to_string(),
-            ),
             None => return false,
         };
         let Some(thread) = self.threads.iter_mut().find(|t| t.id == thread_id) else {

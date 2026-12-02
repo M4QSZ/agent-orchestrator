@@ -128,12 +128,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                 let search_input_ui = search_input.clone();
                 let search_input_clear = search_input.clone();
                 let has_search = !search_q.is_empty();
+                let pal = crate::theme::current_palette();
+                let primary = pop_cx.theme().primary;
                 let provider_tabs: [(Option<&'static str>, &'static str, Option<&'static str>, Option<gpui::Rgba>); 5] = [
                     (None, "Todos", None, None),
                     (Some("claude"), "Claude", Some("claude"), Some(kind_accent(AgentKind::ClaudeCode, is_dark))),
                     (Some("codex"), "Codex", Some("openai"), Some(kind_accent(AgentKind::CodexCli, is_dark))),
                     (Some("agy"), "AGY", Some("gemini"), Some(kind_accent(AgentKind::Antigravity, is_dark))),
-                    (Some("free"), "Gratis", Some("free"), Some(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) })),
+                    (Some("free"), "Gratis", Some("free"), Some(pal.ok)),
                 ];
                 let show_claude = matches!(active_provider, None | Some("claude"));
                 let show_codex = matches!(active_provider, None | Some("codex"));
@@ -154,186 +156,225 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             || !oc_other_active.is_empty()
                             || !oc_go_inactive.is_empty()));
 
-                // Stage 2: Linear/Raycast minimal drill-down model selector (316px, matches Stage 1)
+                let pinned_active: Option<(usize, ActiveModel)> = if active_provider.is_none()
+                    && !has_search
+                    && !auto_mode
+                {
+                    selected_ix.and_then(|ix| {
+                        models_list.get(ix).and_then(|m| {
+                            if m.kind != AgentKind::ClaudeCode {
+                                Some((ix, m.clone()))
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                } else {
+                    None
+                };
+
+                // Stage 2: Raycast/Linear-style borderless command search + flat filter pills + crisp rows
                 v_flex()
-                    .w(px(320.))
-                    .max_h(px(476.))
-                    .p(px(2.))
-                    .gap_2()
+                    .w(px(346.))
+                    .max_h(px(486.))
+                    .gap_1p5()
                     .child(
-                        v_flex()
+                        // Unified top search bar (back + borderless search input + clear + benchmark shortcut)
+                        h_flex()
                             .w_full()
-                            .gap_1p5()
+                            .h(px(34.))
+                            .px_1()
+                            .pb_1p5()
+                            .border_b_1()
+                            .border_color(hairline)
+                            .items_center()
+                            .gap_1()
                             .child(
-                                h_flex()
-                                    .w_full()
+                                div()
+                                    .id("model-stage2-back")
+                                    .flex_shrink_0()
+                                    .size(px(24.))
+                                    .rounded(px(7.))
+                                    .flex()
                                     .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .id("model-stage2-back")
-                                                    .size(px(24.))
-                                                    .rounded(px(8.))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .cursor_pointer()
-                                                    .hover(move |s| s.bg(hover_bg))
-                                                    .tooltip(|w, cx| make_wrapped_tooltip("Volver a ajustes del modelo".into(), w, cx))
-                                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
-                                                        view_back.update(cx, |this, cx| {
-                                                            this.model_picker_browse = false;
-                                                            cx.notify();
-                                                        });
-                                                    }))
-                                                    .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.)).text_color(muted)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.5))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child("Modelos"),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .id("pop-open-bench-btn")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded(px(8.))
-                                            .items_center()
-                                            .gap_1()
-                                            .cursor_pointer()
-                                            .text_size(px(10.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(muted)
-                                            .hover(move |s| s.bg(hover_bg).text_color(fg))
-                                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
-                                                view_cmp.update(cx, |this, cx| {
-                                                    this.model_picker_browse = false;
-                                                    this.active_modal = Some(ActiveModal::Usage);
-                                                    this.refresh_all_accounts_telemetry(cx);
-                                                    cx.notify();
-                                                });
-                                                dismiss(pop, window, cx);
-                                            }))
-                                            .child("Comparativa")
-                                            .child(Icon::new(LucideIconName::ExternalLink).size(px(10.5))),
-                                    ),
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                    .tooltip(|w, cx| make_wrapped_tooltip("Volver a ajustes del modelo".into(), w, cx))
+                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                        view_back.update(cx, |this, cx| {
+                                            this.model_picker_browse = false;
+                                            cx.notify();
+                                        });
+                                    }))
+                                    .child(Icon::new(LucideIconName::ChevronLeft).size(px(14.))),
                             )
+                            .child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
                             .child(
-                                // Integrated search pill (icon + borderless input + clear inside one frame)
-                                h_flex()
-                                    .w_full()
-                                    .h(px(30.))
-                                    .px_2p5()
-                                    .rounded(px(10.))
-                                    .bg(surface_subtle)
-                                    .border_1()
-                                    .border_color(hairline)
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&search_input_ui).xsmall().appearance(false)),
+                            )
+                            .when(has_search, |bar| {
+                                bar.child(
+                                    div()
+                                        .id("clear-model-search")
+                                        .flex_shrink_0()
+                                        .size(px(20.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_color(muted)
+                                        .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                        .on_click(pop_cx.listener(move |_, _, window, cx| {
+                                            search_input_clear.update(cx, |i, cx| i.set_value("", window, cx));
+                                        }))
+                                        .child(Icon::new(LucideIconName::Close).size(px(11.))),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("pop-open-bench-btn")
+                                    .flex_shrink_0()
+                                    .size(px(24.))
+                                    .rounded(px(7.))
+                                    .flex()
                                     .items_center()
-                                    .gap_1p5()
-                                    .child(Icon::new(LucideIconName::Search).size(px(12.5)).text_color(muted))
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                    .tooltip(|w, cx| {
+                                        make_wrapped_tooltip(
+                                            "Comparativa y cuotas reales".into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                        view_cmp.update(cx, |this, cx| {
+                                            this.model_picker_browse = false;
+                                            this.active_modal = Some(ActiveModal::Usage);
+                                            this.refresh_all_accounts_telemetry(cx);
+                                            cx.notify();
+                                        });
+                                        dismiss(pop, window, cx);
+                                    }))
+                                    .child(Icon::new(LucideIconName::ExternalLink).size(px(12.))),
+                            ),
+                    )
+                    .child(
+                        // Flat borderless provider filter chips (zero nested box chrome)
+                        h_flex()
+                            .w_full()
+                            .px_0p5()
+                            .items_center()
+                            .gap(px(3.))
+                            .children(provider_tabs.into_iter().enumerate().map(|(pi, (pkey, plabel, pslug, pdot))| {
+                                let is_on = active_provider == pkey;
+                                let vp = view.clone();
+                                let icon_col = pdot.unwrap_or(pal.fg);
+                                let tab_bg: gpui::Hsla = if is_on {
+                                    gpui::Hsla {
+                                        alpha: if pal.high_contrast { 0.24 } else if is_dark { 0.15 } else { 0.12 },
+                                        ..primary
+                                    }
+                                } else {
+                                    gpui::Hsla { alpha: 0.0, ..primary }
+                                };
+                                let tab_border: gpui::Hsla = if is_on && pal.high_contrast {
+                                    gpui::Hsla { alpha: 0.85, ..primary }
+                                } else {
+                                    gpui::Hsla { alpha: 0.0, ..primary }
+                                };
+                                h_flex()
+                                    .id(("model-prov-tab", pi))
+                                    .flex_1()
+                                    .py(px(4.5))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(tab_border)
+                                    .bg(tab_bg)
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .when(!is_on, |d| d.hover(move |s| s.bg(hover_bg)))
+                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                        vp.update(cx, |this, cx| {
+                                            this.model_provider_tab = pkey;
+                                            cx.notify();
+                                        });
+                                    }))
+                                    .when_some(pslug, |tab, slug| {
+                                        let mark = if slug == "free" {
+                                            Icon::new(LucideIconName::Sparkles)
+                                                .size(px(11.))
+                                                .text_color(gpui::rgb_to_hsla(icon_col))
+                                                .into_any_element()
+                                        } else {
+                                            crate::usage_ring::provider_mark_by_slug(slug, icon_col, 11.)
+                                        };
+                                        tab.child(mark)
+                                    })
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(Input::new(&search_input_ui).xsmall().appearance(false)),
-                                    )
-                                    .when(has_search, |bar| {
-                                        bar.child(
-                                            div()
-                                                .id("clear-model-search")
-                                                .size(px(18.))
-                                                .rounded_full()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .hover(move |s| s.bg(hover_bg))
-                                                .on_click(pop_cx.listener(move |_, _, window, cx| {
-                                                    search_input_clear.update(cx, |i, cx| i.set_value("", window, cx));
-                                                }))
-                                                .child(Icon::new(LucideIconName::Close).size(px(11.)).text_color(muted)),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                // Segmented provider pill bar
-                                h_flex()
-                                    .w_full()
-                                    .p(px(2.))
-                                    .rounded(px(10.))
-                                    .bg(surface_subtle)
-                                    .border_1()
-                                    .border_color(hairline)
-                                    .items_center()
-                                    .gap(px(2.))
-                                    .children(provider_tabs.into_iter().enumerate().map(|(pi, (pkey, plabel, pslug, pdot))| {
-                                        let is_on = active_provider == pkey;
-                                        let vp = view.clone();
-                                        let icon_col = pdot.unwrap_or(if is_dark { rgb(0xe4e4e7) } else { rgb(0x27272a) });
-                                        h_flex()
-                                            .id(("model-prov-tab", pi))
-                                            .flex_1()
-                                            .py(px(3.5))
-                                            .rounded(px(8.))
-                                            .border_1()
-                                            .border_color(if is_on { hairline_strong } else { rgba(0x00000000) })
-                                            .bg(if is_on { surface_elevated } else { rgba(0x00000000) })
-                                            .items_center()
-                                            .justify_center()
-                                            .gap_1()
-                                            .cursor_pointer()
-                                            .when(!is_on, |d| d.hover(move |s| s.bg(hover_bg)))
-                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
-                                                vp.update(cx, |this, cx| {
-                                                    this.model_provider_tab = pkey;
-                                                    cx.notify();
-                                                });
-                                            }))
-                                            .when_some(pslug, |tab, slug| {
-                                                let mark = if slug == "free" {
-                                                    Icon::new(LucideIconName::Sparkles)
-                                                        .size(px(11.))
-                                                        .text_color(gpui::rgb_to_hsla(icon_col))
-                                                        .into_any_element()
-                                                } else {
-                                                    crate::usage_ring::provider_mark_by_slug(slug, icon_col, 11.)
-                                                };
-                                                tab.child(mark)
+                                            .text_size(px(10.5))
+                                            .line_height(px(14.))
+                                            .font_weight(if is_on {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
                                             })
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .font_weight(if is_on {
-                                                        gpui::FontWeight::SEMIBOLD
-                                                    } else {
-                                                        gpui::FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if is_on { fg } else { muted })
-                                                    .child(plabel),
-                                            )
-                                    })),
-                            ),
+                                            .text_color(if is_on { fg } else { muted })
+                                            .child(plabel),
+                                    )
+                            })),
                     )
                     .child(
                         div()
                             .id("model-pop-scroll")
                             .w_full()
-                            .max_h(px(310.))
+                            .max_h(px(344.))
                             .overflow_y_scroll()
                             .pr_1()
+                            .py(px(2.))
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .gap_1p5()
+                                    .gap_1()
+                                    .when_some(pinned_active, |col, (sel_ix, sel_m)| {
+                                        col.child(
+                                            v_flex()
+                                                .w_full()
+                                                .pb_1()
+                                                .border_b_1()
+                                                .border_color(hairline)
+                                                .gap(px(2.))
+                                                .child(
+                                                    div()
+                                                        .px_2()
+                                                        .pt_0p5()
+                                                        .text_size(px(9.5))
+                                                        .line_height(px(13.))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(muted)
+                                                        .child("ACTUAL"),
+                                                )
+                                                .child(render_model_picker_row(
+                                                    &col_ctx,
+                                                    sel_ix,
+                                                    sel_m,
+                                                    None,
+                                                    "pick-model-cur",
+                                                    pop_cx,
+                                                )),
+                                        )
+                                    })
                                     .when(!has_any_visible, |col| {
                                         col.child(
                                             div()
@@ -355,22 +396,22 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         col.child(render_model_picker_col(&col_ctx, "Antigravity", "Cuenta Google · Gemini", "antigravity", kind_accent(AgentKind::Antigravity, is_dark), agy_items, pop_cx))
                                     })
                                     .when(show_free && !oc_zen_free.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", "Gratis ($0 · opencode/*)", "opencode", if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", "Gratis ($0 · opencode/*)", "opencode", if pal.monochrome { pal.primary } else if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))
                                     })
                                     .when(show_free && !oc_openrouter.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenRouter", "Gratis :free / API", "openrouter", if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "OpenRouter", "Gratis :free / API", "openrouter", if pal.monochrome { pal.fg } else if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
                                     })
                                     .when(show_free && !oc_copilot.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", "Free 0x · github-copilot/*", "copilot", if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", "Free 0x · github-copilot/*", "copilot", if pal.monochrome { pal.sel } else if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
                                     })
                                     .when(show_free && !oc_groq.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "Groq", "Inferencia rápida · groq/*", "groq", if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "Groq", "Inferencia rápida · groq/*", "groq", if pal.monochrome { pal.warn } else if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
                                     })
                                     .when(show_free && !oc_other_active.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "Google API / Otros", "google/* y rutas custom", "gemini", if is_dark { rgb(0x77a7ff) } else { rgb(0x2563eb) }, oc_other_active, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "Google API / Otros", "google/* y rutas custom", "gemini", if pal.monochrome { pal.fg } else if is_dark { rgb(0x77a7ff) } else { rgb(0x2563eb) }, oc_other_active, pop_cx))
                                     })
                                     .when(show_free && !oc_go_inactive.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Go (opcional)", "Requiere plan OpenCode Go", "opencode", rgb(0xf59e0b), oc_go_inactive, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Go (opcional)", "Requiere plan OpenCode Go", "opencode", pal.warn, oc_go_inactive, pop_cx))
                                     }),
                             ),
                     )
@@ -386,13 +427,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             .child(
                                 h_flex()
                                     .id("pop-sync-live-btn")
-                                    .px_2p5()
+                                    .px_2()
                                     .py_1()
-                                    .rounded(px(8.))
+                                    .rounded(px(7.5))
                                     .items_center()
                                     .gap_1p5()
                                     .cursor_pointer()
                                     .text_size(px(10.5))
+                                    .line_height(px(14.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
@@ -418,13 +460,14 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             .child(
                                 h_flex()
                                     .id("pop-add-model-btn")
-                                    .px_2p5()
+                                    .px_2()
                                     .py_1()
-                                    .rounded(px(8.))
+                                    .rounded(px(7.5))
                                     .items_center()
                                     .gap_1()
                                     .cursor_pointer()
                                     .text_size(px(10.5))
+                                    .line_height(px(14.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))

@@ -72,6 +72,16 @@ pub(super) fn handle_memory(args: &Value) -> Value {
                 Err(e) => err_text(e),
             }
         }
+        "code_search" => {
+            let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15) as usize;
+            let root = proj_root
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
+            match crate::memory_db::search_code_semantic(&root, q, limit) {
+                Ok(hits) => ok_text(serde_json::to_string_pretty(&hits).unwrap_or_default()),
+                Err(e) => err_text(e),
+            }
+        }
         _ => {
             let q = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;

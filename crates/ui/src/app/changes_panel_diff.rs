@@ -1,6 +1,102 @@
-//! Cuerpo del visor de diffs (vista unificada y lado a lado) en el panel de cambios Git.
+//! Cuerpo del visor de diffs (vista unificada y lado a lado) con syntax highlighting multi-lenguaje.
 
 use super::*;
+use orchestrator_runtime::code_intel::{HighlightState, TokenKind, highlight_code_line_stateful};
+
+fn render_syntax_diff_line(
+    file_path: &str,
+    raw_line: &str,
+    kind: u8,
+    state: &mut HighlightState,
+    is_dark: bool,
+    high_contrast: bool,
+    add_col: gpui::Hsla,
+    del_col: gpui::Hsla,
+    hunk_col: gpui::Hsla,
+    base_fg: gpui::Hsla,
+    muted: gpui::Hsla,
+    font_px: f32,
+) -> gpui::AnyElement {
+    if kind == 3 {
+        *state = HighlightState::Normal;
+        return div()
+            .flex_1()
+            .min_w_0()
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(font_px))
+            .text_color(hunk_col)
+            .whitespace_normal()
+            .child(raw_line.to_string())
+            .into_any_element();
+    }
+    let (sigil, code_body) = match raw_line.chars().next() {
+        Some('+') if kind == 1 => ("+", &raw_line[1..]),
+        Some('-') if kind == 2 => ("-", &raw_line[1..]),
+        Some(' ') if kind == 0 => (" ", &raw_line[1..]),
+        _ => ("", raw_line),
+    };
+    let sigil_col = match kind {
+        1 => add_col,
+        2 => del_col,
+        _ => muted,
+    };
+    let token_color = |tk: TokenKind| -> gpui::Hsla {
+        let pal = crate::theme::current_palette();
+        if pal.monochrome {
+            return match tk {
+                TokenKind::Keyword | TokenKind::Macro => base_fg,
+                TokenKind::Plain => if high_contrast { base_fg } else { gpui::Hsla { alpha: 0.92, ..base_fg } },
+                TokenKind::Type | TokenKind::Function => if high_contrast { base_fg } else { gpui::Hsla { alpha: 0.86, ..base_fg } },
+                TokenKind::String | TokenKind::Number => gpui::Hsla { alpha: if high_contrast { 0.94 } else { 0.78 }, ..base_fg },
+                TokenKind::Comment | TokenKind::Operator => muted,
+            };
+        }
+        if high_contrast {
+            return match tk {
+                TokenKind::Plain => base_fg,
+                TokenKind::Keyword => gpui::rgb_to_hsla(if is_dark { rgb(0xd8b4fe) } else { rgb(0x581c87) }),
+                TokenKind::Type => gpui::rgb_to_hsla(if is_dark { rgb(0x7dd3fc) } else { rgb(0x004a77) }),
+                TokenKind::Function => gpui::rgb_to_hsla(if is_dark { rgb(0x93c5fd) } else { rgb(0x1e3a8a) }),
+                TokenKind::String => gpui::rgb_to_hsla(if is_dark { rgb(0xbbf7d0) } else { rgb(0x14532d) }),
+                TokenKind::Number => gpui::rgb_to_hsla(if is_dark { rgb(0xfed7aa) } else { rgb(0x7c2d12) }),
+                TokenKind::Comment => muted,
+                TokenKind::Macro => gpui::rgb_to_hsla(if is_dark { rgb(0xf9a8d4) } else { rgb(0x831843) }),
+                TokenKind::Operator => gpui::rgb_to_hsla(if is_dark { rgb(0xcbd5e1) } else { rgb(0x1e293b) }),
+            };
+        }
+        match tk {
+            TokenKind::Plain => gpui::Hsla { alpha: 0.90, ..base_fg },
+            TokenKind::Keyword => gpui::rgb_to_hsla(if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }),
+            TokenKind::Type => gpui::rgb_to_hsla(if is_dark { rgb(0x38bdf8) } else { rgb(0x0369a1) }),
+            TokenKind::Function => gpui::rgb_to_hsla(if is_dark { rgb(0x60a5fa) } else { rgb(0x1d4ed8) }),
+            TokenKind::String => gpui::rgb_to_hsla(if is_dark { rgb(0x86efac) } else { rgb(0x15803d) }),
+            TokenKind::Number => gpui::rgb_to_hsla(if is_dark { rgb(0xfdba74) } else { rgb(0xc2410c) }),
+            TokenKind::Comment => muted,
+            TokenKind::Macro => gpui::rgb_to_hsla(if is_dark { rgb(0xf472b6) } else { rgb(0xbe185d) }),
+            TokenKind::Operator => gpui::rgb_to_hsla(if is_dark { rgb(0x94a3b8) } else { rgb(0x475569) }),
+        }
+    };
+    let spans = highlight_code_line_stateful(file_path, code_body, state);
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .items_baseline()
+        .font_family(crate::theme::MONO_FONT)
+        .text_size(px(font_px))
+        .when(!sigil.is_empty(), |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(10.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(sigil_col)
+                    .child(sigil),
+            )
+        })
+        .children(spans.into_iter().map(|sp| div().text_color(token_color(sp.kind)).child(sp.text)))
+        .into_any_element()
+}
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_selected_diff_lines(
@@ -20,7 +116,13 @@ impl AgentCockpitApp {
         hunk_col: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let _ = (is_dark, border);
+        let _ = border;
+        let hc_mode = self.theme_high_contrast;
+        let pal = crate::theme::current_palette();
+        let base_fg = cx.theme().foreground;
+        let row_tint_a = if hc_mode { 0.16 } else if is_dark { 0.11 } else { 0.09 };
+        let add_row_bg = crate::theme::rgba_with_alpha(pal.ok_hex, row_tint_a);
+        let del_row_bg = crate::theme::rgba_with_alpha(pal.err_hex, row_tint_a);
         let comment_count = self.diff_line_comments.len();
         v_flex()
             .w_full()
@@ -30,13 +132,27 @@ impl AgentCockpitApp {
                                     })
                                     .when(!file_loading && !self.diff_split_view, |box_v| {
                                         let all_lines = &self.diff_selected_lines;
+                                        let mut hl_old = HighlightState::Normal;
+                                        let mut hl_new = HighlightState::Normal;
                                         box_v.children(all_lines.iter().enumerate().map(|(l_ix, pl)| {
                                             let line_no = pl.line_no;
-                                            let color = match pl.kind {
-                                                1 => add_col,
-                                                2 => del_col,
-                                                3 => hunk_col,
-                                                _ => gpui::Hsla { alpha: 0.82, ..cx.theme().foreground },
+                                            let row_bg = match pl.kind {
+                                                1 => Some(add_row_bg),
+                                                2 => Some(del_row_bg),
+                                                _ => None,
+                                            };
+                                            let hl_state = match pl.kind {
+                                                3 => {
+                                                    hl_old = HighlightState::Normal;
+                                                    hl_new = HighlightState::Normal;
+                                                    &mut hl_new
+                                                }
+                                                2 => &mut hl_old,
+                                                1 => &mut hl_new,
+                                                _ => {
+                                                    hl_old = hl_new;
+                                                    &mut hl_new
+                                                }
                                             };
                                             let fname = sel_for_lines.clone();
                                             let snip = pl.text.clone();
@@ -62,6 +178,7 @@ impl AgentCockpitApp {
                                                 .gap_1()
                                                 .px_1()
                                                 .rounded_sm()
+                                                .when_some(row_bg, |r, bg| r.bg(bg))
                                                 .when(line_no.is_some(), |r| {
                                                     r.cursor_pointer().hover(|s| s.bg(card_bg))
                                                 })
@@ -85,16 +202,20 @@ impl AgentCockpitApp {
                                                         .text_color(muted)
                                                         .child(line_no.map(|n| format!("{n}")).unwrap_or_default()),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(10.5))
-                                                        .text_color(color)
-                                                        .whitespace_normal()
-                                                        .child(pl.text.clone()),
-                                                )
+                                                .child(render_syntax_diff_line(
+                                                    &sel_for_lines,
+                                                    &pl.text,
+                                                    pl.kind,
+                                                    hl_state,
+                                                    is_dark,
+                                                    hc_mode,
+                                                    add_col,
+                                                    del_col,
+                                                    hunk_col,
+                                                    base_fg,
+                                                    muted,
+                                                    10.5,
+                                                ))
                                                 .when_some(hunk_payload, |row, (h_file, h_hdr, h_body, h_root)| {
                                                     row.child(
                                                         Button::new(("diff-discard-hunk", l_ix))
@@ -182,12 +303,15 @@ impl AgentCockpitApp {
                                                 i += 1;
                                             }
                                         }
-                                        let del_bg = rgba(0xef444416);
-                                        let add_bg = rgba(0x22c55e16);
-                                        let ctx_fg = gpui::Hsla { alpha: 0.82, ..cx.theme().foreground };
+                                        let del_bg = del_row_bg;
+                                        let add_bg = add_row_bg;
+                                        let mut hl_left = HighlightState::Normal;
+                                        let mut hl_right = HighlightState::Normal;
                                         box_v.children(pairs.into_iter().enumerate().map(|(p_ix, (left, right))| {
                                             let is_hunk = left.as_ref().is_some_and(|(_, _, k)| *k == 3);
                                             if is_hunk {
+                                                hl_left = HighlightState::Normal;
+                                                hl_right = HighlightState::Normal;
                                                 let txt = left.map(|(_, t, _)| t).unwrap_or_default();
                                                 return div()
                                                     .w_full()
@@ -225,25 +349,23 @@ impl AgentCockpitApp {
                                                         .px_1()
                                                         .rounded_sm()
                                                         .when(left.as_ref().is_some_and(|(_, _, k)| *k == 2), |d| d.bg(del_bg))
-                                                        .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(10.))
-                                                        .text_color(if left.as_ref().is_some_and(|(_, _, k)| *k == 2) { del_col } else { ctx_fg })
-                                                        .whitespace_normal()
-                                                        .child(left.map(|(_, t, _)| t).unwrap_or_default()),
-                                                )
-                                                .child(div().w(px(1.)).bg(border))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .px_1()
-                                                        .rounded_sm()
-                                                        .when(right.as_ref().is_some_and(|(_, _, k)| *k == 1), |d| d.bg(add_bg))
-                                                        .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(px(10.))
-                                                        .text_color(if right.as_ref().is_some_and(|(_, _, k)| *k == 1) { add_col } else { ctx_fg })
-                                                        .whitespace_normal()
-                                                        .child(right.map(|(_, t, _)| t).unwrap_or_default()),
+                                                .child(match left {
+                                                    Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_left, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
+                                                    None => div().into_any_element(),
+                                                }),
+                                        )
+                                        .child(div().w(px(1.)).bg(border))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .px_1()
+                                                .rounded_sm()
+                                                .when(right.as_ref().is_some_and(|(_, _, k)| *k == 1), |d| d.bg(add_bg))
+                                                .child(match right {
+                                                    Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_right, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
+                                                    None => div().into_any_element(),
+                                                }),
                                                 )
                                                 .into_any_element()
                                         }))

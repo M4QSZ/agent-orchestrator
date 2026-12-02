@@ -42,11 +42,18 @@ impl AgentCockpitApp {
             && !thread.is_running()
             && thread.turns.iter().rposition(|t| t.is_user) == Some(turn_ix);
 
+        let last_turn_pb = if turn_ix + 1 == total_turns {
+            self.bottom_dock_clearance_px(cx)
+        } else {
+            0.0
+        };
+
         h_flex()
             .w_full()
             .min_w_0()
             .justify_center()
             .when(turn_ix + 1 < total_turns, |row| row.pb_5())
+            .when(turn_ix + 1 == total_turns, |row| row.pb(px(last_turn_pb)))
             .child(
                 div()
                     .w_full()
@@ -130,13 +137,8 @@ impl AgentCockpitApp {
                             };
                             let fg = cx.theme().foreground;
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
-                            let steps_btn_label = if real_tool_count > 0 && analyzed_count > 0 {
-                                format!("{real_tool_count} pasos · {analyzed_count} arch")
-                            } else if real_tool_count > 0 {
-                                format!("{real_tool_count} pasos")
-                            } else {
-                                format!("{analyzed_count} analizados")
-                            };
+                            let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
+                            let has_exec_card = resolved_plan.is_some() || has_activity_entries;
 
                             v_flex()
                                 .w_full()
@@ -183,11 +185,9 @@ impl AgentCockpitApp {
                                     turn_ix,
                                     turn,
                                     real_tool_count,
-                                    has_activity_entries,
                                     analyzed_count,
                                     modified_count,
                                     has_thought,
-                                    show_tools,
                                     show_thinking,
                                     show_analyzed,
                                     show_diffs,
@@ -197,38 +197,15 @@ impl AgentCockpitApp {
                                     dir_differs,
                                     dir_full,
                                     dir_short,
-                                    analyzed_tip,
-                                    steps_btn_label,
+                                    analyzed_tip.clone(),
                                     is_dark,
                                     fg,
                                     muted,
                                     header_hover,
                                     cx,
                                 ))
-                                .when_some(
-                                    turn.task_plan
-                                        .as_ref()
-                                        .filter(|p| {
-                                            turn.show_tasks
-                                                && !p.is_empty()
-                                                && p.leaf_counts().1 <= 5
-                                                && (thread.action_plan.is_none() || thread.action_plan_collapsed)
-                                        }),
-                                    |col, plan| {
-                                        col.child(self.render_turn_task_plan(
-                                            thread_id,
-                                            turn_ix,
-                                            turn.id,
-                                            plan,
-                                            is_active,
-                                            is_dark,
-                                            cx,
-                                        ))
-                                    },
-                                )
                                 .when(
-                                    (is_active && has_activity_entries)
-                                        || (!is_active && !show_tools && has_steers)
+                                    has_exec_card
                                         || (!is_active && show_thinking && has_thought)
                                         || (show_analyzed && analyzed_count > 0),
                                     |col| {
@@ -236,10 +213,12 @@ impl AgentCockpitApp {
                                             thread_id,
                                             turn_ix,
                                             turn,
+                                            resolved_plan,
                                             real_tool_count,
                                             has_steers,
                                             has_activity_entries,
                                             analyzed_count,
+                                            analyzed_tip,
                                             has_thought,
                                             show_tools,
                                             show_thinking,
@@ -258,18 +237,6 @@ impl AgentCockpitApp {
                                         turn,
                                         delegated,
                                         is_dark,
-                                        muted,
-                                        cx,
-                                    ))
-                                })
-                                .when(!is_active && show_tools && has_activity_entries, |col| {
-                                    col.child(self.render_feed_turn_tools(
-                                        thread_id,
-                                        turn_ix,
-                                        real_tool_count,
-                                        turn,
-                                        is_dark,
-                                        fg,
                                         muted,
                                         cx,
                                     ))
@@ -304,7 +271,7 @@ impl AgentCockpitApp {
                                                             .border_1()
                                                             .border_color(cx.theme().border)
                                                             .child(
-                                                                gpui_kit::component::clipboard::Clipboard::new(remote_view::element_key("md-code-copy", &code))
+                                                                Clipboard::new(remote_view::element_key("md-code-copy", &code))
                                                                     .xsmall()
                                                                     .tooltip("Copiar bloque")
                                                                     .value(code),

@@ -25,6 +25,7 @@ pub(in crate::app) enum ActiveModal {
     TriageInbox,
     Presets,
     BlindCompare,
+    LiveVoice,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +45,14 @@ pub(in crate::app) enum PairCheck {
     Problem { reason: String },
     ReadyLan,
     Ready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum UsageModalTab {
+    #[default]
+    Quotas,
+    Savings,
+    Performance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

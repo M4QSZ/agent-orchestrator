@@ -235,6 +235,225 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 Err(e) => err_text(e),
             }
         }
+        "cockpit_settings" => handle_cockpit_settings(args, allow_pc_control),
         _ => err_text(format!("Unknown bridge tool `{name}`")),
+    }
+}
+
+fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
+    use crate::app_settings;
+
+    let has_setter = [
+        "simple_mode",
+        "simple_fast_mode",
+        "auto_mode",
+        "coordinator_mode",
+        "auto_include_go",
+        "game_mode",
+        "caveman_mode",
+        "lean_mcp",
+        "browser",
+        "pc_control",
+        "sidebar_open",
+        "right_panel_open",
+        "isolate_next_chat_worktree",
+        "theme_preset",
+        "theme_monochrome_accent",
+        "theme_high_contrast",
+        "ui_language",
+        "permission_profile",
+        "effort",
+        "model",
+        "preset",
+        "bridges",
+    ]
+    .iter()
+    .any(|k| args.get(*k).is_some());
+
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if has_setter { "set" } else { "get" });
+
+    match action {
+        "list_themes" => {
+            let rows: Vec<Vec<String>> = app_settings::THEME_PRESETS
+                .iter()
+                .map(|(id, name, cat)| vec![(*id).into(), (*name).into(), (*cat).into()])
+                .collect();
+            ok_text(to_toon_table("themes", &["id", "name", "category"], &rows))
+        }
+        "get" => {
+            let snap = app_settings::load_snapshot();
+            let state = bridges::load_state();
+            let mut enabled: Vec<String> = bridges::CATALOG
+                .iter()
+                .filter(|b| state.get(b.id).is_some_and(|s| s.enabled))
+                .map(|b| b.id.to_string())
+                .collect();
+            for c in bridges::load_custom_bridges() {
+                if c.enabled {
+                    enabled.push(format!("custom:{}", c.id));
+                }
+            }
+            ok_text(app_settings::format_settings_summary(&snap, &enabled))
+        }
+        "set" => {
+            let mut patch = app_settings::AppSettingsPatch::default();
+            let mut applied: Vec<String> = Vec::new();
+            let mut errors: Vec<String> = Vec::new();
+
+            macro_rules! bool_field {
+                ($key:literal, $field:ident) => {
+                    if let Some(v) = args.get($key).and_then(Value::as_bool) {
+                        patch.$field = Some(v);
+                        applied.push(format!("{}={}", $key, v));
+                    }
+                };
+            }
+            bool_field!("simple_mode", simple_mode);
+            bool_field!("simple_fast_mode", simple_fast_mode);
+            bool_field!("auto_mode", auto_mode);
+            bool_field!("coordinator_mode", coordinator_mode);
+            bool_field!("auto_include_go", auto_include_go);
+            bool_field!("game_mode", game_mode);
+            bool_field!("caveman_mode", caveman_mode);
+            bool_field!("lean_mcp", lean_mcp);
+            bool_field!("browser", browser);
+            bool_field!("pc_control", pc_control);
+            bool_field!("sidebar_open", sidebar_open);
+            bool_field!("right_panel_open", right_panel_open);
+            bool_field!("isolate_next_chat_worktree", isolate_next_chat_worktree);
+            bool_field!("theme_monochrome_accent", theme_monochrome_accent);
+            bool_field!("theme_high_contrast", theme_high_contrast);
+
+            if let Some(raw_theme) = args.get("theme_preset").and_then(Value::as_str) {
+                if let Some(id) = app_settings::resolve_theme_id(raw_theme) {
+                    patch.theme_preset = Some(id.to_string());
+                    applied.push(format!("theme_preset={id}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown theme `{raw_theme}` (call action:`list_themes` to see all 18 ids)"
+                    ));
+                }
+            }
+            if let Some(raw_lang) = args.get("ui_language").and_then(Value::as_str) {
+                if let Some(norm) = app_settings::normalize_ui_language(raw_lang) {
+                    patch.ui_language = Some(norm.to_string());
+                    applied.push(format!("ui_language={norm}"));
+                } else {
+                    errors.push(format!("Unknown ui_language `{raw_lang}` (use en | es)"));
+                }
+            }
+            if let Some(raw_prof) = args.get("permission_profile").and_then(Value::as_str) {
+                if let Some(norm) = app_settings::normalize_permission_profile(raw_prof) {
+                    patch.permission_profile = Some(norm.to_string());
+                    applied.push(format!("permission_profile={norm}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown permission_profile `{raw_prof}` (use read_only | accept_edits | full_access)"
+                    ));
+                }
+            }
+            if let Some(raw_eff) = args.get("effort").and_then(Value::as_str) {
+                if let Some(norm) = app_settings::normalize_effort(raw_eff) {
+                    patch.effort = Some(norm.to_string());
+                    applied.push(format!("effort={norm}"));
+                } else {
+                    errors.push(format!(
+                        "Unknown effort `{raw_eff}` (use auto | low | medium | high | xhigh | max | ultra)"
+                    ));
+                }
+            }
+            if let Some(model) = args.get("model").and_then(Value::as_str).map(str::trim)
+                && !model.is_empty()
+            {
+                patch.model = Some(model.to_string());
+                applied.push(format!("model={model}"));
+            }
+            if let Some(preset) = args.get("preset").and_then(Value::as_str).map(str::trim) {
+                patch.preset = Some(preset.to_string());
+                applied.push(format!("preset={preset}"));
+            }
+
+            if let Some(bridge_map) = args.get("bridges").and_then(Value::as_object)
+                && !bridge_map.is_empty()
+            {
+                let mut st = bridges::load_state();
+                let mut custom = bridges::load_custom_bridges();
+                let mut touched_builtin = false;
+                let mut touched_custom = false;
+                let eff_pc = patch.pc_control.unwrap_or(allow_pc_control);
+                for (raw_id, val) in bridge_map {
+                    let Some(enabled) = val.as_bool() else {
+                        errors.push(format!("bridges.{raw_id} must be boolean"));
+                        continue;
+                    };
+                    let norm_id = bridges::normalize_bridge_id(raw_id);
+                    if let Some(b) = bridges::CATALOG
+                        .iter()
+                        .find(|b| b.id == raw_id || b.id == norm_id)
+                    {
+                        if enabled && let Some(why) = missing_requirement(b) {
+                            errors.push(format!("Cannot enable `{}`: {why}", b.id));
+                            continue;
+                        }
+                        let entry = st.entry(b.id.to_string()).or_default();
+                        if enabled && bridges::needs_input(b) && entry.value.trim().is_empty() {
+                            errors.push(format!(
+                                "`{}` requires a configured value (use `cockpit_toggle_bridge` with `value`)",
+                                b.id
+                            ));
+                            continue;
+                        }
+                        entry.enabled = enabled;
+                        touched_builtin = true;
+                        applied.push(format!("bridge:{}={}", b.id, if enabled { "on" } else { "off" }));
+                    } else if let Some(c) =
+                        custom.iter_mut().find(|c| c.id == *raw_id || c.id == norm_id)
+                    {
+                        c.enabled = enabled;
+                        touched_custom = true;
+                        applied.push(format!("bridge:custom:{}={}", c.id, if enabled { "on" } else { "off" }));
+                    } else {
+                        errors.push(format!("Unknown bridge `{raw_id}`"));
+                    }
+                }
+                if touched_builtin {
+                    if let Err(e) = bridges::save_state_with_pc(&st, eff_pc) {
+                        errors.push(e);
+                    } else {
+                        patch.reload_bridges = Some(true);
+                    }
+                }
+                if touched_custom {
+                    if let Err(e) = bridges::save_custom_bridges(&custom) {
+                        errors.push(e);
+                    } else {
+                        patch.reload_bridges = Some(true);
+                    }
+                }
+            }
+
+            if !patch.is_empty() {
+                if let Err(e) = app_settings::enqueue_patch(&patch) {
+                    return err_text(e);
+                }
+            }
+            if applied.is_empty() && !errors.is_empty() {
+                return err_text(errors.join("; "));
+            }
+            if applied.is_empty() {
+                return err_text("No recognized settings provided. Call with `action:\"get\"` to inspect current settings.".into());
+            }
+            let mut msg = format!("Applied live in Cockpit: {}.", applied.join(", "));
+            if !errors.is_empty() {
+                msg.push_str(&format!(" Warnings: {}.", errors.join("; ")));
+            }
+            ok_text(msg)
+        }
+        other => err_text(format!("Unknown action `{other}` (use get | set | list_themes)")),
     }
 }

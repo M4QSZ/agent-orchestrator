@@ -4,6 +4,9 @@
 use std::path::Path;
 
 use super::skeleton_brace::{BraceLang, skeleton_brace_lang};
+use super::skeleton_extra::{
+    skeleton_config, skeleton_css, skeleton_luau, skeleton_markdown, skeleton_shell, skeleton_sql,
+};
 
 /// Extrae un esqueleto estructural compacto con rangos `[Lstart-Lend]` para `.rs`,
 /// `.ts`/`.tsx`/`.js`/`.jsx`, `.py` y `.kt` para apuntar `fs_read_range` sin leer todo el archivo.
@@ -37,7 +40,7 @@ pub fn extract_skeleton_focused(
     }
 
     let mut out = match ext.as_str() {
-        "py" => skeleton_python(&lines, include_docstrings),
+        "py" | "pyi" => skeleton_python(&lines, include_docstrings),
         "rs" => skeleton_brace_lang(&lines, BraceLang::Rust, include_docstrings),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => {
             skeleton_brace_lang(&lines, BraceLang::TsJs, include_docstrings)
@@ -45,6 +48,16 @@ pub fn extract_skeleton_focused(
         "kt" | "kts" | "java" => {
             skeleton_brace_lang(&lines, BraceLang::KotlinJava, include_docstrings)
         }
+        "go" => skeleton_brace_lang(&lines, BraceLang::Go, include_docstrings),
+        "c" | "h" | "cc" | "cpp" | "hpp" | "cxx" | "cs" | "swift" => {
+            skeleton_brace_lang(&lines, BraceLang::CFamily, include_docstrings)
+        }
+        "lua" | "luau" => skeleton_luau(&lines, include_docstrings),
+        "md" | "markdown" => skeleton_markdown(&lines),
+        "toml" | "yaml" | "yml" | "json" => skeleton_config(&lines, &ext),
+        "sql" => skeleton_sql(&lines),
+        "css" | "scss" => skeleton_css(&lines),
+        "sh" | "bash" | "zsh" | "ps1" => skeleton_shell(&lines),
         _ => skeleton_fallback(&lines),
     };
 

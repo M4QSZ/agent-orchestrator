@@ -98,7 +98,12 @@ impl AgentCockpitApp {
                                         .justify_center()
                                         .items_center()
                                         .gap_2()
-                                        .child(Spinner::new().xsmall())
+                                        .child(crate::usage_ring::orbital_arc(
+                                            "rbx-tree-root-arc",
+                                            13.,
+                                            cx.theme().primary,
+                                            is_dark,
+                                        ))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -331,7 +336,14 @@ impl AgentCockpitApp {
                                 this.roblox_explorer_toggle_node(path_toggle.clone(), cx);
                             }))
                     })
-                    .when(is_loading, |d| d.child(Spinner::new().xsmall()))
+                    .when(is_loading, |d| {
+                        d.child(crate::usage_ring::orbital_arc(
+                            ("rbx-node-load-arc", row_ix),
+                            11.5,
+                            cx.theme().primary,
+                            is_dark,
+                        ))
+                    })
                     .when(!is_loading && can_expand, |d| {
                         d.child(
                             Icon::new(if is_exp {
@@ -404,7 +416,12 @@ impl AgentCockpitApp {
                         this.roblox_explorer_inspect(path_inspect.clone(), cx);
                     }))
                     .child(if is_inspecting {
-                        Spinner::new().xsmall().into_any_element()
+                        crate::usage_ring::orbital_arc(
+                            ("rbx-node-inspect-arc", row_ix),
+                            11.5,
+                            cx.theme().primary,
+                            is_dark,
+                        )
                     } else {
                         Icon::new(LucideIconName::Eye)
                             .size(px(11.))

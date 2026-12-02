@@ -1,0 +1,424 @@
+//! Extensiones MCP modernas (`2025-06-18` / `2025-11-25` / `2026-07-28`) para el servidor integrado de Cockpit:
+//! - `server/discover` y documento `/.well-known/mcp.json` (HTTP JSON-RPC stateless; sin SSE ni OAuth 2.1).
+//! - `tasks/list`, `tasks/get`, `tasks/cancel` (delega trabajos en segundo plano, cola y timers).
+//! - `prompts/list` y `prompts/get` (expone los `/skills` locales e integrados como MCP Prompts).
+//! - `resources/list` y `resources/read` (`cockpit://status`, `cockpit://bridges/catalog`, `cockpit://workspace/chats`, `cockpit://security/trust`).
+//! - `structuredContent` automático en respuestas JSON válidas y `annotations` completas por tool.
+
+use serde_json::{Value, json};
+
+use crate::{app_settings, bridges, hooks, live_voice, offload, resource_guard, skills, timers};
+
+/// Documento de descubrimiento MCP (`/.well-known/mcp.json` y `server/discover`).
+pub(super) fn discovery_document(endpoint_url: &str) -> Value {
+    json!({
+        "name": "cockpit",
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+        "transports": {
+            "stdio": { "command": "orchestrator-ui", "args": ["--mcp-bridge"] },
+            "httpJsonRpc": {
+                "endpoint": endpoint_url,
+                "stateless": true,
+                "sse": false,
+                "oauth21": false
+            }
+        },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "prompts": { "listChanged": false },
+            "resources": { "subscribe": false, "listChanged": false },
+            "tasks": { "list": true, "get": true, "cancel": true }
+        },
+        "security": {
+            "sandboxBackend": hooks::sandbox_backend_name(),
+            "sandboxScope": "hooks",
+            "sandboxFsNetIsolation": hooks::sandbox_supports_fs_and_net_isolation(),
+            "workspaceTrust": true,
+            "taintGuard": true
+        }
+    })
+}
+
+pub(super) fn handle_server_discover(id: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": discovery_document("http://127.0.0.1:48621/mcp")
+    })
+}
+
+/// Lista tareas asíncronas activas/recientes de Cockpit en formato MCP 2.0 (`tasks/list`).
+pub(super) fn handle_tasks_list(id: Value) -> Value {
+    let mut tasks = Vec::new();
+    let now = chrono::Utc::now().timestamp();
+    for job in resource_guard::jobs().into_iter().rev().take(24) {
+        let status = match job.state.as_str() {
+            "queued" | "running" => "working",
+            "done" | "ok" | "completed" => "completed",
+            "cancelled" | "canceled" => "cancelled",
+            _ => "failed",
+        };
+        tasks.push(json!({
+            "taskId": format!("job:{}", job.id),
+            "status": status,
+            "statusMessage": job.command,
+            "createdAt": job.submitted_at,
+            "kind": "command_job"
+        }));
+    }
+    for t in timers::list_timers(None).into_iter().take(16) {
+        tasks.push(json!({
+            "taskId": format!("timer:{}", t.id),
+            "status": if t.fire_at <= now { "completed" } else { "working" },
+            "statusMessage": t.label,
+            "createdAt": t.created_at,
+            "kind": "timer"
+        }));
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": { "tasks": tasks }
+    })
+}
+
+pub(super) fn handle_tasks_get(id: Value, params: &Value) -> Value {
+    let task_id = params
+        .get("taskId")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if let Some(job_id) = task_id.strip_prefix("job:")
+        && let Some(job) = resource_guard::jobs().into_iter().find(|j| j.id == job_id)
+    {
+        let tail: String = job.output.chars().rev().take(1_200).collect::<String>().chars().rev().collect();
+        return json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "taskId": task_id,
+                "status": if matches!(job.state.as_str(), "queued" | "running") { "working" } else if job.state == "cancelled" { "cancelled" } else if job.exit_code == Some(0) { "completed" } else { "failed" },
+                "statusMessage": job.command,
+                "outputTail": tail
+            }
+        });
+    }
+    if let Some(tid) = task_id.strip_prefix("timer:")
+        && let Some(t) = timers::list_timers(None).into_iter().find(|x| x.id == tid)
+    {
+        let now = chrono::Utc::now().timestamp();
+        return json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "taskId": task_id,
+                "status": if t.fire_at <= now { "completed" } else { "working" },
+                "statusMessage": t.label,
+                "fireAt": t.fire_at
+            }
+        });
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": -32002, "message": format!("Task not found: {task_id}") }
+    })
+}
+
+pub(super) fn handle_tasks_cancel(id: Value, params: &Value) -> Value {
+    let task_id = params
+        .get("taskId")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if let Some(job_id) = task_id.strip_prefix("job:") {
+        return match resource_guard::cancel(job_id) {
+            Ok(()) => json!({ "jsonrpc": "2.0", "id": id, "result": { "taskId": task_id, "status": "cancelled" } }),
+            Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": e } }),
+        };
+    }
+    if let Some(tid) = task_id.strip_prefix("timer:") {
+        return match timers::cancel_timer(tid) {
+            Ok(_) => json!({ "jsonrpc": "2.0", "id": id, "result": { "taskId": task_id, "status": "cancelled" } }),
+            Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": e } }),
+        };
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": -32002, "message": format!("Unknown taskId: {task_id}") }
+    })
+}
+
+/// Lista todos los `/skills` de Cockpit como prompts MCP estándar (`prompts/list`).
+pub(super) fn handle_prompts_list(id: Value) -> Value {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let list: Vec<Value> = skills::discover_skills(&cwd)
+        .into_iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "description": s.description,
+                "arguments": [{
+                    "name": "context",
+                    "description": "Optional user task, file path, or extra parameters for this skill.",
+                    "required": false
+                }]
+            })
+        })
+        .collect();
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": { "prompts": list }
+    })
+}
+
+/// Resuelve un prompt MCP concreto (`prompts/get`) por nombre de skill.
+pub(super) fn handle_prompts_get(id: Value, params: &Value) -> Value {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('/');
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let found = skills::discover_skills(&cwd)
+        .into_iter()
+        .find(|s| s.name.eq_ignore_ascii_case(name));
+    let Some(skill) = found else {
+        return json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32602, "message": format!("Unknown MCP prompt `{name}`") }
+        });
+    };
+    let mut body = std::fs::read_to_string(&skill.path).unwrap_or_else(|_| skill.description.clone());
+    if let Some(extra) = params
+        .get("arguments")
+        .and_then(|a| a.get("context"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.push_str("\n\nUser context:\n");
+        body.push_str(extra);
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "description": skill.description,
+            "messages": [{
+                "role": "user",
+                "content": { "type": "text", "text": body }
+            }]
+        }
+    })
+}
+
+/// Declara los recursos MCP en vivo de solo lectura (`resources/list`).
+pub(super) fn handle_resources_list(id: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "resources": [
+                {
+                    "uri": "cockpit://status",
+                    "name": "Cockpit Live Status",
+                    "description": "Current Cockpit app settings snapshot, Live Voice BYOK readiness, and enabled bridges summary.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uri": "cockpit://bridges/catalog",
+                    "name": "Cockpit MCP Bridge Catalog",
+                    "description": "All built-in and custom MCP bridges with transport type and enabled state.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uri": "cockpit://workspace/chats",
+                    "name": "Cockpit Local Chats",
+                    "description": "Compact summary of active and recent Cockpit local threads.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uri": "cockpit://security/trust",
+                    "name": "Cockpit Workspace Trust & Hook Sandbox",
+                    "description": "Active hook sandbox backend and trusted workspaces registry.",
+                    "mimeType": "application/json"
+                }
+            ]
+        }
+    })
+}
+
+/// Lee un recurso MCP por URI (`resources/read`).
+pub(super) fn handle_resources_read(id: Value, params: &Value) -> Value {
+    let uri = params.get("uri").and_then(Value::as_str).unwrap_or("").trim();
+    let payload = match uri {
+        "cockpit://status" => {
+            let snap = app_settings::load_snapshot();
+            let lv_cfg = live_voice::load_config();
+            let lv_key_source = live_voice::resolve_api_key(&lv_cfg).ok().map(|(_, s)| s);
+            let b_state = bridges::load_state();
+            let enabled_bridges: Vec<&str> = bridges::CATALOG
+                .iter()
+                .filter(|b| b_state.get(b.id).is_some_and(|s| s.enabled))
+                .map(|b| b.id)
+                .collect();
+            Some(json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "mcp_protocol_versions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+                "sandbox_backend": hooks::sandbox_backend_name(),
+                "settings": snap,
+                "enabled_bridges": enabled_bridges,
+                "live_voice": {
+                    "model": lv_cfg.model,
+                    "voice": lv_cfg.voice_name,
+                    "mode": lv_cfg.mode,
+                    "byok_ready": lv_key_source.is_some(),
+                    "key_source": lv_key_source
+                }
+            }))
+        }
+        "cockpit://bridges/catalog" => {
+            let b_state = bridges::load_state();
+            let items: Vec<Value> = bridges::CATALOG
+                .iter()
+                .map(|b| {
+                    let enabled = b_state.get(b.id).is_some_and(|s| s.enabled);
+                    let transport = if b.command.starts_with("http://") || b.command.starts_with("https://") {
+                        "streamable-http"
+                    } else {
+                        "stdio"
+                    };
+                    json!({
+                        "id": b.id,
+                        "name": b.name,
+                        "category": b.category,
+                        "transport": transport,
+                        "enabled": enabled
+                    })
+                })
+                .collect();
+            Some(json!({ "count": items.len(), "bridges": items }))
+        }
+        "cockpit://workspace/chats" => Some(offload::inspect_local_chats(None, 2)),
+        "cockpit://security/trust" => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let status = hooks::check_workspace_trust(&cwd);
+            let trusted = hooks::list_trusted_workspaces();
+            Some(json!({
+                "sandbox_backend": hooks::sandbox_backend_name(),
+                "sandbox_scope": "hooks",
+                "sandbox_fs_net_isolation": hooks::sandbox_supports_fs_and_net_isolation(),
+                "cwd": cwd.display().to_string(),
+                "cwd_trust": format!("{status:?}"),
+                "trusted_workspaces": trusted
+            }))
+        }
+        _ => None,
+    };
+
+    let Some(data) = payload else {
+        return json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32002, "message": format!("Resource not found: {uri}") }
+        });
+    };
+    let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "contents": [{
+                "uri": uri,
+                "mimeType": "application/json",
+                "text": text
+            }]
+        }
+    })
+}
+
+/// Adjunta `structuredContent` (MCP 2025-06-18+) cuando la salida de una tool es un objeto JSON válido.
+pub(super) fn attach_structured_content(result: &mut Value) {
+    if result.get("isError").and_then(Value::as_bool) == Some(true)
+        || result.get("structuredContent").is_some()
+    {
+        return;
+    }
+    let Some(text) = result
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|item| item.get("text"))
+        .and_then(Value::as_str)
+    else {
+        return;
+    };
+    let trimmed = text.trim();
+    if trimmed.starts_with('{')
+        && trimmed.ends_with('}')
+        && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
+        && parsed.is_object()
+    {
+        result["structuredContent"] = parsed;
+    }
+}
+
+/// Completa `annotations` estándar MCP 2025 (`destructiveHint`, `openWorldHint`, `readOnlyHint`).
+pub(super) fn enrich_tool_annotations(tools: &mut [Value]) {
+    for tool in tools.iter_mut() {
+        let name = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let obj = match tool.as_object_mut() {
+            Some(o) => o,
+            None => continue,
+        };
+        let ann = obj
+            .entry("annotations")
+            .or_insert_with(|| json!({}));
+        let Some(map) = ann.as_object_mut() else {
+            continue;
+        };
+        let read_only = map
+            .get("readOnlyHint")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let destructive = matches!(
+            name.as_str(),
+            "fs_patch"
+                | "cockpit_self_rebuild"
+                | "cockpit_remove_connection"
+                | "cockpit_git_bisect"
+                | "pc_act"
+                | "pc_mouse"
+                | "pc_keyboard"
+                | "pc_run_command_queued"
+                | "pc_launch_app"
+        );
+        let open_world = matches!(
+            name.as_str(),
+            "cockpit_web_read"
+                | "cockpit_research"
+                | "cockpit_offload"
+                | "cockpit_skills_sync"
+                | "cockpit_delegate_agent"
+                | "cockpit_benchmark_models"
+                | "cockpit_ask_oracle"
+                | "cockpit_gemini_plan"
+        );
+        map.entry("destructiveHint")
+            .or_insert(Value::Bool(!read_only && destructive));
+        map.entry("openWorldHint")
+            .or_insert(Value::Bool(open_world));
+    }
+}

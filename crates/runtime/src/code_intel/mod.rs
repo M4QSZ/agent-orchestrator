@@ -5,9 +5,11 @@
 //! Cero dependencias C/C++ para compilaciones rápidas en Windows, Linux y macOS.
 
 mod blast;
+mod highlight;
 mod repomap;
 mod skeleton;
 mod skeleton_brace;
+mod skeleton_extra;
 mod symbol_edit;
 mod symbols;
 
@@ -15,6 +17,7 @@ mod symbols;
 mod tests;
 
 pub use blast::{blast_radius, cochange_neighbors, impacted_tests_hint};
+pub use highlight::{HighlightSpan, HighlightState, TokenKind, highlight_code_line, highlight_code_line_stateful};
 pub use repomap::build_or_load_repomap;
 pub use skeleton::{extract_skeleton, extract_skeleton_focused};
 pub use symbol_edit::{

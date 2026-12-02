@@ -49,6 +49,23 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
             }
         }),
         json!({
+            "name": "cockpit_open_chat",
+            "description": "Open a new visible chat thread (or continue an existing one) in Cockpit GUI and dispatch a prompt to any model/agent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "Instruction to run in the Cockpit chat thread." },
+                    "project": { "type": "string", "description": "Optional workspace folder path or project name." },
+                    "thread_id": { "type": "string", "description": "Optional existing thread UUID to continue; omit to open a new chat." },
+                    "title": { "type": "string", "description": "Optional chat title for the sidebar." },
+                    "model": { "type": "string", "description": "Optional model id/label or 'auto'." },
+                    "effort": { "type": "string", "description": "Optional reasoning effort (low, medium, high, xhigh)." },
+                    "focus": { "type": "boolean", "description": "Default true: bring the chat to focus in Cockpit." }
+                },
+                "required": ["prompt"]
+            }
+        }),
+        json!({
             "name": "cockpit_list_connections",
             "description": "List built-in MCP bridges, custom connections, and /skills.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -80,6 +97,38 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
                     "value": { "type": "string", "description": "Optional token, DSN, or path" }
                 },
                 "required": ["id", "enabled"]
+            }
+        }),
+        json!({
+            "name": "cockpit_settings",
+            "description": "Read or update Cockpit app settings live on user request (Simple/Pro mode, Auto mode, Coordinator, Game mode, Caveman concise mode, Lean MCP, Browser, PC Control, Theme, Permission profile, Effort, Model, Preset, Sidebar/Right panel, Worktree isolation, and MCP bridges).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["get", "set", "list_themes"], "description": "Default get (or set if any setting field is provided)." },
+                    "simple_mode": { "type": "boolean", "description": "true = Simple Mode, false = Pro Mode." },
+                    "simple_fast_mode": { "type": "boolean", "description": "Fast responses toggle inside Simple mode." },
+                    "auto_mode": { "type": "boolean", "description": "Auto model routing on/off." },
+                    "coordinator_mode": { "type": "boolean", "description": "Coordinator multi-subagent mode on/off." },
+                    "auto_include_go": { "type": "boolean", "description": "Include OpenCode Go models in Auto mode." },
+                    "game_mode": { "type": "boolean", "description": "Game Mode (offload heavy tasks to paired remote PC)." },
+                    "caveman_mode": { "type": "boolean", "description": "Ultra-concise Caveman reply mode." },
+                    "lean_mcp": { "type": "boolean", "description": "Lean MCP mode (fewer external bridge schemas)." },
+                    "browser": { "type": "boolean", "description": "Enable/disable browser integration toggle." },
+                    "pc_control": { "type": "boolean", "description": "Enable/disable PC control tools (`pc_*`)." },
+                    "sidebar_open": { "type": "boolean", "description": "Show/hide left sidebar." },
+                    "right_panel_open": { "type": "boolean", "description": "Show/hide right panel." },
+                    "isolate_next_chat_worktree": { "type": "boolean", "description": "Isolate next chat in a git worktree." },
+                    "theme_preset": { "type": "string", "description": "Theme id or alias (e.g. cockpit-graphite, obsidian-oled, tokyo-night, dracula, catppuccin-mocha, paper-light, oscuro, claro)." },
+                    "theme_monochrome_accent": { "type": "boolean", "description": "Monochrome accent on/off." },
+                    "theme_high_contrast": { "type": "boolean", "description": "High-contrast accessibility mode (WCAG AAA) on/off." },
+                    "ui_language": { "type": "string", "description": "Interface language: en | es (English or Spanish)." },
+                    "permission_profile": { "type": "string", "description": "read_only | accept_edits | full_access (or solo lectura | editar | acceso completo)." },
+                    "effort": { "type": "string", "description": "auto | low | medium | high | xhigh | max | ultra." },
+                    "model": { "type": "string", "description": "Model id/label to select, or `auto`." },
+                    "preset": { "type": "string", "description": "1-click preset id/name (e.g. audit-free, hard-arch, roblox-playtest, daily-assistant) or `none`." },
+                    "bridges": { "type": "object", "description": "Optional map of { bridge_id_or_alias: true|false } to enable/disable MCP bridges in the same call." }
+                }
             }
         }),
         json!({
@@ -137,6 +186,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }),
         json!({
             "name": "fs_tree",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
             "description": "Compact directory tree (skips .git, target, node_modules, dist).",
             "inputSchema": {
                 "type": "object",
@@ -148,6 +198,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }),
         json!({
             "name": "fs_search",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
             "description": "Text search returning compact `file:line: snippet` matches.",
             "inputSchema": {
                 "type": "object",
@@ -161,11 +212,13 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }),
         json!({
             "name": "fs_read_range",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
             "description": "Read numbered line range (`123| code`). Avoid reading whole large files.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
+                    "symbol": { "type": "string", "description": "Optional symbol name (fn/struct/class) to extract only its exact definition range (saves 60-85% tokens)." },
                     "start_line": { "type": "integer", "description": "1-based (default 1)" },
                     "end_line": { "type": "integer", "description": "Inclusive (default start+120)" },
                     "compact": { "type": "boolean", "description": "true = collapse blank/decorative lines (read-only)." },
@@ -207,15 +260,15 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }),
         json!({
             "name": "cockpit_tool_search",
-            "annotations": {"readOnlyHint": true},
-            "description": "Search Cockpit MCP tools by keyword and return matching minified schemas.",
+            "annotations": {"readOnlyHint": true, "idempotentHint": true},
+            "description": "Search Cockpit MCP tools by keyword or pass summary_only:true for the compact TOON index.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string" },
-                    "limit": { "type": "integer", "maximum": 10 }
-                },
-                "required": ["query"]
+                    "query": { "type": "string", "description": "Optional keyword filter." },
+                    "summary_only": { "type": "boolean", "description": "Default false. true = compact 1-line-per-tool TOON index." },
+                    "limit": { "type": "integer", "maximum": 100 }
+                }
             }
         }),
         json!({
@@ -249,6 +302,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
+                    "symbol": { "type": "string", "description": "Optional symbol name to replace its full definition body structurally with delimiter-balance verification." },
                     "target": { "type": "string" },
                     "replacement": { "type": "string" },
                     "replace_all": { "type": "boolean" },
@@ -362,6 +416,8 @@ pub(super) fn apply_mcp_mode(mut tools: Vec<Value>, mode: &str) -> Vec<Value> {
                         | "fs_skeleton"
                         | "fs_patch"
                         | "cockpit_app_status"
+                        | "cockpit_settings"
+                        | "cockpit_toggle_bridge"
                         | "cockpit_tool_search"
                         | "cockpit_batch"
                 )
@@ -387,6 +443,18 @@ pub(super) fn minify_tool_definitions(mut tools: Vec<Value>) -> Vec<Value> {
                 if let Some(pdesc) = prop.get("description").and_then(Value::as_str) {
                     prop["description"] =
                         Value::String(crate::bridges::minify_mcp_description(pdesc, 110));
+                }
+                if let Some(item_props) = prop
+                    .get_mut("items")
+                    .and_then(|i| i.get_mut("properties"))
+                    .and_then(Value::as_object_mut)
+                {
+                    for ip in item_props.values_mut() {
+                        if let Some(idesc) = ip.get("description").and_then(Value::as_str) {
+                            ip["description"] =
+                                Value::String(crate::bridges::minify_mcp_description(idesc, 90));
+                        }
+                    }
                 }
             }
         }

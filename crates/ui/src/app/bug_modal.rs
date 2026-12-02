@@ -177,7 +177,7 @@ impl AgentCockpitApp {
                                     h_flex()
                                         .gap_1()
                                         .child(
-                                            gpui_kit::component::clipboard::Clipboard::new("copy-crash-log")
+                                            Clipboard::new("copy-crash-log")
                                                 .xsmall()
                                                 .tooltip("Copiar último backtrace de crash.log")
                                                 .value(crash_full),

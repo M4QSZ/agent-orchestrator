@@ -1,33 +1,117 @@
-//! Renderizado del plan de tareas por turno y cálculo de margen del compositor.
+//! Renderizado unificado de la lista de tareas dentro del turno y resolución de secuencia.
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(in crate::app) struct ResolvedTurnPlan<'a> {
+    pub(in crate::app) plan: &'a orchestrator_core::TaskPlan,
+    pub(in crate::app) expanded: bool,
+    pub(in crate::app) uses_thread_plan: bool,
+    pub(in crate::app) is_last_assistant: bool,
+}
+
+/// Pure helper that decides whether a turn inherits the thread's living `action_plan`.
+pub(in crate::app) fn should_inherit_thread_plan(
+    has_own_plan: bool,
+    is_last_assistant: bool,
+    thread_plan_done: usize,
+    thread_plan_total: usize,
+    thread_plan_reopened: usize,
+    any_turn_has_plan: bool,
+) -> bool {
+    if has_own_plan || !is_last_assistant || thread_plan_total == 0 {
+        return false;
+    }
+    thread_plan_done < thread_plan_total || thread_plan_reopened > 0 || !any_turn_has_plan
+}
+
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_turn_task_plan(
+    /// Resolves the effective task plan to show at the top of an assistant turn.
+    /// - Any turn with its own non-empty `task_plan` always shows it (never hidden by length or minimize).
+    /// - The latest assistant turn inherits an active/unfinished `thread.action_plan` (or one with no turn
+    ///   snapshot yet) so the living plan stays visible right above the current live activity.
+    pub(in crate::app) fn resolve_turn_plan(
+        thread: &ChatThread,
+        turn_ix: usize,
+    ) -> Option<ResolvedTurnPlan<'_>> {
+        let turn = thread.turns.get(turn_ix)?;
+        if turn.is_user {
+            return None;
+        }
+        let last_assistant_ix = thread.turns.iter().rposition(|t| !t.is_user);
+        let is_last_assistant = last_assistant_ix == Some(turn_ix);
+
+        if let Some(own) = turn.task_plan.as_ref().filter(|p| !p.is_empty()) {
+            return Some(ResolvedTurnPlan {
+                plan: own,
+                expanded: turn.show_tasks,
+                uses_thread_plan: false,
+                is_last_assistant,
+            });
+        }
+
+        let thread_plan = thread.action_plan.as_ref().filter(|p| !p.is_empty())?;
+        let (done, total) = thread_plan.leaf_counts();
+        let reopened = thread_plan.reopened_labels().len();
+        let any_turn_has_plan = thread
+            .turns
+            .iter()
+            .any(|t| t.task_plan.as_ref().is_some_and(|p| !p.is_empty()));
+
+        if should_inherit_thread_plan(false, is_last_assistant, done, total, reopened, any_turn_has_plan) {
+            Some(ResolvedTurnPlan {
+                plan: thread_plan,
+                expanded: !thread.action_plan_collapsed,
+                uses_thread_plan: true,
+                is_last_assistant,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Renders the collapsible task-list section placed FIRST inside the unified turn execution card.
+    /// Minimizing collapses ONLY the checklist rows — the summary bar ALWAYS stays in place.
+    pub(in crate::app) fn render_turn_task_plan_section(
         &self,
         thread_id: ThreadId,
         turn_ix: usize,
         turn_id: usize,
-        plan: &orchestrator_core::TaskPlan,
-        _is_active: bool,
-        is_dark: bool,
+        resolved: ResolvedTurnPlan<'_>,
+        header_hover: gpui::Rgba,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
 
+        let plan = resolved.plan;
+        let expanded = resolved.expanded;
+        let uses_thread_plan = resolved.uses_thread_plan;
+        let is_last_assistant = resolved.is_last_assistant;
+
         let (done, total) = plan.leaf_counts();
-        let all_done = total > 0 && done == total;
+        let reopened_count = plan.reopened_labels().len();
+        let all_done = total > 0 && done == total && reopened_count == 0;
         let pct = if total > 0 {
             ((done as f32) / (total as f32)).clamp(0.0, 1.0)
         } else {
             0.0
         };
+
+        let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let border = if is_dark { rgba(0xffffff16) } else { rgba(0x00000014) };
-        let bar_fill = if is_dark { rgba(0xececf1c8) } else { rgba(0x18181bc8) };
-        let track_bg = if is_dark { rgba(0xffffff14) } else { rgba(0x00000012) };
-        let guide_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
+        let primary = cx.theme().primary;
+        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let track_bg = pal.row_active;
+        let bar_fill = if all_done { ok_col } else { primary };
+        let icon_col: gpui::Hsla = if all_done {
+            ok_col
+        } else if plan.active_task_label().is_some() {
+            primary
+        } else {
+            muted
+        };
+
         let title = plan
             .title
             .as_deref()
@@ -35,6 +119,35 @@ impl AgentCockpitApp {
             .unwrap_or("Lista de tareas")
             .to_string();
         let active_label = plan.active_task_label();
+        let collapsed_hint: Option<String> = if expanded {
+            None
+        } else if reopened_count > 0 {
+            Some(match active_label {
+                Some(act) => format!(
+                    "{reopened_count} reabierta{} · {}",
+                    if reopened_count > 1 { "s" } else { "" },
+                    clip_chars(&act, 48)
+                ),
+                None => format!(
+                    "{reopened_count} reabierta{}",
+                    if reopened_count > 1 { "s" } else { "" }
+                ),
+            })
+        } else if let Some(act) = active_label {
+            Some(clip_chars(&act, 56))
+        } else if all_done {
+            Some("Completado".to_string())
+        } else {
+            let rem = total.saturating_sub(done);
+            Some(format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }))
+        };
+
+        fn count_rows(nodes: &[TaskNode]) -> usize {
+            nodes
+                .iter()
+                .map(|n| 1 + count_rows(&n.children))
+                .sum()
+        }
 
         fn render_nodes(
             nodes: &[TaskNode],
@@ -42,15 +155,71 @@ impl AgentCockpitApp {
             turn_id: usize,
             fg: gpui::Hsla,
             muted: gpui::Hsla,
-            guide_color: gpui::Rgba,
-            is_dark: bool,
+            primary: gpui::Hsla,
+            ok_col: gpui::Hsla,
+            pal: crate::theme::ActivePalette,
         ) -> Vec<gpui::AnyElement> {
             let mut out = Vec::with_capacity(nodes.len());
-            let active_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000005) };
-            let pill_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000b) };
-            let pill_bd = if is_dark { rgba(0xffffff1c) } else { rgba(0x00000016) };
             for (ix, node) in nodes.iter().enumerate() {
                 let is_parent = !node.children.is_empty();
+                if is_parent {
+                    let (sd, st) = TaskPlan::node_leaf_counts(node);
+                    let children_els = render_nodes(
+                        &node.children,
+                        depth + 1,
+                        turn_id,
+                        fg,
+                        muted,
+                        primary,
+                        ok_col,
+                        pal,
+                    );
+                    out.push(
+                        v_flex()
+                            .w_full()
+                            .gap(px(2.))
+                            .pt(if ix > 0 { px(4.) } else { px(0.) })
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .px_2()
+                                    .py(px(2.))
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(10.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(gpui::Hsla { alpha: 0.74, ..muted })
+                                            .child(node.title.to_uppercase()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(10.))
+                                            .text_color(gpui::Hsla { alpha: 0.65, ..muted })
+                                            .child(format!("{sd}/{st}")),
+                                    ),
+                            )
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .ml(px(8.))
+                                    .pl_2p5()
+                                    .border_l_1()
+                                    .border_color(pal.hairline)
+                                    .gap(px(2.))
+                                    .children(children_els),
+                            )
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+
                 let is_done = node.status == TaskStatus::Completed;
                 let is_in_progress = node.status == TaskStatus::InProgress;
                 let is_reopened = node.status == TaskStatus::Reopened;
@@ -60,38 +229,81 @@ impl AgentCockpitApp {
                 ));
                 let badge: gpui::AnyElement = match node.status {
                     TaskStatus::Completed => div()
-                        .size(px(15.))
+                        .size(px(14.))
                         .flex_shrink_0()
-                        .rounded(px(4.5))
-                        .bg(if is_dark { rgba(0xffffff16) } else { rgba(0x00000010) })
+                        .rounded(px(4.))
+                        .bg(gpui::Hsla { alpha: 0.16, ..ok_col })
                         .border_1()
-                        .border_color(if is_dark { rgba(0xffffff22) } else { rgba(0x0000001a) })
+                        .border_color(gpui::Hsla { alpha: 0.36, ..ok_col })
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(
                             Icon::new(LucideIconName::Check)
-                                .size(px(9.5))
-                                .text_color(gpui::Hsla { alpha: 0.78, ..fg }),
+                                .size(px(9.))
+                                .text_color(ok_col),
                         )
                         .into_any_element(),
-                    TaskStatus::InProgress => div()
-                        .size(px(15.))
+                    TaskStatus::InProgress => {
+                        let ring_col = gpui::Hsla {
+                            alpha: if pal.high_contrast { 0.90 } else { 0.68 },
+                            ..primary
+                        };
+                        let dot_col = primary;
+                        div()
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .child(
+                                gpui::canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, window, _| {
+                                        let center = bounds.center();
+                                        let outer = gpui::Bounds::centered_at(
+                                            center,
+                                            gpui::size(px(14.), px(14.)),
+                                        );
+                                        let inner = gpui::Bounds::centered_at(
+                                            center,
+                                            gpui::size(px(5.5), px(5.5)),
+                                        );
+                                        window.paint_quad(
+                                            gpui::PaintQuad::new(outer)
+                                                .corner_radii(px(7.))
+                                                .border_widths(px(1.25))
+                                                .border_color(ring_col),
+                                        );
+                                        window.paint_quad(
+                                            gpui::PaintQuad::new(inner)
+                                                .corner_radii(px(2.75))
+                                                .background(dot_col),
+                                        );
+                                    },
+                                )
+                                .size_full(),
+                            )
+                            .into_any_element()
+                    }
+                    TaskStatus::Reopened => div()
+                        .size(px(14.))
                         .flex_shrink_0()
-                        .rounded_full()
+                        .rounded(px(4.))
+                        .bg(pal.pill_active_bg)
                         .border_1()
-                        .border_color(if is_dark { rgba(0xffffff6e) } else { rgba(0x00000055) })
+                        .border_color(pal.row_active_border)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(div().size(px(5.)).rounded_full().bg(fg))
+                        .text_size(px(9.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child("↺")
                         .into_any_element(),
                     TaskStatus::Blocked => div()
-                        .size(px(15.))
+                        .size(px(14.))
                         .flex_shrink_0()
-                        .rounded(px(4.5))
+                        .rounded(px(4.))
                         .border_1()
-                        .border_color(if is_dark { rgba(0xffffff38) } else { rgba(0x00000030) })
+                        .border_color(pal.border)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -99,30 +311,12 @@ impl AgentCockpitApp {
                         .text_color(muted)
                         .child("—")
                         .into_any_element(),
-                    TaskStatus::Reopened => div()
-                        .size(px(15.))
-                        .flex_shrink_0()
-                        .rounded(px(4.5))
-                        .border_1()
-                        .border_color(if is_dark { rgba(0xffffff52) } else { rgba(0x00000044) })
-                        .bg(if is_dark { rgba(0xffffff18) } else { rgba(0x00000010) })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(9.5))
-                        .text_color(fg)
-                        .child("↺")
-                        .into_any_element(),
                     TaskStatus::Pending => div()
-                        .size(px(15.))
+                        .size(px(14.))
                         .flex_shrink_0()
-                        .rounded(px(4.5))
+                        .rounded(px(4.))
                         .border_1()
-                        .border_color(if is_dark {
-                            rgba(0xffffff2c)
-                        } else {
-                            rgba(0x00000028)
-                        })
+                        .border_color(pal.border)
                         .into_any_element(),
                 };
 
@@ -134,121 +328,107 @@ impl AgentCockpitApp {
                     gpui::Hsla { alpha: 0.86, ..fg }
                 };
 
-                let sub_counts = is_parent.then(|| TaskPlan::node_leaf_counts(node));
-                let row = h_flex()
-                    .id(row_key)
-                    .w_full()
-                    .items_start()
-                    .gap_2()
-                    .px_2()
-                    .py(px(4.5))
-                    .rounded(px(8.))
-                    .when((is_in_progress || is_reopened) && !is_parent, |r| r.bg(active_bg))
-                    .child(div().pt(px(1.)).child(badge))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(label_color)
-                            .when(is_done, |d| d.line_through())
-                            .when(is_parent || is_in_progress || is_reopened, |d| {
-                                d.font_weight(gpui::FontWeight::MEDIUM)
+                out.push(
+                    h_flex()
+                        .id(row_key)
+                        .w_full()
+                        .items_start()
+                        .gap_2()
+                        .px_2()
+                        .py(px(4.))
+                        .rounded(px(7.))
+                        .when(is_reopened, |r| {
+                            r.bg(pal.row_active)
+                                .border_1()
+                                .border_color(pal.row_active_border)
+                        })
+                        .when(is_in_progress, |r| {
+                            r.bg(gpui::Hsla {
+                                alpha: if pal.high_contrast { 0.18 } else if pal.is_dark { 0.09 } else { 0.07 },
+                                ..primary
                             })
-                            .whitespace_normal()
-                            .child(node.title.clone()),
-                    )
-                    .when_some(sub_counts, |r, (sd, st)| {
-                        r.child(
+                        })
+                        .child(div().pt(px(1.5)).child(badge))
+                        .child(
                             div()
-                                .flex_shrink_0()
-                                .px_1p5()
-                                .py(px(1.))
-                                .rounded_full()
-                                .bg(pill_bg)
-                                .text_size(px(10.))
-                                .text_color(muted)
-                                .child(format!("{sd}/{st}")),
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(label_color)
+                                .when(is_done, |d| d.line_through())
+                                .when(is_in_progress || is_reopened, |d| {
+                                    d.font_weight(gpui::FontWeight::MEDIUM)
+                                })
+                                .whitespace_normal()
+                                .child(node.title.clone()),
                         )
-                    })
-                    .when(
-                        !is_parent && (is_in_progress || is_reopened),
-                        |r| {
+                        .when(is_in_progress || is_reopened, |r| {
                             r.child(
                                 div()
                                     .flex_shrink_0()
-                                    .px_1p5()
-                                    .py(px(1.))
-                                    .rounded_full()
-                                    .bg(pill_bg)
-                                    .border_1()
-                                    .border_color(pill_bd)
-                                    .text_size(px(9.5))
+                                    .pt(px(1.))
+                                    .text_size(px(10.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(gpui::Hsla { alpha: 0.84, ..fg })
+                                    .text_color(if is_reopened {
+                                        gpui::Hsla { alpha: 0.88, ..fg }
+                                    } else {
+                                        primary
+                                    })
                                     .child(if is_reopened { "Reabierto" } else { "En curso" }),
                             )
-                        },
-                    );
-
-                if is_parent {
-                    let children_els = render_nodes(
-                        &node.children,
-                        depth + 1,
-                        turn_id,
-                        fg,
-                        muted,
-                        guide_color,
-                        is_dark,
-                    );
-                    out.push(
-                        v_flex()
-                            .w_full()
-                            .gap_0p5()
-                            .child(row)
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .ml(px(9.))
-                                    .pl_3()
-                                    .border_l_1()
-                                    .border_color(guide_color)
-                                    .gap_0p5()
-                                    .children(children_els),
-                            )
-                            .into_any_element(),
-                    );
-                } else {
-                    out.push(row.into_any_element());
-                }
+                        })
+                        .into_any_element(),
+                );
             }
             out
         }
 
-        let items = render_nodes(
-            &plan.tasks,
-            0,
-            turn_id,
-            fg,
-            muted,
-            guide_color,
-            is_dark,
-        );
+        let toggle_tip = if expanded {
+            "Minimizar lista de tareas"
+        } else {
+            "Expandir lista de tareas"
+        };
 
         v_flex()
             .w_full()
-            .p_2p5()
-            .gap_1p5()
             .rounded_xl()
             .border_1()
-            .border_color(border)
+            .border_color(pal.border)
             .bg(cx.theme().sidebar)
             .child(
                 h_flex()
+                    .id(("turn-plan-hdr", turn_id))
                     .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_tl(px(11.))
+                    .rounded_tr(px(11.))
+                    .when(!expanded, |h| h.rounded_bl(px(11.)).rounded_br(px(11.)))
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(header_hover))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut save = false;
+                        if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id) {
+                            if uses_thread_plan {
+                                th.action_plan_collapsed = !th.action_plan_collapsed;
+                                save = true;
+                            } else if let Some(tu) = th.turns.get_mut(turn_ix) {
+                                tu.show_tasks = !tu.show_tasks;
+                                if is_last_assistant {
+                                    th.action_plan_collapsed = !tu.show_tasks;
+                                    save = true;
+                                }
+                            }
+                        }
+                        if save {
+                            this.save_workspace_snapshot();
+                        }
+                        cx.notify();
+                    }))
                     .child(
                         h_flex()
                             .flex_1()
@@ -261,29 +441,28 @@ impl AgentCockpitApp {
                                 } else {
                                     LucideIconName::List
                                 })
-                                .size(px(12.5))
-                                .text_color(if all_done {
-                                    gpui::Hsla { alpha: 0.85, ..fg }
-                                } else {
-                                    muted
-                                }),
+                                .size(px(12.))
+                                .text_color(icon_col),
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .max_w(px(220.))
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .truncate()
                                     .child(title),
                             )
-                            .when_some(active_label.filter(|_| !all_done), |h, active| {
-                                h.child(
+                            .when_some(collapsed_hint, |row, hint| {
+                                row.child(
                                     div()
+                                        .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.))
                                         .text_color(muted)
-                                        .child(format!("· {active}")),
+                                        .child(format!("· {hint}")),
                                 )
                             }),
                     )
@@ -292,20 +471,25 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_2()
+                            .when(reopened_count > 0 && expanded, |r| {
+                                r.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(format!("{reopened_count} ↺")),
+                                )
+                            })
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(px(10.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if all_done {
-                                        gpui::Hsla { alpha: 0.82, ..fg }
-                                    } else {
-                                        muted
-                                    })
+                                    .text_color(if all_done { ok_col } else { muted })
                                     .child(format!("{done}/{total}")),
                             )
                             .child(
                                 div()
-                                    .w(px(56.))
+                                    .w(px(46.))
                                     .h(px(3.))
                                     .rounded_full()
                                     .bg(track_bg)
@@ -313,29 +497,60 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .h_full()
-                                            .w(px(56. * pct))
+                                            .w(px(46. * pct))
                                             .rounded_full()
                                             .bg(bar_fill),
                                     ),
                             )
                             .child(
-                                Button::new(("collapse-tasks-card", turn_id))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::ChevronUp)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(th) =
-                                            this.threads.iter_mut().find(|t| t.id == thread_id)
-                                            && let Some(tu) = th.turns.get_mut(turn_ix)
-                                        {
-                                            tu.show_tasks = false;
-                                        }
-                                        cx.notify();
-                                    })),
+                                Icon::new(if expanded {
+                                    LucideIconName::ChevronUp
+                                } else {
+                                    LucideIconName::ChevronDown
+                                })
+                                .size(px(11.5))
+                                .text_color(muted),
                             ),
                     ),
             )
-            .child(v_flex().w_full().gap(px(2.)).children(items))
+            .when(expanded, |section| {
+                let items = render_nodes(
+                    &plan.tasks,
+                    0,
+                    turn_id,
+                    fg,
+                    muted,
+                    primary,
+                    ok_col,
+                    pal,
+                );
+                let total_rows = count_rows(&plan.tasks);
+                let list_col = v_flex().w_full().gap(px(2.)).children(items);
+                if total_rows > 7 {
+                    section.child(
+                        div()
+                            .id(("turn-plan-scroll", turn_id))
+                            .w_full()
+                            .max_h(px(228.))
+                            .overflow_y_scroll()
+                            .border_t_1()
+                            .border_color(pal.hairline)
+                            .px_2()
+                            .py_1p5()
+                            .child(list_col),
+                    )
+                } else {
+                    section.child(
+                        div()
+                            .w_full()
+                            .border_t_1()
+                            .border_color(pal.hairline)
+                            .px_2()
+                            .py_1p5()
+                            .child(list_col),
+                    )
+                }
+            })
             .into_any_element()
     }
 
@@ -392,5 +607,33 @@ impl AgentCockpitApp {
         }
         h
     }
-
 }
+
+#[cfg(test)]
+mod tests {
+    use super::should_inherit_thread_plan;
+
+    #[test]
+    fn latest_turn_inherits_unfinished_thread_plan() {
+        assert!(should_inherit_thread_plan(false, true, 3, 5, 0, true));
+        assert!(should_inherit_thread_plan(false, true, 5, 5, 1, true));
+    }
+
+    #[test]
+    fn latest_turn_skips_already_completed_plan_when_history_has_it() {
+        assert!(!should_inherit_thread_plan(false, true, 5, 5, 0, true));
+    }
+
+    #[test]
+    fn latest_turn_shows_restored_plan_if_no_turn_snapshot_exists() {
+        assert!(should_inherit_thread_plan(false, true, 5, 5, 0, false));
+    }
+
+    #[test]
+    fn non_latest_or_own_plan_turn_never_inherits() {
+        assert!(!should_inherit_thread_plan(false, false, 2, 5, 0, true));
+        assert!(!should_inherit_thread_plan(true, true, 2, 5, 0, true));
+        assert!(!should_inherit_thread_plan(false, true, 0, 0, 0, false));
+    }
+}
+

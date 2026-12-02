@@ -85,7 +85,7 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
                     SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small);
                     SendMessageW(hwnd, WM_SETICON, ICON_SMALL2, h_small);
                 }
-                let title: Vec<u16> = "Cockpit\0".encode_utf16().collect();
+                let title: Vec<u16> = format!("{}\0", crate::window_title()).encode_utf16().collect();
                 SetWindowTextW(hwnd, title.as_ptr());
                 if lparam != 0 {
                     let out = &mut *(lparam as *mut FoundWindows);

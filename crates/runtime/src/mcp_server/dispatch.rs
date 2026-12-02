@@ -7,8 +7,31 @@ pub(super) fn call_tool(name: &str, args: &Value, allow_pc_control: bool) -> Val
     call_tool_with_depth(name, args, allow_pc_control, 0)
 }
 
+/// Invocación interna segura desde un hook `type = "mcp"` (sin re-entrar en `PostToolUse` ni `pc_control`).
+pub(crate) fn call_tool_from_hook(name: &str, args: &Value) -> Value {
+    dispatch_tool_with_depth(name, args, false, 1)
+}
+
 pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    let result = dispatch_tool_with_depth(name, args, allow_pc_control, depth);
+    let mut result = dispatch_tool_with_depth(name, args, allow_pc_control, depth);
+    // Ejecuta PostToolUse solo cuando el proyecto tiene `.cockpit/hooks.json` (0 overhead por defecto).
+    let cwd_hint = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let path_hint = args.get("path").and_then(Value::as_str).map(std::path::Path::new);
+    let hook_root = crate::hooks::detect_hook_root(path_hint, &cwd_hint);
+    if hook_root.join(".cockpit").join("hooks.json").is_file() {
+        let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let outcome = crate::hooks::run_lifecycle_hooks(
+            &hook_root,
+            crate::hooks::HookEvent::PostToolUse,
+            name,
+            &json!({ "args": args, "is_error": is_err }),
+        );
+        if let Some(note) = outcome.format_notes()
+            && let Some(txt) = result["content"][0]["text"].as_str()
+        {
+            result["content"][0]["text"] = Value::String(format!("{txt}\n{note}"));
+        }
+    }
     apply_loop_guard(name, args, result)
 }
 
@@ -24,6 +47,31 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
     let cwd_hint = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let path_hint = args.get("path").and_then(Value::as_str).map(std::path::Path::new);
     let hook_root = crate::hooks::detect_hook_root(path_hint, &cwd_hint);
+    if depth == 0
+        && hook_root.join(".cockpit").join("hooks.json").is_file()
+        && matches!(
+            name,
+            "fs_patch"
+                | "cockpit_self_rebuild"
+                | "cockpit_remove_connection"
+                | "cockpit_git_bisect"
+                | "pc_act"
+                | "pc_mouse"
+                | "pc_keyboard"
+                | "pc_run_command_queued"
+                | "pc_launch_app"
+        )
+    {
+        let perm = crate::hooks::run_lifecycle_hooks(
+            &hook_root,
+            crate::hooks::HookEvent::PermissionRequest,
+            name,
+            args,
+        );
+        if let Some(blocked) = perm.blocked {
+            return err_text(blocked);
+        }
+    }
     if let Err(blocked) = crate::hooks::check_pre_tool_use(&hook_root, name, args) {
         return err_text(blocked);
     }
@@ -124,9 +172,24 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "pc_run_command_queued" => err_text("Control de PC desactivado".into()),
         "cockpit_benchmark_models" => handle_benchmark_models(args, depth),
         "cockpit_self_rebuild" => handle_self_rebuild(args),
+        "cockpit_open_chat" => {
+            let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("");
+            let project = args.get("project").and_then(Value::as_str);
+            let thread_id = args.get("thread_id").and_then(Value::as_str);
+            let title = args.get("title").and_then(Value::as_str);
+            let model = args.get("model").and_then(Value::as_str);
+            let effort = args.get("effort").and_then(Value::as_str);
+            let focus = args.get("focus").and_then(Value::as_bool).unwrap_or(true);
+            match crate::offload::dispatch_local(
+                prompt, project, thread_id, title, model, effort, None, focus,
+            ) {
+                Ok(val) => ok_text(serde_json::to_string_pretty(&val).unwrap_or_default()),
+                Err(e) => err_text(e),
+            }
+        }
         "cockpit_list_connections" | "cockpit_add_connection" | "cockpit_toggle_bridge"
-        | "cockpit_remove_connection" | "cockpit_use_skill" | "cockpit_save_skill"
-        | "cockpit_sync_antigravity" | "cockpit_add_model" => {
+        | "cockpit_remove_connection" | "cockpit_settings" | "cockpit_use_skill"
+        | "cockpit_save_skill" | "cockpit_sync_antigravity" | "cockpit_add_model" => {
             dispatch_bridge_tool(name, args, allow_pc_control)
         }
         "fs_tree" => handle_fs_tree(args),

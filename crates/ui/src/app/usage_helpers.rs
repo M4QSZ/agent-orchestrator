@@ -334,41 +334,30 @@ impl AgentCockpitApp {
         };
         let min_free_pct: Option<f32> =
             Self::model_remaining_pct(&self.account_telemetry, active_kind, &active_model_id);
-        let pill_txt = match min_free_pct {
-            Some(p) => format!("{p:.0}%"),
-            None => "Uso".to_string(),
-        };
-
+        let row_hover = floating_palette(is_dark).row_hover;
         let hover_telemetry = self.account_telemetry.clone();
 
         div()
             .id("usage-rich-hover")
+            .flex_shrink_0()
+            .size(px(24.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(row_hover))
             .tooltip(move |w, cx| crate::usage_ring::tooltip(hover_telemetry.clone(), w, cx))
-            .child(
-                Button::new("chat-usage-bubble-trigger")
-                    .xsmall()
-                    .ghost()
-                    .rounded_full()
-                    .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
-                    .border_1()
-                    .border_color(if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.active_modal == Some(ActiveModal::Usage) {
-                            this.active_modal = None;
-                        } else {
-                            this.active_modal = Some(ActiveModal::Usage);
-                            this.refresh_all_accounts_telemetry(cx);
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(crate::usage_ring::mini_ring(min_free_pct, 16.))
-                            .child(pill_txt),
-                    ),
-            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.active_modal == Some(ActiveModal::Usage) {
+                    this.active_modal = None;
+                } else {
+                    this.active_modal = Some(ActiveModal::Usage);
+                    this.refresh_all_accounts_telemetry(cx);
+                }
+                cx.notify();
+            }))
+            .child(crate::usage_ring::mini_ring(min_free_pct, 15.5))
     }
 
     pub(in crate::app) fn render_model_value_ranking(&self, cx: &mut Context<Self>) -> impl IntoElement {

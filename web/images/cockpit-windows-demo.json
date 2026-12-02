@@ -1,0 +1,11 @@
+{
+    "file":  "cockpit-windows-demo.jpg",
+    "width":  1440,
+    "height":  900,
+    "captured_at":  "2026-11-28T14:57:37.9425846-04:00",
+    "app":  "Cockpit native Windows / Rust + GPUI",
+    "data":  "Synthetic demo conversations only",
+    "source_commit":  "b2e0530d3a471ab9e4c39ec0deb376a71c4dcf5c",
+    "screenshot_sha256":  "3922c1a3ff318eacf0b3a3a0e4b7031c4c882b70cf227995acf7ea9f8affc634",
+    "executable_sha256":  "be6e0128e2c67fa6a2427f26876e46eacedbadbd80b6eeeea168a0307040dd00"
+}

@@ -69,13 +69,8 @@ pub(super) fn direct_agy_command(
     proxy: Option<&str>,
 ) -> Command {
     let (program, args) = agy_invocation(args);
-    let mut cmd = Command::new(program);
-    cmd.args(args).envs(agy_env(profile, proxy));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::bridges::hidden_console_command(&program, &args);
+    cmd.envs(agy_env(profile, proxy));
     cmd
 }
 

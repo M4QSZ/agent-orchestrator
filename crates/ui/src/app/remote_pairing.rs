@@ -241,7 +241,12 @@ impl AgentCockpitApp {
                     .bg(surface)
                     .items_center()
                     .gap_2()
-                    .child(Spinner::new().xsmall().color(cx.theme().primary))
+                    .child(crate::usage_ring::orbital_arc(
+                        "pair-check-arc",
+                        13.,
+                        cx.theme().primary,
+                        is_dark,
+                    ))
                     .child(div().text_xs().text_color(muted).child("Generando código QR…"))
                     .into_any_element(),
                 PairCheck::Problem { reason } => v_flex()

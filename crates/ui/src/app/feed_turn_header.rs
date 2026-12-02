@@ -9,11 +9,9 @@ impl AgentCockpitApp {
         turn_ix: usize,
         turn: &ChatTurn,
         real_tool_count: usize,
-        _has_activity_entries: bool,
         analyzed_count: usize,
         modified_count: usize,
         has_thought: bool,
-        show_tools: bool,
         show_thinking: bool,
         show_analyzed: bool,
         show_diffs: bool,
@@ -24,7 +22,6 @@ impl AgentCockpitApp {
         dir_full: String,
         dir_short: String,
         analyzed_tip: String,
-        steps_btn_label: String,
         is_dark: bool,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
@@ -61,7 +58,10 @@ impl AgentCockpitApp {
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(fg)
-                                                        .child(turn.model_label.clone()),
+                                                        .child(compact_model_label(
+                                                            turn.kind,
+                                                            &turn.model_label,
+                                                        )),
                                                 )
                                                 .when(!self.simple_mode && dir_differs, |row| {
                                                     row.child(
@@ -134,12 +134,10 @@ impl AgentCockpitApp {
                                                                 .child("Pensamiento"),
                                                         )
                                                     })
-                                                    .when(!is_active && (real_tool_count > 0 || analyzed_count > 0), |row| {
-                                                        let has_only_analyzed = real_tool_count == 0;
-                                                        let is_open = if has_only_analyzed { show_analyzed } else { show_tools };
+                                                    .when(!is_active && real_tool_count == 0 && analyzed_count > 0, |row| {
                                                         row.child(
                                                             h_flex()
-                                                                .id(("toggle-tools", turn.id))
+                                                                .id(("toggle-analyzed", turn.id))
                                                                 .px_1p5()
                                                                 .py(px(2.))
                                                                 .rounded_md()
@@ -147,12 +145,10 @@ impl AgentCockpitApp {
                                                                 .gap_1()
                                                                 .cursor_pointer()
                                                                 .text_size(px(10.5))
-                                                                .text_color(if is_open { fg } else { muted })
+                                                                .text_color(if show_analyzed { fg } else { muted })
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
-                                                                .when(analyzed_count > 0, |d| {
-                                                                    d.tooltip(move |w, cx| {
-                                                                        make_wrapped_tooltip(analyzed_tip.clone(), w, cx)
-                                                                    })
+                                                                .tooltip(move |w, cx| {
+                                                                    make_wrapped_tooltip(analyzed_tip.clone(), w, cx)
                                                                 })
                                                                 .on_click(cx.listener(
                                                                     move |this, _, _, cx| {
@@ -163,18 +159,14 @@ impl AgentCockpitApp {
                                                                             && let Some(tu) =
                                                                                 th.turns.get_mut(turn_ix)
                                                                         {
-                                                                            if has_only_analyzed {
-                                                                                tu.show_analyzed = !tu.show_analyzed;
-                                                                            } else {
-                                                                                tu.show_tools = !tu.show_tools;
-                                                                            }
+                                                                            tu.show_analyzed = !tu.show_analyzed;
                                                                         }
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(steps_btn_label)
+                                                                .child(format!("{analyzed_count} analizados"))
                                                                 .child(
-                                                                    Icon::new(if is_open {
+                                                                    Icon::new(if show_analyzed {
                                                                         LucideIconName::ChevronUp
                                                                     } else {
                                                                         LucideIconName::ChevronDown
@@ -236,40 +228,6 @@ impl AgentCockpitApp {
                                                                 .child("Revisar"),
                                                         )
                                                     })
-                                                    .when_some(
-                                                        turn.task_plan.as_ref().filter(|p| !p.is_empty()),
-                                                        |row, plan| {
-                                                            let (done, total) = plan.leaf_counts();
-                                                            row.child(
-                                                                h_flex()
-                                                                    .id(("toggle-tasks", turn.id))
-                                                                    .px_1p5()
-                                                                    .py(px(2.))
-                                                                    .rounded_md()
-                                                                    .items_center()
-                                                                    .gap_1()
-                                                                    .cursor_pointer()
-                                                                    .text_size(px(10.5))
-                                                                    .text_color(if turn.show_tasks { fg } else { muted })
-                                                                    .hover(move |s| s.bg(header_hover).text_color(fg))
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, _, cx| {
-                                                                            if let Some(th) = this
-                                                                                .threads
-                                                                                .iter_mut()
-                                                                                .find(|t| t.id == thread_id)
-                                                                                && let Some(tu) =
-                                                                                    th.turns.get_mut(turn_ix)
-                                                                            {
-                                                                                tu.show_tasks = !tu.show_tasks;
-                                                                            }
-                                                                            cx.notify();
-                                                                        },
-                                                                    ))
-                                                                    .child(format!("{done}/{total}")),
-                                                            )
-                                                        },
-                                                    )
                                                     .when(has_ansi, |row| {
                                                         row.child(
                                                             div()

@@ -60,25 +60,11 @@ impl AgentCockpitApp {
         );
         let trigger_label = if auto_mode {
             match &auto_dec {
-                Some((_, _, lbl)) => format!("Auto · {lbl}"),
+                Some((k, _, lbl)) => format!("Auto · {}", compact_model_label(*k, lbl)),
                 None => "Automático".into(),
             }
         } else {
-            current.label.clone()
-        };
-        let pill_bg = if auto_mode {
-            if is_dark_trig { rgba(0x10b9811e) } else { rgba(0x10b98114) }
-        } else if is_dark_trig {
-            rgba(0xffffff09)
-        } else {
-            rgba(0x00000005)
-        };
-        let pill_border = if auto_mode {
-            if is_dark_trig { rgba(0x10b98148) } else { rgba(0x10b98138) }
-        } else if is_dark_trig {
-            rgba(0xffffff16)
-        } else {
-            rgba(0x00000012)
+            compact_model_label(current.kind, &current.label)
         };
         let view = cx.entity().clone();
         let search_input = self.model_search_input.clone();
@@ -93,9 +79,6 @@ impl AgentCockpitApp {
                 .xsmall()
                 .ghost()
                 .rounded_full()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(pill_border)
                 .tooltip(current_hover)
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     if this.model_picker_browse {
@@ -168,15 +151,16 @@ impl AgentCockpitApp {
                 )
             };
             let is_dark = pop_cx.theme().is_dark();
+            let pal = crate::theme::current_palette();
             let muted = pop_cx.theme().muted_foreground;
             let fg = pop_cx.theme().foreground;
-            let hairline = if is_dark { rgba(0xffffff14) } else { rgba(0x00000012) };
-            let hairline_strong = if is_dark { rgba(0xffffff24) } else { rgba(0x0000001e) };
-            let surface_subtle = if is_dark { rgba(0xffffff07) } else { rgba(0x00000005) };
-            let surface_elevated = if is_dark { rgba(0xffffff13) } else { rgba(0x0000000d) };
-            let hover_bg = if is_dark { rgba(0xffffff0d) } else { rgba(0x00000008) };
-            let cc_track_bg = if is_dark { rgba(0xffffff0b) } else { rgba(0x00000009) };
-            let free_col = if is_dark { rgb(0x4ade80) } else { rgb(0x15803d) };
+            let hairline = pal.hairline;
+            let hairline_strong = pal.border;
+            let surface_subtle = pal.pill_bg;
+            let surface_elevated = pal.row_active;
+            let hover_bg = pal.row_hover;
+            let cc_track_bg = pal.pill_bg;
+            let free_col = pal.ok;
             let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
 
             let friendly_provider = |m: &ActiveModel| -> &'static str {

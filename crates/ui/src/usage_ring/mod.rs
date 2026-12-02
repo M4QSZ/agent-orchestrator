@@ -16,6 +16,7 @@ mod tests;
 
 pub use animations::{mini_ring, orbital_arc, thinking_ripple};
 pub use branding::{
-    brand_accent_for_model, provider_mark, provider_mark_by_slug, provider_mark_for_model,
+    brand_accent_for_model, provider_brand_key, provider_mark, provider_mark_by_slug,
+    provider_mark_for_model,
 };
 pub use tooltip::{quota_label, remaining_color, tooltip};

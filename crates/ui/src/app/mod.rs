@@ -17,12 +17,11 @@ use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, TitleBar,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     popover::Popover,
     scroll::{Scrollbar, ScrollbarMode},
-    spinner::Spinner,
     text::{TextView, TextViewState, TextViewStyle},
     v_flex,
 };
@@ -42,13 +41,14 @@ use orchestrator_runtime::{
     skills::{self, SkillInfo},
     voice::{self, VoiceRecorder},
     workspace_state::{
-        self, SavedAttachment, SavedModelSelection, SavedModifiedFile, SavedQueuedPrompt, SavedThread, SavedTurn,
-        SavedUsageTotals, SavedWorkspaceState,
+        self, SavedAttachment, SavedMarathonState, SavedModelSelection, SavedModifiedFile,
+        SavedQueuedPrompt, SavedThread, SavedTurn, SavedUsageTotals, SavedWorkspaceState,
     },
 };
 
 use crate::catalog::{
-    ActiveModel, MODELS, all_models_with_discovered, effort_label, fmt_tokens, fmt_tokens_short,
+    ActiveModel, MODELS, all_models_with_discovered, compact_model_label, effort_label,
+    fmt_tokens, fmt_tokens_short,
     kind_accent, kind_short, model_hover_spec, model_hover_tooltip, resolve_active_model,
 };
 use crate::stream_viewer::render_ansi_lines;
@@ -72,6 +72,7 @@ mod changes_panel;
 mod changes_panel_diff;
 mod chat_timeline;
 mod cloud_privacy_ui;
+mod cockpit_button;
 mod compare_blind;
 mod composer;
 mod composer_banners;
@@ -91,7 +92,6 @@ mod feed_turn_live;
 mod feed_turn_subagents;
 mod feed_turn_tools;
 mod feed_user_turn;
-mod floating_plan;
 mod git_diff_helpers;
 mod git_publish;
 mod header;
@@ -102,6 +102,9 @@ mod import_modal;
 mod init;
 mod init_tasks;
 mod init_workspace;
+mod live_voice_banner;
+mod live_voice_settings;
+mod live_voice_ui;
 mod main_chat;
 mod media_panel;
 mod messages_feed;
@@ -118,6 +121,7 @@ mod model_picker_simple_stage2;
 mod model_picker_stage1;
 mod onboarding_modal;
 mod persistence;
+mod preview_panel;
 mod profile_modal;
 mod recovery_rules;
 mod remote_pairing;
@@ -137,6 +141,7 @@ mod sidebar_rows;
 mod slash_commands;
 mod state;
 mod subagent_panel;
+mod terminal_panel;
 mod theme_modal;
 mod thread_actions;
 mod thread_manage;
@@ -163,6 +168,7 @@ mod copy_tests;
 #[cfg(test)]
 mod queue_tests;
 
+use self::cockpit_button::{Button, Clipboard};
 use self::copy_extract::*;
 use self::copy_popover::*;
 use self::git_diff_helpers::*;
@@ -191,3 +197,6 @@ pub use self::state::AgentCockpitApp;
 
 /// Clave estable de copiado para tablas Markdown usada desde `markdown_table.rs`.
 pub(crate) use self::types::table_copy_key;
+
+/// Botones y portapapeles con tooltips redondeados unificados exportados para módulos hermanos.
+pub(crate) use self::cockpit_button::{Button as CockpitButton, Clipboard as CockpitClipboard};

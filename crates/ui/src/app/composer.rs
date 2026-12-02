@@ -21,15 +21,13 @@ impl AgentCockpitApp {
 
         let pal = floating_palette(is_dark);
         let muted = cx.theme().muted_foreground;
-        let hairline = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
-        let divider_border = if is_dark { rgba(0xffffff0f) } else { rgba(0x0000000f) };
+        let hairline = pal.hairline;
+        let divider_border = pal.hairline;
         let card_bg = pal.card_bg;
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
-        } else if is_dark {
-            gpui::hsla(0., 0., 1., 0.125)
         } else {
-            gpui::hsla(0., 0., 0., 0.10)
+            gpui::rgb_to_hsla(pal.border)
         };
 
         v_flex()
@@ -62,7 +60,13 @@ impl AgentCockpitApp {
                     || !self.attachments.is_empty()
                     || !self.code_quotes.is_empty()
                     || active_auto_resume.is_some()
-                    || self.prompt_opt_notice.is_some(),
+                    || self.prompt_opt_notice.is_some()
+                    || orchestrator_runtime::hooks::check_workspace_trust(
+                        self.active_thread_ref()
+                            .map(|t| t.working_dir.as_path())
+                            .unwrap_or(self.working_dir.as_path()),
+                    )
+                    .needs_user_approval(),
                 |col| {
                     col.child(self.render_composer_banners(
                         preparing_attachments,
@@ -298,7 +302,7 @@ impl AgentCockpitApp {
                             .child(self.render_simple_model_popover(&model, dot, cx))
                             .into_any_element()
                     } else {
-                        // Left: Clean pill controls (Model+Effort · Permissions · Extras/Settings)
+                        // Left: Clean borderless model selector + permissions selector (no divider, no gear clutter)
                         h_flex()
                             .min_w_0()
                             .flex_wrap()
@@ -306,52 +310,87 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(self.render_model_popover(&model, dot, cx))
                             .child(self.render_permissions_popover(cx))
-                            .child(self.render_extras_popover(cx))
                             .into_any_element()
                     })
                     .child(
-                        // Right: Compact calm actions (Attach · Mic · Usage · Stop / Send Now / Send)
+                        // Right: Uniform 26x26 circular actions (Attach · Dictate · Adaptive Send/Steer/Stop/Voice)
                         h_flex()
                             .flex_shrink_0()
                             .ml_auto()
                             .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("comp-attach-btn")
-                                    .xsmall()
+                            .gap_1p5()
+                            .child({
+                                let row_hover = pal.row_hover;
+                                let fg = cx.theme().foreground;
+                                let attach_tip: String = if cfg!(target_os = "macos") {
+                                    "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)".into()
+                                } else {
+                                    "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)".into()
+                                };
+                                div()
+                                    .id("comp-attach-btn")
+                                    .flex_shrink_0()
+                                    .size(px(26.))
                                     .rounded_full()
-                                    .ghost()
-                                    .icon(LucideIconName::Paperclip)
-                                    .tooltip(if cfg!(target_os = "macos") {
-                                        "Adjuntar fotos, PDFs o archivos (también ⌘V o arrastrar)"
-                                    } else {
-                                        "Adjuntar fotos, PDFs o archivos (también Ctrl+V o arrastrar)"
-                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(muted)
+                                    .hover(move |s| s.bg(row_hover).text_color(fg))
+                                    .tooltip(move |w, cx| make_wrapped_tooltip(attach_tip.clone(), w, cx))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.attach_files_dialog(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("comp-voice-btn")
-                                    .xsmall()
-                                    .rounded_full()
-                                    .when(recording, |b| b.danger())
-                                    .when(!recording, |b| b.ghost())
-                                    .icon(if recording {
-                                        LucideIconName::MicOff
-                                    } else {
-                                        LucideIconName::Mic
-                                    })
-                                    .when(recording || self.voice_busy, |b| {
-                                        b.label(if self.voice_busy { "…" } else { "Parar" })
-                                    })
-                                    .tooltip("Nota de voz (clic para grabar, otro clic para transcribir con Whisper)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_voice_recording(window, cx);
-                                    })),
-                            )
-                            .when(!self.simple_mode, |row| row.child(self.render_usage_bubble(cx)))
+                                    }))
+                                    .child(Icon::new(LucideIconName::Paperclip).size(px(14.)))
+                            })
                             .child({
+                                let row_hover = pal.row_hover;
+                                let fg = cx.theme().foreground;
+                                let voice_tip: String = if recording {
+                                    "Detener dictado\nClic para transcribir tu nota de voz con Whisper".into()
+                                } else {
+                                    "Dictar nota de voz\nClic para grabar y transcribir al campo de texto".into()
+                                };
+                                if recording || self.voice_busy {
+                                    Button::new("comp-voice-btn")
+                                        .xsmall()
+                                        .rounded_full()
+                                        .when(recording, |b| b.danger())
+                                        .when(!recording, |b| b.ghost())
+                                        .icon(if recording {
+                                            LucideIconName::MicOff
+                                        } else {
+                                            LucideIconName::Mic
+                                        })
+                                        .label(if self.voice_busy { "…" } else { "Parar" })
+                                        .tooltip(voice_tip)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_voice_recording(window, cx);
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .id("comp-voice-btn")
+                                        .flex_shrink_0()
+                                        .size(px(26.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_color(muted)
+                                        .hover(move |s| s.bg(row_hover).text_color(fg))
+                                        .tooltip(move |w, cx| make_wrapped_tooltip(voice_tip.clone(), w, cx))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_voice_recording(window, cx);
+                                        }))
+                                        .child(Icon::new(LucideIconName::Mic).size(px(14.)))
+                                        .into_any_element()
+                                }
+                            })
+                            .child({
+                                let lang = self.ui_language;
                                 let has_draft = !self.draft_was_empty
                                     || !self.attachments.is_empty();
                                 let can_run_next_queued = !is_running
@@ -359,56 +398,70 @@ impl AgentCockpitApp {
                                     && !active_queue.is_empty()
                                     && active_auto_resume.is_none();
                                 let next_q_tid = queue_tid;
-                                // Single adaptive action button: Save queued edit | Stop (running & empty) | Run next queued | Enqueue / Send
+                                let primary_bg = cx.theme().button_primary;
+                                let primary_hover = cx.theme().button_primary_hover;
+                                let primary_fg = cx.theme().button_primary_foreground;
+                                let fg = cx.theme().foreground;
+                                let row_hover = pal.row_hover;
+                                let steer_bg = pal.pill_bg;
+                                let steer_border = pal.border;
+                                // Single adaptive action button: Save queued edit | Stop (running & empty) | Run next queued | Steer(compass) + Enqueue | Send (chat) | Live Voice (when input empty)
                                 if self.editing_queue_item.is_some() {
                                     Button::new("comp-action-save-edit")
                                         .xsmall()
                                         .rounded_full()
                                         .primary()
                                         .icon(LucideIconName::Check)
-                                        .label("Guardar")
+                                        .label(crate::i18n::tr(lang, "Save", "Guardar"))
                                         .disabled(preparing_attachments)
-                                        .tooltip("Guardar cambios en este mensaje en fila (Enter)")
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Save changes to queued message (Enter)",
+                                            "Guardar cambios en este mensaje en fila (Enter)",
+                                        ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.submit_prompt(false, window, cx);
                                         }))
                                         .into_any_element()
                                 } else if is_running && !has_draft {
-                                    let stop_bg = if is_dark { rgb(0xe8e8ed) } else { rgb(0x18181b) };
-                                    let stop_bg_hover = if is_dark { rgb(0xffffff) } else { rgb(0x27272a) };
-                                    let stop_glyph = if is_dark { rgb(0x121215) } else { rgb(0xffffff) };
+                                    let stop_tip: String = crate::i18n::tr(
+                                        lang,
+                                        "Stop current response\nCancels the active turn cleanly",
+                                        "Detener respuesta actual\nCancela el turno activo de forma segura",
+                                    )
+                                    .into();
                                     div()
                                         .id("comp-action-stop")
                                         .flex_shrink_0()
-                                        .size(px(20.))
+                                        .size(px(26.))
                                         .rounded_full()
-                                        .bg(stop_bg)
+                                        .bg(primary_bg)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .when(interrupting, |d| d.opacity(0.45))
                                         .when(!interrupting, |d| {
                                             d.cursor_pointer()
-                                                .hover(move |s| s.bg(stop_bg_hover))
+                                                .hover(move |s| s.bg(primary_hover))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.stop_active_thread(cx);
                                                 }))
                                         })
-                                        .tooltip(|w, cx| {
-                                            make_wrapped_tooltip("Detener respuesta actual".into(), w, cx)
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(stop_tip.clone(), w, cx)
                                         })
                                         .child(
                                             gpui::canvas(
                                                 |_, _, _| (),
                                                 move |bounds, _, window, _| {
-                                                    let sq = px(8.);
+                                                    let sq = px(8.5);
                                                     let rect = gpui::Bounds::centered_at(
                                                         bounds.center(),
                                                         gpui::size(sq, sq),
                                                     );
                                                     window.paint_quad(
                                                         gpui::PaintQuad::new(rect)
-                                                            .background(stop_glyph)
+                                                            .background(primary_fg)
                                                             .corner_radii(px(2.)),
                                                     );
                                                 },
@@ -417,64 +470,138 @@ impl AgentCockpitApp {
                                         )
                                         .into_any_element()
                                 } else if can_run_next_queued {
-                                    Button::new("comp-action-run-queue")
-                                        .xsmall()
+                                    let run_q_tip: String = crate::i18n::tr(
+                                        lang,
+                                        "Run next queued message\nSends the top item from the queue now",
+                                        "Ejecutar siguiente en fila\nEnvía ahora el primer mensaje pendiente",
+                                    )
+                                    .into();
+                                    div()
+                                        .id("comp-action-run-queue")
+                                        .flex_shrink_0()
+                                        .size(px(26.))
                                         .rounded_full()
-                                        .primary()
-                                        .icon(LucideIconName::ArrowUp)
-                                        .disabled(interrupting)
-                                        .tooltip("Ejecutar siguiente mensaje en fila")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(tid) = next_q_tid {
-                                                this.pop_and_run_next_queued(tid, cx);
-                                            }
-                                        }))
+                                        .bg(primary_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(interrupting, |d| d.opacity(0.45))
+                                        .when(!interrupting, |d| {
+                                            d.cursor_pointer()
+                                                .hover(move |s| s.bg(primary_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Some(tid) = next_q_tid {
+                                                        this.pop_and_run_next_queued(tid, cx);
+                                                    }
+                                                }))
+                                        })
+                                        .tooltip(move |w, cx| make_wrapped_tooltip(run_q_tip.clone(), w, cx))
+                                        .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg))
                                         .into_any_element()
                                 } else if is_running && has_draft {
+                                    let steer_tip: String = crate::i18n::tr(
+                                        lang,
+                                        "Steer active run\nInjects your guidance/images into the next step without stopping",
+                                        "Guiar turno en curso\nInyecta texto o imágenes en vivo al siguiente paso sin detener la IA",
+                                    )
+                                    .into();
+                                    let queue_tip: String = crate::i18n::tr(
+                                        lang,
+                                        "Queue for next turn (Enter)\nRuns automatically right after this turn finishes",
+                                        "Encolar para el siguiente turno (Enter)\nSe envía al terminar la respuesta actual",
+                                    )
+                                    .into();
                                     h_flex()
                                         .items_center()
-                                        .gap_1()
+                                        .gap_1p5()
                                         .child(
-                                            Button::new("comp-action-steer")
-                                                .xsmall()
+                                            div()
+                                                .id("comp-action-steer")
+                                                .flex_shrink_0()
+                                                .size(px(26.))
                                                 .rounded_full()
-                                                .outline()
-                                                .disabled(preparing_attachments)
-                                                .label("Guiar")
-                                                .tooltip("Mid-Run Steering: inyecta texto y/o imágenes en vivo al agente en su siguiente paso sin detener el turno")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.steer_active_thread(window, cx);
-                                                })),
+                                                .bg(steer_bg)
+                                                .border_1()
+                                                .border_color(steer_border)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when(preparing_attachments, |d| d.opacity(0.45))
+                                                .when(!preparing_attachments, |d| {
+                                                    d.cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover))
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            this.steer_active_thread(window, cx);
+                                                        }))
+                                                })
+                                                .tooltip(move |w, cx| make_wrapped_tooltip(steer_tip.clone(), w, cx))
+                                                .child(
+                                                    Icon::empty()
+                                                        .data(live_voice_ui::COMPASS_STEER_SVG)
+                                                        .size(px(14.))
+                                                        .text_color(fg),
+                                                ),
                                         )
                                         .child(
-                                            Button::new("comp-action-send")
-                                                .xsmall()
+                                            div()
+                                                .id("comp-action-send")
+                                                .flex_shrink_0()
+                                                .size(px(26.))
                                                 .rounded_full()
-                                                .primary()
-                                                .icon(LucideIconName::ArrowUp)
-                                                .disabled(preparing_attachments)
-                                                .tooltip("Encolar mensaje para el siguiente turno (Enter)")
+                                                .bg(primary_bg)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when(preparing_attachments, |d| d.opacity(0.45))
+                                                .when(!preparing_attachments, |d| {
+                                                    d.cursor_pointer()
+                                                        .hover(move |s| s.bg(primary_hover))
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            this.submit_prompt(false, window, cx);
+                                                        }))
+                                                })
+                                                .tooltip(move |w, cx| make_wrapped_tooltip(queue_tip.clone(), w, cx))
+                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg)),
+                                        )
+                                        .into_any_element()
+                                } else if has_draft {
+                                    let send_tip: String = if should_enqueue {
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Queue message (Enter)\nAdds to this chat's pending queue",
+                                            "Encolar mensaje (Enter)\nAñade a la cola pendiente de este chat",
+                                        )
+                                        .into()
+                                    } else {
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Send to chat (Enter)\nSends directly as a chat message",
+                                            "Enviar por chat (Enter)\nEnvía esta conversación directamente por chat",
+                                        )
+                                        .into()
+                                    };
+                                    div()
+                                        .id("comp-action-send")
+                                        .flex_shrink_0()
+                                        .size(px(26.))
+                                        .rounded_full()
+                                        .bg(primary_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(preparing_attachments, |d| d.opacity(0.45))
+                                        .when(!preparing_attachments, |d| {
+                                            d.cursor_pointer()
+                                                .hover(move |s| s.bg(primary_hover))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.submit_prompt(false, window, cx);
-                                                })),
-                                        )
+                                                }))
+                                        })
+                                        .tooltip(move |w, cx| make_wrapped_tooltip(send_tip.clone(), w, cx))
+                                        .child(Icon::new(LucideIconName::ArrowUp).size(px(14.)).text_color(primary_fg))
                                         .into_any_element()
                                 } else {
-                                    Button::new("comp-action-send")
-                                        .xsmall()
-                                        .rounded_full()
-                                        .primary()
-                                        .icon(LucideIconName::ArrowUp)
-                                        .disabled(preparing_attachments || (!has_draft && !is_running))
-                                        .tooltip(if should_enqueue {
-                                            "Encolar mensaje (Enter)"
-                                        } else {
-                                            "Enviar mensaje (Enter)"
-                                        })
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.submit_prompt(false, window, cx);
-                                        }))
-                                        .into_any_element()
+                                    self.render_unified_voice_action_button(cx).into_any_element()
                                 }
                             }),
                     ),

@@ -231,6 +231,12 @@ impl OrchestratorRuntime {
                         OrchestratorCommand::InterruptAgent { agent_id } => {
                             if let Some(agent) = active_agents.remove(&agent_id) {
                                 let _ = agent.input_tx.send(AgentInputCommand::Interrupt).await;
+                            } else {
+                                let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
+                                    agent_id,
+                                    exit_code: None,
+                                    timestamp: Utc::now(),
+                                }));
                             }
                         }
                         OrchestratorCommand::StopAgent { agent_id } => {

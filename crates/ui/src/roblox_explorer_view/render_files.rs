@@ -110,7 +110,12 @@ impl AgentCockpitApp {
                                         .justify_center()
                                         .items_center()
                                         .gap_2()
-                                        .child(Spinner::new().xsmall())
+                                        .child(crate::usage_ring::orbital_arc(
+                                            "rbx-files-arc",
+                                            13.,
+                                            cx.theme().primary,
+                                            is_dark,
+                                        ))
                                         .child(
                                             div()
                                                 .text_xs()

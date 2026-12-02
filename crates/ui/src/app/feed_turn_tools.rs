@@ -1,211 +1,391 @@
-//! Cronología expandible de pasos y herramientas ejecutadas en un turno finalizado.
+//! Barra ligera e independiente de actividad/pasos ejecutados (en vivo y finalizado).
 
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_feed_turn_tools(
+    pub(in crate::app) fn render_turn_activity_section(
         &self,
         thread_id: ThreadId,
         turn_ix: usize,
-        real_tool_count: usize,
         turn: &ChatTurn,
+        has_plan: bool,
+        real_tool_count: usize,
+        has_steers: bool,
+        analyzed_count: usize,
+        analyzed_tip: String,
+        show_tools: bool,
+        is_active: bool,
         is_dark: bool,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
+        header_hover: gpui::Rgba,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let col = v_flex().w_full().min_w_0();
-                                    let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
-                                    let border = cx.theme().border;
-                                    let divider = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000e) };
-                                    let mut copy_num = 0usize;
-                                    let tools_text = turn
-                                        .tools
-                                        .iter()
-                                        .map(|(tool, sum)| {
-                                            if tool == STEER_TOOL_KEY {
-                                                let (_, hm, _, txt) = parse_steer_entry(sum);
-                                                format!("→ Guiaste ({hm}): {txt}")
-                                            } else {
-                                                copy_num += 1;
-                                                format!("{copy_num}. {}", orchestrator_core::agent::friendly_activity(tool, sum))
-                                            }
-                                        })
-                                        .collect::<Vec<_>>()
-                                        .join("\n");
-                                    let step_scroll = self
-                                        .steps_scroll_handles
-                                        .borrow_mut()
-                                        .entry(turn.id)
-                                        .or_insert_with(ScrollHandle::new)
-                                        .clone();
-                                    let step_scroll_top = step_scroll.clone();
-                                    let step_scroll_bot = step_scroll.clone();
-                                    let last_real_idx = turn.tools.iter().rposition(|(k, _)| k != STEER_TOOL_KEY);
-                                    let mut step_num = 0usize;
-                                    let indexed_entries: Vec<(usize, Option<usize>, &String, &String)> = turn
-                                        .tools
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(i, (k, v))| {
-                                            if k == STEER_TOOL_KEY {
-                                                (i, None, k, v)
-                                            } else {
-                                                step_num += 1;
-                                                (i, Some(step_num), k, v)
-                                            }
-                                        })
-                                        .collect();
-                                    col.child(
-                                        v_flex()
-                                            .w_full()
-                                            .rounded_xl()
-                                            .border_1()
-                                            .border_color(border)
-                                            .bg(cx.theme().sidebar)
-                                            .overflow_hidden()
-                                            .child(
-                                                h_flex()
-                                                    .w_full()
-                                                    .px_3()
-                                                    .py_1p5()
-                                                    .border_b_1()
-                                                    .border_color(divider)
-                                                    .justify_between()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_1p5()
-                                                            .child(
-                                                                Icon::new(LucideIconName::List)
-                                                                    .size(px(12.))
-                                                                    .text_color(muted),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                    .text_color(fg)
-                                                                    .child(format!("Pasos ({real_tool_count})")),
-                                                            )
-                                                            .when(is_turn_error, |r| {
-                                                                r.child(
-                                                                    div()
-                                                                        .px_1p5()
-                                                                        .py(px(1.))
-                                                                        .rounded_full()
-                                                                        .bg(rgba(0xef444420))
-                                                                        .text_size(px(9.5))
-                                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                        .text_color(if is_dark { rgb(0xf87171) } else { rgb(0xb91c1c) })
-                                                                        .child("Con error"),
-                                                                )
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_1()
-                                                            .when(real_tool_count > 6, |hdr| {
-                                                                hdr.child(
-                                                                    Button::new(("steps-top-btn", turn.id))
-                                                                        .xsmall()
-                                                                        .ghost()
-                                                                        .label("↑")
-                                                                        .tooltip("Ir al primer paso")
-                                                                        .on_click(move |_, _, _| {
-                                                                            step_scroll_top.scroll_to_item(0);
-                                                                        }),
-                                                                )
-                                                                .child(
-                                                                    Button::new(("steps-bot-btn", turn.id))
-                                                                        .xsmall()
-                                                                        .ghost()
-                                                                        .label("↓")
-                                                                        .tooltip("Ir al último paso")
-                                                                        .on_click(move |_, _, _| {
-                                                                            step_scroll_bot.scroll_to_bottom();
-                                                                        }),
-                                                                )
-                                                            })
-                                                            .child(
-                                                                gpui_kit::component::clipboard::Clipboard::new(("copy-tools", turn.id))
-                                                                    .xsmall()
-                                                                    .tooltip("Copiar listado de pasos")
-                                                                    .value(tools_text),
-                                                            )
-                                                            .child(
-                                                                Button::new(("close-steps-card", turn.id))
-                                                                    .xsmall()
-                                                                    .ghost()
-                                                                    .icon(LucideIconName::Close)
-                                                                    .tooltip("Ocultar pasos")
-                                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
-                                                                            && let Some(tu) = th.turns.get_mut(turn_ix)
-                                                                        {
-                                                                            tu.show_tools = false;
-                                                                        }
-                                                                        cx.notify();
-                                                                    })),
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .w_full()
-                                                    .child(
-                                                        v_flex()
-                                                            .id(("unified-steps-scroll", turn.id))
-                                                            .track_scroll(&step_scroll)
-                                                            .w_full()
-                                                            .max_h(px(240.))
-                                                            .overflow_y_scroll()
-                                                            .p_1p5()
-                                                            .pr_3()
-                                                            .gap(px(2.))
-                                                            .children(indexed_entries.iter().map(|(idx, num_opt, tool, sum)| {
-                                                                if *tool == STEER_TOOL_KEY {
-                                                                    Self::render_steer_inline_row(
-                                                                        turn.id, *idx, sum, is_dark, fg, muted,
-                                                                    )
-                                                                    .into_any_element()
-                                                                } else {
-                                                                    let is_failed_step = is_turn_error && Some(*idx) == last_real_idx;
-                                                                    let friendly = orchestrator_core::agent::friendly_activity(tool, sum);
-                                                                    let (verb, target_opt) = if let Some((v, rest)) = friendly.split_once(" · ") {
-                                                                        let clean_rest = if rest.contains('\\') || rest.contains('/') {
-                                                                            short_file_label(rest)
-                                                                        } else {
-                                                                            clip_chars(rest, 84)
-                                                                        };
-                                                                        (v.to_string(), (!clean_rest.is_empty()).then_some(clean_rest))
-                                                                    } else {
-                                                                        (clip_chars(&friendly, 92), None)
-                                                                    };
-                                                                    Self::render_unified_step_row(
-                                                                        num_opt.unwrap_or(1),
-                                                                        false,
-                                                                        is_failed_step,
-                                                                        verb,
-                                                                        target_opt,
-                                                                        is_dark,
-                                                                        fg,
-                                                                        muted,
-                                                                    )
-                                                                    .into_any_element()
-                                                                }
-                                                            })),
-                                                    )
-                                                    .child(
-                                                        Scrollbar::vertical(&step_scroll)
-                                                            .id(("steps-scrollbar", turn.id))
-                                                            .mode(ScrollbarMode::Always),
-                                                    ),
-                                            ),
+    ) -> gpui::AnyElement {
+        let pal = crate::theme::current_palette();
+        let divider = pal.hairline;
+        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
+        let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
+
+        let short_activity = turn
+            .tools
+            .iter()
+            .rev()
+            .find(|(t, _)| t != STEER_TOOL_KEY)
+            .map(|(t, s)| {
+                let raw = orchestrator_core::agent::friendly_activity(t, s);
+                if let Some((verb, rest)) = raw.split_once(" · ") {
+                    let compact_rest = if rest.contains('\\') || rest.contains('/') {
+                        short_file_label(rest)
+                    } else {
+                        clip_chars(rest, 56)
+                    };
+                    format!("{verb} · {compact_rest}")
+                } else {
+                    clip_chars(&raw, 64)
+                }
+            })
+            .or_else(|| turn.status_reason.as_deref().map(|s| clip_chars(s, 64)))
+            .unwrap_or_else(|| "Trabajando…".into());
+
+        let mut meta_parts: Vec<String> = Vec::new();
+        if real_tool_count > 0 {
+            meta_parts.push(format!(
+                "{real_tool_count} paso{}",
+                if real_tool_count == 1 { "" } else { "s" }
+            ));
+        }
+        if analyzed_count > 0 {
+            meta_parts.push(format!("{analyzed_count} arch"));
+        }
+        let meta_summary = meta_parts.join(" · ");
+        let finished_label = if !meta_summary.is_empty() {
+            meta_summary.clone()
+        } else {
+            "Actividad".to_string()
+        };
+
+        let last_real_idx = turn.tools.iter().rposition(|(k, _)| k != STEER_TOOL_KEY);
+        let total_entries = turn.tools.len();
+        let compact_start = total_entries.saturating_sub(2);
+        let show_compact_live = is_active && !show_tools && !has_plan;
+        let show_steers_body = !is_active && !show_tools && has_steers;
+        let has_body = show_tools || show_compact_live || show_steers_body;
+
+        let step_scroll = self
+            .steps_scroll_handles
+            .borrow_mut()
+            .entry(turn.id)
+            .or_insert_with(ScrollHandle::new)
+            .clone();
+        let step_scroll_top = step_scroll.clone();
+        let step_scroll_bot = step_scroll.clone();
+
+        let mut step_num = 0usize;
+        let indexed_entries: Vec<(usize, Option<usize>, &String, &String)> = turn
+            .tools
+            .iter()
+            .enumerate()
+            .map(|(i, (k, v))| {
+                if k == STEER_TOOL_KEY {
+                    (i, None, k, v)
+                } else {
+                    step_num += 1;
+                    (i, Some(step_num), k, v)
+                }
+            })
+            .collect();
+
+        let tools_text = if show_tools {
+            let mut copy_num = 0usize;
+            turn.tools
+                .iter()
+                .map(|(tool, sum)| {
+                    if tool == STEER_TOOL_KEY {
+                        let (_, hm, _, txt) = parse_steer_entry(sum);
+                        format!("→ Guiaste ({hm}): {txt}")
+                    } else {
+                        copy_num += 1;
+                        format!(
+                            "{copy_num}. {}",
+                            orchestrator_core::agent::friendly_activity(tool, sum)
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            String::new()
+        };
+
+        let primary = cx.theme().primary;
+
+        let render_step_item = |(i, num_opt, tool, sum): &(usize, Option<usize>, &String, &String)| {
+            if *tool == STEER_TOOL_KEY {
+                Self::render_steer_inline_row(turn.id, *i, sum, is_dark, fg, muted)
+                    .into_any_element()
+            } else {
+                let is_running_step = is_active && Some(*i) == last_real_idx;
+                let is_failed_step = is_turn_error && Some(*i) == last_real_idx;
+                let friendly = orchestrator_core::agent::friendly_activity(tool, sum);
+                let (verb, target_opt) = if let Some((v, rest)) = friendly.split_once(" · ") {
+                    let clean_rest = if rest.contains('\\') || rest.contains('/') {
+                        short_file_label(rest)
+                    } else {
+                        clip_chars(rest, 84)
+                    };
+                    (v.to_string(), (!clean_rest.is_empty()).then_some(clean_rest))
+                } else {
+                    (clip_chars(&friendly, 92), None)
+                };
+                Self::render_unified_step_row(
+                    num_opt.unwrap_or(1),
+                    is_running_step,
+                    is_failed_step,
+                    verb,
+                    target_opt,
+                    is_dark,
+                    fg,
+                    muted,
+                    primary,
+                )
+                .into_any_element()
+            }
+        };
+
+        let tip_left = analyzed_tip.clone();
+        let tip_right = analyzed_tip;
+
+        v_flex()
+            .w_full()
+            .when(has_body, |card| {
+                card.rounded_xl()
+                    .border_1()
+                    .border_color(pal.border)
+                    .bg(cx.theme().sidebar)
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .px(if has_body { px(12.) } else { px(10.) })
+                    .py(if has_body { px(8.) } else { px(5.5) })
+                    .when(has_body, |h| h.rounded_tl(px(11.)).rounded_tr(px(11.)))
+                    .when(!has_body, |h| {
+                        h.rounded(px(9.))
+                            .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
+                    })
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .hover(move |s| s.bg(header_hover))
+                    .child(
+                        h_flex()
+                            .id(("live-activity-hdr", turn.id))
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .when(!is_active && analyzed_count > 0, |d| {
+                                d.tooltip(move |w, cx| {
+                                    make_wrapped_tooltip(tip_left.clone(), w, cx)
+                                })
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
+                                    && let Some(tu) = th.turns.get_mut(turn_ix)
+                                {
+                                    tu.show_tools = !tu.show_tools;
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(if is_active {
+                                        crate::usage_ring::orbital_arc(
+                                            ("live-activity-arc", turn.id),
+                                            13.5,
+                                            primary,
+                                            is_dark,
+                                        )
+                                    } else if is_turn_error {
+                                        Icon::new(LucideIconName::Close)
+                                            .size(px(11.5))
+                                            .text_color(err_col)
+                                            .into_any_element()
+                                    } else {
+                                        Icon::new(LucideIconName::Check)
+                                            .size(px(11.5))
+                                            .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
+                                            .into_any_element()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(if is_active || show_tools {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_active || show_tools {
+                                        fg
+                                    } else {
+                                        gpui::Hsla { alpha: 0.82, ..fg }
+                                    })
+                                    .child(if is_active {
+                                        short_activity
+                                    } else {
+                                        finished_label
+                                    }),
+                            )
+                            .when(!is_active && is_turn_error, |r| {
+                                r.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(err_col)
+                                        .child("· Con error"),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .when(show_tools, |hdr| {
+                                hdr.when(real_tool_count > 6, |r| {
+                                    r.child(
+                                        Button::new(("steps-top-btn", turn.id))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("↑")
+                                            .tooltip("Ir al primer paso")
+                                            .on_click(move |_, _, _| {
+                                                step_scroll_top.scroll_to_item(0);
+                                            }),
                                     )
+                                    .child(
+                                        Button::new(("steps-bot-btn", turn.id))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("↓")
+                                            .tooltip("Ir al último paso")
+                                            .on_click(move |_, _, _| {
+                                                step_scroll_bot.scroll_to_bottom();
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    Clipboard::new(("copy-tools", turn.id))
+                                        .xsmall()
+                                        .tooltip("Copiar listado de pasos")
+                                        .value(tools_text),
+                                )
+                            })
+                            .child(
+                                h_flex()
+                                    .id(("live-activity-toggle-r", turn.id))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .text_size(px(10.))
+                                    .text_color(muted)
+                                    .when(is_active && analyzed_count > 0, |d| {
+                                        d.tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(tip_right.clone(), w, cx)
+                                        })
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(th) =
+                                            this.threads.iter_mut().find(|t| t.id == thread_id)
+                                            && let Some(tu) = th.turns.get_mut(turn_ix)
+                                        {
+                                            tu.show_tools = !tu.show_tools;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .when(is_active && !meta_summary.is_empty(), |r| {
+                                        r.child(meta_summary)
+                                    })
+                                    .child(
+                                        Icon::new(if show_tools {
+                                            LucideIconName::ChevronUp
+                                        } else {
+                                            LucideIconName::ChevronDown
+                                        })
+                                        .size(px(11.5)),
+                                    ),
+                            ),
+                    ),
+            )
+            .when(show_compact_live, |section| {
+                let visible = indexed_entries.iter().filter(|(i, _, k, _)| {
+                    *i >= compact_start || *k == STEER_TOOL_KEY
+                });
+                section.child(
+                    v_flex()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(divider)
+                        .px_2()
+                        .py_1p5()
+                        .gap(px(2.))
+                        .children(visible.map(render_step_item)),
+                )
+            })
+            .when(show_steers_body, |section| {
+                section.child(
+                    v_flex()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(divider)
+                        .px_2()
+                        .py_1p5()
+                        .gap_1()
+                        .children(turn.tools.iter().enumerate().filter_map(|(i, (k, v))| {
+                            (k == STEER_TOOL_KEY).then(|| {
+                                Self::render_steer_inline_row(turn.id, i, v, is_dark, fg, muted)
+                            })
+                        })),
+                )
+            })
+            .when(show_tools, |section| {
+                section.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(divider)
+                        .child(
+                            v_flex()
+                                .id(("live-steps-scroll", turn.id))
+                                .track_scroll(&step_scroll)
+                                .w_full()
+                                .max_h(px(240.))
+                                .overflow_y_scroll()
+                                .p_1p5()
+                                .pr_3()
+                                .gap(px(2.))
+                                .children(indexed_entries.iter().map(render_step_item)),
+                        )
+                        .child(
+                            Scrollbar::vertical(&step_scroll)
+                                .id(("live-steps-scrollbar", turn.id))
+                                .mode(ScrollbarMode::Always),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 }
+

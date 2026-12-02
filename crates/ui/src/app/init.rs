@@ -61,7 +61,7 @@ impl AgentCockpitApp {
         });
         let model_search_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Buscar por nombre, marca o uso (ej. 3D, orquestar, kimi, qwen, deepseek, gratis)…")
+                .placeholder("Buscar modelo, marca o uso…")
         });
         let _model_search_sub = cx.subscribe_in(
             &model_search_input,
@@ -248,7 +248,9 @@ impl AgentCockpitApp {
 
         let (_event_bridge_task, _auto_resume_task) = spawn_app_background_tasks(&orchestrator, cx);
 
-        orchestrator.vpn_refresh();
+        if !crate::showcase_mode() {
+            orchestrator.vpn_refresh();
+        }
 
         let initial_usage: HashMap<String, UsageTotals> = accounts::load_usage_stats()
             .into_iter()
@@ -285,11 +287,19 @@ impl AgentCockpitApp {
             simple_fast_mode,
             theme_preset,
             theme_monochrome_accent,
+            theme_high_contrast,
+            ui_language,
             restored_threads,
             restored_active_thread,
             next_turn_uid,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
-        crate::theme::apply_theme_preset(theme_preset, theme_monochrome_accent, Some(window), cx);
+        crate::theme::apply_theme_preset(
+            theme_preset,
+            theme_monochrome_accent,
+            theme_high_contrast,
+            Some(window),
+            cx,
+        );
 
         let restored_input_text = if !emergency_draft.is_empty() {
             emergency_draft
@@ -313,6 +323,17 @@ impl AgentCockpitApp {
         let roblox_explorer =
             roblox_explorer_view::RobloxExplorerState::new(&working_dir, window, cx);
 
+        let terminal_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comando en terminal interactiva…"));
+        let _terminal_input_sub = cx.subscribe_in(
+            &terminal_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.send_terminal_input(window, cx);
+                }
+            },
+        );
+
         let mut app = Self {
             orchestrator,
             threads: restored_threads,
@@ -326,6 +347,19 @@ impl AgentCockpitApp {
             right_panel_media_open: false,
             right_panel_changes_open: false,
             right_panel_roblox_open: false,
+            right_panel_terminal_open: false,
+            right_panel_preview_open: false,
+            embedded_terminal: None,
+            terminal_input,
+            _terminal_input_sub,
+            terminal_scroll: ScrollHandle::new(),
+            terminal_poll_task: None,
+            terminal_notice: None,
+            preview_targets: Vec::new(),
+            preview_snapshot_path: None,
+            preview_selected_label: None,
+            preview_busy: false,
+            preview_notice: None,
             media_view: None,
             selected_change_file: None,
             chat_timeline_open: true,
@@ -341,6 +375,8 @@ impl AgentCockpitApp {
             simple_fast_mode,
             theme_preset,
             theme_monochrome_accent,
+            theme_high_contrast,
+            ui_language,
             onboarding_notice: None,
             onboarding_connecting: None,
             custom_models: models::load_custom_models(),
@@ -492,6 +528,7 @@ impl AgentCockpitApp {
             last_cloud_announce: None,
             last_telemetry_check: None,
             sidebar_menu_scroll: ScrollHandle::new(),
+            sidebar_menu_section: None,
             github_user: None,
             bridge_state: bridges::load_state(),
             custom_bridges: bridges::load_custom_bridges(),
@@ -528,6 +565,7 @@ impl AgentCockpitApp {
             voice_recorder: None,
             voice_busy: false,
             voice_error: None,
+            live_voice: live_voice_ui::LiveVoiceUiState::new(window, cx),
             bug_logs: orchestrator_runtime::diagnostics::load_recent(80)
                 .into_iter()
                 .filter_map(|mut diag| {
@@ -556,6 +594,7 @@ impl AgentCockpitApp {
             usage_per_model: initial_usage,
             usage_events: accounts::load_usage_events(),
             usage_period: accounts::UsagePeriod::Day,
+            usage_tab: UsageModalTab::Quotas,
             peer_stats: Vec::new(),
             telemetry_events: orchestrator_runtime::telemetry::load_events(),
             eval_cases: orchestrator_runtime::telemetry::load_eval_cases(),
@@ -609,8 +648,10 @@ impl AgentCockpitApp {
             }
             app.active_modal = Some(ActiveModal::Onboarding);
         }
-        app.refresh_all_accounts_telemetry(cx);
-        app.sync_discovered_models_async(cx);
+        if !crate::showcase_mode() {
+            app.refresh_all_accounts_telemetry(cx);
+            app.sync_discovered_models_async(cx);
+        }
         app
     }
 

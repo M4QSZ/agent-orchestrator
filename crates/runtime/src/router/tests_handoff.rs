@@ -19,9 +19,39 @@ fn structure_prompt_zero_cost_extracts_files_constraints_and_is_idempotent() {
     let structured = structure_prompt_zero_cost(raw);
     assert!(structured.starts_with("GOAL: "));
     assert!(structured.contains("FILES: crates/runtime/src/router.rs"));
-    assert!(structured.contains("CONSTRAINTS:"));
-    assert!(structured.contains("VERIFY:"));
+    assert!(structured.contains("CONSTRAINTS: sin romper los tests existentes"));
+    assert!(structured.contains("VERIFY: Verifica con cargo test"));
+    // No duplication of constraint or verify inside GOAL
+    let goal_line = structured.lines().next().unwrap_or("");
+    assert!(!goal_line.contains("sin romper"));
+    assert!(!goal_line.contains("cargo test"));
     assert_eq!(structure_prompt_zero_cost(&structured), structured);
+}
+
+#[test]
+fn structure_prompt_zero_cost_strips_filler_splits_tasks_and_resolves_workspace_files() {
+    let tmp = std::env::temp_dir().join(format!(
+        "cockpit_structurer_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let nested = tmp.join("crates").join("ui").join("src");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("unique_panel.rs"), "// test").unwrap();
+
+    let raw = "Hola, mira por favor arregla el color en unique_panel.rs, también limpia `keep_exact` y no toques sidebar.rs, gracias!";
+    let out = structure_prompt_zero_cost_in_dir(raw, Some(&tmp));
+    assert!(out.changed);
+    assert_eq!(out.task_count, 2);
+    assert_eq!(out.resolved_file_count, 1);
+    assert!(out.structured.starts_with("GOAL: arregla el color en unique_panel.rs"));
+    assert!(out.structured.contains("TASKS:\n- limpia `keep_exact`"));
+    assert!(out.structured.contains("FILES: crates/ui/src/unique_panel.rs, sidebar.rs"));
+    assert!(out.structured.contains("CONSTRAINTS: no toques sidebar.rs"));
+    assert!(!out.structured.to_lowercase().contains("hola"));
+    assert!(!out.structured.to_lowercase().contains("gracias"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]

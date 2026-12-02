@@ -1,0 +1,312 @@
+//! Sandbox multiplataforma para comandos de hooks (`.cockpit/hooks.json`):
+//! - Windows: `CREATE_NO_WINDOW` (`0x0800_0000`) + Win32 Job Object (límites de RAM, procesos y kill-on-close).
+//!   Nota: en Windows NO aplica aislamiento de red ni filesystem a nivel de kernel (`allow_network` no aplica).
+//! - macOS: `sandbox-exec` (Seatbelt) restringiendo escritura al proyecto + `/tmp` y red opcional.
+//! - Linux: `bwrap` (Bubblewrap) con raíz solo-lectura, bind del proyecto y `--unshare-net` opcional.
+//! - En todos los SO: purga variables de secretos (`*_API_KEY`, `*_TOKEN`, `AWS_*`) y aplica timeout estricto.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const SCRUBBED_ENV_KEYS: &[&str] = &[
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GROQ_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "NPM_TOKEN",
+    "CARGO_REGISTRY_TOKEN",
+    "COCKPIT_REMOTE_TOKEN",
+];
+
+/// Política de aislamiento para ejecutar un comando de hook.
+#[derive(Debug, Clone, Copy)]
+pub struct SandboxPolicy {
+    pub timeout_ms: u64,
+    pub allow_network: bool,
+    pub max_memory_mb: usize,
+    pub max_processes: u32,
+}
+
+impl Default for SandboxPolicy {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 15_000,
+            allow_network: false,
+            max_memory_mb: 512,
+            max_processes: 12,
+        }
+    }
+}
+
+/// Resultado capturado de una ejecución en sandbox.
+#[derive(Debug, Clone)]
+pub struct SandboxOutput {
+    pub status_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub backend: &'static str,
+}
+
+impl SandboxOutput {
+    pub fn success(&self) -> bool {
+        !self.timed_out && self.status_code == 0
+    }
+}
+
+/// Devuelve el nombre del backend de sandbox activo en este sistema operativo.
+pub fn sandbox_backend_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "windows-job-object"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/sandbox-exec").exists() {
+            "macos-seatbelt"
+        } else {
+            "unix-scrubbed-timeout"
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if which_in_path("bwrap") {
+            "linux-bwrap"
+        } else {
+            "unix-scrubbed-timeout"
+        }
+    }
+}
+
+/// Indica si el backend activo aplica aislamiento real de filesystem y red (macOS Seatbelt / Linux bwrap).
+pub fn sandbox_supports_fs_and_net_isolation() -> bool {
+    matches!(sandbox_backend_name(), "macos-seatbelt" | "linux-bwrap")
+}
+
+/// Ejecuta un comando de shell bajo la política de sandbox del SO actual.
+pub fn run_sandboxed_command(
+    project_root: &Path,
+    cmd_line: &str,
+    extra_env: &[(&str, &str)],
+    policy: SandboxPolicy,
+) -> Result<SandboxOutput, String> {
+    let trimmed = cmd_line.trim();
+    if trimmed.is_empty() {
+        return Err("Comando de hook vacío.".into());
+    }
+    let (mut cmd, backend) = build_sandboxed_command(project_root, trimmed, policy);
+    cmd.current_dir(project_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for key in SCRUBBED_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    cmd.env("COCKPIT_SANDBOX", "1");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("No se pudo lanzar comando en sandbox ({backend}): {e}"))?;
+
+    #[cfg(windows)]
+    let _job_guard = attach_sandbox_job(&child, policy);
+
+    let deadline = Instant::now() + Duration::from_millis(policy.timeout_ms.clamp(500, 120_000));
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(format!("Error esperando proceso en sandbox: {e}")),
+        }
+    }
+
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Error leyendo salida del sandbox: {e}"))?;
+    Ok(SandboxOutput {
+        status_code: out.status.code().unwrap_or(if timed_out { 124 } else { 1 }),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        timed_out,
+        backend,
+    })
+}
+
+fn build_sandboxed_command(
+    project_root: &Path,
+    cmd_line: &str,
+    policy: SandboxPolicy,
+) -> (Command, &'static str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = (project_root, policy);
+        let mut c = Command::new("cmd");
+        c.args(["/C", cmd_line]);
+        c.creation_flags(0x0800_0000);
+        (c, "windows-job-object")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/sandbox-exec").exists() {
+            let root_esc = project_root
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            let net_rule = if policy.allow_network {
+                "(allow network*)"
+            } else {
+                "(deny network*)"
+            };
+            let profile = format!(
+                "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"{root_esc}\") (subpath \"/tmp\") (subpath \"/private/tmp\")){net_rule}"
+            );
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.args(["-p", &profile, "/bin/sh", "-c", cmd_line]);
+            return (c, "macos-seatbelt");
+        }
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", cmd_line]);
+        (c, "unix-scrubbed-timeout")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if which_in_path("bwrap") {
+            let root_str = project_root.to_string_lossy().to_string();
+            let mut c = Command::new("bwrap");
+            c.args([
+                "--ro-bind", "/", "/",
+                "--bind", &root_str, &root_str,
+                "--dev", "/dev",
+                "--proc", "/proc",
+                "--tmpfs", "/tmp",
+                "--die-with-parent",
+            ]);
+            if !policy.allow_network {
+                c.arg("--unshare-net");
+            }
+            c.args(["--", "/bin/sh", "-c", cmd_line]);
+            return (c, "linux-bwrap");
+        }
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", cmd_line]);
+        (c, "unix-scrubbed-timeout")
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn which_in_path(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|d| d.join(bin).is_file()))
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn attach_sandbox_job(
+    child: &std::process::Child,
+    policy: SandboxPolicy,
+) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimit {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        r_ops: u64,
+        w_ops: u64,
+        o_ops: u64,
+        r_bytes: u64,
+        w_bytes: u64,
+        o_bytes: u64,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const EXTENDED_INFO_CLASS: u32 = 9;
+    const LIMIT_ACTIVE_PROCESS: u32 = 0x0000_0008;
+    const LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
+    const LIMIT_KILL_ON_CLOSE: u32 = 0x0000_2000;
+
+    unsafe extern "system" {
+        fn CreateJobObjectW(attrs: *mut c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            h_job: *mut c_void,
+            class: u32,
+            info: *const c_void,
+            len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: *mut c_void, h_proc: *mut c_void) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let mut info = ExtendedLimit::default();
+        info.basic.limit_flags = LIMIT_KILL_ON_CLOSE | LIMIT_ACTIVE_PROCESS | LIMIT_PROCESS_MEMORY;
+        info.basic.active_process_limit = policy.max_processes.clamp(2, 64);
+        info.process_memory_limit = policy.max_memory_mb.clamp(64, 4096) * 1024 * 1024;
+        if SetInformationJobObject(
+            job,
+            EXTENDED_INFO_CLASS,
+            (&info as *const ExtendedLimit).cast(),
+            std::mem::size_of::<ExtendedLimit>() as u32,
+        ) == 0
+        {
+            CloseHandle(job);
+            return None;
+        }
+        if AssignProcessToJobObject(job, child.as_raw_handle()) == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        Some(OwnedHandle::from_raw_handle(job))
+    }
+}

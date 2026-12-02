@@ -84,6 +84,7 @@ impl AgentCockpitApp {
             needs_attention: None,
             action_plan: None,
             action_plan_collapsed: false,
+            marathon: None,
         };
         self.threads.insert(orig_ix + 1, forked);
         self.split_thread = Some(orig_id);
@@ -276,82 +277,60 @@ impl AgentCockpitApp {
                     })
                     .child({
                         let bg_solid = cx.theme().background;
+                        let bottom_clearance = self.bottom_dock_clearance_px(cx);
                         let bottom_fade = gpui::linear_gradient(
                             180.,
                             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
-                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.92, ..bg_solid }, 1.0),
+                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.94, ..bg_solid }, 1.0),
                         );
-                        v_flex()
+                        div()
                             .relative()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .overflow_x_hidden()
-                            .child(
+                            .overflow_hidden()
+                            .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
+                                self.render_messages_feed(thread, cx).into_any_element()
+                            } else {
                                 div()
-                                    .relative()
-                                    .flex()
-                                    .flex_col()
+                                    .id("chat-welcome-scroll")
+                                    .w_full()
                                     .flex_1()
                                     .min_w_0()
                                     .min_h_0()
-                                    .overflow_hidden()
-                                    .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                        self.render_messages_feed(thread, cx).into_any_element()
-                                    } else {
-                                        div()
-                                            .id("chat-welcome-scroll")
-                                            .flex_1()
-                                            .min_w_0()
-                                            .min_h_0()
-                                            .pt(px(34.))
-                                            .pb_6()
-                                            .overflow_y_scroll()
-                                            .overflow_x_hidden()
-                                            .child(self.render_welcome_hero(cx))
-                                            .into_any_element()
-                                    })
-                                    .when(active.is_some_and(|thread| !thread.turns.is_empty()), |view| {
-                                        view.child(
-                                            Scrollbar::vertical(&self.chat_list_state)
-                                                .id("chat-scrollbar")
-                                                .mode(ScrollbarMode::Hover),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .right_0()
-                                            .bottom_0()
-                                            .h(px(14.))
-                                            .bg(bottom_fade),
-                                    )
-                                    .when_some(self.render_autocomplete_popup(cx), |view, popup| {
-                                        view.child(
-                                            v_flex()
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .bottom_0()
-                                                .w_full()
-                                                .min_w_0()
-                                                .items_center()
-                                                .px_4()
-                                                .pb_2()
-                                                .child(
-                                                    div()
-                                                        .w_full()
-                                                        .min_w_0()
-                                                        .max_w(px(780.))
-                                                        .child(popup),
-                                                ),
-                                        )
-                                    }),
+                                    .pt(px(34.))
+                                    .pb(px(bottom_clearance))
+                                    .overflow_y_scroll()
+                                    .overflow_x_hidden()
+                                    .child(self.render_welcome_hero(cx))
+                                    .into_any_element()
+                            })
+                            .when(active.is_some_and(|thread| !thread.turns.is_empty()), |view| {
+                                view.child(
+                                    Scrollbar::vertical(&self.chat_list_state)
+                                        .id("chat-scrollbar")
+                                        .mode(ScrollbarMode::Hover),
+                                )
+                            })
+                            // Soft bottom scrim beneath the floating composer so scrolled chat
+                            // content glides smoothly underneath instead of hard-clipping at the dock.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px((bottom_clearance * 0.72).clamp(96., 190.)))
+                                    .bg(bottom_fade),
                             )
                             .child(
                                 v_flex()
-                                    .flex_shrink_0()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
                                     .w_full()
                                     .min_w_0()
                                     .items_center()
@@ -364,6 +343,9 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .max_w(px(780.))
                                             .gap_0()
+                                            .when_some(self.render_autocomplete_popup(cx), |dock, popup| {
+                                                dock.child(div().w_full().pb_2().occlude().child(popup))
+                                            })
                                             .when_some(self.render_continuity(cx), |dock, tray| {
                                                 dock.child(tray)
                                             })
@@ -373,6 +355,65 @@ impl AgentCockpitApp {
                     }),
             )
             .into_any_element()
+    }
+
+    pub(in crate::app) fn bottom_dock_clearance_px(&self, cx: &Context<Self>) -> f32 {
+        let mut h = 152.0f32;
+        if !self.draft_was_empty {
+            let draft = self.prompt_input.read(cx).value();
+            let extra_lines = draft.lines().count().saturating_sub(1).max(draft.len() / 96).min(5);
+            h += (extra_lines as f32) * 20.0;
+        }
+        if self.live_voice.has_top_hud() {
+            h += if self.live_voice.collapsed { 48.0 } else { 196.0 };
+        }
+        if !self.attachments.is_empty()
+            || !self.code_quotes.is_empty()
+            || self.voice_error.is_some()
+            || self.attach_notice.is_some()
+            || self.prompt_opt_notice.is_some()
+        {
+            h += 44.0;
+        }
+        let active_th = self.active_thread_ref();
+        let active_tid_str = self.active_thread.map(|id| id.to_string());
+        let active_dir = active_th
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let active_is_general = is_general_chat_dir(&active_dir);
+        let live_procs = self
+            .active_processes
+            .iter()
+            .filter(|p| {
+                if let Some(ref ptid) = p.thread_id {
+                    return active_tid_str.as_deref() == Some(ptid.as_str());
+                }
+                !active_is_general
+                    && p.cwd.as_deref().is_some_and(|c| {
+                        orchestrator_runtime::resource_guard::path_within_workspace(c, &active_dir)
+                    })
+            })
+            .count();
+        let live_timers = self
+            .agent_timers
+            .iter()
+            .filter(|t| {
+                t.thread_id == "active"
+                    || active_tid_str.as_deref().is_some_and(|tid| t.thread_id == tid)
+            })
+            .count();
+        h += ((live_procs + live_timers).min(4) as f32) * 34.0;
+        if let Some(th) = active_th {
+            if !th.queued_prompts.is_empty() {
+                h += 34.0 + (th.queued_prompts.len().min(3) as f32) * 34.0;
+            }
+            if th.compact_pending
+                || th.turns.last().is_some_and(|tu| tu.status_reason.as_deref() == Some("Interrumpido al apagarse"))
+            {
+                h += 38.0;
+            }
+        }
+        h.clamp(152.0, 440.0)
     }
 
     pub(in crate::app) fn sync_chat_list_state(&mut self) {

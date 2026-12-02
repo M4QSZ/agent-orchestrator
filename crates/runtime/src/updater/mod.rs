@@ -7,6 +7,7 @@
 
 mod onboarding;
 mod releases;
+mod self_update;
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ pub use onboarding::{
     is_engine_cli_installed, launch_agy_google_login,
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
+pub use self_update::{SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update};
 
 /// Versión actual compilada del paquete.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// Decide si al terminar un turno debe despacharse inmediatamente el siguiente mensaje en cola.
+///
+/// - Cuando el usuario pulsa **Enviar de una vez / Interrumpir y enviar** (`interrupted = true`),
+///   `manually_stopped` también es `true` (para suprimir errores falsos), pero **sí** debe avanzar
+///   la cola inmediatamente.
+/// - Cuando el usuario pulsa **Detener** (`manually_stopped = true`, `interrupted = false`),
+///   la cola queda en pausa y NO avanza.
+pub(in crate::app) fn should_advance_queue_on_complete(
+    interrupted: bool,
+    manually_stopped: bool,
+    queue_paused: bool,
+    has_queued: bool,
+    scheduled_resume: bool,
+    failed_over: bool,
+) -> bool {
+    has_queued
+        && !scheduled_resume
+        && !failed_over
+        && (interrupted || (!manually_stopped && !queue_paused))
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn handle_completed_event(
         &mut self,
@@ -45,6 +66,11 @@ impl AgentCockpitApp {
                     Option<String>,
                 )> = None;
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    if thread.active_run_id != Some(agent_id)
+                        && !thread.turns[turn_ix].status.is_active()
+                    {
+                        return false;
+                    }
                     let t_id = thread.id;
                     let mut interrupted = false;
                     if thread.active_run_id == Some(agent_id) {
@@ -160,6 +186,7 @@ impl AgentCockpitApp {
                     if !manually_stopped || interrupted {
                         turn.status_reason = interrupted.then(|| "Interrumpido para enviar otro mensaje".into());
                     }
+                    let mut parsed_plan_to_fold = false;
                     if turn.task_plan.is_none()
                         && !turn.markdown_text.is_empty()
                         && let Some(parsed) = orchestrator_core::TaskPlan::from_markdown_checklists(&turn.markdown_text)
@@ -168,7 +195,7 @@ impl AgentCockpitApp {
                         let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
                         let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
                             let (d, t) = p.leaf_counts();
-                            t > 0 && d == t
+                            t > 0 && d == t && p.reopened_labels().is_empty()
                         });
                         if !had_thread_plan || prev_all_done {
                             thread.action_plan = Some(parsed.clone());
@@ -176,6 +203,7 @@ impl AgentCockpitApp {
                         }
                         turn.task_plan = Some(parsed);
                         turn.show_tasks = true;
+                        parsed_plan_to_fold = true;
                     }
                     let slot = kind_slot(turn_kind);
                     if turn_ok && err_hint.is_none() && thread.active_turn_ix == Some(turn_ix)
@@ -192,8 +220,6 @@ impl AgentCockpitApp {
                             thread.auto_resume_prompt = None;
                         }
                     }
-                    let can_advance = (interrupted || (!manually_stopped && !thread.queue_paused))
-                        && !thread.queued_prompts.is_empty();
                     let tool_seq: Vec<String> = turn
                         .tools
                         .iter()
@@ -223,6 +249,13 @@ impl AgentCockpitApp {
                         "{:?}",
                         router::classify_prompt(prev_user_prompt, false)
                     );
+                    if parsed_plan_to_fold {
+                        for (ix, earlier) in thread.turns.iter_mut().enumerate() {
+                            if ix < turn_ix && earlier.task_plan.is_some() {
+                                earlier.show_tasks = false;
+                            }
+                        }
+                    }
                     trace_payload = Some((
                         turn_kind,
                         tr_model_lbl,
@@ -240,7 +273,7 @@ impl AgentCockpitApp {
                         t_id,
                         turn_ix,
                         turn_kind,
-                        can_advance,
+                        interrupted,
                         err_hint,
                         manually_stopped,
                         turn_ok,
@@ -255,7 +288,7 @@ impl AgentCockpitApp {
                     t_id,
                     turn_ix,
                     turn_kind,
-                    can_advance,
+                    interrupted,
                     err_hint,
                     manually_stopped,
                     turn_ok,
@@ -496,7 +529,115 @@ impl AgentCockpitApp {
                             }
                         }
                     }
-                    if can_advance && !scheduled_resume && !failed_over {
+                    let user_stopped = manually_stopped && !interrupted;
+                    if user_stopped
+                        && let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id)
+                        && let Some(m) = th.marathon.as_mut()
+                    {
+                        m.active = false;
+                    }
+                    if !manually_stopped && !scheduled_resume && !failed_over {
+                        // Modo Maratón continuo: si no hay mensajes en cola y el maratón sigue activo,
+                        // verifica [MARATHON_DONE]/[MARATHON_BLOCKED], auto-compacta contexto periódicamente
+                        // para evitar degradación y encola el siguiente paso sin esperar confirmación humana.
+                        let maybe_next_step = self
+                            .threads
+                            .iter()
+                            .find(|t| t.id == t_id)
+                            .and_then(|th| {
+                                if th.queue_paused || !th.queued_prompts.is_empty() {
+                                    return None;
+                                }
+                                let m = th.marathon.as_ref().filter(|m| m.active)?;
+                                let last_md = th
+                                    .turns
+                                    .iter()
+                                    .rev()
+                                    .find(|turn| !turn.is_user)
+                                    .map(|turn| turn.markdown_text.as_str())
+                                    .unwrap_or("");
+                                Some((
+                                    m.goal.clone(),
+                                    m.step_count,
+                                    m.max_steps,
+                                    m.rebase_every_steps.max(4),
+                                    last_md.contains("[MARATHON_DONE]"),
+                                    last_md.contains("[MARATHON_BLOCKED"),
+                                    th.usage.input,
+                                ))
+                            });
+                        if let Some((goal, step_count, max_steps, rebase_every, is_done, is_blocked, input_tok)) = maybe_next_step {
+                            if is_done || is_blocked || step_count >= max_steps {
+                                if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                    if let Some(m) = th.marathon.as_mut() {
+                                        m.active = false;
+                                    }
+                                    th.needs_attention = Some(if is_done {
+                                        format!("Maratón completado en {step_count} pasos")
+                                    } else if is_blocked {
+                                        "Maratón pausado: requiere tu decisión".into()
+                                    } else {
+                                        format!("Maratón alcanzó el tope de {max_steps} pasos")
+                                    });
+                                }
+                            } else {
+                                let next_step = step_count + 1;
+                                let need_rebase = (next_step % rebase_every == 0) || input_tok > 110_000;
+                                let next_model = self
+                                    .live_routing_preview(&goal, false)
+                                    .and_then(|dec| {
+                                        self.available_models()
+                                            .into_iter()
+                                            .find(|m| m.kind == dec.kind && m.id == dec.model_id)
+                                    })
+                                    .unwrap_or_else(|| self.current_model());
+                                if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                                    if let Some(m) = th.marathon.as_mut() {
+                                        m.step_count = next_step;
+                                    }
+                                    if need_rebase {
+                                        th.compact_pending = true;
+                                    }
+                                    let rebase_note = if need_rebase {
+                                        " (sesión recién compactada para contexto limpio: revisa `cockpit_tasks` y `.cockpit/marathon_state.md`)"
+                                    } else {
+                                        ""
+                                    };
+                                    th.queued_prompts.push(QueuedPrompt {
+                                        text: format!(
+                                            "[Maratón paso {next_step}/{max_steps}{rebase_note}]\n\
+                                             Objetivo: {goal}\n\
+                                             Continúa con el siguiente paso pendiente sin pedir confirmación, verifica tu avance y actualiza `cockpit_tasks` / `.cockpit/marathon_state.md`. \
+                                             Solo termina con `[MARATHON_DONE]` cuando todo esté 100% verificado, o `[MARATHON_BLOCKED: <motivo>]` si requieres decisión humana."
+                                        ),
+                                        attachments: Vec::new(),
+                                        model_kind: next_model.kind,
+                                        model_id: next_model.id.to_string(),
+                                        model_label: next_model.label.to_string(),
+                                        effort: th
+                                            .model_selection
+                                            .as_ref()
+                                            .and_then(|s| saved_effort(s.effort.as_deref())),
+                                        routing_reason: Some(format!("Maratón {next_step}/{max_steps}")),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let (queue_paused, has_queued) = self
+                        .threads
+                        .iter()
+                        .find(|t| t.id == t_id)
+                        .map(|th| (th.queue_paused, !th.queued_prompts.is_empty()))
+                        .unwrap_or((true, false));
+                    if should_advance_queue_on_complete(
+                        interrupted,
+                        manually_stopped,
+                        queue_paused,
+                        has_queued,
+                        scheduled_resume,
+                        failed_over,
+                    ) {
                         self.pop_and_run_next_queued(t_id, cx);
                     } else {
                         self.save_workspace_snapshot();
@@ -525,6 +666,16 @@ impl AgentCockpitApp {
                 let mut pending_bug: Option<(AgentKind, String, Vec<String>)> = None;
                 let mut err_meta: Option<(ThreadId, usize, AgentKind, String, String)> = None;
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    if thread.active_run_id == Some(agent_id) && thread.interrupting {
+                        // Ignora errores transitorios del proceso al matarse durante "Interrumpir y enviar":
+                        // el evento `Completed` inmediato avanzará la cola limpiamente.
+                        return false;
+                    }
+                    if thread.active_run_id != Some(agent_id)
+                        && !thread.turns[turn_ix].status.is_active()
+                    {
+                        return false;
+                    }
                     let t_id = thread.id;
                     if thread.active_run_id == Some(agent_id) {
                         thread.active_run_id = None;

@@ -74,6 +74,22 @@ fn compact_command_label_strips_shell_boilerplate_and_long_paths() {
         "cockpit-mcp",
         r#"cockpit-mcp.exe --exec-hidden uvx.exe mcp-for-blender"#
     ));
+    assert!(is_excluded_process(
+        "node",
+        "node sidecars/curated_dataset_viewer/dist/mcp_entry.cjs"
+    ));
+    assert!(is_excluded_process(
+        "node",
+        "node sidecars/citations_viewer/dist/mcp_entry.cjs"
+    ));
+    assert!(is_excluded_process(
+        "cmd",
+        r#"cmd.exe /c "cd /d C:\Users\u\AppData\Local\Roblox && .\mcp.bat""#
+    ));
+    assert!(is_excluded_process(
+        "node_repl",
+        r#"C:\Users\u\AppData\Local\OpenAI\Codex\runtimes\cua_node\bin\node_repl.exe"#
+    ));
     assert!(!is_excluded_process("python", "python.exe train.py"));
     assert!(is_workspace_script_runner("python"));
     assert!(is_workspace_script_runner("link"));

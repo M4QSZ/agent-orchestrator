@@ -445,6 +445,7 @@ impl AgentCockpitApp {
             ("/sync-skills ", &["push", "pull", "status"]),
             ("/recover ", &["24", "72", "168"]),
             ("/verify-play ", &["UI y consola sin errores", "perf y memoria"]),
+            ("/marathon ", &["stop", "status"]),
         ];
         for &(prefix, options) in SLASH_ARGS {
             if let Some(rest) = strip_prefix_case_insensitive(trimmed, prefix) {
@@ -869,6 +870,7 @@ impl AgentCockpitApp {
                 needs_attention: None,
                 action_plan: None,
                 action_plan_collapsed: false,
+                marathon: None,
             },
         );
         self.working_dir = cwd;

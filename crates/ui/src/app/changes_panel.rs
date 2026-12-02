@@ -484,7 +484,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                                         .child(
-                                                            gpui_kit::component::clipboard::Clipboard::new(("diff-copy-path", ix))
+                                                            Clipboard::new(("diff-copy-path", ix))
                                                                 .xsmall()
                                                                 .tooltip("Copiar ruta del archivo")
                                                                 .value(copy_path_val),
@@ -594,7 +594,7 @@ impl AgentCockpitApp {
                                                                         }),
                                                                 )
                                                                 .child(
-                                                                    gpui_kit::component::clipboard::Clipboard::new("diff-sel-copy-path")
+                                                                    Clipboard::new("diff-sel-copy-path")
                                                                         .xsmall()
                                                                         .tooltip("Copiar ruta del archivo")
                                                                         .value(sel_copy_path),

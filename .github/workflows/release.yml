@@ -142,8 +142,8 @@ jobs:
             <key>CFBundleExecutable</key><string>Cockpit</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSMicrophoneUsageDescription</key><string>Cockpit usa el micrófono para grabar notas de voz y transcribir instrucciones.</string>
-            <key>NSLocalNetworkUsageDescription</key><string>Cockpit descubre equipos y sincroniza chats en tu red local Wi-Fi (TCP 47823 / UDP 47824).</string>
+            <key>NSMicrophoneUsageDescription</key><string>Cockpit uses the microphone for voice notes and Live Voice sessions.</string>
+            <key>NSLocalNetworkUsageDescription</key><string>Cockpit discovers paired devices and syncs chats over your local Wi-Fi network (TCP 47823 / UDP 47824).</string>
           </dict>
           </plist>
           EOF

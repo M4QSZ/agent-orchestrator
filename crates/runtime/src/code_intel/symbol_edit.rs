@@ -135,6 +135,18 @@ mod tests {
     }
 
     #[test]
+    fn extracts_pub_crate_and_pub_in_rust_symbols() {
+        let src = "pub(crate) struct ActivePalette {\n    pub(crate) is_dark: bool,\n}\n\nimpl Demo {\n    pub(in crate::app) fn render_card(&self) -> usize {\n        42\n    }\n}\n";
+        let (span, body) = extract_symbol_source(Path::new("apply.rs"), src, "ActivePalette").unwrap();
+        assert_eq!((span.start_line, span.end_line), (1, 3));
+        assert!(body.contains("pub(crate) is_dark: bool"));
+
+        let (fn_span, fn_body) = extract_symbol_source(Path::new("apply.rs"), src, "render_card").unwrap();
+        assert_eq!((fn_span.start_line, fn_span.end_line), (6, 8));
+        assert!(fn_body.contains("42"));
+    }
+
+    #[test]
     fn rejects_unbalanced_braces_in_symbol_replacement() {
         let src = "fn broken() {\n    let x = 1;\n}\n";
         let err = replace_symbol_body(

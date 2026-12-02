@@ -26,7 +26,10 @@ impl Render for AgentCockpitApp {
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
         let sidebar_w = self.sidebar_width.clamp(196., (vp_w * 0.30).clamp(196., 360.));
-        let right_panel_w = self.right_panel_width.clamp(240., (vp_w * 0.44).clamp(240., 680.));
+        let max_right_panel_w = (vp_w - if self.sidebar_open { sidebar_w } else { 0.0 } - 280.)
+            .min(vp_w * 0.78)
+            .max(320.);
+        let right_panel_w = self.right_panel_width.clamp(260., max_right_panel_w);
 
         let bg_solid = cx.theme().background;
         let top_fade = gpui::linear_gradient(
@@ -83,9 +86,9 @@ impl Render for AgentCockpitApp {
                             .child(
                                 div()
                                     .w(px(3.))
-                                    .h(px(36.))
+                                    .h(px(40.))
                                     .rounded_full()
-                                    .bg(rgba(0x00000000))
+                                    .bg(splitter_hairline)
                                     .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
                             ),
                     )
@@ -272,8 +275,13 @@ impl Render for AgentCockpitApp {
             )
         } else if let Some(preview_x) = self.right_panel_drag_preview {
             let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
-            let clamped_x = preview_x.clamp((win_w - 680.).max(420.), (win_w - 280.).max(420.));
-            let next_w = (win_w - clamped_x).clamp(280., 680.);
+            let max_rp_w = (win_w - if self.sidebar_open { sidebar_w } else { 0.0 } - 280.)
+                .min(win_w * 0.78)
+                .max(320.);
+            let min_x = (win_w - max_rp_w).max(260.);
+            let max_x = (win_w - 260.).max(min_x);
+            let clamped_x = preview_x.clamp(min_x, max_x);
+            let next_w = (win_w - clamped_x).clamp(260., max_rp_w);
             let pal = floating_palette(is_dark);
             let fg = cx.theme().foreground;
             Some(
@@ -285,7 +293,7 @@ impl Render for AgentCockpitApp {
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
-                            this.right_panel_width = (win_w - x).clamp(280., 680.);
+                            this.right_panel_width = (win_w - x).clamp(260., max_rp_w);
                             cx.notify();
                         }
                     }))
@@ -297,7 +305,7 @@ impl Render for AgentCockpitApp {
                         let x = ev.position.x.as_f32();
                         if ev.pressed_button != Some(MouseButton::Left) {
                             if let Some(prev) = this.right_panel_drag_preview.take() {
-                                this.right_panel_width = (win_w - prev).clamp(280., 680.);
+                                this.right_panel_width = (win_w - prev).clamp(260., max_rp_w);
                             }
                             cx.notify();
                             return;
@@ -308,14 +316,14 @@ impl Render for AgentCockpitApp {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseUpEvent, _, cx| {
-                        let w = (win_w - ev.position.x.as_f32()).clamp(280., 680.);
+                        let w = (win_w - ev.position.x.as_f32()).clamp(260., max_rp_w);
                         this.right_panel_width = w;
                         this.right_panel_drag_preview = None;
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
-                            this.right_panel_width = (win_w - x).clamp(280., 680.);
+                            this.right_panel_width = (win_w - x).clamp(260., max_rp_w);
                             cx.notify();
                         }
                     }))
@@ -478,7 +486,6 @@ impl Render for AgentCockpitApp {
             .child(div().size_full().child(body))
             .when_some(custom_traffic_lights, |root, lights| root.child(lights))
             .when_some(self.render_worktree_diff_drawer(cx), |root, drawer| root.child(drawer))
-            .when_some(self.render_floating_plan_panel(vp_w, cx), |root, panel| root.child(panel))
             .when_some(self.render_vpn_banner(cx), |root, toast| root.child(toast))
             .when_some(self.active_modal, |root, modal| {
                 root.child(

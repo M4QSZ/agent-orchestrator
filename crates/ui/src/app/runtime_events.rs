@@ -370,6 +370,23 @@ impl AgentCockpitApp {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let plan_for_thread = plan.clone();
+                    let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
+                    let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
+                        let (d, t) = p.leaf_counts();
+                        t > 0 && d == t && p.reopened_labels().is_empty()
+                    });
+                    let is_fresh_plan = !had_thread_plan || (replace && prev_all_done);
+                    let keep_expanded = if is_fresh_plan {
+                        true
+                    } else {
+                        !thread.action_plan_collapsed
+                    };
+                    // Fold older turns' checklists down to 1-line bars so sequence stays clean without duplication.
+                    for (ix, earlier) in thread.turns.iter_mut().enumerate() {
+                        if ix < turn_ix && earlier.task_plan.is_some() {
+                            earlier.show_tasks = false;
+                        }
+                    }
                     let turn = &mut thread.turns[turn_ix];
                     let first_plan = turn.task_plan.is_none();
                     let target = turn
@@ -377,7 +394,7 @@ impl AgentCockpitApp {
                         .get_or_insert_with(orchestrator_core::TaskPlan::default);
                     target.merge_update(plan, replace);
                     if first_plan {
-                        turn.show_tasks = true;
+                        turn.show_tasks = keep_expanded;
                     }
                     let status_active = target.active_task_label();
                     let (done, total) = target.leaf_counts();
@@ -385,16 +402,11 @@ impl AgentCockpitApp {
                         turn.status_reason = Some(format!("Fase ({done}/{total}) · {}", clip_chars(&active, 56)));
                     }
                     // Mirror into thread-level living Action Plan so it survives turns, compaction & restarts.
-                    let had_thread_plan = thread.action_plan.as_ref().is_some_and(|p| !p.is_empty());
-                    let prev_all_done = thread.action_plan.as_ref().is_some_and(|p| {
-                        let (d, t) = p.leaf_counts();
-                        t > 0 && d == t
-                    });
                     let thread_plan = thread
                         .action_plan
                         .get_or_insert_with(orchestrator_core::TaskPlan::default);
                     thread_plan.merge_update(plan_for_thread, replace);
-                    if (!had_thread_plan || (replace && prev_all_done)) && !thread_plan.is_empty() {
+                    if is_fresh_plan && !thread_plan.is_empty() {
                         thread.action_plan_collapsed = false;
                     }
                     self.save_workspace_snapshot();

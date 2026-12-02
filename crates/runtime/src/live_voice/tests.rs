@@ -1,0 +1,157 @@
+//! Pruebas unitarias de protocolo, remuestreo PCM y persistencia BYOK de Live Voice.
+
+use base64::Engine as _;
+use serde_json::json;
+
+use super::audio::{resample_f32_to_pcm16le, resample_pcm16le_to_f32};
+use super::protocol::{
+    ServerDirective, build_audio_chunk_message, build_audio_stream_end_message,
+    build_setup_message, build_tool_response_message, parse_server_message, redact_api_key,
+};
+use super::{
+    LiveVoiceConfig, LiveVoiceMode, load_config_from, mask_api_key, resolve_api_key_with,
+    save_config_to,
+};
+
+#[test]
+fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_tools() {
+    let cfg = LiveVoiceConfig {
+        model: "gemini-3.8-live".into(),
+        voice_name: "Kore".into(),
+        mode: LiveVoiceMode::PushToTalk,
+        api_key: String::new(),
+        speaker_echo_guard: true,
+    };
+    let msg = build_setup_message(&cfg, Some("resume-handle-42"));
+    let setup = &msg["setup"];
+    assert_eq!(setup["model"], "models/gemini-3.8-live");
+    assert_eq!(setup["generationConfig"]["responseModalities"], json!(["AUDIO"]));
+    assert_eq!(
+        setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+        "Kore"
+    );
+    assert!(setup.get("inputAudioTranscription").is_some());
+    assert!(setup.get("outputAudioTranscription").is_some());
+    assert!(setup["contextWindowCompression"].get("slidingWindow").is_some());
+    assert_eq!(setup["sessionResumption"]["handle"], "resume-handle-42");
+
+    let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
+    let dispatch = decls.iter().find(|d| d["name"] == "dispatch_to_cockpit").unwrap();
+    assert_eq!(dispatch["behavior"], "NON_BLOCKING");
+}
+
+#[test]
+fn realtime_audio_chunk_and_stream_end_match_live_api_schema() {
+    let chunk = build_audio_chunk_message(&[0x01, 0x02, 0x03, 0x04]);
+    assert_eq!(chunk["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
+    assert_eq!(chunk["realtimeInput"]["audio"]["data"], "AQIDBA==");
+    let end = build_audio_stream_end_message();
+    assert_eq!(end["realtimeInput"]["audioStreamEnd"], true);
+
+    let resp = build_tool_response_message("fc-1", "dispatch_to_cockpit", json!({"ok": true}), "WHEN_IDLE");
+    assert_eq!(resp["toolResponse"]["functionResponses"][0]["id"], "fc-1");
+    assert_eq!(resp["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
+}
+
+#[test]
+fn parses_multi_part_server_events_barge_in_resumption_go_away_and_tools() {
+    let b64_pcm = base64::engine::general_purpose::STANDARD.encode([10u8, 20, 30, 40]);
+    let frame = json!({
+        "setupComplete": {},
+        "serverContent": {
+            "interrupted": true,
+            "turnComplete": true,
+            "modelTurn": {
+                "parts": [
+                    { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": b64_pcm } }
+                ]
+            },
+            "inputTranscription": { "text": "abre el archivo" },
+            "outputTranscription": { "text": "Enviando al agente." }
+        },
+        "sessionResumptionUpdate": { "newHandle": "h-next-99" },
+        "goAway": { "timeLeft": "30s" },
+        "toolCall": {
+            "functionCalls": [{
+                "id": "call-7",
+                "name": "dispatch_to_cockpit",
+                "args": { "prompt": "revisa main.rs" }
+            }]
+        },
+        "toolCallCancellation": { "ids": ["call-6"] }
+    })
+    .to_string();
+
+    let dirs = parse_server_message(&frame);
+    assert!(dirs.contains(&ServerDirective::SetupComplete));
+    assert!(dirs.contains(&ServerDirective::Interrupted));
+    assert!(dirs.contains(&ServerDirective::TurnComplete));
+    assert!(dirs.contains(&ServerDirective::AudioPcm24k(vec![10, 20, 30, 40])));
+    assert!(dirs.contains(&ServerDirective::InputTranscript("abre el archivo".into())));
+    assert!(dirs.contains(&ServerDirective::OutputTranscript("Enviando al agente.".into())));
+    assert!(dirs.contains(&ServerDirective::SessionResumptionUpdate("h-next-99".into())));
+    assert!(dirs.contains(&ServerDirective::GoAway(Some("30s".into()))));
+    assert!(dirs.contains(&ServerDirective::ToolCallCancellation(vec!["call-6".into()])));
+    assert!(dirs.iter().any(|d| matches!(d, ServerDirective::ToolCalls(v) if v.len() == 1 && v[0].id == "call-7")));
+}
+
+#[test]
+fn resampler_handles_48k_stereo_to_16k_mono_and_24k_to_48k() {
+    // 480 frames stereo @ 48 kHz = 10 ms -> 160 samples @ 16 kHz = 320 bytes PCM16 LE
+    let stereo_48k: Vec<f32> = vec![0.5; 480 * 2];
+    let pcm_16k = resample_f32_to_pcm16le(&stereo_48k, 2, 48_000, 16_000);
+    assert_eq!(pcm_16k.len(), 160 * 2);
+    let first = i16::from_le_bytes([pcm_16k[0], pcm_16k[1]]);
+    assert!((first - 16384).abs() <= 2);
+
+    // 240 samples @ 24 kHz = 10 ms -> 480 samples @ 48 kHz
+    let mut pcm_24k = Vec::with_capacity(240 * 2);
+    for _ in 0..240 {
+        pcm_24k.extend_from_slice(&(16384i16).to_le_bytes());
+    }
+    let out_48k = resample_pcm16le_to_f32(&pcm_24k, 24_000, 48_000);
+    assert_eq!(out_48k.len(), 480);
+    assert!((out_48k[0] - 0.5).abs() < 0.01);
+}
+
+#[test]
+fn api_key_redaction_resolution_and_config_roundtrip_are_safe() {
+    let redacted = redact_api_key(
+        "failed wss://host/ws?key=AIzaSecret12345&foo=1",
+        "AIzaSecret12345",
+    );
+    assert!(!redacted.contains("AIzaSecret12345"));
+    assert!(redacted.contains("[REDACTED_KEY]"));
+    assert_eq!(mask_api_key("AIzaSyTest1234567890"), "AIza••••7890");
+
+    let mut cfg = LiveVoiceConfig::default();
+    let (k_env, src_env) = resolve_api_key_with(&cfg, |_| Some("AIzaEnvKey".into())).unwrap();
+    assert_eq!((k_env.as_str(), src_env), ("AIzaEnvKey", "env"));
+
+    cfg.api_key = "AIzaSavedKey".into();
+    cfg.voice_name = "Fenrir".into();
+    cfg.mode = LiveVoiceMode::Continuous;
+    let (k_saved, src_saved) = resolve_api_key_with(&cfg, |_| Some("AIzaEnvKey".into())).unwrap();
+    assert_eq!((k_saved.as_str(), src_saved), ("AIzaSavedKey", "saved"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live_voice_config.json");
+    save_config_to(&path, &cfg).unwrap();
+    let loaded = load_config_from(&path);
+    assert_eq!(loaded, cfg);
+}
+
+#[test]
+fn voice_dispatch_model_omits_auto_so_cockpit_respects_selected_model() {
+    use super::tools::normalize_voice_dispatch_model;
+
+    assert_eq!(normalize_voice_dispatch_model(None), None);
+    assert_eq!(normalize_voice_dispatch_model(Some("")), None);
+    assert_eq!(normalize_voice_dispatch_model(Some("  auto  ")), None);
+    assert_eq!(normalize_voice_dispatch_model(Some("default")), None);
+    assert_eq!(normalize_voice_dispatch_model(Some("CURRENT")), None);
+    assert_eq!(
+        normalize_voice_dispatch_model(Some(" gemini-4-neon ")),
+        Some("gemini-4-neon")
+    );
+}

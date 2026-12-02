@@ -51,7 +51,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                 let hero_title = if auto_mode {
                     "Automático".to_string()
                 } else {
-                    cur_m.label.clone()
+                    compact_model_label(cur_m.kind, &cur_m.label)
                 };
                 let hero_sub = if auto_mode {
                     match &auto_preview {
@@ -68,14 +68,26 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                     ("Profundo", "Piensa a fondo y coordina subagentes para tareas difíciles"),
                 ];
                 let fill_frac = ((pace_ix + 1) as f32 / 3.0).clamp(0.0, 1.0);
-                let fill_bg = if pace_ix == 0 {
-                    if is_dark { rgba(0xffffff18) } else { rgba(0x00000010) }
-                } else {
-                    if is_dark { rgba(0xffffff26) } else { rgba(0x00000018) }
+                let pal = crate::theme::current_palette();
+                let primary = pop_cx.theme().primary;
+                let fill_bg = gpui::Hsla {
+                    alpha: if pal.high_contrast {
+                        if pace_ix == 0 { 0.24 } else { 0.36 }
+                    } else if pace_ix == 0 {
+                        if is_dark { 0.14 } else { 0.11 }
+                    } else if is_dark {
+                        0.22
+                    } else {
+                        0.17
+                    },
+                    ..primary
                 };
-                let fill_edge = if is_dark { rgba(0xffffff42) } else { rgba(0x00000028) };
-                let dot_filled = if is_dark { rgba(0xffffff44) } else { rgba(0x00000030) };
-                let dot_empty = if is_dark { rgba(0xffffff24) } else { rgba(0x0000001e) };
+                let fill_edge = gpui::Hsla {
+                    alpha: if pal.high_contrast { 0.85 } else { 0.55 },
+                    ..primary
+                };
+                let dot_filled = gpui::Hsla { alpha: 0.72, ..primary };
+                let dot_empty = gpui::rgb_to_hsla(pal.border);
                 let is_full = pace_ix >= 2;
 
                 v_flex()
@@ -282,11 +294,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                                         div()
                                                             .text_size(px(11.5))
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(if is_dark {
-                                                                gpui::rgb_to_hsla(rgb(0xffffff))
-                                                            } else {
-                                                                fg
-                                                            })
+                                                            .text_color(fg)
                                                             .child(lbl)
                                                             .into_any_element()
                                                     } else {

@@ -3,6 +3,28 @@
 use super::*;
 
 pub(in crate::app) fn tier_badge_colors(tier: &str, is_dark: bool) -> (gpui::Rgba, gpui::Rgba) {
+    let pal = crate::theme::current_palette();
+    if pal.monochrome {
+        return match tier {
+            "S+" => (pal.primary_fg, pal.primary),
+            "S" | "S-" => (pal.primary, pal.pill_active_bg),
+            "A+" | "A" => (pal.fg, pal.pill_active_bg),
+            "B+" | "B" | "B-" => (pal.warn, pal.pill_bg),
+            "C" | "D" | "F" => (pal.err, pal.row_active),
+            _ => (pal.warn, pal.pill_bg),
+        };
+    }
+    if pal.high_contrast {
+        return match tier {
+            "S+" => (if is_dark { rgb(0xfff799) } else { rgb(0x5c3400) }, if is_dark { rgba(0xeab3084c) } else { rgba(0xeab30836) }),
+            "S" | "S-" => (if is_dark { rgb(0xfde047) } else { rgb(0x6b3a00) }, if is_dark { rgba(0xf59e0b3c) } else { rgba(0xf59e0b2e) }),
+            "A+" | "A" => (if is_dark { rgb(0x7dd3fc) } else { rgb(0x004a77) }, if is_dark { rgba(0x0ea5e93a) } else { rgba(0x0ea5e92a) }),
+            "B+" | "B" | "B-" => (pal.fg, pal.pill_active_bg),
+            "C" => (if is_dark { rgb(0xfdba74) } else { rgb(0x7c2d12) }, if is_dark { rgba(0xf973163c) } else { rgba(0xf973162a) }),
+            "D" | "F" => (if is_dark { rgb(0xfca5a5) } else { rgb(0x7f1d1d) }, if is_dark { rgba(0xef444440) } else { rgba(0xef44442e) }),
+            _ => (pal.fg, pal.pill_bg),
+        };
+    }
     match tier {
         "S+" => (if is_dark { rgb(0xfef08a) } else { rgb(0x854d0e) }, rgba(0xeab30838)),
         "S" | "S-" => (if is_dark { rgb(0xfbbf24) } else { rgb(0x92400e) }, rgba(0xf59e0b26)),

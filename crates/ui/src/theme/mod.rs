@@ -10,6 +10,7 @@ mod apply;
 mod presets;
 mod presets_catalog;
 mod presets_catalog_warm;
+mod transform;
 
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,8 @@ pub(crate) const MONO_FONT: &str = "Menlo";
 pub(crate) const MONO_FONT: &str = "DejaVu Sans Mono";
 
 pub(crate) use apply::{
-    apply_codex_dark_theme, apply_theme_preset, current_palette, hex_hsla, hex_rgba,
+    ActivePalette, apply_codex_dark_theme, apply_theme_preset, current_palette, hex_hsla, hex_rgba,
     rgba_with_alpha,
 };
 pub(crate) use presets::{ThemeCategory, ThemePreset, ThemeSpec};
+pub(crate) use transform::resolve_theme_spec;

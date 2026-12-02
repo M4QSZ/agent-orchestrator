@@ -14,22 +14,22 @@ pub fn orbital_arc(
     is_dark: bool,
 ) -> gpui::AnyElement {
     let track = if is_dark {
-        rgba(0xffffff1c)
+        rgba(0xffffff20)
     } else {
         rgba(0x00000018)
     };
-    let stroke_w = (size * 0.12).clamp(1.3, 1.8);
+    let stroke_w = (size * 0.135).clamp(1.4, 1.9);
     div()
         .flex_shrink_0()
         .size(px(size))
         .with_animation(
             id,
-            Animation::new(Duration::from_millis(850))
+            Animation::new(Duration::from_millis(820))
                 .repeat_synced()
-                .with_max_fps(15.),
+                .with_max_fps(24.),
             move |container, delta| {
                 let start_angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * delta;
-                let sweep = std::f32::consts::TAU * 0.32;
+                let sweep = std::f32::consts::TAU * 0.34;
                 container.child(
                     gpui::canvas(
                         |_, _, _| (),
@@ -37,8 +37,8 @@ pub fn orbital_arc(
                             let half = size * 0.5;
                             let radius = (half - stroke_w).max(1.5);
                             let mut track_path = gpui::PathBuilder::stroke(px(stroke_w));
-                            for step in 0..=16 {
-                                let a = std::f32::consts::TAU * step as f32 / 16.;
+                            for step in 0..=28 {
+                                let a = std::f32::consts::TAU * step as f32 / 28.;
                                 let pt = gpui::point(
                                     bounds.origin.x + px(half + radius * a.cos()),
                                     bounds.origin.y + px(half + radius * a.sin()),
@@ -53,8 +53,8 @@ pub fn orbital_arc(
                                 window.paint_path(built, track);
                             }
                             let mut arc_path = gpui::PathBuilder::stroke(px(stroke_w));
-                            for step in 0..=10 {
-                                let a = start_angle + sweep * step as f32 / 10.;
+                            for step in 0..=16 {
+                                let a = start_angle + sweep * step as f32 / 16.;
                                 let pt = gpui::point(
                                     bounds.origin.x + px(half + radius * a.cos()),
                                     bounds.origin.y + px(half + radius * a.sin()),

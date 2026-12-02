@@ -8,6 +8,7 @@
 //! - [`manage`]: creación, importación (carpeta o Markdown) y apertura en el explorador del SO.
 //! - [`scoped_rules`]: reglas de proyecto condicionadas por globs (`.cockpit/rules`, `.cursor/rules`).
 
+mod builtins;
 mod expand;
 mod manage;
 mod scoped_rules;
@@ -184,6 +185,11 @@ pub fn discover_skills(working_dir: &Path) -> Vec<SkillInfo> {
                 path: md,
                 source,
             });
+        }
+    }
+    for builtin in builtins::builtin_skills() {
+        if !out.iter().any(|s| s.name.eq_ignore_ascii_case(&builtin.name)) {
+            out.push(builtin);
         }
     }
     out

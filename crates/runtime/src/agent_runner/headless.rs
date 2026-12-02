@@ -32,6 +32,31 @@ pub fn spawn_agent_headless(
 
     let agent_id = spec.id;
     let kind = spec.kind;
+    let hook_work_dir = spec.working_dir.clone();
+    let kind_tag = format!("{kind:?}").to_ascii_lowercase();
+    if hook_work_dir.join(".cockpit").join("hooks.json").is_file() {
+        let start_out = crate::hooks::run_lifecycle_hooks(
+            &hook_work_dir,
+            crate::hooks::HookEvent::SessionStart,
+            &kind_tag,
+            &serde_json::json!({
+                "agent_id": agent_id.to_string(),
+                "engine": kind_tag,
+                "model": spec.model,
+            }),
+        );
+        if let Some(blocked) = start_out.blocked {
+            anyhow::bail!("{blocked}");
+        }
+        if let Some(note) = start_out.format_notes() {
+            let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::ToolActivity {
+                agent_id,
+                tool_name: "hooks".into(),
+                summary: note,
+                timestamp: Utc::now(),
+            }));
+        }
+    }
     let (input_tx, mut input_rx) = mpsc::channel::<AgentInputCommand>(32);
 
     let (program, args, display_cmd) = build_headless_invocation(&spec)?;
@@ -40,14 +65,25 @@ pub fn spawn_agent_headless(
     }
     info!(%agent_id, ?kind, cmd = %display_cmd, "Launching headless agent via Tokio pipe");
 
-    let mut cmd = Command::new(&program);
-    cmd.args(&args)
+    #[cfg(windows)]
+    let (spawn_program, spawn_args) =
+        if let Some(shim) = crate::bridges::agent_hidden_exec_shim() {
+            crate::bridges::wrap_windows_stdio_hidden(&program, &args, &shim)
+                .unwrap_or_else(|| (program.clone(), args.clone()))
+        } else {
+            (program.clone(), args.clone())
+        };
+    #[cfg(not(windows))]
+    let (spawn_program, spawn_args) = (program.clone(), args.clone());
+
+    let mut cmd = Command::new(&spawn_program);
+    cmd.args(&spawn_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    configure_headless_env(&mut cmd, &spec);
+    configure_headless_env(&mut cmd, &spec, &program);
 
     let thread_id_for_cp = spec
         .env
@@ -258,6 +294,19 @@ pub fn spawn_agent_headless(
                     let ok = post_result_ok.unwrap_or(true);
                     crate::coordination::finish(&agent_id.to_string(), ok);
                     let code = Some(if ok { 0 } else { 1 });
+                    if hook_work_dir.join(".cockpit").join("hooks.json").is_file() {
+                        let stop_dir = hook_work_dir.clone();
+                        let stop_tag = kind_tag.clone();
+                        let stop_id = agent_id.to_string();
+                        tokio::task::spawn_blocking(move || {
+                            let _ = crate::hooks::run_lifecycle_hooks(
+                                &stop_dir,
+                                crate::hooks::HookEvent::Stop,
+                                &stop_tag,
+                                &serde_json::json!({ "agent_id": stop_id, "ok": ok, "exit_code": code }),
+                            );
+                        });
+                    }
                     let final_status = if ok { AgentStatus::Completed } else { AgentStatus::Error };
                     let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::StatusChanged {
                         agent_id,
@@ -317,6 +366,20 @@ pub fn spawn_agent_headless(
                             }
                             crate::coordination::finish(&agent_id.to_string(), exit.success());
                             let code = exit.code();
+                            if hook_work_dir.join(".cockpit").join("hooks.json").is_file() {
+                                let stop_dir = hook_work_dir.clone();
+                                let stop_tag = kind_tag.clone();
+                                let stop_id = agent_id.to_string();
+                                let ok = exit.success();
+                                tokio::task::spawn_blocking(move || {
+                                    let _ = crate::hooks::run_lifecycle_hooks(
+                                        &stop_dir,
+                                        crate::hooks::HookEvent::Stop,
+                                        &stop_tag,
+                                        &serde_json::json!({ "agent_id": stop_id, "ok": ok, "exit_code": code }),
+                                    );
+                                });
+                            }
                             let final_status = if exit.success() {
                                 AgentStatus::Completed
                             } else {
@@ -356,7 +419,7 @@ pub fn spawn_agent_headless(
     })
 }
 
-fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec) {
+fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_program: &str) {
     if spec.working_dir.exists() {
         cmd.current_dir(&spec.working_dir);
     }
@@ -436,8 +499,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec) {
         })
         .map(|(_, v)| std::ffi::OsString::from(v))
         .or_else(|| std::env::var_os("PATH"));
-    let prog_str = cmd.as_std().get_program().to_string_lossy().to_string();
-    let augmented_path = super::resolve_cli::augment_child_path(base_path.as_deref(), &prog_str);
+    let augmented_path = super::resolve_cli::augment_child_path(base_path.as_deref(), real_program);
     if let Some(shimmed_path) = crate::cli_filter::prepend_cli_shims_to_path(augmented_path.as_deref()) {
         cmd.env("PATH", shimmed_path);
     } else if let Some(p) = augmented_path {

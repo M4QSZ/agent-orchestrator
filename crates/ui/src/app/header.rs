@@ -33,6 +33,8 @@ impl AgentCockpitApp {
         let changes_active = self.right_panel_open && self.right_panel_changes_open;
         let media_active = self.right_panel_open && self.right_panel_media_open;
         let roblox_active = self.right_panel_open && self.right_panel_roblox_open;
+        let terminal_active = self.right_panel_open && self.right_panel_terminal_open;
+        let preview_active = self.right_panel_open && self.right_panel_preview_open;
         let show_roblox_explorer = self.roblox_explorer.should_show_header_pill();
         let roblox_studio_live = self.roblox_explorer.studio_online;
         let subagent_active = self.right_panel_open && self.subagent_view.is_some();
@@ -40,6 +42,8 @@ impl AgentCockpitApp {
             && !self.right_panel_changes_open
             && !self.right_panel_media_open
             && !self.right_panel_roblox_open
+            && !self.right_panel_terminal_open
+            && !self.right_panel_preview_open
             && self.subagent_view.is_none();
         let active_tid_s = self.active_thread.map(|id| id.to_string());
         let latest_subagent_id: Option<String> = self
@@ -58,8 +62,6 @@ impl AgentCockpitApp {
         let active_chat_title = thread
             .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
             .filter(|t| !t.trim().is_empty() && t != "Nuevo chat");
-        let pill_bg = if is_dark { rgba(0xffffff09) } else { rgba(0x00000007) };
-        let pill_border = if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) };
 
         let left_inset = if !self.sidebar_open && left_traffic_inset {
             px(76.)
@@ -195,11 +197,10 @@ impl AgentCockpitApp {
                         .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
                             let total_bugs = self.bug_logs.len();
                             let unseen = self.unseen_bug_count;
-                            let icon_col: gpui::Hsla = if unseen > 0 {
-                                gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) })
-                            } else {
-                                muted
-                            };
+                            let pal = crate::theme::current_palette();
+                            let row_hover = pal.row_hover;
+                            let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
+                            let icon_col: gpui::Hsla = if unseen > 0 { err_col } else { muted };
                             let count_col = if unseen > 0 {
                                 cx.theme().foreground
                             } else {
@@ -216,81 +217,58 @@ impl AgentCockpitApp {
                                 )
                             };
                             row.child(
-                                Button::new("header-errors-btn")
-                                    .xsmall()
-                                    .ghost()
+                                h_flex()
+                                    .id("header-errors-btn")
+                                    .flex_shrink_0()
+                                    .h(px(24.))
+                                    .px_1p5()
+                                    .gap_1()
                                     .rounded_full()
-                                    .bg(pill_bg)
-                                    .border_1()
-                                    .border_color(pill_border)
-                                    .tooltip(tip)
-                                    .child(
-                                        h_flex()
-                                            .px_1()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(Icon::new(LucideIconName::Bug).size(px(11.)).text_color(icon_col))
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .font_weight(if unseen > 0 {
-                                                        gpui::FontWeight::MEDIUM
-                                                    } else {
-                                                        gpui::FontWeight::NORMAL
-                                                    })
-                                                    .text_color(count_col)
-                                                    .child(format!("{total_bugs}")),
-                                            ),
-                                    )
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_bug_detector(cx);
-                                    })),
+                                    }))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Icon::new(LucideIconName::Bug)
+                                                    .size(px(13.5))
+                                                    .text_color(icon_col),
+                                            )
+                                            .when(unseen > 0, |d| {
+                                                d.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(-1.5))
+                                                        .right(px(-2.))
+                                                        .size(px(4.5))
+                                                        .rounded_full()
+                                                        .bg(err_col),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .font_weight(if unseen > 0 {
+                                                gpui::FontWeight::MEDIUM
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(count_col)
+                                            .child(format!("{total_bugs}")),
+                                    ),
                             )
                         })
-                        .when_some(
-                            (!self.simple_mode).then(|| {
-                                self.active_thread_ref().and_then(|t| {
-                                    let total: u64 = t.turns.iter().map(|turn| turn.usage.total_for(turn.kind)).sum();
-                                    let (api_usd, _) = thread_api_cost_breakdown(t);
-                                    (total > 0).then_some((total, api_usd))
-                                })
-                            }).flatten(),
-                            |row, (chat_tokens, api_usd)| {
-                                let tip = if api_usd > 0.0005 {
-                                    format!(
-                                        "{} tok · ~${api_usd:.2} equivalente API\nClic para abrir Usos y ahorro",
-                                        fmt_tokens(chat_tokens)
-                                    )
-                                } else {
-                                    format!(
-                                        "{} tok en este chat\nClic para abrir Usos",
-                                        fmt_tokens(chat_tokens)
-                                    )
-                                };
-                                row.child(
-                                    Button::new("header-chat-tokens-btn")
-                                        .xsmall()
-                                        .ghost()
-                                        .rounded_full()
-                                        .bg(pill_bg)
-                                        .border_1()
-                                        .border_color(pill_border)
-                                        .tooltip(tip)
-                                        .child(
-                                            div()
-                                                .px_1p5()
-                                                .text_size(px(10.5))
-                                                .text_color(muted)
-                                                .child(format!("{} tok", fmt_tokens_short(chat_tokens))),
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.active_modal = Some(ActiveModal::Usage);
-                                            this.refresh_all_accounts_telemetry(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                            },
-                        )
+                        .when(!self.simple_mode, |row| row.child(self.render_usage_bubble(cx)))
                         .when(!self.simple_mode, |row| {
                             row.child(
                                 attach_header_panel_menu(
@@ -349,6 +327,8 @@ impl AgentCockpitApp {
                                         show_roblox_explorer,
                                         roblox_active,
                                         roblox_studio_live,
+                                        terminal_active,
+                                        preview_active,
                                         subagent_active,
                                         subagent_count,
                                         account_active,

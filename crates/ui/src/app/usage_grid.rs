@@ -128,7 +128,7 @@ pub(in crate::app) fn render_quota_bars(
                 .child(
                     div()
                         .w_full()
-                        .h(px(3.5))
+                        .h(px(5.))
                         .rounded_full()
                         .overflow_hidden()
                         .bg(bar_track)
@@ -288,11 +288,11 @@ pub(in crate::app) fn render_usage_2x2_grid(
         let has_rows = !rows.is_empty();
         v_flex()
             .id((id_prefix, slot_ix + 10))
-            .flex_1()
+            .w_full()
             .min_w_0()
             .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
-            .p_3()
-            .gap_2()
+            .p_3p5()
+            .gap_2p5()
             .rounded(px(12.))
             .bg(surface)
             .border_1()
@@ -360,7 +360,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
                         ),
                 )
             })
-            .when(show_notes, |c| {
+            .when(show_notes && tel.windows.is_empty() && !has_rows, |c| {
                 c.when_some(tel.note.clone(), |cc, note| {
                     cc.child(div().text_size(px(10.)).text_color(muted).child(note))
                 })
@@ -391,61 +391,93 @@ pub(in crate::app) fn render_usage_2x2_grid(
         )
     };
 
-    v_flex()
+    // Masonry / Pinterest 2-column layout: balances card heights dynamically so short cards
+    // never leave empty vertical voids beside tall cards.
+    let estimate_h = |tel: &accounts::AccountTelemetry, row_count: usize| -> usize {
+        let base = 64usize;
+        let wins = if tel.windows.is_empty() { 26 } else { tel.windows.len() * 34 };
+        let rows_h = row_count.min(row_limit) * 24 + if row_count > 0 { 16 } else { 0 };
+        base + wins + rows_h
+    };
+    let cards: Vec<(usize, gpui::AnyElement)> = vec![
+        (
+            estimate_h(claude_t, claude_rows.len()),
+            make_card(
+                0,
+                AgentKind::ClaudeCode,
+                "Claude Code",
+                claude_t,
+                "Sin sesión",
+                claude_rows,
+                w0,
+                p0,
+            )
+            .into_any_element(),
+        ),
+        (
+            estimate_h(codex_t, codex_rows.len()),
+            make_card(
+                1,
+                AgentKind::CodexCli,
+                "Codex CLI",
+                codex_t,
+                "Sin datos",
+                codex_rows,
+                w1,
+                p1,
+            )
+            .into_any_element(),
+        ),
+        (
+            estimate_h(agy_t, agy_rows.len()),
+            make_card(
+                2,
+                AgentKind::Antigravity,
+                "Gemini · Antigravity",
+                agy_t,
+                "Cuota sin verificar",
+                agy_rows,
+                w2,
+                p2,
+            )
+            .into_any_element(),
+        ),
+        (
+            estimate_h(oc_t, oc_rows.len()),
+            make_card(
+                3,
+                AgentKind::OpenCode,
+                "OpenCode · Copilot",
+                oc_t,
+                "OpenCode Free",
+                oc_rows,
+                w3,
+                p3,
+            )
+            .into_any_element(),
+        ),
+    ];
+
+    let mut left_col: Vec<gpui::AnyElement> = Vec::with_capacity(2);
+    let mut right_col: Vec<gpui::AnyElement> = Vec::with_capacity(2);
+    let mut left_h = 0usize;
+    let mut right_h = 0usize;
+    for (h, card) in cards {
+        if left_h <= right_h {
+            left_col.push(card);
+            left_h += h;
+        } else {
+            right_col.push(card);
+            right_h += h;
+        }
+    }
+
+    h_flex()
         .w_full()
-        .gap_2()
-        .child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap_2()
-                .child(make_card(
-                    0,
-                    AgentKind::ClaudeCode,
-                    "Claude Code",
-                    claude_t,
-                    "Sin sesión",
-                    claude_rows,
-                    w0,
-                    p0,
-                ))
-                .child(make_card(
-                    1,
-                    AgentKind::CodexCli,
-                    "Codex CLI",
-                    codex_t,
-                    "Sin datos",
-                    codex_rows,
-                    w1,
-                    p1,
-                )),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap_2()
-                .child(make_card(
-                    2,
-                    AgentKind::Antigravity,
-                    "Gemini · Antigravity",
-                    agy_t,
-                    "Cuota sin verificar",
-                    agy_rows,
-                    w2,
-                    p2,
-                ))
-                .child(make_card(
-                    3,
-                    AgentKind::OpenCode,
-                    "OpenCode · Copilot",
-                    oc_t,
-                    "OpenCode Free",
-                    oc_rows,
-                    w3,
-                    p3,
-                )),
-        )
+        .items_start()
+        .gap_2p5()
+        .child(v_flex().flex_1().min_w_0().gap_2p5().children(left_col))
+        .child(v_flex().flex_1().min_w_0().gap_2p5().children(right_col))
         .into_any_element()
 }
 

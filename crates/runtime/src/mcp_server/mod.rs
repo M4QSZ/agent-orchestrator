@@ -26,16 +26,20 @@ mod fs_patch_helpers;
 mod fs_read;
 mod fs_read_dedup;
 mod game_audits;
+mod http_transport;
 mod media_video;
 mod meta_tools;
 mod oracle_offload;
 mod protocol;
+mod protocol_modern;
 mod schemas_core;
 mod schemas_domain;
 mod schemas_ext;
 mod schemas_pc;
 mod status_rebuild;
 mod tasks_store;
+
+pub(crate) use dispatch::call_tool_from_hook;
 
 #[cfg(test)]
 mod compact_status_tests;
@@ -80,6 +84,7 @@ use self::media_video::*;
 use self::meta_tools::*;
 use self::oracle_offload::*;
 use self::protocol::*;
+use self::protocol_modern::*;
 use self::schemas_core::*;
 use self::schemas_domain::*;
 use self::schemas_ext::*;
@@ -87,5 +92,9 @@ use self::schemas_pc::*;
 use self::status_rebuild::*;
 use self::tasks_store::*;
 
-/// Punto de entrada público del servidor MCP por entrada/salida estándar.
+/// Punto de entrada público del servidor MCP por entrada/salida estándar y Streamable HTTP 2.0.
+pub use self::http_transport::{
+    McpHttpReply, dispatch_mcp_http, into_hyper_response, run_streamable_http,
+    run_streamable_http_blocking,
+};
 pub use self::protocol::run_stdio;

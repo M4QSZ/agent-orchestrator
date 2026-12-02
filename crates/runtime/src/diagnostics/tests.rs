@@ -203,4 +203,29 @@ fn filters_ordinary_roblox_luau_script_errors_but_keeps_bridge_and_play_mode_iss
     entry.tool = Some("roblox-studio/get_console_output".into());
     entry.message = disconnected.into();
     assert_eq!(humanize_entry(&entry).tag, "Roblox · Sesión");
+
+    let mut oc_entry = sample_entry();
+    oc_entry.category = Category::Agent;
+    oc_entry.tool = Some("roblox-studio/open_cloud_invoke".into());
+    oc_entry.message =
+        "Could not acquire an Open Cloud access token: Scope 'universe:read' has not been granted. Ask the creator to grant the required scope in the Assistant MCP Permissions settings, then retry.".into();
+    assert_eq!(humanize_entry(&oc_entry).tag, "Roblox · Open Cloud");
+
+    let codex_ndjson = r#"{"type":"item.completed","item":{"id":"item_13","type":"mcp_tool_call","server":"roblox_studio","tool":"get_roblox_skill","result":"HTTP 403 Forbidden docs"}}"#;
+    assert_eq!(classify_failure(codex_ndjson), FailureKind::Other);
+    assert_eq!(
+        classify_failure("Failed to authenticate: OAuth session expired and could not be refreshed"),
+        FailureKind::Access
+    );
+    let mut edit_dm = sample_entry();
+    edit_dm.category = Category::Agent;
+    edit_dm.tool = Some("roblox-studio/execute_luau".into());
+    edit_dm.message = "Server datamodel is not available in Edit mode".into();
+    assert_eq!(humanize_entry(&edit_dm).tag, "Roblox · Edit");
+
+    let mut upload_dir = sample_entry();
+    upload_dir.category = Category::Agent;
+    upload_dir.tool = Some("roblox-studio/open_cloud_invoke".into());
+    upload_dir.message = "C:\\demo\\a.glb is not inside a directory approved for uploads.".into();
+    assert_eq!(humanize_entry(&upload_dir).tag, "Roblox · Open Cloud");
 }

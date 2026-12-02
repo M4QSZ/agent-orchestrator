@@ -263,6 +263,14 @@ fn prepare_expanded_prompt(
             expanded_prompt.push_str(&scoped_rules);
         }
     }
+    if let Some(cli_hint) = crate::bridges::cli_anything_prompt_hint(&spec.prompt) {
+        expanded_prompt.push_str("\n\n");
+        expanded_prompt.push_str(&cli_hint);
+    }
+    if let Some(cfg_hint) = crate::bridges::cockpit_self_config_hint(&spec.prompt) {
+        expanded_prompt.push_str("\n\n");
+        expanded_prompt.push_str(&cfg_hint);
+    }
 
     let referenced_paths: Vec<_> = spec
         .attachments

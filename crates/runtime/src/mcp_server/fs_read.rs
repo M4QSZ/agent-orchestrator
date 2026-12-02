@@ -34,6 +34,29 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     let Ok(text) = std::fs::read_to_string(path) else {
         return err_text(format!("Cannot read `{raw_path}`"));
     };
+    if let Some(sym) = args
+        .get("symbol")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return match crate::code_intel::extract_symbol_source(std::path::Path::new(path), &text, sym) {
+            Ok((span, body)) => {
+                let numbered = body
+                    .lines()
+                    .enumerate()
+                    .map(|(i, l)| format!("{}| {l}", span.start_line + i))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                crate::telemetry::record_token_saving("symbol_read", text.len(), numbered.len(), path);
+                ok_text(format!(
+                    "# {path} · symbol `{sym}` (L{}-L{})\n{numbered}",
+                    span.start_line, span.end_line
+                ))
+            }
+            Err(e) => err_text(e),
+        };
+    }
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
     let start = args.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as usize;

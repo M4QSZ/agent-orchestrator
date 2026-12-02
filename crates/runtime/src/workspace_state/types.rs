@@ -121,6 +121,30 @@ pub struct SavedModelSelection {
     pub effort: Option<String>,
 }
 
+/// Estado persistido del **Modo Maratón** (ejecución continua autónoma con auto-rebase de contexto).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMarathonState {
+    pub goal: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub step_count: u32,
+    #[serde(default = "default_marathon_max_steps")]
+    pub max_steps: u32,
+    #[serde(default = "default_marathon_rebase_every")]
+    pub rebase_every_steps: u32,
+    #[serde(default)]
+    pub started_at_epoch: i64,
+}
+
+fn default_marathon_max_steps() -> u32 {
+    240
+}
+
+fn default_marathon_rebase_every() -> u32 {
+    8
+}
+
 /// Conversación completa (metadatos, sesiones CLI, cola y turnos) guardada por proyecto.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedThread {
@@ -163,6 +187,8 @@ pub struct SavedThread {
     pub action_plan: Option<orchestrator_core::TaskPlan>,
     #[serde(default)]
     pub action_plan_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marathon: Option<SavedMarathonState>,
     #[serde(default)]
     pub turns: Vec<SavedTurn>,
 }
@@ -196,6 +222,10 @@ pub struct SavedWorkspaceState {
     pub theme_preset: String,
     #[serde(default)]
     pub theme_monochrome_accent: bool,
+    #[serde(default)]
+    pub theme_high_contrast: bool,
+    #[serde(default)]
+    pub ui_language: String,
     #[serde(default)]
     pub threads: Vec<SavedThread>,
 }

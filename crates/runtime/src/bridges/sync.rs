@@ -101,7 +101,14 @@ pub(super) fn sync_antigravity_config_mcp(state: &State, servers: &[ServerSpec])
 
     let _ = std::fs::create_dir_all(&cfg_dir);
     if let Ok(pretty) = serde_json::to_string_pretty(&root) {
-        let _ = std::fs::write(&cfg_path, pretty);
+        let _ = std::fs::write(&cfg_path, &pretty);
+        // Also keep ~/.gemini/antigravity/mcp_config.json in sync when Antigravity IDE/App is installed.
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            let agy_dir = PathBuf::from(home).join(".gemini").join("antigravity");
+            if agy_dir.is_dir() {
+                let _ = std::fs::write(agy_dir.join("mcp_config.json"), &pretty);
+            }
+        }
     }
 }
 
@@ -345,12 +352,44 @@ pub fn wrap_windows_stdio_hidden(
     Some((shim_exe.to_string_lossy().to_string(), wrapped))
 }
 
-/// Lanzador stdio sin consola (`cockpit-mcp.exe --exec-hidden <program> [args...]`) con Job Object
-/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` en Windows para evitar procesos MCP huérfanos.
+/// Lanzador stdio sin consola (`cockpit-mcp.exe --exec-hidden <program> [args...]`) con consola
+/// privada oculta desde el frame 0 (`CREATE_NEW_CONSOLE` + `SW_HIDE`, heredada a nietos sin flash)
+/// y Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` en Windows para evitar procesos MCP huérfanos.
 pub fn run_exec_hidden(args: &[String]) -> i32 {
     let Some(program) = args.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
         return 2;
     };
+    #[cfg(windows)]
+    if let Some(child) = super::hidden_console::spawn_with_hidden_console(program, &args[1..]) {
+        use std::os::windows::io::AsRawHandle;
+        use std::sync::{Arc, Mutex};
+
+        let child_pid = child.pid;
+        let job_guard = run_exec_hidden::attach_kill_on_close_job_raw_handle(
+            child.handle.as_raw_handle(),
+        );
+        if !run_exec_hidden::has_cockpit_gui_ancestor() {
+            crate::pc_control::start_windows_console_suppressor();
+        }
+        let needs_tree_kill = job_guard.is_none();
+        let job = Arc::new(Mutex::new(job_guard));
+        let watchdog_job = Arc::clone(&job);
+        run_exec_hidden::spawn_parent_exit_watchdog(move || {
+            drop(watchdog_job.lock().unwrap_or_else(|e| e.into_inner()).take());
+            if needs_tree_kill {
+                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+            }
+            std::process::exit(0);
+        });
+        let code = child.wait().unwrap_or(1);
+        let guard = job.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if guard.is_none() {
+            let _ = crate::resource_guard::kill_pid_tree(child_pid);
+        }
+        drop(guard);
+        return code;
+    }
+
     let mut cmd = std::process::Command::new(program);
     cmd.args(&args[1..])
         .stdin(std::process::Stdio::inherit())
@@ -370,6 +409,9 @@ pub fn run_exec_hidden(args: &[String]) -> i32 {
 
         let child_pid = child.id();
         let job_guard = run_exec_hidden::attach_kill_on_close_job(&child);
+        if !run_exec_hidden::has_cockpit_gui_ancestor() {
+            crate::pc_control::start_windows_console_suppressor();
+        }
         let needs_tree_kill = job_guard.is_none();
         let job = Arc::new(Mutex::new(job_guard));
         let watchdog_job = Arc::clone(&job);
@@ -403,8 +445,164 @@ pub mod run_exec_hidden {
     use std::collections::HashMap;
     use std::ffi::c_void;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::{LazyLock, Mutex};
 
-    pub(crate) type WinJobGuard = OwnedHandle;
+    static ACTIVE_JOBS: LazyLock<Mutex<Vec<usize>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    static SELF_TRACKING_JOB: LazyLock<Mutex<Option<WinJobGuard>>> =
+        LazyLock::new(|| Mutex::new(None));
+
+    /// Asigna el proceso actual (`Cockpit.exe`) a un Job Object de seguimiento sin límites
+    /// (`limit_flags = 0`). En Windows 8/10/11 los Jobs anidados se heredan automáticamente en
+    /// el kernel por todos los hijos, nietos y bisnietos (`agy -> agy -> agy -> cmd`), permitiendo
+    /// verificar pertenencia en ~10 µs con `IsProcessInJob` sin tocar terminales externos del usuario.
+    pub(crate) fn ensure_self_tracking_job() -> bool {
+        if let Ok(slot) = SELF_TRACKING_JOB.lock()
+            && slot.is_some()
+        {
+            return true;
+        }
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn CreateJobObjectW(
+                lp_job_attributes: *mut c_void,
+                lp_name: *const u16,
+            ) -> *mut c_void;
+            fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+        }
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if job.is_null() {
+                return false;
+            }
+            let job = OwnedHandle::from_raw_handle(job);
+            if AssignProcessToJobObject(job.as_raw_handle(), GetCurrentProcess()) == 0 {
+                return false;
+            }
+            let guard = WinJobGuard::register(job);
+            if let Ok(mut slot) = SELF_TRACKING_JOB.lock() {
+                *slot = Some(guard);
+            }
+            true
+        }
+    }
+
+    /// Devuelve `true` si algún ancestro vivo es el GUI principal `Cockpit.exe` / `orchestrator-ui.exe`
+    /// (en cuyo caso su supresor raíz y `SELF_TRACKING_JOB` ya cubren todo el árbol sin duplicar hooks).
+    pub(crate) fn has_cockpit_gui_ancestor() -> bool {
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+        #[repr(C)]
+        struct Entry {
+            size: u32,
+            usage: u32,
+            pid: u32,
+            default_heap_id: usize,
+            module_id: u32,
+            thread_count: u32,
+            parent_pid: u32,
+            base_priority: i32,
+            flags: u32,
+            exe_file: [u16; 260],
+        }
+        unsafe extern "system" {
+            fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+            fn Process32FirstW(snapshot: *mut c_void, entry: *mut Entry) -> i32;
+            fn Process32NextW(snapshot: *mut c_void, entry: *mut Entry) -> i32;
+        }
+        let mut parents = HashMap::new();
+        let mut names = HashMap::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap.is_null() || snap == (-1isize) as *mut c_void {
+                return false;
+            }
+            let snap = OwnedHandle::from_raw_handle(snap);
+            let mut e: Entry = std::mem::zeroed();
+            e.size = std::mem::size_of::<Entry>() as u32;
+            let mut ok = Process32FirstW(snap.as_raw_handle(), &mut e);
+            while ok != 0 {
+                parents.insert(e.pid, e.parent_pid);
+                let nul = e.exe_file.iter().position(|&c| c == 0).unwrap_or(e.exe_file.len());
+                names.insert(e.pid, String::from_utf16_lossy(&e.exe_file[..nul]).to_ascii_lowercase());
+                ok = Process32NextW(snap.as_raw_handle(), &mut e);
+            }
+        }
+        let self_pid = std::process::id();
+        let mut cur = parents.get(&self_pid).copied().unwrap_or(0);
+        for _ in 0..8 {
+            if cur == 0 || cur == self_pid {
+                break;
+            }
+            if let Some(name) = names.get(&cur)
+                && (name == "cockpit.exe" || name == "orchestrator-ui.exe")
+            {
+                return true;
+            }
+            cur = parents.get(&cur).copied().unwrap_or(0);
+        }
+        false
+    }
+
+    /// RAII Win32 Job Object guard (`KILL_ON_JOB_CLOSE`) registered for kernel-level
+    /// `IsProcessInJob` console suppression across grandchildren even after wrappers exit.
+    pub(crate) struct WinJobGuard {
+        handle: OwnedHandle,
+    }
+
+    impl WinJobGuard {
+        fn register(handle: OwnedHandle) -> Self {
+            let raw = handle.as_raw_handle() as usize;
+            if let Ok(mut list) = ACTIVE_JOBS.lock() {
+                list.push(raw);
+            }
+            Self { handle }
+        }
+    }
+
+    impl Drop for WinJobGuard {
+        fn drop(&mut self) {
+            let raw = self.handle.as_raw_handle() as usize;
+            if let Ok(mut list) = ACTIVE_JOBS.lock() {
+                list.retain(|&h| h != raw);
+            }
+        }
+    }
+
+    /// Returns true if `pid` belongs to any live Cockpit agent/MCP Job Object.
+    /// Kernel job membership is inherited by all descendants even if intermediate
+    /// wrappers (`cmd.exe`, `node.exe`) already exited, and never matches standalone `agy`.
+    pub(crate) fn is_pid_in_any_cockpit_job(pid: u32) -> bool {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+            fn IsProcessInJob(proc_handle: *mut c_void, job_handle: *mut c_void, result: *mut i32) -> i32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        if pid == 0 {
+            return false;
+        }
+        let Ok(jobs) = ACTIVE_JOBS.lock() else {
+            return false;
+        };
+        if jobs.is_empty() {
+            return false;
+        }
+        unsafe {
+            let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if proc_handle.is_null() {
+                return false;
+            }
+            let mut matched = false;
+            for &job_raw in jobs.iter() {
+                let mut in_job: i32 = 0;
+                if IsProcessInJob(proc_handle, job_raw as *mut c_void, &mut in_job) != 0 && in_job != 0 {
+                    matched = true;
+                    break;
+                }
+            }
+            let _ = CloseHandle(proc_handle);
+            matched
+        }
+    }
 
     pub(crate) fn attach_kill_on_close_job(child: &std::process::Child) -> Option<WinJobGuard> {
         attach_kill_on_close_job_raw_handle(child.as_raw_handle())
@@ -486,7 +684,7 @@ pub mod run_exec_hidden {
             if ok_assign == 0 {
                 return None;
             }
-            Some(job)
+            Some(WinJobGuard::register(job))
         }
     }
 

@@ -275,6 +275,7 @@ pub(super) fn reconstruct_thread_from_turns(
         worktree: None,
         action_plan: None,
         action_plan_collapsed: false,
+        marathon: None,
         turns,
     }
 }

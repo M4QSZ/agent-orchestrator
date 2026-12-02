@@ -440,8 +440,9 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(write_scope.iter().any(|arg| arg.contains("pc_list_windows.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("pc_ui_tree.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("pc_act.approval_mode=\"approve\"")));
+    assert!(write_scope.iter().any(|arg| arg.contains("cockpit_settings.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("pc_run_command_queued.approval_mode=\"approve\"")));
-    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 63);
+    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 64);
 
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     let nested = codex_bridge_args(&spec, &mut servers());

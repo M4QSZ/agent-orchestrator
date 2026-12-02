@@ -25,7 +25,10 @@ use crate::workspace_state::atomic_write_bytes;
 pub use decision::{
     evaluate_offload, evaluate_offload_detailed, evaluate_offload_with, is_heavy_offloadable_task,
 };
-pub use dispatch::{dispatch_to_peer, dispatch_to_peer_ex};
+pub use dispatch::{
+    LocalDispatchRequest, dispatch_local, dispatch_to_peer, dispatch_to_peer_ex,
+    drain_local_dispatches, local_dispatch_dir,
+};
 pub use inspector::{inspect_local_chats, inspect_remote_chats, watch_chat};
 
 const GAME_MODE_FILE: &str = "game_mode.json";

@@ -1,0 +1,465 @@
+//! Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
+//!
+//! - En Windows usa una sesión persistente de `powershell.exe -NoLogo -NoProfile -NoExit -Command -`
+//!   con `CREATE_NO_WINDOW` (`0x0800_0000`) y tuberías UTF-8 para evitar bloqueos de ConPTY
+//!   (`PSEUDOCONSOLE_INHERIT_CURSOR`) y `os error 232`.
+//! - En Unix/macOS usa `portable-pty` conservando vivo `MasterPty` durante toda la sesión.
+//! - Detecta automáticamente URLs locales (`http://localhost:<puerto>`) para Live Preview.
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use orchestrator_core::AnsiParser;
+
+const MAX_SCROLLBACK_LINES: usize = 1_200;
+
+/// Instantánea inmutable de la terminal para renderizar en la UI sin bloquear la shell.
+#[derive(Debug, Clone, Default)]
+pub struct TerminalSnapshot {
+    pub working_dir: PathBuf,
+    pub running: bool,
+    pub lines: Vec<String>,
+    pub detected_urls: Vec<String>,
+}
+
+struct SharedTermState {
+    lines: VecDeque<String>,
+    partial: String,
+    detected_urls: Vec<String>,
+    running: bool,
+}
+
+fn push_clean_line(st: &mut SharedTermState, line: String) {
+    extract_local_urls(&line, &mut st.detected_urls);
+    st.lines.push_back(line);
+    while st.lines.len() > MAX_SCROLLBACK_LINES {
+        st.lines.pop_front();
+    }
+}
+
+fn spawn_stream_reader<R: Read + Send + 'static>(
+    name: &'static str,
+    mut reader: R,
+    state_bg: Arc<Mutex<SharedTermState>>,
+    rev_bg: Arc<AtomicU64>,
+    mark_stopped_on_eof: bool,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let mut parser = AnsiParser::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        let segs = parser.parse_chunk(&chunk);
+                        let mut st = state_bg.lock().unwrap_or_else(|e| e.into_inner());
+                        for seg in segs {
+                            for ch in seg.text.chars() {
+                                match ch {
+                                    '\n' => {
+                                        let finished = std::mem::take(&mut st.partial);
+                                        let clean = finished.trim_end_matches('\r').to_string();
+                                        push_clean_line(&mut st, clean);
+                                    }
+                                    '\r' => {}
+                                    '\x08' => {
+                                        st.partial.pop();
+                                    }
+                                    other => st.partial.push(other),
+                                }
+                            }
+                        }
+                        let cur_preview = st.partial.clone();
+                        extract_local_urls(&cur_preview, &mut st.detected_urls);
+                        drop(st);
+                        rev_bg.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+            if mark_stopped_on_eof {
+                if let Ok(mut st) = state_bg.lock() {
+                    if !st.partial.trim().is_empty() {
+                        let rest = std::mem::take(&mut st.partial);
+                        push_clean_line(&mut st, rest);
+                    }
+                    st.running = false;
+                }
+                rev_bg.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo iniciar hilo lector de terminal: {e}"))
+}
+
+#[cfg(windows)]
+fn kill_shell_descendants(shell_pid: u32) -> usize {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+    );
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+
+    let root = Pid::from_u32(shell_pid);
+    let mut to_kill = Vec::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for (&pid, proc_) in sys.processes() {
+            if proc_.parent() == Some(parent) && pid != root && !to_kill.contains(&pid) {
+                to_kill.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    let mut killed = 0usize;
+    for pid in to_kill.into_iter().rev() {
+        if let Some(proc_) = sys.process(pid)
+            && proc_.kill()
+        {
+            killed += 1;
+        }
+    }
+    killed
+}
+
+/// Sesión interactiva ligada a un directorio/worktree.
+pub struct EmbeddedTerminal {
+    working_dir: PathBuf,
+    #[cfg(not(windows))]
+    master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
+    writer: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+    state: Arc<Mutex<SharedTermState>>,
+    #[cfg(windows)]
+    child: Arc<Mutex<Option<std::process::Child>>>,
+    #[cfg(not(windows))]
+    child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
+    revision: Arc<AtomicU64>,
+}
+
+impl EmbeddedTerminal {
+    /// Arranca una shell interactiva persistente en `working_dir`.
+    #[cfg(windows)]
+    pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        use std::os::windows::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        if working_dir.is_dir() {
+            cmd.current_dir(working_dir);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("No se pudo iniciar PowerShell interactiva: {e}"))?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "No se pudo abrir entrada de PowerShell.".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "No se pudo abrir salida de PowerShell.".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "No se pudo abrir stderr de PowerShell.".to_string())?;
+
+        // Force UTF-8 output silently so accented text & Unicode render cleanly.
+        let _ = writeln!(
+            stdin,
+            "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)"
+        );
+        let _ = stdin.flush();
+
+        let state = Arc::new(Mutex::new(SharedTermState {
+            lines: VecDeque::with_capacity(256),
+            partial: String::new(),
+            detected_urls: Vec::new(),
+            running: true,
+        }));
+        let revision = Arc::new(AtomicU64::new(1));
+
+        spawn_stream_reader(
+            "cockpit-term-stdout",
+            stdout,
+            Arc::clone(&state),
+            Arc::clone(&revision),
+            true,
+        )?;
+        spawn_stream_reader(
+            "cockpit-term-stderr",
+            stderr,
+            Arc::clone(&state),
+            Arc::clone(&revision),
+            false,
+        )?;
+
+        Ok(Self {
+            working_dir: working_dir.to_path_buf(),
+            writer: Arc::new(Mutex::new(Some(Box::new(stdin)))),
+            state,
+            child: Arc::new(Mutex::new(Some(child))),
+            revision,
+        })
+    }
+
+    /// Arranca una shell interactiva PTY en Unix/macOS (`$SHELL`).
+    #[cfg(not(windows))]
+    pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+        let pty_sys = native_pty_system();
+        let pair = pty_sys
+            .openpty(PtySize {
+                rows: 32,
+                cols: 110,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
+
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let mut cmd = CommandBuilder::new(shell);
+        if working_dir.is_dir() {
+            cmd.cwd(working_dir);
+        }
+        cmd.env("TERM", "xterm-256color");
+
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("No se pudo iniciar shell interactiva: {e}"))?;
+        drop(pair.slave);
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("No se pudo abrir lectura PTY: {e}"))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("No se pudo abrir escritura PTY: {e}"))?;
+
+        let state = Arc::new(Mutex::new(SharedTermState {
+            lines: VecDeque::with_capacity(256),
+            partial: String::new(),
+            detected_urls: Vec::new(),
+            running: true,
+        }));
+        let revision = Arc::new(AtomicU64::new(1));
+
+        spawn_stream_reader(
+            "cockpit-pty-reader",
+            reader,
+            Arc::clone(&state),
+            Arc::clone(&revision),
+            true,
+        )?;
+
+        Ok(Self {
+            working_dir: working_dir.to_path_buf(),
+            master: Mutex::new(Some(pair.master)),
+            writer: Arc::new(Mutex::new(Some(writer))),
+            state,
+            child: Arc::new(Mutex::new(Some(child))),
+            revision,
+        })
+    }
+
+    pub fn working_dir(&self) -> &Path {
+        &self.working_dir
+    }
+
+    /// Monotonic counter bumped whenever new output arrives, buffer clears, or process exits.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+
+    /// Envía texto o secuencia de control a la terminal.
+    pub fn write_input(&self, data: &str) -> Result<(), String> {
+        let mut guard = self.writer.lock().map_err(|e| e.to_string())?;
+        let Some(ref mut w) = *guard else {
+            return Err("Terminal cerrada.".into());
+        };
+        w.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+        w.flush().map_err(|e| e.to_string())
+    }
+
+    /// Envía una línea de comando seguida de retorno de carro.
+    pub fn send_command(&self, line: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            if let Ok(mut st) = self.state.lock() {
+                push_clean_line(&mut st, format!("PS> {line}"));
+            }
+            self.revision.fetch_add(1, Ordering::Relaxed);
+            self.write_input(&format!("{line}\r\n"))
+        }
+        #[cfg(not(windows))]
+        {
+            self.write_input(&format!("{line}\n"))
+        }
+    }
+
+    pub fn send_ctrl_c(&self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let pid_opt = self
+                .child
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|c| c.id()));
+            let killed = pid_opt.map(kill_shell_descendants).unwrap_or(0);
+            if let Ok(mut st) = self.state.lock() {
+                push_clean_line(
+                    &mut st,
+                    if killed > 0 {
+                        "^C (proceso detenido)".into()
+                    } else {
+                        "^C".into()
+                    },
+                );
+            }
+            self.revision.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            self.write_input("\x03")
+        }
+    }
+
+    pub fn clear_buffer(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.lines.clear();
+            st.partial.clear();
+        }
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self, tail_lines: usize) -> TerminalSnapshot {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let cap = tail_lines.clamp(20, MAX_SCROLLBACK_LINES);
+        let skip = st.lines.len().saturating_sub(cap);
+        let mut lines: Vec<String> = st.lines.iter().skip(skip).cloned().collect();
+        if !st.partial.trim().is_empty() {
+            lines.push(st.partial.clone());
+        }
+        TerminalSnapshot {
+            working_dir: self.working_dir.clone(),
+            running: st.running,
+            lines,
+            detected_urls: st.detected_urls.clone(),
+        }
+    }
+
+    /// Devuelve el tail filtrado por `cli_filter` listo para pegar al chat ahorrando tokens.
+    pub fn filtered_tail_for_chat(&self, tail_lines: usize) -> String {
+        let snap = self.snapshot(tail_lines);
+        let raw = snap.lines.join("\n");
+        crate::cli_filter::filter_cli_output(Some("terminal"), &raw, Some(3_000)).text
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut w) = self.writer.lock() {
+            *w = None;
+        }
+        if let Ok(mut c) = self.child.lock()
+            && let Some(mut ch) = c.take()
+        {
+            #[cfg(windows)]
+            crate::resource_guard::kill_process_tree(&mut ch);
+            #[cfg(not(windows))]
+            let _ = ch.kill();
+        }
+        #[cfg(not(windows))]
+        if let Ok(mut m) = self.master.lock() {
+            *m = None;
+        }
+        if let Ok(mut st) = self.state.lock() {
+            st.running = false;
+        }
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for EmbeddedTerminal {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Detecta URLs locales (`http://localhost:<puerto>` o `http://127.0.0.1:<puerto>`) en la salida.
+pub fn extract_local_urls(line: &str, out: &mut Vec<String>) {
+    for prefix in ["http://localhost:", "http://127.0.0.1:", "https://localhost:"] {
+        let mut rest = line;
+        while let Some(idx) = rest.find(prefix) {
+            let tail = &rest[idx..];
+            let end = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ',' | ';'))
+                .unwrap_or(tail.len());
+            let candidate = tail[..end].trim_end_matches(['.', '/']).to_string();
+            if candidate.len() > prefix.len() && !out.contains(&candidate) {
+                out.push(candidate);
+                if out.len() > 8 {
+                    out.remove(0);
+                }
+            }
+            rest = &tail[end..];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_local_dev_server_urls_without_duplicates() {
+        let mut urls = Vec::new();
+        extract_local_urls("  ➜  Local:   http://localhost:5173/  (ready in 210 ms)", &mut urls);
+        extract_local_urls("Listening on http://127.0.0.1:3000 and http://localhost:5173", &mut urls);
+        assert_eq!(urls, vec!["http://localhost:5173", "http://127.0.0.1:3000"]);
+    }
+
+    #[test]
+    fn spawned_terminal_stays_alive_and_runs_persistent_commands() {
+        let term = EmbeddedTerminal::spawn(&std::env::temp_dir()).expect("spawn terminal");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            term.snapshot(20).running,
+            "terminal closed immediately after spawn"
+        );
+        term.send_command("echo COCKPIT_TERM_OK_1").expect("write 1");
+        term.send_command("echo COCKPIT_TERM_OK_2").expect("write 2");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let mut saw_both = false;
+        while std::time::Instant::now() < deadline {
+            let snap = term.snapshot(80);
+            let has1 = snap.lines.iter().any(|l| l.trim() == "COCKPIT_TERM_OK_1");
+            let has2 = snap.lines.iter().any(|l| l.trim() == "COCKPIT_TERM_OK_2");
+            if has1 && has2 {
+                saw_both = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        assert!(
+            saw_both,
+            "expected command outputs in snapshot: {:?}",
+            term.snapshot(40).lines
+        );
+        term.shutdown();
+    }
+}
+

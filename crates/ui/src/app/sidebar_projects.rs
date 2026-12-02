@@ -67,7 +67,7 @@ impl AgentCockpitApp {
         };
         let unread_pill_bg = pal.pill_active_bg;
         let unread_pill_fg = gpui::Hsla { alpha: 0.88, ..cx.theme().foreground };
-        let eq_bar_col = if is_dark { rgba(0xffffffb8) } else { rgba(0x00000099) };
+        let eq_bar_col = pal.primary;
         let err_dot_col = pal.err;
         let grp_name: gpui::SharedString = format!("sb-folder-{f_ix}").into();
 

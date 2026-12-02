@@ -177,6 +177,43 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
     let replacement = args.get("replacement").and_then(|v| v.as_str()).unwrap_or("");
     let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
 
+    if let Some(sym) = args
+        .get("symbol")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let Ok(src) = std::fs::read_to_string(path) else {
+            return err_text(format!("Cannot read `{path}`"));
+        };
+        let res = match crate::code_intel::replace_symbol_body(
+            std::path::Path::new(path),
+            &src,
+            sym,
+            replacement,
+        ) {
+            Ok(v) => v,
+            Err(e) => return err_text(e),
+        };
+        return match std::fs::write(path, &res.updated_source) {
+            Ok(()) => {
+                invalidate_read_dedup_for(path);
+                crate::speculative_cache::invalidate_path(std::path::Path::new(path));
+                record_mcp_file_touch(path, true);
+                let check_note = if verify_inline {
+                    run_inline_post_edit_check(&resolved)
+                } else {
+                    String::new()
+                };
+                ok_text(format!(
+                    "OK `{path}` (symbol `{sym}`, L{}-L{}, {} -> {} lines){check_note}",
+                    res.start_line, res.end_line, res.replaced_lines, res.new_lines
+                ))
+            }
+            Err(e) => err_text(e.to_string()),
+        };
+    }
+
     if let Some(start_anchor) = args.get("start_hash").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         let end_anchor = args.get("end_hash").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
         let Ok(src) = std::fs::read_to_string(path) else {

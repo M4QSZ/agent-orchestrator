@@ -19,31 +19,35 @@ impl AgentCockpitApp {
         badge_border: gpui::Rgba,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let _ = (has_auto_resume, badge_bg, badge_border);
+        let _ = (has_auto_resume, badge_bg, badge_border, is_dark);
         let fg = cx.theme().foreground;
+        let pal = crate::theme::current_palette();
+        let primary_rgb = pal.primary;
+        let primary_fg_rgb = pal.primary_fg;
             let q_len = active_queue.len();
             let q_tid_clr = queue_tid;
             let editing_ix = self
                 .editing_queue_item
                 .filter(|(t, _)| Some(*t) == queue_tid)
                 .map(|(_, ix)| ix);
-            let card_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000005) };
-            let card_border = if is_dark { rgba(0xffffff13) } else { rgba(0x00000010) };
-            let card_hover_bg = if is_dark { rgba(0xffffff0e) } else { rgba(0x00000009) };
-            let card_hover_border = if is_dark { rgba(0xffffff1f) } else { rgba(0x0000001a) };
-            let card_edit_bg = if is_dark { rgba(0xffffff14) } else { rgba(0x0000000d) };
-            let card_edit_border = if is_dark { rgba(0xffffff2c) } else { rgba(0x00000024) };
-            let num_bg = if is_dark { rgba(0xffffff14) } else { rgba(0x0000000c) };
-            let num_border = if is_dark { rgba(0xffffff1f) } else { rgba(0x00000016) };
-            let att_bg = if is_dark { rgba(0xffffff0e) } else { rgba(0x00000009) };
-            let att_border = if is_dark { rgba(0xffffff17) } else { rgba(0x00000012) };
-            let send_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000a) };
-            let send_border = if is_dark { rgba(0xffffff1a) } else { rgba(0x00000014) };
-            let send_hover_bg = if is_dark { rgb(0xececf1) } else { rgb(0x18181c) };
-            let send_hover_fg = if is_dark { rgb(0x121215) } else { rgb(0xffffff) };
-            let rm_hover_bg = if is_dark { rgba(0xffffff16) } else { rgba(0x00000010) };
-            let dot_col = if is_dark { rgb(0xececf1) } else { rgb(0x27272a) };
-            let dot_halo = if is_dark { rgba(0xececf124) } else { rgba(0x27272a1c) };
+            let card_bg = pal.pill_bg;
+            let card_border = pal.hairline;
+            let card_hover_bg = pal.row_hover;
+            let card_hover_border = pal.border;
+            let card_edit_bg = pal.row_active;
+            let card_edit_border = gpui::Rgba { alpha: 0.52, ..primary_rgb };
+            let num_bg = pal.pill_active_bg;
+            let num_border = pal.border;
+            let att_bg = pal.row_hover;
+            let att_border = pal.hairline;
+            let send_bg = pal.pill_bg;
+            let send_border = pal.border;
+            let send_hover_bg = primary_rgb;
+            let send_hover_fg = primary_fg_rgb;
+            let rm_hover_bg = pal.row_active;
+            let rm_hover_fg = gpui::rgb_to_hsla(pal.err);
+            let dot_col = primary_rgb;
+            let dot_halo = gpui::Rgba { alpha: 0.22, ..primary_rgb };
 
             let mut queue_sec = v_flex()
                 .w_full()
@@ -68,7 +72,7 @@ impl AgentCockpitApp {
                             .child(if editing_ix.is_some() {
                                 Icon::new(LucideIconName::Pencil)
                                     .size(px(11.))
-                                    .text_color(fg)
+                                    .text_color(cx.theme().primary)
                                     .into_any_element()
                             } else {
                                 div()
@@ -406,7 +410,7 @@ impl AgentCockpitApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .text_color(muted)
-                                            .hover(move |s| s.bg(rm_hover_bg).text_color(fg))
+                                            .hover(move |s| s.bg(rm_hover_bg).text_color(rm_hover_fg))
                                             .tooltip(|w, cx| {
                                                 make_wrapped_tooltip(
                                                     "Quitar de la fila".into(),

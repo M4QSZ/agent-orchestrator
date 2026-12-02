@@ -3,10 +3,12 @@
 //! servidor MCP integrado `cockpit` (`orchestrator-ui --mcp-bridge`).
 
 mod catalog;
+mod hidden_console;
 mod hints;
 mod servers;
 mod storage;
 mod sync;
+mod sync_clients;
 mod tools;
 mod types;
 
@@ -15,7 +17,9 @@ mod tests;
 
 pub use catalog::CATALOG;
 pub use hints::{
-    active_bridge_guardrail_hint, minify_mcp_description, token_saving_bridge_hint,
+    active_bridge_guardrail_hint, cli_anything_prompt_hint, cli_anything_prompt_hint_from_list,
+    cockpit_self_config_hint, discover_cli_anything_in_dirs, discover_cli_anything_tools,
+    minify_mcp_description, token_saving_bridge_hint,
 };
 pub use servers::{
     active_servers, active_servers_filtered, active_servers_scoped, build_all_servers,
@@ -27,11 +31,14 @@ pub use storage::{
     parse_mcp_servers_json, regenerate_mcp_file, remove_custom_bridge, save_custom_bridges,
     save_state, save_state_with_pc, slugify_id, upsert_custom_bridge,
 };
+#[cfg(windows)]
+pub(crate) use hidden_console::agent_hidden_exec_shim;
+pub(crate) use hidden_console::hidden_console_command;
 pub use sync::{
     run_exec_hidden, sanitize_antigravity_mcp_config, sync_to_antigravity,
     wrap_windows_stdio_hidden,
 };
-pub(crate) use tools::find_uvx_exe;
+pub(crate) use tools::{find_uvx_exe, stable_cockpit_mcp_target};
 pub use tools::{
     CHROME_WORK_CDP_PORT, blender_addon_installed, browser_work_profile_dir,
     detect_cockpit_repo_root, find_chrome_executable, find_roblox_studio_mcp_exe,

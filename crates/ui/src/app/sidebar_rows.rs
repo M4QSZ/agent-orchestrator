@@ -162,8 +162,10 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let muted = cx.theme().muted_foreground;
-        let row_active_bg = if is_dark { rgba(0xffffff12) } else { rgba(0x0000000c) };
-        let row_hover_bg = if is_dark { rgba(0xffffff09) } else { rgba(0x00000006) };
+        let pal = crate::theme::current_palette();
+        let row_active_bg = pal.row_active;
+        let row_hover_bg = pal.row_hover;
+        let primary_col = cx.theme().primary;
 
         let tid = t.id;
         // Distinct GPUI ElementId per sidebar section so threads shown in both
@@ -215,14 +217,10 @@ impl AgentCockpitApp {
         let clean_title = clean_sidebar_thread_title(&t.title, &t.working_dir);
         let has_status_dot = !is_running && attention.is_some();
 
-        let action_hover_bg = if is_dark { rgba(0xffffff14) } else { rgba(0x00000010) };
-        let actions_mask_bg = if is_dark {
-            if selected { rgb(0x232329) } else { rgb(0x1a1a1f) }
-        } else if selected {
-            rgb(0xe5e5ea)
-        } else {
-            rgb(0xefeff2)
-        };
+        let lang = self.ui_language;
+        let action_hover_bg = pal.row_active;
+        let actions_mask_bg = cx.theme().sidebar_accent;
+        let del_hover_col = gpui::rgb_to_hsla(pal.err);
         let nested_in_folder = section == 1;
         let row_h = if nested_in_folder { px(27.) } else { px(28.) };
         let text_px = if nested_in_folder { px(11.5) } else { px(12.) };
@@ -307,7 +305,7 @@ impl AgentCockpitApp {
                                 )
                             })
                             .when(is_running && !is_renaming, |row| {
-                                let bar_col = if is_dark { rgba(0xffffffb8) } else { rgba(0x00000099) };
+                                let bar_col = pal.primary;
                                 row.child(
                                     h_flex()
                                         .flex_shrink_0()
@@ -348,7 +346,7 @@ impl AgentCockpitApp {
                                     ))
                                     .xsmall()
                                     .ghost()
-                                    .tooltip("Guardar nombre (Enter)")
+                                    .tooltip(crate::i18n::tr(lang, "Save name (Enter)", "Guardar nombre (Enter)"))
                                     .child(
                                         Icon::new(LucideIconName::Check)
                                             .size(px(11.))
@@ -366,7 +364,7 @@ impl AgentCockpitApp {
                                     ))
                                     .xsmall()
                                     .ghost()
-                                    .tooltip("Cancelar (Esc)")
+                                    .tooltip(crate::i18n::tr(lang, "Cancel (Esc)", "Cancelar (Esc)"))
                                     .child(
                                         Icon::new(LucideIconName::Close)
                                             .size(px(11.))
@@ -405,7 +403,13 @@ impl AgentCockpitApp {
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(action_hover_bg))
-                                        .tooltip(|w, cx| make_wrapped_tooltip("Renombrar chat".into(), w, cx))
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::tr(lang, "Rename chat", "Renombrar chat").into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
@@ -414,7 +418,7 @@ impl AgentCockpitApp {
                                         .child(
                                             Icon::new(LucideIconName::Pencil)
                                                 .size(px(11.))
-                                                .text_color(gpui::Hsla { alpha: 0.62, ..muted }),
+                                                .text_color(gpui::Hsla { alpha: 0.80, ..primary_col }),
                                         ),
                                 )
                                 .child(
@@ -429,7 +433,12 @@ impl AgentCockpitApp {
                                         .hover(move |s| s.bg(action_hover_bg))
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                if is_pinned { "Desfijar" } else { "Fijar arriba" }.into(),
+                                                if is_pinned {
+                                                    crate::i18n::tr(lang, "Unpin", "Desfijar")
+                                                } else {
+                                                    crate::i18n::tr(lang, "Pin to top", "Fijar arriba")
+                                                }
+                                                .into(),
                                                 w,
                                                 cx,
                                             )
@@ -443,9 +452,9 @@ impl AgentCockpitApp {
                                             Icon::new(LucideIconName::Pin)
                                                 .size(px(11.))
                                                 .text_color(if is_pinned {
-                                                    gpui::Hsla { alpha: 0.88, ..cx.theme().foreground }
+                                                    primary_col
                                                 } else {
-                                                    gpui::Hsla { alpha: 0.45, ..muted }
+                                                    gpui::Hsla { alpha: 0.72, ..muted }
                                                 }),
                                         ),
                                 )
@@ -458,8 +467,15 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .justify_center()
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(action_hover_bg))
-                                        .tooltip(|w, cx| make_wrapped_tooltip("Cerrar conversación".into(), w, cx))
+                                        .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                        .hover(move |s| s.bg(action_hover_bg).text_color(del_hover_col))
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::tr(lang, "Close conversation", "Cerrar conversación").into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
@@ -467,8 +483,7 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             Icon::new(LucideIconName::Close)
-                                                .size(px(11.))
-                                                .text_color(gpui::Hsla { alpha: 0.48, ..muted }),
+                                                .size(px(11.)),
                                         ),
                                 ),
                         )

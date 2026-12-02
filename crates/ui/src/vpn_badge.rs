@@ -5,11 +5,12 @@ use gpui::{
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     popover::Popover,
     v_flex,
 };
+use crate::app::CockpitButton as Button;
 use orchestrator_core::{VpnConnectionState, VpnGuardPolicy, VpnIsolationMode, VpnTunnelInfo};
 
 #[derive(Clone)]

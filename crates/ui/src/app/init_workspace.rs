@@ -15,6 +15,8 @@ pub(in crate::app) struct RestoredWorkspace {
     pub(in crate::app) simple_fast_mode: bool,
     pub(in crate::app) theme_preset: crate::theme::ThemePreset,
     pub(in crate::app) theme_monochrome_accent: bool,
+    pub(in crate::app) theme_high_contrast: bool,
+    pub(in crate::app) ui_language: crate::i18n::UiLanguage,
     pub(in crate::app) restored_threads: Vec<ChatThread>,
     pub(in crate::app) restored_active_thread: Option<ThreadId>,
     pub(in crate::app) next_turn_uid: usize,
@@ -38,6 +40,8 @@ pub(in crate::app) fn restore_saved_workspace(
             simple_fast_mode,
             theme_preset,
             theme_monochrome_accent,
+            theme_high_contrast,
+            ui_language,
             restored_threads,
             restored_active_thread,
             next_turn_uid,
@@ -156,10 +160,17 @@ pub(in crate::app) fn restore_saved_workspace(
                         },
                         error_text: err,
                         cached_image_paths: Vec::new(),
-                        show_tasks: tu.task_plan.is_some(),
+                        show_tasks: false,
                         task_plan: tu.task_plan,
                         compacted_note: None,
                     });
+                }
+                if let Some(last_plan_turn) = turns
+                    .iter_mut()
+                    .rev()
+                    .find(|tu| tu.task_plan.as_ref().is_some_and(|p| !p.is_empty()))
+                {
+                    last_plan_turn.show_tasks = !st.action_plan_collapsed;
                 }
                 let paused = st.queue_paused || !st.queued_prompts.is_empty();
                 let queue = st
@@ -189,9 +200,22 @@ pub(in crate::app) fn restore_saved_workspace(
                 });
                 let active_long_run = orchestrator_runtime::long_run::load_run(&tdir, &tid.to_string())
                     .filter(|r| r.active);
+                let now_ts = chrono::Utc::now().timestamp();
+                let stale_or_crash_resume = st.auto_resume_at.is_some_and(|ts| ts <= now_ts || unclean_shutdown_turns > 0);
+                let (restored_auto_resume_at, restored_auto_resume_prompt) = if stale_or_crash_resume {
+                    (None, None)
+                } else {
+                    (st.auto_resume_at, st.auto_resume_prompt)
+                };
+                let paused = paused || stale_or_crash_resume;
                 let restored_attention = active_long_run
                     .as_ref()
-                    .map(|_| "Trabajo largo pausado".to_string());
+                    .map(|_| "Trabajo largo pausado".to_string())
+                    .or_else(|| {
+                        stale_or_crash_resume.then(|| {
+                            "Pausado tras corte/reinicio para proteger cuota · usa /resume".to_string()
+                        })
+                    });
                 if let Some(ref lr) = active_long_run
                     && let Some(last_t) = turns.last_mut().filter(|t| !t.is_user)
                     && last_t.status_reason.is_none()
@@ -223,8 +247,8 @@ pub(in crate::app) fn restore_saved_workspace(
                     cached_images: Vec::new(),
                     queue_paused: paused,
                     queued_prompts: queue,
-                    auto_resume_at: st.auto_resume_at,
-                    auto_resume_prompt: st.auto_resume_prompt,
+                    auto_resume_at: restored_auto_resume_at,
+                    auto_resume_prompt: restored_auto_resume_prompt,
                     usage: UsageTotals {
                         input: st.usage.input,
                         output: st.usage.output,
@@ -240,11 +264,27 @@ pub(in crate::app) fn restore_saved_workspace(
                     needs_attention: restored_attention,
                     action_plan: restored_action_plan,
                     action_plan_collapsed: st.action_plan_collapsed,
+                    marathon: st.marathon,
                 };
                 restored.refresh_cached_images();
                 threads.push(restored);
             }
             if unclean_shutdown_turns > 0 {
+                // Blackout / unclean shutdown guard: cancel any persisted auto-resume timers and
+                // pause queued prompts across ALL threads so Cockpit never burns Gemini/Sol quota
+                // unattended when power returns.
+                for th in &mut threads {
+                    let had_auto = th.auto_resume_at.take().is_some();
+                    th.auto_resume_prompt = None;
+                    if had_auto || !th.queued_prompts.is_empty() {
+                        th.queue_paused = true;
+                        if th.needs_attention.is_none() {
+                            th.needs_attention = Some(
+                                "Pausado tras corte de energía · usa /resume cuando estés listo".to_string(),
+                            );
+                        }
+                    }
+                }
                 std::thread::spawn(move || {
                     orchestrator_runtime::telemetry::record_session_crash(
                         "unclean_shutdown",
@@ -271,6 +311,8 @@ pub(in crate::app) fn restore_saved_workspace(
                 ws.simple_fast_mode,
                 crate::theme::ThemePreset::from_id(&ws.theme_preset),
                 ws.theme_monochrome_accent,
+                ws.theme_high_contrast,
+                crate::i18n::UiLanguage::from_code(&ws.ui_language),
                 threads,
                 active_tid,
                 max_uid,
@@ -289,6 +331,8 @@ pub(in crate::app) fn restore_saved_workspace(
                 false,
                 crate::theme::ThemePreset::CockpitGraphite,
                 false,
+                false,
+                crate::i18n::UiLanguage::Es,
                 Vec::new(),
                 None,
                 1usize,
@@ -307,6 +351,8 @@ pub(in crate::app) fn restore_saved_workspace(
             simple_fast_mode,
             theme_preset,
             theme_monochrome_accent,
+            theme_high_contrast,
+            ui_language,
             restored_threads,
             restored_active_thread,
             next_turn_uid,

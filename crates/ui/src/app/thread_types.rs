@@ -131,6 +131,7 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) needs_attention: Option<String>,
     pub(in crate::app) action_plan: Option<orchestrator_core::TaskPlan>,
     pub(in crate::app) action_plan_collapsed: bool,
+    pub(in crate::app) marathon: Option<SavedMarathonState>,
 }
 
 impl ChatThread {
@@ -166,6 +167,7 @@ impl ChatThread {
             needs_attention: None,
             action_plan: None,
             action_plan_collapsed: false,
+            marathon: None,
         }
     }
 

@@ -329,6 +329,55 @@ impl AgentCockpitApp {
             "recover" => self.recover_lost_chats(args, cx),
             "remote" => self.manage_remote(args, cx),
             "diagnostico" => self.open_bug_detector(cx),
+            "terminal" => self.open_terminal_panel(cx),
+            "preview" => self.open_preview_panel(cx),
+            "trust" => {
+                let dir = self
+                    .active_thread_ref()
+                    .map(|t| t.working_dir.clone())
+                    .unwrap_or_else(|| self.working_dir.clone());
+                let sub = args.trim().to_ascii_lowercase();
+                let backend = orchestrator_runtime::hooks::sandbox_backend_name();
+                let msg = match sub.as_str() {
+                    "" | "on" | "yes" | "si" | "sí" | "approve" => {
+                        match orchestrator_runtime::hooks::trust_workspace(&dir) {
+                            Ok(_) => format!(
+                                "Workspace aprobado para `.cockpit/hooks.json`: `{}` (sandbox activo: `{backend}`).",
+                                dir.display()
+                            ),
+                            Err(e) => format!("No se pudo guardar confianza: {e}"),
+                        }
+                    }
+                    "off" | "revoke" | "no" => {
+                        match orchestrator_runtime::hooks::untrust_workspace(&dir) {
+                            Ok(true) => format!("Confianza revocada para `{}`.", dir.display()),
+                            Ok(false) => format!("`{}` no estaba en la lista de confianza.", dir.display()),
+                            Err(e) => format!("Error revocando confianza: {e}"),
+                        }
+                    }
+                    "list" => {
+                        let items = orchestrator_runtime::hooks::list_trusted_workspaces();
+                        if items.is_empty() {
+                            format!("Ningún workspace aprobado todavía (sandbox: `{backend}`).")
+                        } else {
+                            let lines = items
+                                .into_iter()
+                                .map(|e| format!("- {}", e.path))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            format!("Workspaces confiables ({backend}):\n{lines}")
+                        }
+                    }
+                    _ => {
+                        let st = orchestrator_runtime::hooks::check_workspace_trust(&dir);
+                        format!(
+                            "Workspace Trust para `{}`: `{st:?}` · Sandbox OS: `{backend}`.\nUsa `/trust` para aprobar o `/trust off` para revocar.",
+                            dir.display()
+                        )
+                    }
+                };
+                self.command_result(msg, cx);
+            }
             "learn" => self.save_learned_rule(args, cx),
             "spec" => {
                 let dir = self
@@ -382,6 +431,64 @@ impl AgentCockpitApp {
             "verify-play" => {
                 let prompt = orchestrator_runtime::slash::build_verify_play_prompt(args);
                 self.quick_send(&prompt, window, cx);
+            }
+            "make-tool" => {
+                let prompt = orchestrator_runtime::slash::build_make_tool_prompt(args);
+                self.quick_send(&prompt, window, cx);
+            }
+            "marathon" | "maraton" => {
+                let clean = args.trim();
+                if clean.is_empty() || clean.eq_ignore_ascii_case("status") {
+                    let msg = match self.active_thread_ref().and_then(|t| t.marathon.as_ref()) {
+                        Some(m) if m.active => format!(
+                            "🏃 Modo Maratón ACTIVO · paso {}/{} (auto-rebase cada {} pasos)\nObjetivo: {}\nUsa `/marathon stop` para detenerlo.",
+                            m.step_count, m.max_steps, m.rebase_every_steps, m.goal
+                        ),
+                        Some(m) => format!(
+                            "⏸ Modo Maratón detenido en paso {}/{}.\nÚltimo objetivo: {}\nUsa `/marathon <objetivo>` para iniciar otro.",
+                            m.step_count, m.max_steps, m.goal
+                        ),
+                        None => "Modo Maratón inactivo. Usa `/marathon <objetivo>` para trabajo continuo autónomo (auto-continúa turnos, compacta contexto automáticamente y aprovecha failover/auto-resume de cuotas). Usa `/marathon stop` para frenarlo.".into(),
+                    };
+                    self.command_result(msg, cx);
+                } else if clean.eq_ignore_ascii_case("stop") || clean.eq_ignore_ascii_case("off") {
+                    if let Some(th) = self.active_thread_mut() {
+                        if let Some(m) = th.marathon.as_mut() {
+                            m.active = false;
+                        }
+                        th.queue_paused = true;
+                        self.save_workspace_snapshot();
+                    }
+                    self.command_result("⏹ Modo Maratón detenido en este chat.".into(), cx);
+                } else {
+                    let now_epoch = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    let marathon_prompt = format!(
+                        "[MODO MARATÓN CONTINUO · Paso 1]\n\
+                         Objetivo principal: {clean}\n\n\
+                         Reglas de ejecución continua:\n\
+                         1. Crea o actualiza tu checklist persistente con `cockpit_tasks` y guarda hitos clave en `.cockpit/marathon_state.md` para sobrevivir compactaciones.\n\
+                         2. Ejecuta trabajo real, verifica con tests/build/`/verify-play` y corrige errores antes de avanzar.\n\
+                         3. NO te detengas a pedir confirmación intermedia; al cerrar este turno Cockpit continuará automáticamente el siguiente paso (con auto-compactación periódica y failover de motores).\n\
+                         4. Si necesitas abrir un hilo paralelo limpio en esta misma PC, usa `cockpit_offload(action:'dispatch_local', prompt:...)`.\n\
+                         5. SOLO cuando el objetivo esté 100% completo y verificado, termina tu respuesta con la marca literal `[MARATHON_DONE]`. Si estás bloqueado y necesitas intervención humana obligatoria, termina con `[MARATHON_BLOCKED: <motivo>]`."
+                    );
+                    self.quick_send(&marathon_prompt, window, cx);
+                    if let Some(th) = self.active_thread_mut() {
+                        th.marathon = Some(SavedMarathonState {
+                            goal: clean.to_string(),
+                            active: true,
+                            step_count: 1,
+                            max_steps: 240,
+                            rebase_every_steps: 8,
+                            started_at_epoch: now_epoch,
+                        });
+                        th.queue_paused = false;
+                    }
+                    self.save_workspace_snapshot();
+                }
             }
             "preset" => {
                 let dir = self
@@ -736,6 +843,7 @@ impl AgentCockpitApp {
                     needs_attention: None,
                     action_plan: st.action_plan.clone(),
                     action_plan_collapsed: st.action_plan_collapsed,
+                    marathon: st.marathon.clone(),
                 };
                 restored.refresh_cached_images();
                 self.threads.insert(0, restored);
