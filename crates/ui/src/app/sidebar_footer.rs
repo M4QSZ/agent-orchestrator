@@ -23,6 +23,9 @@ impl AgentCockpitApp {
             .flex_shrink_0()
             .px_2()
             .py_2()
+            .when_some(self.render_update_banner(cx), |footer, banner| {
+                footer.child(div().mx_2().mb_1().child(banner))
+            })
             .child(
                 attach_sidebar_footer_menu(
                     style_menu_popover(

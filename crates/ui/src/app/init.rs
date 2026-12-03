@@ -517,6 +517,10 @@ impl AgentCockpitApp {
             license_key_input,
             license_busy: false,
             license_notice: None,
+            available_update: None,
+            update_banner_dismissed: false,
+            update_check_status: None,
+            checking_update: false,
             cloud_config,
             cloud_session,
             cloud_busy: false,
@@ -660,6 +664,7 @@ impl AgentCockpitApp {
             app.refresh_all_accounts_telemetry(cx);
             app.sync_discovered_models_async(cx);
         }
+        app.check_for_updates(false, cx);
         app
     }
 

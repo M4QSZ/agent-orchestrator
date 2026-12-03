@@ -194,6 +194,11 @@ impl AgentCockpitApp {
                         .justify_end()
                         .gap_1p5()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(!self.sidebar_open, |row| {
+                            row.when_some(self.render_update_banner(cx), |row, banner| {
+                                row.child(banner)
+                            })
+                        })
                         .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
                             let total_bugs = self.bug_logs.len();
                             let unseen = self.unseen_bug_count;

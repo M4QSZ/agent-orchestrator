@@ -358,6 +358,7 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
+            .child(self.render_update_settings(cx))
             .child(self.render_license_card(cx))
             .child(self.render_cloud_session_card(false, cx))
             .child(self.render_privacy_transparency_card(false, cx))

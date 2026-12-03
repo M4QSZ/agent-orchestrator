@@ -189,6 +189,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) license_key_input: Entity<InputState>,
     pub(in crate::app) license_busy: bool,
     pub(in crate::app) license_notice: Option<String>,
+    pub(in crate::app) available_update: Option<orchestrator_runtime::updater::UpdateInfo>,
+    pub(in crate::app) update_banner_dismissed: bool,
+    pub(in crate::app) update_check_status: Option<String>,
+    pub(in crate::app) checking_update: bool,
     // Optional Cockpit Cloud Session (Supabase Auth) + Privacy-first Telemetry
     pub(in crate::app) cloud_config: orchestrator_runtime::cloud_session::SupabaseConfig,
     pub(in crate::app) cloud_session: Option<orchestrator_runtime::cloud_session::CloudSession>,
