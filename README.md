@@ -3,15 +3,15 @@
 Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **OpenCode**, and local or API model providers. Use your own accounts and API keys in one fast Rust + GPUI interface, with native **Android** and **iOS** companion apps.
 
 <p align="center">
-  <img src="web/images/cockpit-windows-demo.jpg" alt="Cockpit Desktop — Multi-AI native Rust + GPUI workspace" width="100%" />
+  <a href="https://cockpit-web.pages.dev"><img src="https://img.shields.io/badge/Official_Website-cockpit--web.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
+  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.0-Win_%7C_macOS_%7C_Linux_%7C_Android-10b981?style=for-the-badge" alt="Download Cockpit v0.2.0" /></a>
+  <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
+> **Official Website & Cloud Plans:** Visit **[cockpit-web.pages.dev](https://cockpit-web.pages.dev)** for 1-click downloads, interactive showcase, and **[Cockpit Cloud & Pro](https://cockpit-web.pages.dev/#planes)** (Managed 4G E2EE Relay, Push Notifications, 24/7 WhatsApp Webhook & Managed Live Voice — instant activation via PayPal, USDT, or Binance Pay).
+
 <p align="center">
-  <a href="https://cockpit-web.pages.dev"><strong>Live Showcase</strong></a> ·
-  <a href="https://github.com/M4QSZ/agent-orchestrator/releases/latest"><strong>Latest Release (v0.2.0)</strong></a> ·
-  <a href="#install"><strong>Install</strong></a> ·
-  <a href="#optional-modular-studios--1-click-mcp-bridges"><strong>40+ MCP Bridges</strong></a> ·
-  <a href="#support-the-project"><strong>Support</strong></a>
+  <img src="web/images/cockpit-windows-demo.jpg" alt="Cockpit Desktop — Multi-AI native Rust + GPUI workspace" width="100%" />
 </p>
 
 <details>
@@ -31,9 +31,22 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 </table>
 </details>
 
-## Install
+## Download & Install
 
-### Windows x64 (PowerShell 5.1+)
+### 1-Click Direct Downloads (Recommended for most users)
+
+Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.pages.dev/#descargar)** or grab the latest release binary below:
+
+| Platform | Direct Download (`v0.2.0`) |
+|---|---|
+| **Windows 10/11 (x64)** | [Download `Cockpit-windows-x86_64.zip`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-windows-x86_64.zip) |
+| **macOS (Apple Silicon)** | [Download `Cockpit-macos-arm64.dmg`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-macos-arm64.dmg) |
+| **Linux (x86_64)** | [Download `Cockpit-linux-x86_64.tar.gz`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-linux-x86_64.tar.gz) |
+| **Android 8.0+** | [Download `Cockpit-android-debug.apk`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-android-debug.apk) |
+
+### CLI Auto-Installers (Optional)
+
+#### Windows x64 (PowerShell 5.1+)
 
 ```powershell
 irm https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts/install.ps1 | iex
@@ -41,7 +54,7 @@ irm https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts/inst
 
 Open **Cockpit** from the Start menu. The installer also provides a `cockpit.cmd` shim in `%LOCALAPPDATA%\Cockpit`.
 
-### macOS Apple Silicon and Linux x86_64
+#### macOS Apple Silicon and Linux x86_64
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts/install.sh | sh
