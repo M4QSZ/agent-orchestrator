@@ -1,6 +1,35 @@
 # Cockpit (`agent-orchestrator`)
 
-Cockpit is a native desktop workspace for Claude Code, Codex CLI, Antigravity (`agy`), OpenCode, and local or API model providers. Use your own accounts and API keys in one interface, with native Android and iOS companion apps.
+Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **OpenCode**, and local or API model providers. Use your own accounts and API keys in one fast Rust + GPUI interface, with native **Android** and **iOS** companion apps.
+
+<p align="center">
+  <img src="web/images/cockpit-windows-demo.jpg" alt="Cockpit Desktop — Multi-AI native Rust + GPUI workspace" width="100%" />
+</p>
+
+<p align="center">
+  <a href="https://cockpit-web.pages.dev"><strong>Live Showcase</strong></a> ·
+  <a href="https://github.com/M4QSZ/agent-orchestrator/releases/latest"><strong>Latest Release (v0.2.0)</strong></a> ·
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#optional-modular-studios--1-click-mcp-bridges"><strong>40+ MCP Bridges</strong></a> ·
+  <a href="#support-the-project"><strong>Support</strong></a>
+</p>
+
+<details>
+<summary><strong>More screenshots (Themes &amp; Mobile Companion)</strong></summary>
+<br />
+<table>
+  <tr>
+    <td><img src="web/images/desktop-tokyo-night.jpg" alt="Cockpit Tokyo Night theme" /></td>
+    <td><img src="web/images/desktop-paper-light.jpg" alt="Cockpit Paper Light theme" /></td>
+    <td width="22%"><img src="web/images/mobile-cockpit-graphite.png" alt="Cockpit Mobile Companion (Android / iOS)" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Tokyo Night</sub></td>
+    <td align="center"><sub>Paper Light</sub></td>
+    <td align="center"><sub>Mobile E2EE Companion</sub></td>
+  </tr>
+</table>
+</details>
 
 ## Install
 
@@ -32,15 +61,21 @@ If a release asset is unavailable for your platform, [build from source](#build-
 - **Desktop controls** include Gemini Live voice with your API key, a per-worktree terminal, a detachable preview, English and Spanish UI, and a high-contrast theme.
 - **Local-first workspace and device sync** keep chats, rules, and credentials on your machine by default. Pair native Android and iOS apps or another desktop over LAN or a self-hosted encrypted relay. Cloud sync and telemetry are opt-in. [Privacy policy](PRIVACY.md)
 
-## Optional Modular Studios
+## Optional Modular Studios & 1-Click MCP Bridges
 
-| Studio | Capabilities |
+Activate over **40 built-in MCP bridges** in one click from **MCP Bridges** inside Cockpit (all local tools run at `$0` / `0` GPU):
+
+| Studio / Category | Built-in Bridges & Capabilities |
 |---|---|
-| **Canva Editable Template Studio 2026** | Generate editable `.pptx` template packs for import into Canva, resize and rebrand designs, and export previews and sales kits. |
-| **WhatsApp Business 2026** | Connect to Meta's WhatsApp Business Cloud API with Coexistence and search local message history with SQLite FTS5. |
-| **Roblox Studio Live Explorer** | Inspect and edit the live scene, monitor play sessions, and audit UI layouts. |
-| **Blender 3D** | Build and inspect scenes, audit meshes, and automate rigging and export workflows. |
-| **Math/Music Lab** | Explore and verify math problems, transcribe audio to MIDI, and render or analyze music. |
+| **Unity 3D** | `unity-mcp` + `cockpit_unity_audit` — inspect live Unity scenes, audit C# scripts/prefabs, and automate editor workflows. |
+| **Godot Engine** | `godot-mcp` — inspect and edit Godot scenes, node trees, and GDScript/C# projects directly from chat. |
+| **Roblox Studio Live Explorer** | `roblox-studio` + `cockpit_roblox_audit` — live `Edit`/`Client`/`Server` scene explorer, Play Watchlist, UI layout audit, and dependency graph. |
+| **Blender 3D** | `blender` + `cockpit_blender_audit` — procedural modeling, PBR caching, mesh/topology audits, LODs, R15/IK rigging, and cloud image-to-3D. |
+| **Canva & Design Studio** | `canva`, `figma` + `cockpit_canva_studio` — generate editable `.pptx` packs for Canva Free/Pro, Magic Resize, 1-click rebrand, SVG stickers, and live design edits. |
+| **Video & Music Production** | `davinci-resolve-mcp`, `remotion-mcp`, `reaper-mcp`, `fl-studio-mcp`, `ableton-mcp`, `suno-mcp`, `supercollider-mcp` + `cockpit_video_*` — keyframe extraction, non-destructive cuts, DAW automation, and synthesis. |
+| **Math & Formal Verification Lab** | `lean-lsp-mcp`, `pantograph-lean` + `cockpit_evolve` — Lean 4 proofs, Z3/SymPy/CaDiCaL/OR-Tools, OEIS+arXiv+Loogle radar, audio-to-MIDI, and Faust DSP. |
+| **WhatsApp Business & Personal** | `whatsapp-business`, `whatsapp-personal` + `cockpit_whatsapp` — Meta Cloud API + Coexistence, 24/7 Relay webhook, Whisper voice notes, and local SQLite FTS5 search. |
+| **Office, Browser & DevOps** | `google-workspace`, `gmail-autoauth`, `excel`, `word`, `powerpoint`, `pdf-mcp`, `markitdown`, `libreoffice`, `ms365`, `notion`, `github`, `supabase`, `database`, `sqlite`, `linear`, `sentry`, `vercel`, `cloudflare`, `stripe`, `slack`, `atlassian`, `chrome-devtools`, `playwright`, `windows` (native PC control). |
 
 ## Supported Platforms
 
