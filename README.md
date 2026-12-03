@@ -122,6 +122,22 @@ Cockpit is an independent open-source project with no affiliation, endorsement, 
 - Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
+---
+
+## Support the Project
+
+Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are **free and open-source forever**. If Cockpit saves you time or tokens, you can support ongoing development, multi-OS builds, and infrastructure:
+
+<p>
+  <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
+  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" /></a>
+  <img src="https://img.shields.io/badge/Binance_Pay_ID-775700028_(MQSZ)-F0B90B?style=for-the-badge&logo=binance&logoColor=black" alt="Binance Pay ID 775700028 (MQSZ)" />
+</p>
+
+- **Cockpit Cloud / Pro** — Instant activation via PayPal, USDT (NOWPayments), or Binance Pay ID at [cockpit-web.pages.dev/#planes](https://cockpit-web.pages.dev/#planes).
+- **One-time donation (PayPal)** — [Donate via PayPal (USD)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source).
+- **Zero-fee crypto tip (Binance Pay)** — Send USDT to Binance Pay ID **`775700028`** (Alias: **`MQSZ`** · `0%` fee).
+
 ## License
 
 Dual-licensed under **MIT** ([LICENSE-MIT](LICENSE-MIT)) or **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)), at your option.
