@@ -80,12 +80,23 @@ pub(in crate::app) fn soft_wrap_long_tokens(text: &str) -> String {
 
 pub(in crate::app) fn usable_working_dir(path: &Path) -> bool {
     if !path.is_dir() { return false; }
+    let normalized = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     if cfg!(windows) {
-        let normalized = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
         if normalized.split('/').any(|component| component == "windowsapps")
             || normalized.contains("/windows/system32")
             || normalized.contains("/windows/syswow64")
         { return false; }
+    } else {
+        let trimmed = normalized.trim_end_matches('/');
+        if trimmed.is_empty()
+            || matches!(
+                trimmed,
+                "/applications" | "/system" | "/library" | "/usr" | "/bin" | "/sbin" | "/etc" | "/var" | "/private"
+            )
+            || normalized.contains(".app/contents")
+        {
+            return false;
+        }
     }
     true
 }
@@ -131,9 +142,19 @@ pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry>
     let Ok(root_canon) = std::fs::canonicalize(root) else {
         return result;
     };
+    if root_canon.parent().is_none() {
+        return result;
+    }
 
     pub(in crate::app) const MAX_ENTRIES: usize = 1200;
     pub(in crate::app) const MAX_DEPTH: usize = 4;
+    let is_home_dir = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .and_then(|h| std::fs::canonicalize(h).ok())
+        .is_some_and(|h| h == root_canon);
+    // Avoid descending into macOS TCC-protected folders (`~/Desktop`, `~/Documents`,
+    // `~/Downloads`, `~/Library`, `~/Pictures`) when launched with `$HOME` as default dir.
+    let max_depth = if is_home_dir { 1 } else { MAX_DEPTH };
     pub(in crate::app) const SKIP_DIRS: &[&str] = &[
         ".git",
         "target",
@@ -149,7 +170,7 @@ pub(in crate::app) fn scan_workspace_entries(root: &Path) -> Vec<WorkspaceEntry>
     queue.push_back((root_canon.clone(), 0usize));
 
     while let Some((dir, depth)) = queue.pop_front() {
-        if result.len() >= MAX_ENTRIES || depth >= MAX_DEPTH {
+        if result.len() >= MAX_ENTRIES || depth >= max_depth {
             continue;
         }
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
