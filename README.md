@@ -178,12 +178,12 @@ Cockpit's local desktop workspace, Wi-Fi LAN E2EE companion, and BYOK mode are *
 
 <p>
   <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
-  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" /></a>
+  <a href="https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source&no_shipping=1"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal" /></a>
   <img src="https://img.shields.io/badge/Binance_Pay_ID-775700028_(MQSZ)-F0B90B?style=for-the-badge&logo=binance&logoColor=black" alt="Binance Pay ID 775700028 (MQSZ)" />
 </p>
 
 - **Cockpit Cloud / Pro** — Instant activation via PayPal, USDT (NOWPayments), or Binance Pay ID at [cockpit-web.pages.dev/#planes](https://cockpit-web.pages.dev/#planes).
-- **One-time donation (PayPal)** — [Donate via PayPal (USD)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source).
+- **One-time donation (PayPal)** — [Donate via PayPal (USD)](https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source&no_shipping=1).
 - **Zero-fee crypto tip (Binance Pay)** — Send USDT to Binance Pay ID **`775700028`** (Alias: **`MQSZ`** · `0%` fee).
 
 ## License

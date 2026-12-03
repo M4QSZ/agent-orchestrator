@@ -1,4 +1,4 @@
 # GitHub Sponsor button configuration for Cockpit
 custom:
   - https://cockpit-web.pages.dev/#planes
-  - https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source
+  - https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=9MHC9NXR5MQHE&currency_code=USD&item_name=Support+Cockpit+Open+Source&no_shipping=1
