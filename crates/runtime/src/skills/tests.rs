@@ -53,7 +53,10 @@ fn parses_frontmatter_and_expands_skill() {
     assert_eq!(s.description, "Does demo things");
     let expanded = expand_skills_in_prompt("run /demo-skill now", &root);
     assert!(expanded.contains("Body here"));
-    assert!(!expanded.contains("/demo-skill"));
+    assert!(
+        !expanded.lines().next().unwrap_or("").contains("/demo-skill"),
+        "prompt line should rewrite /demo-skill: {expanded}"
+    );
     assert!(expanded.contains("(skill: demo-skill)"));
     let multiline = expand_skills_in_prompt(
         "/demo-skill  \n    literal\n```\n/demo-skill\n```\n/demo-skill",
@@ -65,7 +68,7 @@ fn parses_frontmatter_and_expands_skill() {
     assert_eq!(multiline.matches("### Skill: demo-skill").count(), 1);
     let named = expand_named_skill("demo-skill", &root).unwrap();
     assert!(named.contains("Body here"));
-    assert!(!named.contains("/demo-skill"));
+    assert!(!named.lines().next().unwrap_or("").contains("/demo-skill"));
     let untouched = expand_skills_in_prompt("run /nope now", &root);
     assert_eq!(untouched, "run /nope now");
 

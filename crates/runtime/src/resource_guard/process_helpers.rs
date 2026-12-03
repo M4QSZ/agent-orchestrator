@@ -2,11 +2,19 @@
 
 use std::path::Path;
 
+fn cross_platform_file_name(raw: &str) -> &str {
+    raw.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(raw)
+}
+
 pub(super) fn normalized_exe_stem(raw: &str) -> String {
-    Path::new(raw)
+    let fname = cross_platform_file_name(raw);
+    Path::new(fname)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(raw)
+        .unwrap_or(fname)
         .to_ascii_lowercase()
 }
 
@@ -156,13 +164,13 @@ pub(super) fn compact_command_label(exe_name: &str, args: &[String]) -> String {
             }
             continue;
         }
-        let compact_arg = if arg.contains('\\') || arg.contains('/') {
-            Path::new(arg)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .filter(|s| !s.is_empty() && arg.len() > 28)
-                .map(str::to_string)
-                .unwrap_or_else(|| arg.clone())
+        let compact_arg = if (arg.contains('\\') || arg.contains('/')) && arg.len() > 28 {
+            let fname = cross_platform_file_name(arg);
+            if fname.is_empty() {
+                arg.clone()
+            } else {
+                fname.to_string()
+            }
         } else {
             arg.clone()
         };
