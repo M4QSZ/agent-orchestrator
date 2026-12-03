@@ -85,6 +85,14 @@ impl AgentCockpitApp {
         if cmd.is_empty() {
             return;
         }
+        if self.terminal_history.last().map(String::as_str) != Some(cmd.as_str()) {
+            self.terminal_history.push(cmd.clone());
+            if self.terminal_history.len() > 100 {
+                let drop_n = self.terminal_history.len() - 100;
+                self.terminal_history.drain(0..drop_n);
+            }
+        }
+        self.terminal_history_idx = None;
         self.ensure_embedded_terminal_started();
         self.start_terminal_poll(cx);
         if let Some(ref term) = self.embedded_terminal {
@@ -96,6 +104,111 @@ impl AgentCockpitApp {
         }
         self.terminal_input.update(cx, |inp, cx| inp.set_value("", window, cx));
         self.terminal_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn step_terminal_history(
+        &mut self,
+        up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal_history.is_empty() {
+            return;
+        }
+        let len = self.terminal_history.len();
+        let next_idx = if up {
+            match self.terminal_history_idx {
+                None => Some(len - 1),
+                Some(0) => Some(0),
+                Some(i) => Some(i - 1),
+            }
+        } else {
+            match self.terminal_history_idx {
+                None => None,
+                Some(i) if i + 1 < len => Some(i + 1),
+                Some(_) => None,
+            }
+        };
+        self.terminal_history_idx = next_idx;
+        let val = next_idx
+            .and_then(|i| self.terminal_history.get(i))
+            .cloned()
+            .unwrap_or_default();
+        self.terminal_input.update(cx, |inp, cx| inp.set_value(&val, window, cx));
+        cx.notify();
+    }
+
+    pub(in crate::app) fn open_native_terminal(&mut self, cx: &mut Context<Self>) {
+        let dir = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        #[cfg(target_os = "windows")]
+        let res = {
+            let dir_s = dir.to_string_lossy().to_string();
+            let wt = std::process::Command::new("wt.exe")
+                .args(["-d", &dir_s])
+                .spawn();
+            if wt.is_ok() {
+                Ok(())
+            } else {
+                let escaped = dir_s.replace('\'', "''");
+                std::process::Command::new("powershell.exe")
+                    .args([
+                        "-NoExit",
+                        "-Command",
+                        &format!("Set-Location -LiteralPath '{escaped}'"),
+                    ])
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("No se pudo abrir terminal nativa: {e}"))
+            }
+        };
+        #[cfg(target_os = "macos")]
+        let res = std::process::Command::new("open")
+            .args(["-a", "Terminal", &dir.to_string_lossy()])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo abrir Terminal.app: {e}"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let res = {
+            let dir_s = dir.to_string_lossy().to_string();
+            let env_term = std::env::var("TERMINAL").ok();
+            let mut opened = false;
+            if let Some(t) = env_term.filter(|s| !s.trim().is_empty()) {
+                if std::process::Command::new(t).current_dir(&dir).spawn().is_ok() {
+                    opened = true;
+                }
+            }
+            if !opened {
+                let candidates: &[(&str, &[&str])] = &[
+                    ("x-terminal-emulator", &[]),
+                    ("gnome-terminal", &["--working-directory", &dir_s]),
+                    ("konsole", &["--workdir", &dir_s]),
+                    ("alacritty", &["--working-directory", &dir_s]),
+                    ("kitty", &["--directory", &dir_s]),
+                    ("xterm", &[]),
+                ];
+                for &(bin, args) in candidates {
+                    if std::process::Command::new(bin)
+                        .args(args)
+                        .current_dir(&dir)
+                        .spawn()
+                        .is_ok()
+                    {
+                        opened = true;
+                        break;
+                    }
+                }
+            }
+            if opened {
+                Ok(())
+            } else {
+                Err("No se encontró emulador de terminal en PATH (define $TERMINAL).".into())
+            }
+        };
+        self.terminal_notice = res.err();
         cx.notify();
     }
 
@@ -171,6 +284,16 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
+                            .child(
+                                Button::new("term-open-native")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Externa")
+                                    .tooltip("Abrir esta carpeta en la terminal nativa del sistema (TUIs / Tab)")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_native_terminal(cx);
+                                    })),
+                            )
                             .child(
                                 Button::new("term-ctrl-c")
                                     .xsmall()
@@ -313,6 +436,34 @@ impl AgentCockpitApp {
                     .border_t_1()
                     .border_color(pal.hairline)
                     .items_center()
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                        let k = ev.keystroke.key.as_str();
+                        if k == "up" {
+                            this.step_terminal_history(true, window, cx);
+                        } else if k == "down" {
+                            this.step_terminal_history(false, window, cx);
+                        }
+                    }))
+                    .child(
+                        Button::new("term-hist-up")
+                            .xsmall()
+                            .ghost()
+                            .label("↑")
+                            .tooltip("Comando anterior (↑)")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.step_terminal_history(true, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("term-hist-down")
+                            .xsmall()
+                            .ghost()
+                            .label("↓")
+                            .tooltip("Comando siguiente (↓)")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.step_terminal_history(false, window, cx);
+                            })),
+                    )
                     .child(div().flex_1().min_w_0().child(Input::new(&self.terminal_input).small()))
                     .child(
                         Button::new("term-send-btn")

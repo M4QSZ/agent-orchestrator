@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use super::tools::{sync_stable_mcp_binary, BLENDER_AUTOSTART_SCRIPT};
+use super::sync::{reconcile_chrome_devtools_args, reconcile_playwright_args};
+use super::tools::{
+    BLENDER_AUTOSTART_SCRIPT, is_cdp_http_live_on_port, parse_devtools_active_port,
+    personal_chrome_remote_debugging_port_from, sync_stable_mcp_binary,
+};
 #[cfg(windows)]
 use super::sync::find_windows_node_and_npx;
 use super::*;
@@ -91,7 +95,10 @@ fn lean_mcp_skips_optional_bridges_and_keeps_cockpit() {
     assert!(all.lines().count() <= 5, "guardrail hint must be <= 5 lines: {all}");
     assert!(all.contains(".rbxlx") && all.contains("<=175") && all.contains("<=10k"));
     assert!(all.contains("host_limits.max_parallel_heavy_3d=2"));
-    assert!(all.contains("browser-work-profile") && all.contains("127.0.0.1:9222"));
+    assert!(
+        all.contains("browser-work-profile")
+            && all.contains(&format!("127.0.0.1:{CHROME_WORK_CDP_PORT}"))
+    );
 }
 
 #[cfg(windows)]
@@ -203,4 +210,176 @@ fn cli_anything_discovery_and_self_config_hints_are_lazy() {
     assert!(cockpit_self_config_hint("cambia el tema a dracula y pon modo simple").is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cdp_http_probe_validates_json_version_and_rejects_404() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    // 1. Mock real Chrome Trabajo CDP HTTP 200 with webSocketDebuggerUrl.
+    let ok_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ok_port = ok_listener.local_addr().unwrap().port();
+    let ok_thread = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = ok_listener.accept() {
+            let mut req = [0u8; 256];
+            let _ = stream.read(&mut req);
+            let body = r#"{"Browser":"Chrome/145","webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/abc"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    assert!(is_cdp_http_live_on_port(ok_port));
+    let _ = ok_thread.join();
+
+    // 2. Mock Chrome 144+ personal `chrome://inspect/#remote-debugging` returning HTTP 404.
+    let err_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let err_port = err_listener.local_addr().unwrap().port();
+    let err_thread = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = err_listener.accept() {
+            let mut req = [0u8; 256];
+            let _ = stream.read(&mut req);
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    assert!(!is_cdp_http_live_on_port(err_port));
+    let _ = err_thread.join();
+
+    // 3. Closed loopback port must return false.
+    let closed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed_listener.local_addr().unwrap().port();
+    drop(closed_listener);
+    assert!(!is_cdp_http_live_on_port(closed_port));
+}
+
+#[test]
+fn personal_chrome_devtools_active_port_validates_format_and_live_socket() {
+    use std::net::TcpListener;
+
+    assert_eq!(
+        parse_devtools_active_port("9222\n/devtools/browser/abc-123\n"),
+        Some((9222, "/devtools/browser/abc-123".to_string()))
+    );
+    assert_eq!(parse_devtools_active_port("0\n/devtools/browser/abc\n"), None);
+    assert_eq!(parse_devtools_active_port("9222\n/not-devtools\n"), None);
+    assert_eq!(parse_devtools_active_port(""), None);
+
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit_chrome_dtap_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Live loopback socket -> detected.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let live_port = listener.local_addr().unwrap().port();
+    std::fs::write(
+        dir.join("DevToolsActivePort"),
+        format!("{live_port}\n/devtools/browser/11111111-2222-3333-4444-555555555555\n"),
+    )
+    .unwrap();
+    assert_eq!(personal_chrome_remote_debugging_port_from(&dir), Some(live_port));
+
+    // Stale file after Chrome closes -> rejected.
+    drop(listener);
+    assert_eq!(personal_chrome_remote_debugging_port_from(&dir), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
+    let work_dir = std::path::Path::new(r"C:\Users\Test\AppData\Local\agent-orchestrator\browser-work-profile");
+    let pw_dir = std::path::Path::new(r"C:\Users\Test\AppData\Local\agent-orchestrator\playwright-work-profile");
+
+    // 1. Stale `:9222` on chrome-devtools heals back to `--userDataDir` when neither Chrome is active.
+    let mut cd_args = vec![
+        "--exec-hidden".into(),
+        "node.exe".into(),
+        "chrome-devtools-mcp.js".into(),
+        "--autoConnect".into(),
+        "--browserUrl=http://127.0.0.1:9222".into(),
+    ];
+    assert!(reconcile_chrome_devtools_args(
+        &mut cd_args,
+        ChromeAttachMode::IsolatedProfile,
+        work_dir
+    ));
+    assert!(!cd_args.iter().any(|a| a.contains("9222") || a.contains("autoConnect")));
+    assert!(cd_args.iter().any(|a| a == "--userDataDir"));
+    assert!(cd_args.iter().any(|a| a == "--no-usage-statistics"));
+
+    // 2. Switches to `--autoConnect` when user's open Chrome has `chrome://inspect/#remote-debugging` ON.
+    assert!(reconcile_chrome_devtools_args(
+        &mut cd_args,
+        ChromeAttachMode::PersonalAutoConnect(9222),
+        work_dir
+    ));
+    assert!(cd_args.iter().any(|a| a == "--autoConnect"));
+    assert!(!cd_args.iter().any(|a| a == "--userDataDir" || a.starts_with("--browserUrl")));
+
+    // 3. Switches cleanly to live `:9223` when Work Chrome is live.
+    assert!(reconcile_chrome_devtools_args(
+        &mut cd_args,
+        ChromeAttachMode::WorkCdp,
+        work_dir
+    ));
+    assert!(cd_args.iter().any(|a| a == &format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}")));
+    assert!(!cd_args.iter().any(|a| a == "--userDataDir" || a == "--autoConnect"));
+
+    // 4. Custom remote CDP URL configured by the user is preserved untouched.
+    let mut custom_cd = vec![
+        "chrome-devtools-mcp.js".into(),
+        "--no-usage-statistics".into(),
+        "--browserUrl=http://192.168.1.50:9222".into(),
+    ];
+    assert!(!reconcile_chrome_devtools_args(
+        &mut custom_cd,
+        ChromeAttachMode::IsolatedProfile,
+        work_dir
+    ));
+
+    // 5. Playwright: stale `:9222` heals to `--browser chrome --user-data-dir`.
+    let mut pw_args = vec![
+        "--exec-hidden".into(),
+        "node.exe".into(),
+        "cli.js".into(),
+        "--cdp-endpoint".into(),
+        "http://127.0.0.1:9222".into(),
+    ];
+    assert!(reconcile_playwright_args(
+        &mut pw_args,
+        ChromeAttachMode::IsolatedProfile,
+        pw_dir,
+        true
+    ));
+    assert!(!pw_args.iter().any(|a| a.contains("9222") || a == "--cdp-endpoint"));
+    assert!(pw_args.windows(2).any(|w| w == ["--browser", "chrome"]));
+    assert!(pw_args.iter().any(|a| a == "--user-data-dir"));
+
+    // 6. Playwright: attaches to user's open Chrome via `--cdp-endpoint chrome` (reads `DevToolsActivePort`).
+    assert!(reconcile_playwright_args(
+        &mut pw_args,
+        ChromeAttachMode::PersonalAutoConnect(9222),
+        pw_dir,
+        true
+    ));
+    assert!(pw_args.windows(2).any(|w| w == ["--cdp-endpoint", "chrome"]));
+    assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
+
+    // 7. Playwright: switches cleanly from `chrome` to Work Chrome `:9223`.
+    assert!(reconcile_playwright_args(
+        &mut pw_args,
+        ChromeAttachMode::WorkCdp,
+        pw_dir,
+        true
+    ));
+    assert!(pw_args.windows(2).any(|w| w[0] == "--cdp-endpoint" && w[1] == format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}")));
+    assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
 }

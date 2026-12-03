@@ -17,7 +17,7 @@ pub struct ModelHoverSpec {
 pub fn model_hover_spec(kind: AgentKind, id: &str) -> ModelHoverSpec {
     let lower = id.to_ascii_lowercase();
     let (tier, tokens, img_in, img_out, specialty) = match lower.as_str() {
-        "claude-fable-5-2[1m]" => (
+        "claude-fable-5-2" | "claude-fable-5-2[1m]" => (
             "Tier S · Razonamiento largo",
             "1M ctx · 128K out",
             "Sí",
@@ -115,7 +115,14 @@ pub fn model_hover_spec(kind: AgentKind, id: &str) -> ModelHoverSpec {
             "No",
             "Orquestador interno de Google basado en Neon. Rápido dentro de AGY; dependiente de créditos Google.",
         ),
-        s if s.contains("orchestrator-g1-pro") => (
+        s if s == "gemini-pro-orchestrator" => (
+            "Tier S+ · Orquestador AGY (Carbon)",
+            "1M ctx · Subagentes nativos",
+            "Sí",
+            "No",
+            "Orquestador interno de Google basado en Carbon para planificación y ejecución compleja.",
+        ),
+        s if s.contains("orchestrator-argon") || s.contains("orchestrator-g1-pro") => (
             "Tier S · Orquestador AGY (Argon)",
             "1M ctx · Subagentes nativos",
             "Sí",

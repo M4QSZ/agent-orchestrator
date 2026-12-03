@@ -91,7 +91,9 @@ impl GlowSurface {
                     return;
                 }
                 let alpha = ((base_alpha as f32) * 0.72).round() as u8;
-                let angle = (x as f32 / w as f32) * 3.14 + (y as f32 / h as f32) * 3.14 + phase;
+                let angle = (x as f32 / w as f32) * std::f32::consts::PI
+                    + (y as f32 / h as f32) * std::f32::consts::PI
+                    + phase;
                 let mix = 0.5 + 0.5 * angle.sin();
                 let r = 168.0 + 62.0 * mix;
                 let g = 170.0 + 60.0 * mix;

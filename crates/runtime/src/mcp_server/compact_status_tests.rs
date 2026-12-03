@@ -409,4 +409,117 @@ fn frontier_tools_fast_context_cartridge_compiled_flow_blender_and_mcp_zero_work
 
     let style = call_tool("cockpit_style_profile", &json!({ "action": "distill", "working_dir": root_str }), false);
     assert!(style["content"][0]["text"].as_str().unwrap().contains("Style Profile"));
+
+    let canva_presets = call_tool("cockpit_canva_studio", &json!({ "action": "presets" }), false);
+    let presets_txt = canva_presets["content"][0]["text"].as_str().unwrap();
+    assert!(presets_txt.contains("ig_post"));
+    assert!(presets_txt.contains("moodboard_3photo"));
+    assert!(presets_txt.contains("myth_vs_fact"));
+    assert!(presets_txt.contains("start-editing-transaction"));
+    let canva_out = dir.path().join("canva_demo").to_string_lossy().to_string();
+    let canva_pack = call_tool(
+        "cockpit_canva_studio",
+        &json!({
+            "action": "compose_pack",
+            "pack_name": "Demo Studio",
+            "topic": "Diseno Minimal",
+            "format": "ig_post",
+            "copy_mode": "sell_template",
+            "canva_plan": "pro",
+            "slides": [
+                { "archetype": "cover_editorial", "slots": { "title": "Guia Minimalista" } },
+                { "archetype": "myth_vs_fact", "slots": { "left_title": "MITO", "right_title": "REALIDAD" } },
+                { "archetype": "cta_card", "slots": { "cta": "GUARDAR AHORA" } }
+            ],
+            "include_svg_pack": true,
+            "include_sales_kit": true,
+            "output_dir": canva_out
+        }),
+        false,
+    );
+    let canva_txt = canva_pack["content"][0]["text"].as_str().unwrap();
+    assert!(canva_txt.contains("demo_studio.pptx"));
+    assert!(canva_txt.contains("sales_mockup.png"));
+    assert!(canva_txt.contains("Gracias_por_tu_compra.pdf"));
+    let demo_pptx = dir.path().join("canva_demo").join("demo_studio.pptx");
+    let imported = call_tool(
+        "cockpit_canva_studio",
+        &json!({
+            "action": "import_pptx",
+            "pptx_path": demo_pptx.to_string_lossy(),
+            "output_dir": dir.path().join("imported_demo").to_string_lossy()
+        }),
+        false,
+    );
+    let imp_txt = imported["content"][0]["text"].as_str().unwrap();
+    assert!(imp_txt.contains("design_spec.json"));
+    assert!(imp_txt.contains("contact_sheet_before.png"));
+    let polished = call_tool(
+        "cockpit_canva_studio",
+        &json!({
+            "action": "polish_pack",
+            "spec_path": dir.path().join("imported_demo").join("design_spec.json").to_string_lossy(),
+            "output_dir": dir.path().join("polished_demo").to_string_lossy()
+        }),
+        false,
+    );
+    let pol_txt = polished["content"][0]["text"].as_str().unwrap();
+    assert!(pol_txt.contains("before_after.png"));
+    assert!(pol_txt.contains("polish_report"));
+    let calib = call_tool(
+        "cockpit_canva_studio",
+        &json!({ "action": "calibration_pack", "output_dir": dir.path().join("calib").to_string_lossy() }),
+        false,
+    );
+    assert!(calib["content"][0]["text"].as_str().unwrap().contains("canva_calibration_kit.pptx"));
+
+    // WhatsApp Business 2026 MCP end-to-end smoke test (isolated temp SQLite)
+    let wa_db = dir.path().join("wa_smoke.db").to_string_lossy().to_string();
+    let wa_status = call_tool("cockpit_whatsapp", &json!({ "action": "status", "db_path": wa_db }), false);
+    assert!(wa_status["content"][0]["text"].as_str().unwrap().contains("security_guards"));
+    let now_s = crate::whatsapp::now_utc_secs().to_string();
+    let wa_ing = call_tool(
+        "cockpit_whatsapp",
+        &json!({
+            "action": "ingest_webhook",
+            "db_path": wa_db,
+            "payload": {
+                "entry": [{
+                    "changes": [{
+                        "field": "messages",
+                        "value": {
+                            "contacts": [{ "wa_id": "34611223344", "profile": { "name": "Lucia" } }],
+                            "messages": [{
+                                "from": "34611223344",
+                                "id": "wamid.smoke1",
+                                "timestamp": now_s,
+                                "type": "text",
+                                "text": { "body": "Hola! Me interesa el pack de Canva para estética" }
+                            }]
+                        }
+                    }]
+                }]
+            }
+        }),
+        false,
+    );
+    assert!(wa_ing["content"][0]["text"].as_str().unwrap().contains("\"inserted_messages\": 1"));
+    let wa_search = call_tool(
+        "cockpit_whatsapp",
+        &json!({ "action": "search", "db_path": wa_db, "query": "estética" }),
+        false,
+    );
+    assert!(wa_search["content"][0]["text"].as_str().unwrap().contains("UNTRUSTED_WHATSAPP_DATA"));
+    let wa_draft = call_tool(
+        "cockpit_whatsapp",
+        &json!({
+            "action": "send_text",
+            "db_path": wa_db,
+            "to": "34611223344",
+            "text": "Claro Lucía, te comparto la muestra ahora mismo!"
+        }),
+        false,
+    );
+    let wa_draft_txt = wa_draft["content"][0]["text"].as_str().unwrap();
+    assert!(wa_draft_txt.contains("\"awaiting_confirmation\": true"));
 }

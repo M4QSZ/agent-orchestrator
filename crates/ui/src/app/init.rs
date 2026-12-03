@@ -125,6 +125,8 @@ impl AgentCockpitApp {
         let rename_thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del chat…"));
         let profile_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tu nombre visible (ej. Alex)…"));
         let profile_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("Correo o cuenta para reconocerte en otros equipos…"));
+        let license_state = orchestrator_runtime::license::load_license();
+        let license_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Pega tu clave de licencia (ckpt2.…)"));
         let cloud_config = orchestrator_runtime::cloud_session::load_supabase_config();
         let cloud_session = orchestrator_runtime::cloud_session::load_session();
         let privacy_config = orchestrator_runtime::telemetry::sharing::load_privacy_config();
@@ -355,6 +357,8 @@ impl AgentCockpitApp {
             terminal_scroll: ScrollHandle::new(),
             terminal_poll_task: None,
             terminal_notice: None,
+            terminal_history: Vec::new(),
+            terminal_history_idx: None,
             preview_targets: Vec::new(),
             preview_snapshot_path: None,
             preview_selected_label: None,
@@ -509,6 +513,10 @@ impl AgentCockpitApp {
             profile_name_input,
             profile_email_input,
             profile_notice: None,
+            license_state,
+            license_key_input,
+            license_busy: false,
+            license_notice: None,
             cloud_config,
             cloud_session,
             cloud_busy: false,

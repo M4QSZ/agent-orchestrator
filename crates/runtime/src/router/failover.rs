@@ -8,7 +8,7 @@ use crate::models::DiscoveredModel;
 use super::benchmarks::model_key;
 use super::budget::{budget_for, compute_engine_budgets, recommend_for_class, recommend_model};
 use super::classify::classify_prompt;
-use super::subagents::baseline_subagent_candidates;
+use super::subagents::merge_discovered_candidates;
 use super::types::{BenchmarkStore, CandidateModelInfo, TaskClass};
 
 /// Devuelve `true` cuando un error del agente representa una caída recuperable de cuota,
@@ -100,29 +100,8 @@ pub fn pick_failover_candidate_for_error(
 ) -> Option<(AgentKind, String, String, String)> {
     let budgets = compute_engine_budgets(telemetry, cooldown_until);
     let require_paid = is_paid_engine(failed_kind);
-    let mut cands = baseline_subagent_candidates();
-    let has_discovered_oc = discovered.iter().any(|d| d.kind == AgentKind::OpenCode);
-    for dm in discovered {
-        if dm.id.starts_with("opencode-go/")
-            || dm.id.starts_with("groq/")
-            || dm.id.starts_with("openrouter/")
-        {
-            continue;
-        }
-        if !cands
-            .iter()
-            .any(|c| c.kind == dm.kind && c.id.eq_ignore_ascii_case(&dm.id))
-        {
-            cands.push(CandidateModelInfo {
-                kind: dm.kind,
-                id: dm.id.clone(),
-                label: dm.label.clone(),
-                efforts: dm.efforts.clone(),
-                is_free_hint: dm.is_free,
-                context_window: dm.context_window,
-            });
-        }
-    }
+    let cands = merge_discovered_candidates(discovered);
+    let has_discovered_oc = crate::models::has_authoritative_discovery(AgentKind::OpenCode, discovered);
     let filtered: Vec<CandidateModelInfo> = cands
         .into_iter()
         .filter(|c| {

@@ -16,21 +16,61 @@ use super::store::{
 };
 use crate::agent_runner::resolve_executable_for_pty;
 
-fn run_hidden_cli_stdout(kind: AgentKind, args: &[&str]) -> Option<String> {
+fn run_hidden_cli_stdout(
+    kind: AgentKind,
+    args: &[&str],
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) -> Option<String> {
     let args_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let (program, cmd_args) = resolve_executable_for_pty(kind.executable_name(), &args_vec);
+    #[cfg(unix)]
+    let program = if kind == AgentKind::Antigravity
+        && program == "agy"
+        && let Some(bin) = std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join(".agy/bin/agy"))
+            .filter(|bin| bin.is_file())
+        && !std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("agy").is_file()))
+    {
+        bin.to_string_lossy().into_owned()
+    } else {
+        program
+    };
     let mut cmd = crate::bridges::hidden_console_command(&program, &cmd_args);
+    for (k, v) in crate::accounts::env_for(kind, profile) {
+        cmd.env(k, v);
+    }
+    if let Some(p) = proxy {
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            cmd.env(k, p);
+        }
+        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env("NO_COLOR", "1")
         .env("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS", "1");
     let out = cmd.output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    Some(orchestrator_core::AnsiParser::strip_ansi(&raw))
 }
 
 /// Refresca los modelos en vivo de los cuatro motores y persiste `discovered-models.json`.
 pub fn refresh_discovered_models() -> DiscoveredModelsCache {
+    let proxy = crate::router::detect_live_proxy_url();
+    refresh_discovered_models_with_options(&[None, None, None, None], proxy.as_deref())
+}
+
+/// Refresca los modelos en vivo respetando los perfiles activos `[Claude, Codex, AGY, OpenCode]` y proxy opcional.
+pub fn refresh_discovered_models_with_options(
+    profiles: &[Option<String>; 4],
+    proxy: Option<&str>,
+) -> DiscoveredModelsCache {
     let mut merged: Vec<DiscoveredModel> = Vec::new();
     let mut seen: BTreeSet<(u8, String)> = BTreeSet::new();
     let kind_ord = |k: AgentKind| match k {
@@ -52,66 +92,86 @@ pub fn refresh_discovered_models() -> DiscoveredModelsCache {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from);
+    let claude_profile = profiles[0].as_deref();
+    let codex_profile = profiles[1].as_deref();
+    let agy_profile = profiles[2].as_deref();
+    let oc_profile = profiles[3].as_deref();
 
-    let (agy_out, oc_out) = std::thread::scope(|s| {
-        let agy_handle = s.spawn(|| run_hidden_cli_stdout(AgentKind::Antigravity, &["models"]));
-        let oc_handle = s.spawn(|| run_hidden_cli_stdout(AgentKind::OpenCode, &["models"]));
+    let previous = load_discovered_cache();
+    let prev_for = |kind: AgentKind| -> Vec<DiscoveredModel> {
+        previous
+            .models
+            .iter()
+            .filter(|m| m.kind == kind)
+            .cloned()
+            .collect()
+    };
 
-        if let Some(h) = &home {
-            let codex_dir = std::env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| h.join(".codex"));
-            if let Ok(raw) = std::fs::read_to_string(codex_dir.join("models_cache.json")) {
-                push_all(parse_codex_models_cache(&raw));
-            }
-        }
+    let (agy_out, oc_out, codex_live, claude_live) = std::thread::scope(|s| {
+        let agy_handle =
+            s.spawn(|| run_hidden_cli_stdout(AgentKind::Antigravity, &["models"], agy_profile, proxy));
+        let oc_handle =
+            s.spawn(|| run_hidden_cli_stdout(AgentKind::OpenCode, &["models"], oc_profile, proxy));
 
-        let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
+        let codex_dir = codex_profile
+            .map(|p| crate::accounts::profile_dir(AgentKind::CodexCli, p))
+            .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+            .or_else(|| home.as_ref().map(|h| h.join(".codex")));
+        let codex_live = codex_dir
+            .as_deref()
+            .and_then(|dir| std::fs::read_to_string(dir.join("models_cache.json")).ok())
+            .map(|raw| parse_codex_models_cache(&raw))
+            .unwrap_or_default();
+
+        let claude_dir = claude_profile
+            .map(|p| crate::accounts::profile_dir(AgentKind::ClaudeCode, p))
+            .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
             .or_else(|| home.as_ref().map(|h| h.join(".claude")));
-        push_all(parse_claude_discovered_models(claude_dir.as_deref()));
+        let claude_live = parse_claude_discovered_models(claude_dir.as_deref());
 
         (
             agy_handle.join().ok().flatten(),
             oc_handle.join().ok().flatten(),
+            codex_live,
+            claude_live,
         )
     });
 
-    let previous = load_discovered_cache();
+    if codex_live.is_empty() {
+        push_all(prev_for(AgentKind::CodexCli));
+    } else {
+        push_all(codex_live);
+    }
+
+    let claude_has_catalog = claude_live.iter().any(|m| m.source == "claude-catalog");
+    let prev_claude = prev_for(AgentKind::ClaudeCode);
+    if !claude_has_catalog && prev_claude.iter().any(|m| m.source == "claude-catalog") {
+        push_all(prev_claude);
+    } else {
+        push_all(claude_live);
+    }
 
     let agy_models = agy_out
         .as_deref()
         .map(parse_agy_models_output)
         .unwrap_or_default();
     if agy_models.is_empty() {
-        push_all(
-            previous
-                .models
-                .iter()
-                .filter(|m| m.kind == AgentKind::Antigravity)
-                .cloned()
-                .collect(),
-        );
+        push_all(prev_for(AgentKind::Antigravity));
     } else {
         push_all(agy_models);
     }
 
     let oc_models = oc_out
         .as_deref()
+        .filter(|raw| !raw.trim().is_empty())
         .map(|raw| {
             let connected = read_opencode_connected_providers();
             parse_opencode_models_output(raw, &connected)
         })
         .unwrap_or_default();
-    if oc_models.is_empty() {
-        push_all(
-            previous
-                .models
-                .iter()
-                .filter(|m| m.kind == AgentKind::OpenCode)
-                .cloned()
-                .collect(),
-        );
+    let oc_has_live_cli = oc_models.iter().any(|m| m.source == "opencode-cli");
+    if !oc_has_live_cli {
+        push_all(prev_for(AgentKind::OpenCode));
     } else {
         push_all(oc_models);
     }

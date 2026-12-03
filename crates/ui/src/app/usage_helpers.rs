@@ -334,14 +334,17 @@ impl AgentCockpitApp {
         };
         let min_free_pct: Option<f32> =
             Self::model_remaining_pct(&self.account_telemetry, active_kind, &active_model_id);
-        let row_hover = floating_palette(is_dark).row_hover;
+        let pal = floating_palette(is_dark);
+        let row_hover = pal.row_hover;
+        let rail_bg = pal.pill_active_bg;
         let hover_telemetry = self.account_telemetry.clone();
 
         div()
             .id("usage-rich-hover")
             .flex_shrink_0()
-            .size(px(24.))
-            .rounded_full()
+            .h(px(24.))
+            .px(px(6.))
+            .rounded(px(6.))
             .flex()
             .items_center()
             .justify_center()
@@ -357,7 +360,24 @@ impl AgentCockpitApp {
                 }
                 cx.notify();
             }))
-            .child(crate::usage_ring::mini_ring(min_free_pct, 15.5))
+            .child(
+                div()
+                    .w(px(30.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(rail_bg)
+                    .overflow_hidden()
+                    .when_some(min_free_pct, |track, rem| {
+                        let clamped = rem.clamp(0., 100.);
+                        track.child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(clamped / 100.))
+                                .rounded_full()
+                                .bg(crate::usage_ring::remaining_color(clamped)),
+                        )
+                    }),
+            )
     }
 
     pub(in crate::app) fn render_model_value_ranking(&self, cx: &mut Context<Self>) -> impl IntoElement {

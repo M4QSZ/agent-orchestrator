@@ -1,12 +1,13 @@
 {
   "name": "cockpit-agent-orchestrator",
   "private": true,
-  "version": "0.1.0",
+  "type": "module",
+  "version": "0.2.0",
   "description": "Cockpit multi-platform workspace preview server for AI Studio",
   "scripts": {
     "dev": "node scripts/dev-preview-server.mjs",
     "start": "node scripts/dev-preview-server.mjs",
-    "build": "node --check scripts/dev-preview-server.mjs && node --check scripts/relay-worker/worker.js && node --check web/showcase_logic.mjs && node --check web/app.js && node --check web/pricing.js",
-    "lint": "node --check scripts/dev-preview-server.mjs && node --check scripts/relay-worker/worker.js && node --check web/showcase_logic.mjs && node --check web/app.js && node --check web/pricing.js"
+    "build": "node --check scripts/dev-preview-server.mjs && node --check scripts/relay-worker/worker.js && node --check scripts/relay-worker/relay_logic.mjs && node --check web/showcase_logic.mjs && node --check web/app.js && node --check web/pricing.js",
+    "lint": "node --check scripts/dev-preview-server.mjs && node --check scripts/relay-worker/worker.js && node --check scripts/relay-worker/relay_logic.mjs && node --check web/showcase_logic.mjs && node --check web/app.js && node --check web/pricing.js"
   }
 }

@@ -64,10 +64,13 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
         let Some((k, m, why)) = router::pick_auto_subagent_for(task, read_only, &tel, &bench, &disc) else { return err_text("No hay modelos disponibles con cuota sana y login activo.".into()); };
         (k, m, Some(why))
     } else {
+        let disc = models::load_discovered_models();
         match parse_delegate_target(engine_raw, None) {
-            Ok((k, m)) => {
+            Ok((k, fallback_model)) => {
+                let m = models::resolve_live_engine_model(k, &disc, true)
+                    .unwrap_or(fallback_model);
                 let normalized = if k == orchestrator_core::AgentKind::Antigravity {
-                    normalize_antigravity_delegate_model(&m, &models::load_discovered_models())
+                    normalize_antigravity_delegate_model(&m, &disc)
                 } else {
                     m
                 };
@@ -321,13 +324,38 @@ pub(super) fn handle_benchmark_models(args: &Value, depth: u32) -> Value {
         let targets = if !custom_targets.is_empty() {
             custom_targets
         } else {
-            vec![
-                (orchestrator_core::AgentKind::OpenCode, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(), "Nemotron 3 Ultra 550B Free".into()),
-                (orchestrator_core::AgentKind::Antigravity, "gemini-4-hydrogen-medium".into(), "Gemini 4 Hydrogen".into()),
-                (orchestrator_core::AgentKind::Antigravity, "gemini-3.8-flash-medium".into(), "Gemini 3.8 Flash".into()),
-                (orchestrator_core::AgentKind::CodexCli, "gpt-6.1-sol".into(), "GPT-6.1 Sol".into()),
-                (orchestrator_core::AgentKind::ClaudeCode, "claude-haiku-5-5".into(), "Haiku 5.5".into()),
-            ]
+            let disc = models::load_discovered_models();
+            let mut dynamic: Vec<(orchestrator_core::AgentKind, String, String)> = Vec::new();
+            let mut push_unique = |kind: orchestrator_core::AgentKind, id: String, label: String| {
+                if !dynamic
+                    .iter()
+                    .any(|(k, existing, _)| *k == kind && existing.eq_ignore_ascii_case(&id))
+                {
+                    dynamic.push((kind, id, label));
+                }
+            };
+            for (kind, fast, fallback) in [
+                (orchestrator_core::AgentKind::OpenCode, true, "opencode/deepseek-v4.1-flash-free"),
+                (orchestrator_core::AgentKind::Antigravity, true, "gemini-4-hydrogen-medium"),
+                (orchestrator_core::AgentKind::Antigravity, false, "gemini-4-neon-medium"),
+                (orchestrator_core::AgentKind::CodexCli, false, "gpt-6.2-sol"),
+                (orchestrator_core::AgentKind::ClaudeCode, true, "claude-haiku-5-5"),
+            ] {
+                let id = models::resolve_live_engine_model(kind, &disc, fast)
+                    .unwrap_or_else(|| fallback.to_string());
+                let label = disc
+                    .iter()
+                    .find(|dm| {
+                        dm.kind == kind
+                            && (dm.id.eq_ignore_ascii_case(&id)
+                                || models::concrete_cli_model_id(dm, Some("medium"))
+                                    .eq_ignore_ascii_case(&id))
+                    })
+                    .map(|dm| dm.label.clone())
+                    .unwrap_or_else(|| id.clone());
+                push_unique(kind, id, label);
+            }
+            dynamic
         };
         let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
         let outcomes = router::run_live_benchmark_suite(targets, cwd, 30, proxy.clone());

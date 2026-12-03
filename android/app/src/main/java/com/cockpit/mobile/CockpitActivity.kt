@@ -82,6 +82,39 @@ class CockpitActivity : Activity() {
     internal lateinit var voiceBtn: ImageView
     internal lateinit var sendBtn: ImageView
 
+    // Voz en Vivo + dictado inline + botón adaptativo
+    internal var liveVoiceManager: CockpitLiveVoiceManager? = null
+    internal var inlineDictation: CockpitInlineDictation? = null
+    internal var dictationRecording = false
+    internal var dictationLevel = 0f
+    internal var dictationBaseDraft = ""
+    private var adaptiveActionMode = ""
+
+    internal lateinit var dictationStrip: LinearLayout
+    internal lateinit var dictationDot: View
+    internal lateinit var dictationLabel: TextView
+    internal lateinit var dictationBars: List<View>
+
+    internal lateinit var liveVoiceHud: LinearLayout
+    internal lateinit var lvDots: List<View>
+    internal lateinit var lvHeaderTitle: TextView
+    internal lateinit var lvHeaderTimer: TextView
+    internal lateinit var lvHeaderStatus: TextView
+    internal lateinit var lvMicBtn: ImageView
+    internal lateinit var lvSpeakerBtn: ImageView
+    internal lateinit var lvSettingsBtn: ImageView
+    internal lateinit var lvCollapseBtn: ImageView
+    internal lateinit var lvEndBtn: LinearLayout
+    internal lateinit var lvEndIcon: ImageView
+    internal lateinit var lvEndLabel: TextView
+    internal lateinit var lvDivider: View
+    internal lateinit var lvBodyWrap: LinearLayout
+    internal lateinit var lvTranscriptScroll: ScrollView
+    internal lateinit var lvTranscriptCol: LinearLayout
+    internal lateinit var lvPttChip: LinearLayout
+    internal lateinit var lvPttIcon: ImageView
+    internal lateinit var lvPttLabel: TextView
+
     internal var selectedModelId: String? = null
     internal var selectedModelLabel: String? = null
     internal var selectedEffort = "auto"
@@ -139,10 +172,12 @@ class CockpitActivity : Activity() {
         CockpitTheme.apply(savedThemeId, savedThemeMono)
 
         node = runCatching { nodes().lastOrNull() }.getOrNull()
+        ensureVoiceControllers()
         buildMainContent()
         applySystemBarAppearance()
         updateAiPillUi()
         updateLayoutForConnection()
+        liveVoiceManager?.snapshot?.let { renderLiveVoiceHud(it) }
         handleCloudAuthIntent(intent)
     }
 
@@ -159,6 +194,11 @@ class CockpitActivity : Activity() {
 
     internal fun isLandscape(): Boolean =
         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    internal fun isInputReady(): Boolean = ::input.isInitialized
+    internal fun isDockReady(): Boolean = ::dockContainer.isInitialized
+    internal fun isLiveVoiceHudReady(): Boolean = ::liveVoiceHud.isInitialized
+    internal fun isDictationStripReady(): Boolean = ::dictationStrip.isInitialized && ::dictationBars.isInitialized
 
     internal fun applyOrientationLayout() {
         updateTransportIndicator()
@@ -254,9 +294,12 @@ class CockpitActivity : Activity() {
         CockpitTheme.apply(targetSpec.id, mono)
         applySystemBarAppearance()
         buildMainContent(draft)
+        adaptiveActionMode = ""
         visibleTranscript = ""
         updateAiPillUi()
         updateLayoutForConnection()
+        liveVoiceManager?.snapshot?.let { renderLiveVoiceHud(it) }
+        renderDictationStrip()
         renderState()
     }
 
@@ -273,8 +316,33 @@ class CockpitActivity : Activity() {
     }
 
     override fun onDestroy() {
+        inlineDictation?.stop()
+        liveVoiceManager?.stop(clearBanner = true)
         worker.shutdownNow()
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (requestCode == REQUEST_AUDIO_FOR_DICTATION) {
+            if (granted) {
+                startVoice()
+            } else {
+                launchLegacyVoiceIntent()
+            }
+        } else if (requestCode == REQUEST_AUDIO_FOR_LIVE_VOICE) {
+            if (granted) {
+                ensureVoiceControllers()
+                liveVoiceManager?.start()
+            } else {
+                Toast.makeText(this, "Activa el permiso de Micrófono para Voz en Vivo", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -384,8 +452,33 @@ class CockpitActivity : Activity() {
         if (!::sendBtn.isInitialized) return
         val landscape = isLandscape()
         val hasText = ::input.isInitialized && !input.text.isNullOrBlank()
-        val showStop = isRunning && !hasText && !localAiMode
+        val lvSnap = liveVoiceManager?.snapshot
+        val lvActive = lvSnap?.isActive == true
+        val showStop = isRunning && !hasText && !localAiMode && !lvActive
         val showSteer = isRunning && hasText && !localAiMode
+
+        if (::voiceBtn.isInitialized) {
+            if (dictationRecording) {
+                voiceBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MIC, dp(18), CockpitTheme.dangerRed))
+                voiceBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(CockpitTheme.dangerTint)
+                    setStroke(maxOf(1, dp(1)), CockpitTheme.dangerRed)
+                }
+                val pulseScale = 1f + 0.08f * dictationLevel.coerceIn(0f, 1f)
+                voiceBtn.scaleX = pulseScale
+                voiceBtn.scaleY = pulseScale
+            } else {
+                voiceBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.MIC, dp(18), CockpitTheme.muted))
+                voiceBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                }
+                voiceBtn.scaleX = 1f
+                voiceBtn.scaleY = 1f
+            }
+        }
+
         if (::steerChip.isInitialized) {
             steerChip.visibility = if (showSteer) View.VISIBLE else View.GONE
             steerChipIcon.setImageDrawable(CockpitIcons.drawable(CockpitIcon.COMPASS, dp(16), CockpitTheme.ink))
@@ -398,26 +491,80 @@ class CockpitActivity : Activity() {
                 steerChip.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) }
             }
         }
-        if (showStop) {
-            sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.STOP, dp(16), CockpitTheme.dangerRed))
-            sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(CockpitTheme.dangerTint)
-                setStroke(maxOf(1, dp(1)), CockpitTheme.dangerRed)
+
+        val nextMode = when {
+            showStop -> "stop"
+            hasText -> "send"
+            lvActive -> "live_active:${lvSnap?.state?.name}"
+            else -> "live_idle"
+        }
+        val modeChanged = adaptiveActionMode.isNotEmpty() && adaptiveActionMode != nextMode
+        adaptiveActionMode = nextMode
+
+        when {
+            showStop -> {
+                sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.STOP, dp(16), CockpitTheme.dangerRed))
+                sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(CockpitTheme.dangerTint)
+                    setStroke(maxOf(1, dp(1)), CockpitTheme.dangerRed)
+                }
+                sendBtn.isEnabled = true
+                sendBtn.alpha = 1f
+                sendBtn.contentDescription = "Detener turno"
+                sendBtn.setOnClickListener { stop() }
             }
-            sendBtn.isEnabled = true
-            sendBtn.alpha = 1f
-            sendBtn.setOnClickListener { stop() }
-        } else {
-            val canSend = localAiMode || node != null
-            sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.ARROW_UP, dp(18), CockpitTheme.primaryFg))
-            sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(CockpitTheme.primaryBg)
+            hasText -> {
+                val canSend = localAiMode || node != null
+                sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.ARROW_UP, dp(18), CockpitTheme.primaryFg))
+                sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(CockpitTheme.primaryBg)
+                }
+                sendBtn.isEnabled = canSend
+                sendBtn.alpha = if (canSend) 1f else 0.35f
+                sendBtn.contentDescription = "Enviar mensaje"
+                sendBtn.setOnClickListener { send() }
             }
-            sendBtn.isEnabled = canSend
-            sendBtn.alpha = if (canSend) 1f else 0.35f
-            sendBtn.setOnClickListener { send() }
+            lvActive -> {
+                val liveBg = when (lvSnap?.state) {
+                    LiveVoiceState.CONNECTING -> CockpitTheme.workingAmber
+                    LiveVoiceState.SPEAKING, LiveVoiceState.EXECUTING_TOOL -> CockpitTheme.primaryBg
+                    else -> CockpitTheme.connectedGreen
+                }
+                sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.LIVE_VOICE_WAVE, dp(18), CockpitTheme.primaryFg))
+                sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(liveBg)
+                }
+                sendBtn.isEnabled = true
+                sendBtn.alpha = 1f
+                sendBtn.contentDescription = "Finalizar Voz en Vivo"
+                sendBtn.setOnClickListener { toggleLiveVoiceFromAdaptiveButton() }
+            }
+            else -> {
+                sendBtn.setImageDrawable(CockpitIcons.drawable(CockpitIcon.LIVE_VOICE_WAVE, dp(18), CockpitTheme.primaryFg))
+                sendBtn.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(CockpitTheme.primaryBg)
+                }
+                sendBtn.isEnabled = true
+                sendBtn.alpha = 1f
+                sendBtn.contentDescription = "Iniciar Voz en Vivo"
+                sendBtn.setOnClickListener { toggleLiveVoiceFromAdaptiveButton() }
+            }
+        }
+
+        if (modeChanged) {
+            sendBtn.animate().cancel()
+            sendBtn.scaleX = 0.84f
+            sendBtn.scaleY = 0.84f
+            sendBtn.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(170L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+                .start()
         }
     }
 
@@ -595,6 +742,7 @@ class CockpitActivity : Activity() {
     }
 
     internal fun send() {
+        inlineDictation?.stop()
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         if (localAiMode) {
@@ -672,14 +820,5 @@ class CockpitActivity : Activity() {
                 }
             }
         }
-    }
-
-    internal fun startVoice() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla tu instrucción para Cockpit")
-        }
-        runCatching { startActivityForResult(intent, 7041) }
-            .onFailure { statusLine.text = "Dictado de voz no disponible en este equipo" }
     }
 }

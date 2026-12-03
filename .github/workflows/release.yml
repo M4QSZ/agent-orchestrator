@@ -25,6 +25,10 @@ jobs:
         run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
+        env:
+          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
+          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
+          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
         run: cargo build --release -p orchestrator-ui
 
       - name: Package Cockpit portable zip (Windows)
@@ -77,6 +81,10 @@ jobs:
         run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
+        env:
+          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
+          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
+          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
         run: cargo build --release -p orchestrator-ui
 
       - name: Package Cockpit tarball (Linux)
@@ -116,13 +124,27 @@ jobs:
         run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
 
       - name: Build release binary
+        env:
+          COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
+          COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
+          COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
         run: cargo build --release -p orchestrator-ui
 
-      - name: Package Cockpit tarball (macOS .app + CLI)
+      - name: Package Cockpit app, DMG, and tarball (macOS)
+        shell: bash
         run: |
+          VERSION=0.2.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+
           stage="dist/Cockpit-macos-arm64"
           app="$stage/Cockpit.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          package_tmp="$(mktemp -d "$RUNNER_TEMP/cockpit-package.XXXXXX")"
+          trap 'rm -rf "$package_tmp"' EXIT
+          iconset="$package_tmp/Cockpit.iconset"
+          dmg_stage="$package_tmp/dmg"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$iconset" "$dmg_stage"
           cp target/release/orchestrator-ui "$stage/orchestrator-ui"
           cp target/release/orchestrator-ui "$app/Contents/MacOS/Cockpit"
           chmod +x "$stage/orchestrator-ui" "$app/Contents/MacOS/Cockpit"
@@ -137,9 +159,8 @@ jobs:
             <key>CFBundleName</key><string>Cockpit</string>
             <key>CFBundleDisplayName</key><string>Cockpit</string>
             <key>CFBundleIdentifier</key><string>com.cockpit.desktop</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
             <key>CFBundleExecutable</key><string>Cockpit</string>
+            <key>CFBundleIconFile</key><string>Cockpit</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>NSMicrophoneUsageDescription</key><string>Cockpit uses the microphone for voice notes and Live Voice sessions.</string>
@@ -147,19 +168,44 @@ jobs:
           </dict>
           </plist>
           EOF
+          plutil -insert CFBundleVersion -string "$VERSION" "$app/Contents/Info.plist"
+          plutil -insert CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+
+          icon_source="crates/ui/assets/cockpit-icon-512.png"
+          # Apple's 32-point Retina icon provides the 64x64 pixel image.
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" "$icon_source" --out "$iconset/icon_${size}x${size}.png"
+            retina=$((size * 2))
+            sips -z "$retina" "$retina" "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/Cockpit.icns"
+
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
           tar -czf dist/Cockpit-macos-arm64.tar.gz -C dist Cockpit-macos-arm64
 
-      - name: Upload artifact (macOS)
+          ditto "$app" "$dmg_stage/Cockpit.app"
+          ln -s /Applications "$dmg_stage/Applications"
+          hdiutil create -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
+
+      - name: Upload artifacts (macOS)
         uses: actions/upload-artifact@v4
         with:
           name: Cockpit-macos-arm64
-          path: dist/Cockpit-macos-arm64.tar.gz
+          path: |
+            dist/Cockpit-macos-arm64.dmg
+            dist/Cockpit-macos-arm64.tar.gz
+          if-no-files-found: error
 
       - name: Attach to GitHub Release (macOS)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Cockpit-macos-arm64.tar.gz
+          files: |
+            dist/Cockpit-macos-arm64.dmg
+            dist/Cockpit-macos-arm64.tar.gz
+          fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   verify-ios:
@@ -203,20 +249,23 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
-        run: gradle assembleDebug assembleRelease
+        run: |
+          gradle assembleDebug assembleRelease
+          mkdir -p ../dist
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist/Cockpit-android-debug.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Cockpit-android-apk
           path: |
-            android/app/build/outputs/apk/debug/*.apk
+            dist/Cockpit-android-debug.apk
             android/app/build/outputs/apk/release/*.apk
 
       - name: Attach Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: android/app/build/outputs/apk/debug/*.apk
+          files: dist/Cockpit-android-debug.apk
           prerelease: ${{ contains(github.ref_name, '-') }}
 

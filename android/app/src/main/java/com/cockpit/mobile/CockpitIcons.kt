@@ -23,10 +23,16 @@ enum class CockpitIcon {
     SHIELD,
     COMPASS,
     MIC,
+    MIC_OFF,
+    LIVE_VOICE_WAVE,
+    SPEAKER_ON,
+    SPEAKER_OFF,
+    SLIDERS,
     STOP,
     ARROW_UP,
     ARROW_LEFT,
     CHEVRON_DOWN,
+    CHEVRON_UP,
     CHEVRON_RIGHT,
     CLOSE,
     CHECK,
@@ -210,6 +216,57 @@ object CockpitIcons {
                         canvas.drawLine(12f, 17.5f, 12f, 21f, strokePaint)
                         canvas.drawLine(8.5f, 21f, 15.5f, 21f, strokePaint)
                     }
+                    CockpitIcon.MIC_OFF -> {
+                        canvas.drawRoundRect(RectF(9f, 2.5f, 15f, 13.5f), 3f, 3f, strokePaint)
+                        canvas.drawArc(RectF(5.5f, 8f, 18.5f, 17.5f), 0f, 180f, false, strokePaint)
+                        canvas.drawLine(12f, 17.5f, 12f, 21f, strokePaint)
+                        canvas.drawLine(8.5f, 21f, 15.5f, 21f, strokePaint)
+                        canvas.drawLine(3.2f, 3.2f, 20.8f, 20.8f, strokePaint)
+                    }
+                    CockpitIcon.LIVE_VOICE_WAVE -> {
+                        strokePaint.strokeWidth = strokeWidthDp * 1.12f
+                        canvas.drawLine(3.8f, 9.75f, 3.8f, 14.25f, strokePaint)
+                        canvas.drawLine(7.9f, 6.3f, 7.9f, 17.7f, strokePaint)
+                        canvas.drawLine(12f, 3.75f, 12f, 20.25f, strokePaint)
+                        canvas.drawLine(16.1f, 7.2f, 16.1f, 16.8f, strokePaint)
+                        canvas.drawLine(20.2f, 10.2f, 20.2f, 13.8f, strokePaint)
+                    }
+                    CockpitIcon.SPEAKER_ON -> {
+                        val p = Path().apply {
+                            moveTo(11f, 5.2f)
+                            lineTo(6.8f, 8.8f)
+                            lineTo(3.5f, 8.8f)
+                            lineTo(3.5f, 15.2f)
+                            lineTo(6.8f, 15.2f)
+                            lineTo(11f, 18.8f)
+                            close()
+                        }
+                        canvas.drawPath(p, strokePaint)
+                        canvas.drawArc(RectF(12.2f, 8.4f, 17.2f, 15.6f), -52f, 104f, false, strokePaint)
+                        canvas.drawArc(RectF(14.5f, 5.5f, 21.2f, 18.5f), -55f, 110f, false, strokePaint)
+                    }
+                    CockpitIcon.SPEAKER_OFF -> {
+                        val p = Path().apply {
+                            moveTo(11f, 5.2f)
+                            lineTo(6.8f, 8.8f)
+                            lineTo(3.5f, 8.8f)
+                            lineTo(3.5f, 15.2f)
+                            lineTo(6.8f, 15.2f)
+                            lineTo(11f, 18.8f)
+                            close()
+                        }
+                        canvas.drawPath(p, strokePaint)
+                        canvas.drawLine(15.2f, 9.2f, 20.8f, 14.8f, strokePaint)
+                        canvas.drawLine(20.8f, 9.2f, 15.2f, 14.8f, strokePaint)
+                    }
+                    CockpitIcon.SLIDERS -> {
+                        canvas.drawLine(4f, 7f, 20f, 7f, strokePaint)
+                        canvas.drawLine(4f, 12f, 20f, 12f, strokePaint)
+                        canvas.drawLine(4f, 17f, 20f, 17f, strokePaint)
+                        canvas.drawCircle(9f, 7f, 2f, fillPaint)
+                        canvas.drawCircle(15.5f, 12f, 2f, fillPaint)
+                        canvas.drawCircle(10.5f, 17f, 2f, fillPaint)
+                    }
                     CockpitIcon.STOP -> {
                         canvas.drawRoundRect(RectF(6f, 6f, 18f, 18f), 2.5f, 2.5f, fillPaint)
                     }
@@ -236,6 +293,14 @@ object CockpitIcons {
                             moveTo(6f, 9f)
                             lineTo(12f, 15f)
                             lineTo(18f, 9f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    CockpitIcon.CHEVRON_UP -> {
+                        val p = Path().apply {
+                            moveTo(6f, 15f)
+                            lineTo(12f, 9f)
+                            lineTo(18f, 15f)
                         }
                         canvas.drawPath(p, strokePaint)
                     }

@@ -19,7 +19,7 @@ pub(super) fn parse_delegate_target(
     let (kind, default_model) = match engine.trim().to_ascii_lowercase().as_str() {
         "claude" | "claude-code" => (AgentKind::ClaudeCode, "claude-haiku-5-5"),
         "codex" | "codex-cli" | "gpt" | "openai" => (AgentKind::CodexCli, "gpt-6-luna"),
-        "antigravity" | "agy" | "gemini" | "google" => (AgentKind::Antigravity, "gemini-3.8-flash-medium"),
+        "antigravity" | "agy" | "gemini" | "google" => (AgentKind::Antigravity, "gemini-4-hydrogen-medium"),
         "opencode" => (AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free"),
         other => return Err(format!("Unknown engine `{other}` (use auto, claude, codex, antigravity, opencode)")),
     };
@@ -155,10 +155,15 @@ pub(super) fn resolve_delegate_model_alias(engine_raw: &str, req_model: &str) ->
 pub(super) fn normalize_antigravity_delegate_model(model: &str, discovered: &[models::DiscoveredModel]) -> String {
     let trimmed = model.trim();
     if trimmed.is_empty() {
-        return "gemini-3.8-flash-medium".to_string();
+        return models::resolve_live_engine_model(
+            orchestrator_core::AgentKind::Antigravity,
+            discovered,
+            true,
+        )
+        .unwrap_or_else(|| "gemini-4-hydrogen-medium".to_string());
     }
     let lower = trimmed.to_ascii_lowercase();
-    if ["-low", "-medium", "-high", "-xhigh"]
+    if ["-low", "-medium", "-high", "-xhigh", "-max", "-ultra"]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
     {

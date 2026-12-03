@@ -1,17 +1,17 @@
 # Cockpit Mobile (iOS — Swift / SwiftUI)
 
-Cliente nativo de Cockpit para **iPhone y iPad (iOS 16+)** en paridad 1:1 con el cliente nativo de Android (`android/`), sin dependencias de terceros (solo frameworks de Apple: `SwiftUI`, `CryptoKit`, `Security`, `AVFoundation`, `Speech`, `URLSession`).
+Native Cockpit companion app for **iPhone and iPad (iOS 16+)** in 1:1 parity with the Android client (`android/`), with zero third-party dependencies (Apple frameworks only: `SwiftUI`, `CryptoKit`, `Security`, `AVFoundation`, `Speech`, `URLSession`).
 
-## Capacidades incluidas (paridad 1:1 con Android)
-- **Cockpit Mesh E2EE v1 (`MeshCrypto.swift`)**: Cifrado AES-256-GCM con AAD y protección anti-replay 100% interoperable con `crates/runtime/src/mesh_crypto.rs`.
-- **Conmutación invisible Wi-Fi LAN ↔ 4G Relay (`CockpitTransport.swift`)**: Usa LAN local (`192.168.x.x:47823`) cuando estás en casa y cambia automáticamente al relay HTTPS en 4G.
-- **Emparejamiento completo**: Escáner QR nativo (`AVFoundation`), auto-descubrimiento UDP en Wi-Fi (`255.255.255.255:47824`), código manual de 8 dígitos y enlace PC-a-PC (`/v1/peer-link/propose`).
-- **Keychain seguro (`PrivateStore.swift`)**: Credenciales, claves Mesh, cola offline (`outbox`) y clave opcional de IA en teléfono cifradas en iOS Keychain.
-- **Chat en vivo + Modo Sencillo / Modo Programador**: Markdown + bloques de código copiables, adjuntos de imagen autenticados, pensamientos/pasos, subagentes, archivos modificados, deslizador táctil de ritmo/esfuerzo, permisos, cuotas en vivo, guía en vivo (`/v1/steer`) y solicitudes interactivas del agente (incluyendo portapapeles).
-- **Dictado de voz nativo (`VoiceDictationManager.swift`)** vía `SFSpeechRecognizer`.
-- **IA directa en el teléfono (`CockpitLocalAi.swift`)** sin PC (OpenRouter / Gemini).
+## Features
+- **Cockpit Mesh E2EE v1 (`MeshCrypto.swift`):** AES-256-GCM encryption with AAD and anti-replay protection, 100% interoperable with `crates/runtime/src/mesh_crypto.rs`.
+- **Seamless Wi-Fi LAN ↔ 4G Relay Switching (`CockpitTransport.swift`):** Uses local LAN (`192.168.x.x:47823`) at home and automatically falls back to your HTTPS Cloudflare Relay over 4G/LTE.
+- **Full Pairing Flow:** Native QR scanner (`AVFoundation`), UDP LAN auto-discovery (`255.255.255.255:47824`), manual 8-digit pairing code, and PC-to-PC linking (`/v1/peer-link/propose`).
+- **Keychain Storage (`PrivateStore.swift`):** Credentials, Mesh keys, offline outbox queue, and optional on-device BYOK API keys stored in the iOS Keychain.
+- **Live Chat, Simple/Pro Modes & 18 Themes:** Markdown with copyable code blocks, authenticated image attachments, reasoning/tool steps, subagents, modified files, effort slider, permissions, live steering (`/v1/steer`), and interactive agent requests.
+- **Live Voice & Inline Dictation (`LiveVoiceManager.swift`, `VoiceDictationManager.swift`):** Bidirectional Gemini Live BYOK audio (`AVAudioEngine` + `URLSessionWebSocketTask`), reactive inline voice dictation (`SFSpeechRecognizer`), and an adaptive Send/Voice composer button.
+- **On-Device BYOK AI (`CockpitLocalAi.swift`):** Use OpenRouter or Gemini directly from your phone without a connected desktop.
 
-## Cómo generar y compilar en macOS
+## Generate & Build on macOS
 ```bash
 brew install xcodegen
 cd ios
@@ -19,7 +19,7 @@ xcodegen generate
 open CockpitMobile.xcodeproj
 ```
 
-Para compilar sin firmar desde terminal (verificación CI / simulador):
+Unsigned Simulator build check from the terminal (CI / verification):
 ```bash
 xcodebuild -project CockpitMobile.xcodeproj \
   -scheme CockpitMobile \

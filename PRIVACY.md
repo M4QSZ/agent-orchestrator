@@ -1,47 +1,47 @@
-# Privacidad y Telemetría Transparente en Cockpit
+# Privacy & Transparent Telemetry in Cockpit
 
-Cockpit es **Local-First**: puedes usar todas las funciones de escritorio y el emparejamiento por QR/Wi-Fi **sin crear cuenta y sin compartir ningún dato**.
+Cockpit is **Local-First**: you can use every desktop feature and QR/Wi-Fi mobile pairing **without creating an account and without sharing any data**.
 
-Si decides ayudar a mejorar Cockpit, eliges explícitamente qué compartir mediante **dos interruptores independientes** (ambos **apagados por defecto** hasta que los actives) y puedes inspeccionar el **JSON exacto** antes de que salga de tu PC en **Tu perfil y sesión → Privacidad** o durante la bienvenida inicial.
-
----
-
-## 1. Qué NUNCA sale de tu PC (Línea roja absoluta)
-
-Jamás recopilamos ni enviamos:
-- Tus prompts, mensajes, respuestas de IA ni cadenas de pensamiento (*thinking*).
-- Código fuente, diffs, archivos adjuntos ni capturas de pantalla.
-- Rutas locales de tu disco (`C:\Users\...`, `/home/...`), nombres de carpetas, repositorios o ramas Git.
-- Variables de entorno, claves API, cookies ni tokens de tus proveedores de IA.
-- Gasto en dinero ni vinculación entre tu cuenta opcional y tus métricas anónimas de telemetría.
+If you choose to help improve Cockpit, you explicitly pick what to share via **two independent toggles** (both **off by default** until you enable them), and you can inspect the **exact JSON payload** before it leaves your machine under **Profile & Session → Privacy** or during onboarding.
 
 ---
 
-## 2. Qué puedes elegir compartir (100% opcional)
+## 1. What NEVER Leaves Your Machine (Hard Red Line)
 
-### A. Reportes de crashes y fallos CLI (`share_crash_reports`)
-Nos ayuda a detectar y corregir errores reales rápido:
-- Versión de Cockpit, sistema operativo (`windows`/`linux`/`macos`), arquitectura (`x86_64`/`aarch64`) y rango aproximado de RAM (`8`/`16`/`32` GB).
-- Identificador aleatorio local (`install_hash`, generado en tu PC y **desvinculado de tu cuenta**).
-- Contadores agregados de fallos técnicos por: `engine` (`AGY`, `Claude`, `Codex`, `OpenCode`), categoría (`Agent`, `Delegation`, `Permission`, `Supabase`), tipo clasificado (`watchdog`, `mcp_timeout`, `quota`, `context`, etc.) y `exit_code`.
-- **Nunca** incluye mensajes crudos con rutas, argumentos ni prompts.
-
-### B. Métricas anónimas de uso, rendimiento y tokens (`share_usage_metrics`)
-Nos ayuda a calibrar el **Modo Automático**, optimizar velocidad y medir el ahorro real de tokens:
-- Identificador aleatorio local truncado (`ih`, 16 hex / 8 bytes binarios, **nunca ligado a tu correo o cuenta** y purgado automáticamente a los 2 días).
-- Bitmask compacto de funciones usadas (`fm`, 4 bytes: `modo_simple`, `modo_auto`, `relay_4g`, `roblox_explorer`, `worktrees`, etc.).
-- Salud y latencia media de herramientas MCP integradas (`th`: tupla `[tool, ok, fail, avg_ms]`).
-- Conteo de frames lentos de interfaz (`jk`).
-- **Deltas anónimos de tokens por `(engine, model_id)`** (`mt`: solo los cambios nuevos desde el último envío — `input`, `output`, `cache`, turnos, `ttft_ms`, `% cache hit`) y ahorros de filtros locales (`ts`: `cli_filter`, `fs_read_range`, compactación).
-- **Almacenamiento mínimo (`rollup` diario):** el servidor agrega los deltas directamente en contadores diarios (`cockpit_metrics.daily_*`) sin guardar filas crudas por usuario, y purga hashes temporales cada 2 días.
+We never collect or transmit:
+- Your prompts, chat messages, AI responses, or reasoning/thinking traces.
+- Source code, diffs, file attachments, or screenshots.
+- Local filesystem paths (`C:\Users\...`, `/home/...`), folder names, repository names, or Git branches.
+- Environment variables, API keys, cookies, or provider OAuth tokens.
+- Dollar spend or any link between an optional account and anonymous telemetry metrics.
 
 ---
 
-## 3. Sesión Cockpit opcional (unir PCs y teléfonos sin QR)
+## 2. What You Can Opt In to Share (100% Optional)
 
-- **Sin cuenta:** Cockpit funciona 100% local; conectas tu teléfono o laptop escaneando un QR o ingresando el código de 8 dígitos.
-- **Con cuenta opcional (Google, GitHub, Discord, Apple o Email):**
-  - Autenticación gestionada con **Supabase Auth** (PKCE en navegador o código OTP/contraseña por correo).
-  - La tabla `user_devices` está protegida con **Row-Level Security (RLS)** estricto: únicamente tu sesión autenticada puede ver, actualizar o borrar tus propios dispositivos.
-  - Solo guarda metadatos de conexión (`device_name`, `platform`, `lan_origin`, `relay_origin`, última conexión y un código OTP efímero de 2 minutos para emparejar automáticamente sin escanear QR).
-  - Una vez emparejados tus dispositivos, todo el tráfico entre PC y teléfono va cifrado extremo a extremo (**Cockpit Mesh AES-256-GCM**) sobre Wi-Fi local o tu Cloudflare Relay; **Supabase nunca ve chats ni código**.
+### A. Crash & CLI Failure Reports (`share_crash_reports`)
+Helps detect and fix real-world failures faster:
+- Cockpit version, operating system (`windows`/`linux`/`macos`), CPU architecture (`x86_64`/`aarch64`), and coarse RAM bucket (`8`/`16`/`32` GB).
+- A local random identifier (`install_hash`, generated on your PC and **unlinked from any account**).
+- Aggregated failure counters grouped by `engine` (`AGY`, `Claude`, `Codex`, `OpenCode`), category (`Agent`, `Delegation`, `Permission`, `Supabase`), classified error kind (`watchdog`, `mcp_timeout`, `quota`, `context`, etc.), and `exit_code`.
+- **Never** includes raw stderr/stdout messages, paths, CLI arguments, or prompts.
+
+### B. Anonymous Usage, Performance & Token Metrics (`share_usage_metrics`)
+Helps calibrate **Auto Mode**, improve UI responsiveness, and measure local token savings:
+- A truncated local random identifier (`ih`, 16 hex chars / 8 bytes, **never linked to your email or account** and automatically purged after 2 days).
+- A compact feature bitmask (`fm`, 4 bytes: `simple_mode`, `auto_mode`, `relay_4g`, `roblox_explorer`, `worktrees`, etc.).
+- Built-in MCP tool health and average latency (`th`: tuple `[tool, ok, fail, avg_ms]`).
+- Count of slow UI frames (`jk`).
+- **Anonymous token deltas per `(engine, model_id)`** (`mt`: only new deltas since the last upload — `input`, `output`, `cache`, turns, `ttft_ms`, cache-hit %) plus local filter savings (`ts`: `cli_filter`, `fs_read_range`, compaction).
+- **Minimal retention (daily rollup):** the server aggregates deltas directly into daily counters (`cockpit_metrics.daily_*`) without storing raw per-user rows, and purges temporary hashes every 2 days.
+
+---
+
+## 3. Optional Cockpit Account (Pair PCs & Phones Without QR)
+
+- **No account required:** Cockpit works 100% locally; connect your phone or laptop by scanning a QR code or entering the 8-digit pairing code.
+- **With an optional self-hosted account (Google, GitHub, Discord, Apple, or Email):**
+  - Authentication is handled via **Supabase Auth** (browser PKCE or email OTP/password).
+  - The `user_devices` table enforces strict **Row-Level Security (RLS)**: only your authenticated session can view, update, or delete your own devices.
+  - Stores only connection metadata (`device_name`, `platform`, `lan_origin`, `relay_origin`, last seen timestamp, and an ephemeral 2-minute OTP code for automatic pairing without scanning a QR).
+  - Once devices are paired, all traffic between PC and phone is end-to-end encrypted (**Cockpit Mesh AES-256-GCM**) over local Wi-Fi or your self-hosted Cloudflare Relay; **Supabase never sees chats or code**.

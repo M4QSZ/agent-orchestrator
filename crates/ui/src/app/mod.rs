@@ -47,7 +47,7 @@ use orchestrator_runtime::{
 };
 
 use crate::catalog::{
-    ActiveModel, MODELS, all_models_with_discovered, compact_model_label, effort_label,
+    ActiveModel, all_models_with_discovered, compact_model_label, effort_label,
     fmt_tokens, fmt_tokens_short,
     kind_accent, kind_short, model_hover_spec, model_hover_tooltip, resolve_active_model,
 };
@@ -73,6 +73,7 @@ mod changes_panel_diff;
 mod chat_timeline;
 mod cloud_privacy_ui;
 mod cockpit_button;
+mod license_ui;
 mod compare_blind;
 mod composer;
 mod composer_banners;

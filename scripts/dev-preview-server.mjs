@@ -27,17 +27,58 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
   ".md": "text/plain; charset=utf-8",
 };
 
-function serveFile(res, filePath) {
+function serveFile(req, res, filePath) {
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-  fs.createReadStream(filePath).pipe(res);
+  const mime = MIME_TYPES[ext] || "application/octet-stream";
+  const stat = fs.statSync(filePath);
+  const range = req.headers.range;
+  if (range && (ext === ".mp4" || ext === ".webm")) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+      if (start <= end && start < stat.size) {
+        res.writeHead(206, {
+          "Content-Type": mime,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+          "Content-Length": end - start + 1,
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    }
+    res.end("Internal Server Error");
+  });
+  res.writeHead(200, {
+    "Content-Type": mime,
+    "Accept-Ranges": "bytes",
+    "Content-Length": stat.size,
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {
-  const urlPath = (req.url || "/").split("?")[0];
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
 
   if (urlPath === "/health") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -47,7 +88,7 @@ const server = http.createServer((req, res) => {
 
   if (urlPath === "/observatory" || urlPath === "/observatory/") {
     if (fs.existsSync(OBSERVATORY_HTML)) {
-      serveFile(res, OBSERVATORY_HTML);
+      serveFile(req, res, OBSERVATORY_HTML);
       return;
     }
   }
@@ -59,7 +100,7 @@ const server = http.createServer((req, res) => {
     fs.existsSync(webCandidate) &&
     fs.statSync(webCandidate).isFile()
   ) {
-    serveFile(res, webCandidate);
+    serveFile(req, res, webCandidate);
     return;
   }
 

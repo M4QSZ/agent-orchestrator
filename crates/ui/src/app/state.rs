@@ -24,6 +24,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) terminal_scroll: ScrollHandle,
     pub(in crate::app) terminal_poll_task: Option<Task<()>>,
     pub(in crate::app) terminal_notice: Option<String>,
+    pub(in crate::app) terminal_history: Vec<String>,
+    pub(in crate::app) terminal_history_idx: Option<usize>,
     pub(in crate::app) preview_targets: Vec<orchestrator_runtime::live_preview::PreviewTarget>,
     pub(in crate::app) preview_snapshot_path: Option<PathBuf>,
     pub(in crate::app) preview_selected_label: Option<String>,
@@ -182,6 +184,11 @@ pub struct AgentCockpitApp {
     pub(in crate::app) profile_name_input: Entity<InputState>,
     pub(in crate::app) profile_email_input: Entity<InputState>,
     pub(in crate::app) profile_notice: Option<String>,
+    // Hybrid Ed25519 License Key (`ckpt2`) & Managed Voice/Credits entitlements
+    pub(in crate::app) license_state: orchestrator_runtime::license::StoredLicense,
+    pub(in crate::app) license_key_input: Entity<InputState>,
+    pub(in crate::app) license_busy: bool,
+    pub(in crate::app) license_notice: Option<String>,
     // Optional Cockpit Cloud Session (Supabase Auth) + Privacy-first Telemetry
     pub(in crate::app) cloud_config: orchestrator_runtime::cloud_session::SupabaseConfig,
     pub(in crate::app) cloud_session: Option<orchestrator_runtime::cloud_session::CloudSession>,

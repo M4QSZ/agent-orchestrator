@@ -96,6 +96,8 @@ final class CockpitStore: ObservableObject {
     @Published var pendingDeviceRequest: DeviceRequest?
     @Published var showLocalAiKeySheet = false
     @Published var localAiKeyOpenAfterSave = true
+    @Published var showLiveVoiceSettingsSheet = false
+    @Published var liveVoiceAutoStartAfterSave = false
     @Published var liveDiff: MobileDiffSnapshot?
     @Published var isLoadingDiff = false
     @Published var toastMessage: String?
@@ -646,6 +648,63 @@ final class CockpitStore: ObservableObject {
         composerText = ""
         statusBanner = "Enviando mensaje…"
         Task { await refreshNow() }
+    }
+
+    /// Envía un prompt invocado por Voz en Vivo (`dispatch_to_cockpit`), respetando el modelo/esfuerzo/perfil
+    /// seleccionado por el usuario (o IA local si está activo ese modo).
+    func dispatchFromLiveVoice(prompt: String, modelOverride: String?, newChat: Bool) -> [String: Any] {
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return ["ok": false, "error": "Empty prompt"] }
+        if localAiMode {
+            if newChat { startNewLocalChat() }
+            sendLocalAi(clean)
+            return ["ok": true, "target": "local_ai"]
+        }
+        guard let target = node else {
+            return ["ok": false, "error": "No hay PC conectada ni modo IA local activo."]
+        }
+        let thread: String
+        if newChat {
+            thread = UUID().uuidString.lowercased()
+            selectedThreadId = thread
+        } else if let sel = selectedThreadId {
+            thread = sel
+        } else {
+            thread = UUID().uuidString.lowercased()
+            selectedThreadId = thread
+        }
+        let effectiveModel = modelOverride ?? selectedModelId
+        let item = OutboxPrompt(
+            id: UUID().uuidString.lowercased(),
+            thread: thread,
+            text: clean,
+            project: selectedProjectFilter,
+            model: effectiveModel,
+            effort: selectedEffort == "auto" ? nil : selectedEffort,
+            profile: selectedProfile == "SafeReadOnly" ? nil : selectedProfile
+        )
+        var queue = store.loadOutbox(for: target.url)
+        queue.append(item)
+        store.saveOutbox(queue, for: target.url)
+        statusBanner = "Enviando desde Voz en Vivo…"
+        Task { await refreshNow() }
+        return [
+            "ok": true,
+            "thread_id": thread,
+            "model": effectiveModel ?? "selected",
+        ]
+    }
+
+    func liveVoiceStatusPayload() -> [String: Any] {
+        [
+            "ok": true,
+            "connected_pc": node != nil && isConnected,
+            "local_ai_mode": localAiMode,
+            "host": node?.displayHost ?? "",
+            "active_thread_title": activeThread?.title ?? "",
+            "is_running": isRunning,
+            "selected_model": selectedModelLabel ?? selectedModelId ?? "auto",
+        ]
     }
 
     func requestNotificationPermissionIfNeeded() {

@@ -83,17 +83,23 @@ pub fn heuristic_baseline(
     let cost_tier = classify_cost_tier(kind, model_id, is_free_hint);
 
     let (coding, reasoning, speed, vision, default_ctx_k) =
-        if lower.contains("opus-5-5") || lower == "opus" {
+        if lower.contains("opus-5-5")
+            || lower == "opus"
+            || (lower.contains("opus") && !lower.contains("opus-4-"))
+        {
             (96.0, 96.0, 56.0, true, 1000)
         } else if lower.contains("gpt-6.2-astra") {
             (96.0, 97.0, 52.0, true, 272)
         } else if lower.contains("fable") {
             (93.0, 97.0, 48.0, true, 1000)
-        } else if lower.contains("gemini-4-carbon") {
+        } else if lower.contains("gemini-4-carbon") || lower == "gemini-pro-orchestrator" {
             (95.0, 96.0, 82.0, true, 1000)
         } else if lower.contains("orchestrator-neon") || lower.contains("gemini-4-neon") {
             (94.0, 93.0, 84.0, true, 1000)
-        } else if lower.contains("orchestrator-g1-pro") || lower.contains("gemini-4-argon") {
+        } else if lower.contains("orchestrator-argon")
+            || lower.contains("orchestrator-g1-pro")
+            || lower.contains("gemini-4-argon")
+        {
             (93.0, 95.0, 68.0, true, 1000)
         } else if lower.contains("gpt-6.2-sol") {
             (94.0, 92.0, 87.0, true, 500)

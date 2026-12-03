@@ -198,3 +198,87 @@ openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
     assert!(!disconnected.iter().any(|m| m.id.starts_with("github-copilot/")));
     assert!(!disconnected.iter().any(|m| m.id.starts_with("google/")));
 }
+
+#[test]
+fn parses_claude_model_catalog_filters_overflow_and_resolves_alias_targets() {
+    let raw = r#"{
+      "version": 2,
+      "fetchedAt": 1795131849683,
+      "catalog": {
+        "surface": "cc",
+        "config": {
+          "models": [
+            {
+              "id": "claude-opus-6",
+              "name": "Opus 6",
+              "section": "main",
+              "runtime": { "max_input_tokens": 1000000, "effort_levels": ["low", "medium", "high", "xhigh", "max"] }
+            },
+            {
+              "id": "claude-fable-5-2",
+              "name": "Fable 5.2",
+              "section": "main",
+              "billing": "usage_credits",
+              "runtime": { "max_input_tokens": 1000000, "effort_levels": ["medium", "high", "max"] }
+            },
+            {
+              "id": "claude-opus-4-6",
+              "name": "Opus 4.6",
+              "section": "overflow",
+              "runtime": { "max_input_tokens": 1000000, "effort_levels": ["low", "high"] }
+            }
+          ],
+          "provider_alias_targets": {
+            "opus": { "default": "claude-opus-6" }
+          }
+        }
+      }
+    }"#;
+    let parsed = parse_claude_model_catalog_json(raw);
+    assert!(has_authoritative_discovery(AgentKind::ClaudeCode, &parsed));
+    assert!(parsed.iter().any(|m| m.id == "claude-opus-6" && m.efforts.contains(&"xhigh".to_string())));
+    assert!(parsed.iter().any(|m| m.id == "claude-fable-5-2" && m.hint.contains("Créditos de uso")));
+    assert!(!parsed.iter().any(|m| m.id == "claude-opus-4-6"));
+    let opus_alias = parsed.iter().find(|m| m.id == "opus").unwrap();
+    assert!(opus_alias.hint.contains("Opus 6"));
+
+    // Without cache/model-catalog, alias-only fallback is NOT authoritative.
+    let dir = tempfile::tempdir().unwrap();
+    let fallback = parse_claude_discovered_models(Some(dir.path()));
+    assert!(!has_authoritative_discovery(AgentKind::ClaudeCode, &fallback));
+
+    // When cache/model-catalog/*.json exists, surface "cc" wins and is authoritative.
+    let catalog_dir = dir.path().join("cache").join("model-catalog");
+    std::fs::create_dir_all(&catalog_dir).unwrap();
+    std::fs::write(catalog_dir.join("user-cc.json"), raw).unwrap();
+    let live = parse_claude_discovered_models(Some(dir.path()));
+    assert!(has_authoritative_discovery(AgentKind::ClaudeCode, &live));
+    assert_eq!(
+        resolve_live_engine_model(AgentKind::ClaudeCode, &live, false).as_deref(),
+        Some("claude-opus-6")
+    );
+}
+
+#[test]
+fn agy_parser_tags_claude_models_and_resolves_live_models_without_retired_ids() {
+    let sample = "\
+Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+";
+    let list = parse_agy_models_output(sample);
+    assert!(has_authoritative_discovery(AgentKind::Antigravity, &list));
+    let opus = list.iter().find(|m| m.id == "claude-opus-5-5").unwrap();
+    assert_eq!(opus.label, "Opus 5.5 (AGY)");
+    assert_eq!(
+        resolve_live_engine_model(AgentKind::Antigravity, &list, true).as_deref(),
+        Some("gemini-4-hydrogen-medium")
+    );
+    assert_eq!(
+        resolve_live_engine_model(AgentKind::Antigravity, &list, false).as_deref(),
+        Some("gemini-4-neon-high")
+    );
+}

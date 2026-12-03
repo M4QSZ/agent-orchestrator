@@ -49,6 +49,131 @@ fn path() -> PathBuf {
     app_data_dir().join("custom-models.json")
 }
 
+/// Devuelve `true` cuando `discovered` contiene una instantánea autoritativa en vivo
+/// del catálogo del motor `kind` (de modo que debe sustituir al catálogo estático de respaldo).
+pub fn has_authoritative_discovery(kind: AgentKind, discovered: &[DiscoveredModel]) -> bool {
+    discovered.iter().any(|dm| {
+        dm.kind == kind
+            && match kind {
+                AgentKind::Antigravity => dm.source == "agy-cli",
+                AgentKind::CodexCli => dm.source == "codex-cache",
+                AgentKind::ClaudeCode => dm.source == "claude-catalog",
+                AgentKind::OpenCode => dm.source == "opencode-cli",
+            }
+    })
+}
+
+/// Convierte un [`DiscoveredModel`] al identificador concreto que espera su CLI
+/// (en Antigravity añade `-<effort>` cuando el modelo expone niveles de esfuerzo).
+pub fn concrete_cli_model_id(dm: &DiscoveredModel, preferred_effort: Option<&str>) -> String {
+    if dm.kind == AgentKind::Antigravity
+        && !dm.efforts.is_empty()
+        && !dm.id.to_ascii_lowercase().contains("orchestrator")
+    {
+        let suffix = preferred_effort
+            .filter(|pref| dm.efforts.iter().any(|e| e.eq_ignore_ascii_case(pref)))
+            .or_else(|| dm.efforts.iter().find(|e| *e == "medium").map(String::as_str))
+            .or_else(|| dm.efforts.first().map(String::as_str))
+            .unwrap_or("medium");
+        return format!("{}-{suffix}", dm.id);
+    }
+    dm.id.clone()
+}
+
+/// Elige un modelo concreto y disponible en vivo para `kind` a partir de `discovered`.
+/// Cuando `prefer_fast` es `true`, prioriza rutas ligeras/rápidas o `$0`.
+pub fn resolve_live_engine_model(
+    kind: AgentKind,
+    discovered: &[DiscoveredModel],
+    prefer_fast: bool,
+) -> Option<String> {
+    let pool: Vec<&DiscoveredModel> = discovered
+        .iter()
+        .filter(|dm| {
+            dm.kind == kind
+                && !dm.id.trim().is_empty()
+                && !dm.id.starts_with("opencode-go/")
+                && !dm.id.eq_ignore_ascii_case("groq/qwen/qwen3.8-27b")
+        })
+        .collect();
+    if pool.is_empty() {
+        return None;
+    }
+
+    let find_needle = |needle: &str| -> Option<&DiscoveredModel> {
+        pool.iter()
+            .copied()
+            .find(|dm| dm.id.to_ascii_lowercase().contains(needle))
+    };
+
+    let chosen = match kind {
+        AgentKind::Antigravity => {
+            let needles: &[&str] = if prefer_fast {
+                &["flash", "hydrogen", "neon", "carbon"]
+            } else {
+                &["neon", "carbon", "hydrogen", "flash"]
+            };
+            needles
+                .iter()
+                .find_map(|n| find_needle(n))
+                .or_else(|| {
+                    pool.iter()
+                        .copied()
+                        .find(|dm| !dm.id.to_ascii_lowercase().contains("orchestrator"))
+                })
+                .or_else(|| pool.first().copied())
+        }
+        AgentKind::CodexCli => {
+            let needles: &[&str] = if prefer_fast {
+                &["luna", "mini", "nano", "sol"]
+            } else {
+                &["sol", "astra", "terra", "luna"]
+            };
+            needles
+                .iter()
+                .find_map(|n| find_needle(n))
+                .or_else(|| pool.first().copied())
+        }
+        AgentKind::ClaudeCode => {
+            let needles: &[&str] = if prefer_fast {
+                &["haiku", "sonnet", "opus"]
+            } else {
+                &["sonnet", "opus", "haiku"]
+            };
+            needles
+                .iter()
+                .find_map(|n| {
+                    pool.iter().copied().find(|dm| {
+                        dm.source == "claude-catalog" && dm.id.to_ascii_lowercase().contains(n)
+                    })
+                })
+                .or_else(|| needles.iter().find_map(|n| find_needle(n)))
+                .or_else(|| pool.first().copied())
+        }
+        AgentKind::OpenCode => {
+            let zen_free: Vec<&DiscoveredModel> = pool
+                .iter()
+                .copied()
+                .filter(|dm| dm.is_free && dm.id.starts_with("opencode/"))
+                .collect();
+            let preferred_zen = ["deepseek", "flash", "big-pickle", "lightning"]
+                .iter()
+                .find_map(|n| {
+                    zen_free
+                        .iter()
+                        .copied()
+                        .find(|dm| dm.id.to_ascii_lowercase().contains(n))
+                })
+                .or_else(|| zen_free.first().copied());
+            preferred_zen
+                .or_else(|| pool.iter().copied().find(|dm| dm.is_free))
+                .or_else(|| pool.first().copied())
+        }
+    }?;
+
+    Some(concrete_cli_model_id(chosen, Some("medium")))
+}
+
 /// Ruta al archivo `discovered-models.json`.
 pub fn discovered_path() -> PathBuf {
     app_data_dir().join("discovered-models.json")

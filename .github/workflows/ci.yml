@@ -34,8 +34,38 @@ jobs:
       - name: Run core & runtime unit tests
         run: cargo test -p orchestrator-core -p orchestrator-runtime --lib
 
-      - name: Run desktop UI unit tests
-        run: cargo test -p orchestrator-ui --lib --no-run && cargo check -p orchestrator-ui
+      - name: Run desktop UI unit tests (compile check)
+        run: cargo test -p orchestrator-ui --bins --no-run && cargo check -p orchestrator-ui
+
+  license-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Rust dependency licenses
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build Android debug APK
+        working-directory: android
+        run: gradle assembleDebug
 
   web-and-scripts:
     runs-on: ubuntu-latest
@@ -49,5 +79,5 @@ jobs:
       - name: Syntax-check JS/MJS scripts
         run: npm run lint
 
-      - name: Run web showcase tests
-        run: node --test web/showcase_logic.test.mjs
+      - name: Run web showcase & relay logic tests
+        run: node --test web/showcase_logic.test.mjs scripts/relay-worker/relay_logic.test.mjs

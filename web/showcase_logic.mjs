@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Lógica pura del escaparate interactivo y centro de descargas de Cockpit.
  * Desacoplada del DOM para poder probarse con `node:test` de forma determinista.
  */
@@ -174,81 +174,42 @@ export const SCENARIOS = {
   },
 };
 
+export const SHOWCASE_THEMES = Object.freeze([
+  "cockpit-graphite", "tokyo-night", "catppuccin-mocha",
+  "rose-pine", "everforest-dark", "paper-light",
+]);
+
+export function resolveShowcaseMedia(themeId = SHOWCASE_THEMES[0], viewMode = "both") {
+  const id = SHOWCASE_THEMES.includes(themeId) ? themeId : SHOWCASE_THEMES[0];
+  const mode = ["desktop", "phone", "simple"].includes(viewMode) ? viewMode : "both";
+  return {
+    desktop: mode === "phone" ? null : `/images/desktop-${mode === "simple" ? "simple-mode" : id}.jpg`,
+    mobile: mode === "both" || mode === "phone" ? `/images/mobile-${id}.png` : null,
+    desktopFallback: "/images/cockpit-windows-demo.jpg",
+    mobileFallback: "/images/mobile-cockpit-graphite.png",
+  };
+}
+
+const repository = "https://github.com/M4QSZ/agent-orchestrator";
+const scripts = "https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts";
+const unixInstall = `curl -fsSL ${scripts}/install.sh | sh`;
+
+function release(id, name, artifact, command) {
+  return { id, name, artifact, command, releaseUrl: `${repository}/releases/latest/download/${artifact}` };
+}
+
 export const PLATFORMS = {
-  windows: {
-    id: "windows",
-    name: "Windows",
-    subtitle: "Windows 10 / 11 (x64)",
-    artifact: "Cockpit-windows-x86_64.zip",
-    size: "Binario nativo Rust + GPUI",
-    releaseUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    downloadLabel: "Ver versiones para Windows",
-    allReleasesUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    command: "git clone https://github.com/M4QSZ/agent-orchestrator.git && cd agent-orchestrator && cargo build --release -p orchestrator-ui",
-    notes: [
-      "Incluye bandeja del sistema (^), instancia única y cero ventanas cmd visibles.",
-      "Compatible con Roblox Studio Explorer en vivo, Blender MCP y control de PC nativo.",
-    ],
-  },
+  windows: release("windows", "Windows", "Cockpit-windows-x86_64.zip", `irm ${scripts}/install.ps1 | iex`),
   macos: {
-    id: "macos",
-    name: "macOS",
-    subtitle: "Apple Silicon (arm64) e Intel",
-    artifact: "Cockpit-macos-arm64.tar.gz",
-    size: "App bundle nativo (.app) + Metal",
-    releaseUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    downloadLabel: "Ver versiones para macOS",
-    allReleasesUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    command: "bash scripts/setup-macos.sh",
-    notes: [
-      "Crea ~/Applications/Cockpit.app con permisos de micrófono y red local.",
-      "Antisuspensión nativa con caffeinate, voz con afplay/sox e instancia única.",
-    ],
+    ...release("macos", "macOS", "Cockpit-macos-arm64.dmg", unixInstall),
+    caskUrl: `${repository}/blob/main/scripts/homebrew/cockpit.rb`,
+    quarantineCommand: "xattr -dr com.apple.quarantine /Applications/Cockpit.app",
   },
-  linux: {
-    id: "linux",
-    name: "Linux",
-    subtitle: "Ubuntu / Debian / Arch / Fedora (Wayland y X11)",
-    artifact: "Cockpit-linux-x86_64.tar.gz",
-    size: "Binario nativo Rust + Vulkan/Wayland",
-    releaseUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    downloadLabel: "Ver versiones para Linux",
-    allReleasesUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    command: "bash scripts/setup-linux.sh",
-    notes: [
-      "Instala dependencias Vulkan/Wayland/X11, escritorio .desktop y servicio remoto.",
-      "Incluye captura nativa (grim/scrot), audio (arecord/paplay) y bloqueo de instancia única.",
-    ],
-  },
-  android: {
-    id: "android",
-    name: "Android",
-    subtitle: "Android 8.0+ (Kotlin + Jetpack Compose)",
-    artifact: "CockpitMobile-release.apk",
-    downloadLabel: "Ver versiones para Android",
-    size: "App nativa Kotlin · 0 dependencias cloud",
-    releaseUrl: "https://github.com/M4QSZ/agent-orchestrator/releases/latest",
-    allReleasesUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    command: "cd android && ./gradlew assembleRelease",
-    notes: [
-      "Cifrado AES-256-GCM E2EE, escaneo QR, cambio automático Wi-Fi ↔ 4G y voz nativa.",
-      "Incluye modo IA directa en el teléfono (OpenRouter / Gemini) sin encender el PC.",
-    ],
-  },
+  linux: release("linux", "Linux", "Cockpit-linux-x86_64.tar.gz", unixInstall),
+  android: release("android", "Android", "Cockpit-android-debug.apk", "cd android && ./gradlew assembleDebug"),
   ios: {
-    id: "ios",
-    name: "iOS",
-    subtitle: "iOS 16+ (Swift 5.9 + SwiftUI + CryptoKit)",
-    artifact: "CockpitMobile.xcodeproj (XcodeGen)",
-    downloadLabel: "Ver proyecto iOS",
-    size: "App nativa SwiftUI · 0 dependencias externas",
-    releaseUrl: "https://github.com/M4QSZ/agent-orchestrator/tree/main/ios",
-    allReleasesUrl: "https://github.com/M4QSZ/agent-orchestrator/releases",
-    command: "cd ios && brew install xcodegen && xcodegen generate && open CockpitMobile.xcodeproj",
-    notes: [
-      "Paridad 1:1 con Android: Keychain, CryptoKit AES-GCM, LAN UDP, QR y dictado SFSpeechRecognizer.",
-      "Verificada automáticamente en GitHub Actions sobre macos-latest.",
-    ],
+    id: "ios", name: "iOS", artifact: "CockpitMobile.xcodeproj + Mobile Web PWA",
+    command: "cd ios && xcodegen generate", releaseUrl: `${repository}/tree/main/ios`,
   },
 };
 

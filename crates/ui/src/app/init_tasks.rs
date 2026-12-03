@@ -38,6 +38,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 .await;
             let mut fast_tick = false;
             let mut last_quota_refresh = std::time::Instant::now();
+            let mut last_models_refresh = std::time::Instant::now();
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
                 .unwrap_or_else(std::time::Instant::now);
@@ -141,10 +142,19 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if should_refresh_quotas {
                     last_quota_refresh = std::time::Instant::now();
                 }
+                let should_refresh_models = !crate::showcase_mode()
+                    && !hidden_after
+                    && last_models_refresh.elapsed() >= std::time::Duration::from_secs(1800);
+                if should_refresh_models {
+                    last_models_refresh = std::time::Instant::now();
+                }
                 let ok = weak_self
                     .update(cx, |this, cx| {
                         if should_refresh_quotas {
                             this.refresh_all_accounts_telemetry(cx);
+                        }
+                        if should_refresh_models {
+                            this.sync_discovered_models_async(cx);
                         }
                         let procs_changed = if let Some(procs) = active_procs {
                             let changed = this.active_processes != procs;

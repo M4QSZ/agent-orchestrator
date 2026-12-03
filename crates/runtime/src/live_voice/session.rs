@@ -11,8 +11,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::audio::AudioEngine;
 use super::protocol::{
-    ServerDirective, build_audio_chunk_message, build_audio_stream_end_message,
-    build_setup_message, build_tool_response_message, build_ws_url, parse_server_message,
+    LiveVoiceAuth, ServerDirective, build_audio_chunk_message, build_audio_stream_end_message,
+    build_setup_message, build_tool_response_message, build_ws_url_for_auth, parse_server_message,
     redact_api_key,
 };
 use super::tools::spawn_live_tool;
@@ -47,11 +47,26 @@ impl Drop for LiveVoiceHandle {
 }
 
 /// Arranca una sesión nativa de Voz en Vivo en un hilo ligero con runtime Tokio propio (~20 MB RAM).
+/// Usa clave BYOK (`GEMINI_API_KEY`) si está configurada; de lo contrario solicita un token efímero
+/// gestionado mediante la licencia `ckpt2` activa de Cockpit Cloud/Pro/Teams.
 pub fn start_session(
     cfg: LiveVoiceConfig,
     ctx: LiveVoiceContext,
 ) -> Result<LiveVoiceHandle, String> {
-    let (api_key, _source) = resolve_api_key(&cfg)?;
+    let byok_key = resolve_api_key(&cfg).ok().map(|(k, _)| k);
+    let managed_lic = if byok_key.is_none() {
+        let lic = crate::license::load_license();
+        if lic.can_use_managed_voice() {
+            Some(lic)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if byok_key.is_none() && managed_lic.is_none() {
+        return Err(resolve_api_key(&cfg).unwrap_err());
+    }
     RUSTLS_INIT.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
@@ -70,7 +85,7 @@ pub fn start_session(
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
                 return;
             };
-            rt.block_on(run_session_loop(cfg, api_key, ctx, cmd_rx, ev_tx));
+            rt.block_on(run_session_loop(cfg, byok_key, managed_lic, ctx, cmd_rx, ev_tx));
         })
         .map_err(|e| format!("No se pudo iniciar el hilo de Voz en Vivo: {e}"))?;
 
@@ -79,17 +94,51 @@ pub fn start_session(
 
 async fn run_session_loop(
     mut cfg: LiveVoiceConfig,
-    api_key: String,
+    byok_key: Option<String>,
+    managed_lic: Option<crate::license::StoredLicense>,
     initial_ctx: LiveVoiceContext,
     cmd_rx: flume::Receiver<LiveVoiceCommand>,
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Connecting));
+    let (mut auth, mut managed_session_info) = if let Some(key) = byok_key {
+        (LiveVoiceAuth::ApiKey(key), None)
+    } else if let Some(lic) = managed_lic {
+        match crate::license::request_managed_voice_token(&lic) {
+            Ok(grant) => {
+                if !grant.model.trim().is_empty() {
+                    cfg.model = grant.model.clone();
+                }
+                let sid = grant.session_id.clone();
+                (
+                    LiveVoiceAuth::EphemeralToken {
+                        token: grant.auth_token,
+                        ws_endpoint: grant.ws_endpoint,
+                        session_id: grant.session_id,
+                    },
+                    Some((lic, sid, std::time::Instant::now())),
+                )
+            }
+            Err(err) => {
+                let _ = ev_tx.send(LiveVoiceEvent::Error(err));
+                let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+                return;
+            }
+        }
+    } else {
+        let _ = ev_tx.send(LiveVoiceEvent::Error("Falta GEMINI_API_KEY (BYOK) o licencia Cockpit Cloud/Pro.".into()));
+        let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+        return;
+    };
+
     let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(64);
     let initial_mic_on = cfg.mode == LiveVoiceMode::Continuous;
     let audio = match AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard) {
         Ok(engine) => engine,
         Err(err) => {
+            if let Some((lic, sid, started)) = managed_session_info {
+                crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());
+            }
             let _ = ev_tx.send(LiveVoiceEvent::Error(err));
             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
             return;
@@ -104,7 +153,7 @@ async fn run_session_loop(
     loop {
         let outcome = run_single_ws(
             &mut cfg,
-            &api_key,
+            &auth,
             &audio,
             &shared_ctx,
             &mut mic_active,
@@ -122,20 +171,55 @@ async fn run_session_loop(
                 if reconnects > MAX_RESUMPTION_RECONNECTS {
                     let _ = ev_tx.send(LiveVoiceEvent::Error("Se alcanzó el máximo de reconexiones de Voz en Vivo.".into()));
                     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
-                    return;
+                    break;
                 }
                 let _ = ev_tx.send(LiveVoiceEvent::Notice(format!("Reconectando sesión ({reason})…")));
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Connecting));
+
+                // Managed Voice ephemeral tokens are short-lived (<=5m) for zero-subsidy security:
+                // settle the previous lease and mint a fresh token before reconnecting.
+                if let Some((lic, prev_sid, prev_started)) = managed_session_info.take() {
+                    crate::license::report_managed_voice_usage(&lic, &prev_sid, prev_started.elapsed().as_secs());
+                    let refreshed_lic = crate::license::load_license();
+                    let next_lic = if refreshed_lic.has_token() { refreshed_lic } else { lic };
+                    match crate::license::request_managed_voice_token(&next_lic) {
+                        Ok(grant) => {
+                            if !grant.model.trim().is_empty() {
+                                cfg.model = grant.model.clone();
+                            }
+                            let sid = grant.session_id.clone();
+                            auth = LiveVoiceAuth::EphemeralToken {
+                                token: grant.auth_token,
+                                ws_endpoint: grant.ws_endpoint,
+                                session_id: grant.session_id,
+                            };
+                            managed_session_info = Some((next_lic, sid, std::time::Instant::now()));
+                        }
+                        Err(err) => {
+                            let _ = ev_tx.send(LiveVoiceEvent::Error(err));
+                            let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+                            audio.clear_playback();
+                            return;
+                        }
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(450)).await;
             }
             ConnOutcome::Fatal(err) => {
-                let _ = ev_tx.send(LiveVoiceEvent::Error(redact_api_key(&err, &api_key)));
+                let _ = ev_tx.send(LiveVoiceEvent::Error(redact_api_key(&err, auth.secret())));
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+                if let Some((lic, sid, started)) = managed_session_info.take() {
+                    crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());
+                }
+                audio.clear_playback();
                 return;
             }
         }
     }
 
+    if let Some((lic, sid, started)) = managed_session_info.take() {
+        crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());
+    }
     audio.clear_playback();
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));
 }
@@ -149,7 +233,7 @@ enum ConnOutcome {
 #[allow(clippy::too_many_arguments)]
 async fn run_single_ws(
     cfg: &mut LiveVoiceConfig,
-    api_key: &str,
+    auth: &LiveVoiceAuth,
     audio: &AudioEngine,
     shared_ctx: &Arc<Mutex<LiveVoiceContext>>,
     mic_active: &mut bool,
@@ -158,7 +242,7 @@ async fn run_single_ws(
     cmd_rx: &flume::Receiver<LiveVoiceCommand>,
     ev_tx: &flume::Sender<LiveVoiceEvent>,
 ) -> ConnOutcome {
-    let url = build_ws_url(api_key);
+    let url = build_ws_url_for_auth(auth);
     let (ws_stream, _) = match tokio_tungstenite::connect_async(&url).await {
         Ok(pair) => pair,
         Err(e) => return ConnOutcome::Fatal(format!("Conexión Gemini Live falló: {e}")),

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import {
   SCENARIOS,
   PLATFORMS,
+  SHOWCASE_THEMES,
+  resolveShowcaseMedia,
   detectPlatformFromUA,
   buildSimulatedReply,
   validateBetaEmail,
   extractTimelineNodes,
 } from "./showcase_logic.mjs";
-import { validatePricingRequest } from "./pricing.js";
+import { PLANS, PLAN_PRICES, validatePricingRequest } from "./pricing.js";
 
 test("detectPlatformFromUA maps desktop and mobile user agents accurately", () => {
   assert.equal(detectPlatformFromUA("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "windows");
@@ -43,6 +45,21 @@ test("validateBetaEmail accepts valid emails and rejects malformed values", () =
   assert.equal(validateBetaEmail(""), false);
 });
 
+test("resolveShowcaseMedia returns real desktop and mobile capture paths with safe fallbacks", () => {
+  assert.equal(SHOWCASE_THEMES.length, 6);
+  const both = resolveShowcaseMedia("tokyo-night", "both");
+  assert.equal(both.desktop, "/images/desktop-tokyo-night.jpg");
+  assert.equal(both.mobile, "/images/mobile-tokyo-night.png");
+  const simple = resolveShowcaseMedia("tokyo-night", "simple");
+  assert.equal(simple.desktop, "/images/desktop-simple-mode.jpg");
+  assert.equal(simple.mobile, null);
+  const phone = resolveShowcaseMedia("unknown-theme", "phone");
+  assert.equal(phone.desktop, null);
+  assert.equal(phone.mobile, "/images/mobile-cockpit-graphite.png");
+  assert.match(PLATFORMS.macos.artifact, /\.dmg$/);
+  assert.match(PLATFORMS.windows.command, /install\.ps1/);
+});
+
 test("extractTimelineNodes extracts user prompt markers and Explorer pill stays hidden outside Roblox", () => {
   const nodes = extractTimelineNodes(SCENARIOS.code.turns);
   assert.equal(nodes.length, 3);
@@ -51,15 +68,30 @@ test("extractTimelineNodes extracts user prompt markers and Explorer pill stays 
   assert.equal(SCENARIOS.roblox.showExplorerPill, true);
 });
 
-test("validatePricingRequest validates USDT auto and manual Venezuela payment references", () => {
-  assert.equal(validatePricingRequest({ email: "bad", rail: "usdt_auto", reference: "" }).ok, false);
+test("validatePricingRequest validates 5-tier catalog, PayPal, USDT, and Binance Pay ID rails", () => {
+  assert.deepEqual(
+    PLANS.map((p) => p.id),
+    ["free", "cloud", "pro", "teams", "topup"],
+  );
+  assert.equal(PLAN_PRICES.cloud_monthly.usd, 8);
+  assert.equal(PLAN_PRICES.cloud_yearly.usd, 69);
+  assert.equal(PLAN_PRICES.pro_monthly.usd, 19);
+  assert.equal(PLAN_PRICES.pro_yearly.usd, 169);
+  assert.equal(PLAN_PRICES.teams_monthly.usd, 29);
+  assert.equal(PLAN_PRICES.teams_yearly.usd, 279);
+  assert.equal(PLAN_PRICES.topup_voice_150.usd, 10);
+
+  assert.equal(validatePricingRequest({ email: "bad", rail: "paypal_kofi", reference: "" }).ok, false);
+  const paypal = validatePricingRequest({ email: "dev@cockpit.app", rail: "paypal_kofi", reference: "" });
+  assert.equal(paypal.ok, true);
+  assert.match(paypal.orderId, /^ord_/);
+
   const usdt = validatePricingRequest({ email: "dev@cockpit.app", rail: "usdt_auto", reference: "" });
   assert.equal(usdt.ok, true);
-  assert.match(usdt.orderId, /^ord_/);
 
-  const missingRef = validatePricingRequest({ email: "dev@cockpit.app", rail: "pago_movil", reference: "12" });
+  const missingRef = validatePricingRequest({ email: "dev@cockpit.app", rail: "binance_p2p", reference: "12" });
   assert.equal(missingRef.ok, false);
-  const validPm = validatePricingRequest({ email: "dev@cockpit.app", rail: "pago_movil", reference: "482910" });
-  assert.equal(validPm.ok, true);
-  assert.equal(validPm.reference, "482910");
+  const validBp = validatePricingRequest({ email: "dev@cockpit.app", rail: "binance_p2p", reference: "29481099" });
+  assert.equal(validBp.ok, true);
+  assert.equal(validBp.reference, "29481099");
 });

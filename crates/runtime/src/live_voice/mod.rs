@@ -199,4 +199,9 @@ pub fn mask_api_key(key: &str) -> String {
     format!("{prefix}••••{suffix}")
 }
 
+/// True when either a BYOK `GEMINI_API_KEY` or an active Managed Live Voice license is available.
+pub fn has_voice_credentials(cfg: &LiveVoiceConfig) -> bool {
+    resolve_api_key(cfg).is_ok() || crate::license::load_license().can_use_managed_voice()
+}
+
 pub use session::{LiveVoiceHandle, start_session};

@@ -2,9 +2,14 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-03
 
 ### Added
+- **Ed25519 `ckpt2` Cloud Licensing & Zero-Subsidy Managed 4G Relay:** Asymmetric offline/online license verification (`crates/runtime/src/license.rs`), 1-click Managed 4G Relay auto-connect over WebSocket Hibernation (`scripts/relay-worker/worker.js` + `relay_bridge.rs`) with per-tier daily request/bandwidth/push/Canva/WhatsApp fair-use quotas, and automatic Managed Live Voice short-lease renewal.
+- **Canva Editable Template Studio 2026** builds editable PowerPoint packs for Canva and includes previews, rebranding, resizing, and sales-kit exports.
+- **WhatsApp Business 2026** connects to Meta's WhatsApp Business Cloud API with Coexistence support and local SQLite FTS5 message search.
+- **macOS release packaging** adds a draggable Apple Silicon DMG, a Retina `.icns` bundle icon, tag-derived app versions, and ad-hoc signing. Releases also include a tarball.
+- **One-command installers** install the latest GitHub Release on Windows, macOS, and Linux. A Homebrew Cask template points to the Apple Silicon DMG.
 - **Workspace Trust & Hook Sandbox:** Per-project approval with SHA-256 tamper detection for `.cockpit/hooks.json`, composer 1-click trust banner, `/trust` command, secret-scrubbed env, and OS-specific hook isolation (macOS Seatbelt & Linux Bubblewrap for FS/network; Windows Job Objects for RAM/process caps).
 - **Wired Lifecycle Hooks Engine:** Runtime triggers for `SessionStart`, `PreToolUse`, `PostToolUse`, `OnFileEdit`, `PermissionRequest`, `PreCompact`, `SubagentStart`, `SubagentStop`, and `Stop` with `command`, `http`, `mcp` (with recursion & trust guards), `block`, and `note` handlers.
 - **MCP Stateless HTTP JSON-RPC & Tasks:** `/mcp` + `/.well-known/mcp.json` (`server/discover`), `--mcp-http [port]` standalone mode, `tasks/list|get|cancel`, and `cockpit://security/trust` resource (stateless JSON-RPC without SSE/OAuth 2.1).

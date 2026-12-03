@@ -8,3 +8,10 @@ bindings = [{ name = "RELAY_ROOMS", class_name = "RelayRoom" }]
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RelayRoom"]
+
+[vars]
+# Optional: points to the Cockpit Billing Worker for revocation & device-slot verification.
+# Leave LICENSE_ED25519_PUBLIC_KEY_HEX unset for free self-hosted personal use.
+# On the managed paid relay, configure secret `LICENSE_ED25519_PUBLIC_KEY_HEX` via:
+#   npx wrangler secret put LICENSE_ED25519_PUBLIC_KEY_HEX
+BILLING_URL = "https://cockpit-cloud-billing.maqzdev.workers.dev"

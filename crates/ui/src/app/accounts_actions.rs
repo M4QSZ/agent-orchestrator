@@ -201,6 +201,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn refresh_all_accounts_telemetry_force(&mut self, cx: &mut Context<Self>) {
         self.refresh_all_accounts_telemetry_inner(true, cx);
+        self.sync_discovered_models_async(cx);
     }
 
     fn refresh_all_accounts_telemetry_inner(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -383,6 +384,7 @@ impl AgentCockpitApp {
         }
         self.account_choice[kind_slot(self.account_tab)] = profile;
         self.check_account_status(cx);
+        self.sync_discovered_models_async(cx);
     }
 
     pub(in crate::app) fn add_account(&mut self, cx: &mut Context<Self>) {

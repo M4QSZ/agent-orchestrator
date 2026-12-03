@@ -18,18 +18,41 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let tile_bg = modal_tile_bg(is_dark);
 
-        let key_ready = live_voice::resolve_api_key(&self.live_voice.config).is_ok();
+        let managed_ready = self.license_state.can_use_managed_voice();
+        let key_ready = live_voice::resolve_api_key(&self.live_voice.config).is_ok() || managed_ready;
         let key_status = match live_voice::resolve_api_key(&self.live_voice.config) {
             Ok((k, "saved")) => format!(
                 "{}: {}",
-                crate::i18n::tr(lang, "Saved key", "Clave guardada"),
+                crate::i18n::tr(lang, "Saved BYOK key", "Clave BYOK guardada"),
                 live_voice::mask_api_key(&k)
             ),
             Ok((k, _)) => format!(
                 "GEMINI_API_KEY ({})",
                 live_voice::mask_api_key(&k)
             ),
-            Err(_) => crate::i18n::tr(lang, "No API key configured yet", "Sin clave configurada").to_string(),
+            Err(_) if managed_ready => {
+                if self.license_state.daily_voice_cap > 0 {
+                    format!(
+                        "{} · {} min ({}/{} 24h)",
+                        self.license_state.effective_tier().display_name(),
+                        self.license_state.voice_minutes_remaining,
+                        self.license_state.daily_voice_used,
+                        self.license_state.daily_voice_cap,
+                    )
+                } else {
+                    format!(
+                        "{} · {} min",
+                        self.license_state.effective_tier().display_name(),
+                        self.license_state.voice_minutes_remaining
+                    )
+                }
+            }
+            Err(_) => crate::i18n::tr(
+                lang,
+                "No BYOK key or Cloud/Pro license configured yet",
+                "Sin clave BYOK ni licencia Cloud/Pro configurada",
+            )
+            .to_string(),
         };
         let has_saved = !self.live_voice.config.api_key.trim().is_empty();
         let cur_voice = self.live_voice.config.voice_name.clone();
@@ -66,19 +89,41 @@ impl AgentCockpitApp {
                             .justify_between()
                             .child(modal_section_label("GEMINI_API_KEY (BYOK)", muted))
                             .child(
-                                Button::new("lv-open-aistudio")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::ExternalLink)
-                                    .label("AI Studio")
-                                    .tooltip(crate::i18n::tr(
-                                        lang,
-                                        "Open Google AI Studio to get an API key",
-                                        "Abrir Google AI Studio para obtener tu clave",
-                                    ))
-                                    .on_click(cx.listener(|_, _, _, _| {
-                                        let _ = orchestrator_runtime::browser_open::open_url("https://aistudio.google.com/apikey");
-                                    })),
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("lv-open-plans")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::ExternalLink)
+                                            .label(crate::i18n::tr(lang, "Voice Plans", "Planes Voz"))
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Get Managed Live Voice minutes without configuring an API key",
+                                                "Obtén minutos de Voz en Vivo gestionada sin configurar API key",
+                                            ))
+                                            .on_click(cx.listener(|_, _, _, _| {
+                                                let _ = orchestrator_runtime::browser_open::open_url(
+                                                    orchestrator_runtime::license::PLANS_WEB_URL,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("lv-open-aistudio")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::ExternalLink)
+                                            .label("AI Studio")
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Open Google AI Studio to get an API key",
+                                                "Abrir Google AI Studio para obtener tu clave",
+                                            ))
+                                            .on_click(cx.listener(|_, _, _, _| {
+                                                let _ = orchestrator_runtime::browser_open::open_url("https://aistudio.google.com/apikey");
+                                            })),
+                                    ),
                             ),
                     )
                     .child(

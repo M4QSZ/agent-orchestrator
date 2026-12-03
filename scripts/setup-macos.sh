@@ -28,8 +28,9 @@ fi
 DATA_DIR="$HOME/Library/Application Support/agent-orchestrator"
 mkdir -p "$DATA_DIR"
 for wg in "$HOME/Downloads"/*.conf; do
-  if [ -f "$wg" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
-    cp -n "$wg" "$DATA_DIR/" && echo "VPN WireGuard importado en $DATA_DIR/$(basename "$wg")"
+  dest="$DATA_DIR/$(basename "$wg")"
+  if [ -f "$wg" ] && [ ! -f "$dest" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
+    cp "$wg" "$dest" && echo "VPN WireGuard importado en $dest"
   fi
 done
 
@@ -68,9 +69,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.cockpit.desktop</string>
   <key>CFBundleVersion</key>
-  <string>0.1.0</string>
+  <string>0.2.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>0.2.0</string>
   <key>CFBundleExecutable</key>
   <string>Cockpit</string>
   <key>CFBundlePackageType</key>

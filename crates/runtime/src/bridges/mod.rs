@@ -40,12 +40,14 @@ pub use sync::{
 };
 pub(crate) use tools::{find_uvx_exe, stable_cockpit_mcp_target};
 pub use tools::{
-    CHROME_WORK_CDP_PORT, blender_addon_installed, browser_work_profile_dir,
-    detect_cockpit_repo_root, find_chrome_executable, find_roblox_studio_mcp_exe,
-    has_configurable_input, install_blender_addon, install_blender_mcp_autostart,
-    is_blender_mcp_live, is_chrome_work_cdp_live, is_roblox_studio_running,
+    CHROME_WORK_CDP_PORT, ChromeAttachMode, blender_addon_installed, browser_work_profile_dir,
+    detect_chrome_attach_mode, detect_chrome_attach_mode_cached, detect_cockpit_repo_root,
+    find_chrome_executable, find_roblox_studio_mcp_exe, has_configurable_input,
+    install_blender_addon, install_blender_mcp_autostart, is_blender_mcp_live,
+    is_chrome_work_cdp_live, is_chrome_work_cdp_live_cached, is_roblox_studio_running,
     launch_chrome_work_profile, live_bridge_status, missing_requirement, needs_input,
-    playwright_work_profile_dir, stable_cockpit_mcp_exe_path, test_bridge_command,
+    personal_chrome_remote_debugging_port, playwright_work_profile_dir,
+    stable_cockpit_mcp_exe_path, test_bridge_command,
 };
 pub use types::{
     Bridge, BridgeState, CustomBridge, Input, Need, ServerSpec, ServerTransport, State,

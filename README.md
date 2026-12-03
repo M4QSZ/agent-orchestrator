@@ -1,38 +1,58 @@
 # Cockpit (`agent-orchestrator`)
 
-Native cross-platform desktop orchestrator built in **Rust + GPUI** (no Electron) with native **Android (Kotlin)** and **iOS (SwiftUI)** companion apps.
+Cockpit is a native desktop workspace for Claude Code, Codex CLI, Antigravity (`agy`), OpenCode, and local or API model providers. Use your own accounts and API keys in one interface, with native Android and iOS companion apps.
 
-Cockpit unifies **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **OpenCode**, and local/API providers (Ollama, LM Studio, OpenRouter, Groq, Anthropic, Gemini) in a single high-speed workspace — using **your own accounts and API keys** with zero token resale.
+## Install
 
----
+### Windows x64 (PowerShell 5.1+)
 
-## Highlights
+```powershell
+irm https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts/install.ps1 | iex
+```
 
-- **Multi-Engine Orchestration:** Switch engines or models per turn (`Claude Code`, `Codex CLI`, `Antigravity`, `OpenCode`), run Auto Mode based on live quota and benchmarks, or delegate parallel subagents.
-- **Token-Saving Code & MCP Tools (`$0` local):** Built-in MCP server over `stdio` and stateless HTTP JSON-RPC (`--mcp-http`, `/.well-known/mcp.json`, `tasks/list|get|cancel`) with multi-language structural code intel (20+ languages including Rust, TS/JS, Python, Luau, Go, C/C++, C#, Swift), symbol-level `fs_read_range`/`fs_patch`, hybrid BM25 + zero-dep bilingual feature-hashed vector RRF memory/code search, LSP across 9 languages, impacted test selection, stateful multiline syntax-highlighted diffs, and KV-cache-safe compaction.
-- **Workspace Trust, Hook Sandbox & Lifecycle Hooks:** Explicit per-project trust with SHA-256 tamper detection for `.cockpit/hooks.json`, hook command isolation (macOS Seatbelt & Linux Bubblewrap for FS/network; Windows Job Objects for RAM/process caps + secret-scrubbed env on all OSes), and wired lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `OnFileEdit`, `PermissionRequest`, `PreCompact`, `SubagentStart`, `SubagentStop`, `Stop`) with `command`, `http`, `mcp`, `block`, and `note` handlers.
-- **Live Voice (BYOK), Lightweight PTY Console & 0-MB Detachable Preview:** Real-time bidirectional voice (`Gemini Live API` BYOK, `cpal`) with floating top visual audio HUD and unified composer Send/Voice action, lazy per-worktree PTY command console (`/terminal`), detachable 0-MB snapshot/launcher preview panel (`/preview`), `EN`/`ES` UI toggle, and 18 visual themes with **WCAG AAA High Contrast** mode.
-- **Creator & Engineering Bridges:** 1-click MCP integration for **Roblox Studio** (with live `$0` Explorer & UI Audit), **Blender 3D**, **Unity**, **Lean 4**, **REAPER / FL Studio / Ableton**, **Playwright**, **Chrome DevTools**, **Supabase**, and more.
-- **Encrypted Mobile & Multi-PC Control:** AES-256-GCM E2EE sync over local Wi-Fi LAN (`TCP 47823` / `UDP 47824`) or self-hosted Cloudflare Relay Worker (`scripts/relay-worker/`), with zero third-party VPN apps.
-- **Local-First by Default:** Chats, rules, workspace state, and credentials stay on your machine. Optional cloud device sync (self-hosted Supabase) and anonymous telemetry/crash reports are strictly opt-in and off by default (see [PRIVACY.md](PRIVACY.md)).
+Open **Cockpit** from the Start menu. The installer also provides a `cockpit.cmd` shim in `%LOCALAPPDATA%\Cockpit`.
 
----
+### macOS Apple Silicon and Linux x86_64
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/M4QSZ/agent-orchestrator/main/scripts/install.sh | sh
+```
+
+The installer puts `cockpit` in `~/.local/bin` and, on macOS, installs `~/Applications/Cockpit.app`.
+
+On macOS you can also download `Cockpit-macos-arm64.dmg` and drag **Cockpit** into **Applications**. The app is ad-hoc signed. If Gatekeeper blocks it, run `xattr -dr com.apple.quarantine /Applications/Cockpit.app`, or use `"$HOME/Applications/Cockpit.app"` for a per-user install. A [Homebrew Cask template](scripts/homebrew/cockpit.rb) is available for custom taps. [Latest GitHub Release](https://github.com/M4QSZ/agent-orchestrator/releases/latest)
+
+If a release asset is unavailable for your platform, [build from source](#build-from-source).
+
+## Core Multi-AI Native Orchestrator (Rust + GPUI)
+
+- **Multi-engine orchestration** switches providers per turn, routes requests in Auto Mode using live quotas and benchmarks, and delegates work to parallel subagents. Supported providers include Ollama, LM Studio, OpenRouter, Groq, Anthropic, and Gemini.
+- **Local coding tools** include built-in MCP over stdio and stateless HTTP JSON-RPC, structural code search across 20+ languages, symbol-level edits, LSP, impacted test selection, diff review, and context compaction.
+- **Workspace trust and hooks** provide per-project approval, tamper detection, OS-specific process isolation, and lifecycle hooks for actions such as tool calls and file edits.
+- **Desktop controls** include Gemini Live voice with your API key, a per-worktree terminal, a detachable preview, English and Spanish UI, and a high-contrast theme.
+- **Local-first workspace and device sync** keep chats, rules, and credentials on your machine by default. Pair native Android and iOS apps or another desktop over LAN or a self-hosted encrypted relay. Cloud sync and telemetry are opt-in. [Privacy policy](PRIVACY.md)
+
+## Optional Modular Studios
+
+| Studio | Capabilities |
+|---|---|
+| **Canva Editable Template Studio 2026** | Generate editable `.pptx` template packs for import into Canva, resize and rebrand designs, and export previews and sales kits. |
+| **WhatsApp Business 2026** | Connect to Meta's WhatsApp Business Cloud API with Coexistence and search local message history with SQLite FTS5. |
+| **Roblox Studio Live Explorer** | Inspect and edit the live scene, monitor play sessions, and audit UI layouts. |
+| **Blender 3D** | Build and inspect scenes, audit meshes, and automate rigging and export workflows. |
+| **Math/Music Lab** | Explore and verify math problems, transcribe audio to MIDI, and render or analyze music. |
 
 ## Supported Platforms
 
-| Platform | Tech | Build / Install |
-|---|---|---|
-| **Windows 10/11 (x64)** | Rust + GPUI (DirectX) | `cargo build --release -p orchestrator-ui` |
-| **macOS (Apple Silicon / Intel)** | Rust + GPUI (Metal) | `bash scripts/setup-macos.sh` |
-| **Linux (Wayland / X11)** | Rust + GPUI (Vulkan) | `bash scripts/setup-linux.sh` |
-| **Android 8.0+** | Kotlin + Native Views + AES-256-GCM | `cd android && ./gradlew assembleDebug` |
-| **iOS 16+** | Swift 5.9 + SwiftUI + CryptoKit | `cd ios && xcodegen generate` |
+| Platform | Release or build |
+|---|---|
+| **Windows 10/11** | x64 ZIP |
+| **macOS** | Apple Silicon DMG and tarball. Intel builds from source. |
+| **Linux (Wayland / X11)** | x86_64 tarball |
+| **Android 8.0+** | Kotlin companion app. Build with `gradle -p android assembleDebug`. |
+| **iOS 16+** | SwiftUI companion app. [Build instructions](ios/README.md) |
 
-> **Unsigned pre-release notice:** Early binaries built by CI are not yet code-signed/notarized. On macOS, run `xattr -dr com.apple.quarantine ~/Applications/Cockpit.app`; on Windows, choose *More info → Run anyway* in SmartScreen, or compile directly from source.
-
----
-
-## Quick Start (From Source)
+## Build from Source
 
 ### Prerequisites
 - [Rust stable](https://rustup.rs/) (edition 2024)
@@ -43,19 +63,16 @@ Cockpit unifies **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **OpenC
   - `opencode` (`npm i -g opencode-ai`)
   - Or Ollama / LM Studio / any OpenAI-compatible API
 
-### Build & Run
+### Windows
 
-```bash
-# Windows
+```powershell
 cargo build --release -p orchestrator-ui
 .\target\release\orchestrator-ui.exe
-
-# macOS (builds release + creates ~/Applications/Cockpit.app)
-bash scripts/setup-macos.sh
-
-# Linux (installs Vulkan/Wayland/X11/ALSA deps + builds release + .desktop)
-bash scripts/setup-linux.sh
 ```
+
+### macOS and Linux
+
+Run `bash scripts/setup-macos.sh` to build and create `~/Applications/Cockpit.app`. On Linux, run `bash scripts/setup-linux.sh` to install build dependencies, compile Cockpit, and create a desktop entry.
 
 ### Run Tests
 
@@ -72,7 +89,7 @@ cargo test -p orchestrator-ui
 - `crates/runtime/` — Process runner, live quota inspection, smart router, built-in MCP server, bridges, E2EE remote server, relay bridge, and math/music lab.
 - `crates/ui/` — GPUI desktop UI, theme presets, diff review, subagent inspector, Roblox Explorer, and device pairing.
 - `android/` & `ios/` — Native encrypted mobile companions (LAN + 4G relay + on-device BYOK mode).
-- `scripts/` — Setup scripts (`setup-macos.sh`, `setup-linux.sh`, `installer.iss`), self-hostable Cloudflare Relay Worker (`scripts/relay-worker/`), and optional Blender/observatory helpers.
+- `scripts/` — Release installers, source setup scripts, the self-hostable Cloudflare Relay Worker, and studio helpers.
 - `web/` — Interactive landing page and local preview showcase.
 
 ---
@@ -86,6 +103,19 @@ Cockpit works over local Wi-Fi LAN with zero cloud services. To reach your PC ov
 3. Pair Android/iOS via the QR code in **Devices**. All payloads remain end-to-end encrypted (`AES-256-GCM`) so the relay never reads prompts or code.
 
 ---
+
+## Forks & Updater Configuration
+
+The installers and desktop updater default to `M4QSZ/agent-orchestrator`. Set `COCKPIT_REPO=owner/repo` in the installer's environment to use a fork's releases. The desktop updater accepts `COCKPIT_REPO_SLUG=owner/repo` at compile time or `COCKPIT_UPDATE_REPO=owner/repo` at runtime.
+
+## Roadmap (v0.3)
+
+- Support ACP (Agent Client Protocol) for compatible coding agents.
+- Run Cockpit as a headless daemon with `cockpit --serve`.
+
+## Trademarks & Non-Affiliation
+
+Cockpit is an independent open-source project with no affiliation, endorsement, or sponsorship from Anthropic, OpenAI, Google, GitHub, Microsoft, Canva, Meta (WhatsApp), Roblox Corporation, Blender Foundation, Unity Technologies, or Cloudflare. Product names, logos, and brands belong to their respective owners.
 
 ## Contributing & Security
 

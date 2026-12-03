@@ -1,29 +1,69 @@
 //! Zero-third-party 4G Relay configuration (`relay_config.json`) + outbound tunnel bridge.
 //!
-//! Stores the optional user-deployed Cloudflare Worker relay base URL (`https://cockpit-relay.<sub>.workers.dev`)
-//! and derives the public phone-reachable 4G URL (`<relay>/n/<node_id>`) using Cockpit's persistent
-//! `p2p_iroh::load_or_create_identity().node_id`, so Android & Laptop work over 4G/5G with ZERO external apps.
+//! Supports two seamless modes:
+//! 1. **Managed 4G Relay (Cockpit Cloud / Pro / Teams `ckpt2` license):** Automatically connects
+//!    outbound via WebSocket (`/tunnel/<node_id>`, Cloudflare Durable Object WebSocket Hibernation
+//!    for $0 idle compute) authenticated with `X-Cockpit-Secret`, `X-Cockpit-License`, and
+//!    `X-Cockpit-Device-Id` — zero configuration for paying users.
+//! 2. **Self-Hosted Personal Relay (Free forever):** Uses the user's own `relay_config.json` or
+//!    `COCKPIT_RELAY_URL` Cloudflare Worker.
 //!
-//! Outbound tunnel uses curl HTTP long-poll (`/tunnel-poll/<node_id>` + `/tunnel-reply/<node_id>`)
-//! authenticated with `X-Cockpit-Secret` (from `p2p_identity.json`) so zero TLS/WebSocket crates
-//! are added and every `/v1/*` request forwards straight to `http://127.0.0.1:<local_port>`.
+//! Automatically falls back to HTTP long-poll (`/tunnel-poll/` + `/tunnel-reply/`) if a strict
+//! corporate proxy blocks WebSocket upgrades.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use crate::skills::app_data_dir;
 use crate::workspace_state::atomic_write_bytes;
 
 static TUNNEL_RUNNING: AtomicBool = AtomicBool::new(false);
+static TUNNEL_GEN: AtomicU64 = AtomicU64::new(0);
+static RUSTLS_INIT: Once = Once::new();
+static LAST_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RelayConfig {
     pub relay_url: String,
     pub enabled: bool,
+    /// Explicitly disables automatic Managed 4G Relay even when a paid `ckpt2` license is active.
+    #[serde(default)]
+    pub managed_disabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveRelay {
+    pub base_url: String,
+    pub node_id: String,
+    pub auth_secret: String,
+    pub license_token: Option<String>,
+    pub device_id: Option<String>,
+    pub is_managed: bool,
+}
+
+impl ActiveRelay {
+    /// Builds standard auth headers (`X-Cockpit-Secret` + optional `X-Cockpit-License` / `X-Cockpit-Device-Id`).
+    pub fn auth_headers(&self) -> Vec<(&str, &str)> {
+        let mut h = Vec::with_capacity(3);
+        h.push(("X-Cockpit-Secret", self.auth_secret.as_str()));
+        if let Some(ref tok) = self.license_token {
+            h.push(("X-Cockpit-License", tok.as_str()));
+        }
+        if let Some(ref dev) = self.device_id {
+            h.push(("X-Cockpit-Device-Id", dev.as_str()));
+        }
+        h
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,6 +81,20 @@ fn config_path() -> PathBuf {
     app_data_dir().join("relay_config.json")
 }
 
+fn set_last_error(err: Option<String>) {
+    let lock = LAST_ERROR.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = err;
+    }
+}
+
+pub fn last_relay_error() -> Option<String> {
+    LAST_ERROR
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.clone())
+}
+
 fn is_allowed_relay_base(url: &str) -> bool {
     let trimmed = url.trim();
     trimmed.starts_with("https://")
@@ -55,6 +109,7 @@ pub fn load_config() -> RelayConfig {
             return RelayConfig {
                 relay_url: u,
                 enabled: true,
+                managed_disabled: false,
             };
         }
     }
@@ -76,19 +131,60 @@ pub fn save_config(cfg: &RelayConfig) -> Result<(), String> {
     atomic_write_bytes(&config_path(), &bytes).map_err(|e| e.to_string())
 }
 
+/// Resolves the effective active 4G Relay endpoint:
+/// 1. User-configured custom self-hosted relay (`relay_config.json` or `COCKPIT_RELAY_URL`).
+/// 2. Automatic Managed 4G Relay for active paid `ckpt2` licenses (Cloud / Pro / Teams).
+pub fn resolve_active_relay() -> Option<ActiveRelay> {
+    let cfg = load_config();
+    let lic = crate::license::load_license();
+    let paid_lic = lic.effective_tier().is_paid();
+    let license_token = paid_lic.then(|| lic.token.trim().to_string()).filter(|s| !s.is_empty());
+    let device_id = (!lic.device_id.trim().is_empty()).then(|| lic.device_id.trim().to_string());
+
+    let (base_url, is_managed) = if cfg.enabled && is_allowed_relay_base(&cfg.relay_url) {
+        (cfg.relay_url.trim().trim_end_matches('/').to_string(), false)
+    } else if !cfg.managed_disabled && lic.can_use_managed_relay() {
+        let managed = crate::license::resolve_managed_relay_url(Some(&lic.managed_relay_url));
+        if is_allowed_relay_base(&managed) {
+            (managed, true)
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+
+    let id = crate::p2p_iroh::load_or_create_identity();
+    let auth_secret = crate::p2p_iroh::relay_auth_secret(&id);
+    Some(ActiveRelay {
+        base_url,
+        node_id: id.node_id,
+        auth_secret,
+        license_token,
+        device_id,
+        is_managed,
+    })
+}
+
+pub fn is_using_managed_relay() -> bool {
+    resolve_active_relay().is_some_and(|r| r.is_managed)
+}
+
 /// Returns the phone-reachable HTTPS URL (`https://<worker>/n/<node_id>`) when relay is enabled.
 pub fn public_relay_origin() -> Option<String> {
-    let cfg = load_config();
-    if !cfg.enabled || cfg.relay_url.trim().is_empty() {
-        return None;
-    }
-    let id = crate::p2p_iroh::load_or_create_identity();
-    let base = cfg.relay_url.trim().trim_end_matches('/');
-    Some(format!("{base}/n/{}", id.node_id))
+    let active = resolve_active_relay()?;
+    Some(format!("{}/n/{}", active.base_url, active.node_id))
 }
 
 pub fn is_tunnel_running() -> bool {
     TUNNEL_RUNNING.load(Ordering::Relaxed)
+}
+
+/// Signals any running outbound relay tunnel loop to terminate cleanly (e.g. license removed or 4G disabled).
+pub fn stop_tunnel() {
+    TUNNEL_GEN.fetch_add(1, Ordering::SeqCst);
+    TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+    set_last_error(None);
 }
 
 #[derive(Debug, Clone)]
@@ -102,16 +198,18 @@ pub struct RelayProbeResult {
 /// Verifica de extremo a extremo el Relay 4G enviando `GET <relay_origin>/v1/hello`
 /// a través del Worker público de vuelta hacia este PC (ida y vuelta real).
 pub fn probe_relay(local_port: u16) -> RelayProbeResult {
-    let Some(origin) = public_relay_origin() else {
+    let Some(active) = resolve_active_relay() else {
         return RelayProbeResult {
             ok: false,
             latency_ms: 0,
             status: 0,
-            detail: "Relay 4G desactivado o sin URL configurada.".into(),
+            detail: "Relay 4G desactivado. Activa una licencia Cockpit Cloud/Pro o configura tu Worker self-hosted.".into(),
         };
     };
     start_tunnel_if_configured(local_port);
-    let url = format!("{}/v1/hello", origin.trim_end_matches('/'));
+    // Give WebSocket handshake a brief moment on cold start.
+    std::thread::sleep(Duration::from_millis(350));
+    let url = format!("{}/n/{}/v1/hello", active.base_url, active.node_id);
     let started = std::time::Instant::now();
     let req = crate::http_client::HttpRequest {
         method: "GET",
@@ -134,19 +232,38 @@ pub fn probe_relay(local_port: u16) -> RelayProbeResult {
                 || (resp.status == 401 && body.contains("emparejamiento requerido"))
                 || resp.status == 426;
             if server_reached {
+                let mode_tag = if active.is_managed { "Managed Cloud" } else { "Self-hosted" };
                 RelayProbeResult {
                     ok: true,
                     latency_ms,
                     status: resp.status,
-                    detail: format!("4G Relay verificado OK ({latency_ms} ms · túnel activo)."),
+                    detail: format!("4G Relay OK ({mode_tag} · {latency_ms} ms · túnel WebSocket activo)."),
                 }
-            } else if matches!(resp.status, 502..=504) {
+            } else if resp.status == 402 || resp.status == 403 {
                 RelayProbeResult {
                     ok: false,
                     latency_ms,
                     status: resp.status,
                     detail: format!(
-                        "Worker alcanzó la nube pero el túnel de este PC no respondió (HTTP {}). Reintenta en 2 s.",
+                        "Licencia Cockpit Cloud/Pro requerida o expirada en el Relay 4G (HTTP {}).",
+                        resp.status
+                    ),
+                }
+            } else if resp.status == 429 {
+                RelayProbeResult {
+                    ok: false,
+                    latency_ms,
+                    status: resp.status,
+                    detail: "Límite diario o de ráfaga del Relay 4G alcanzado (HTTP 429).".into(),
+                }
+            } else if matches!(resp.status, 502..=504) {
+                let extra = last_relay_error().map(|e| format!(" ({e})")).unwrap_or_default();
+                RelayProbeResult {
+                    ok: false,
+                    latency_ms,
+                    status: resp.status,
+                    detail: format!(
+                        "Worker alcanzó la nube pero el túnel de este PC no respondió (HTTP {}){extra}. Reintenta en 2 s.",
                         resp.status
                     ),
                 }
@@ -171,14 +288,10 @@ pub fn probe_relay(local_port: u16) -> RelayProbeResult {
 /// Envía una notificación push en segundo plano al Cloudflare Relay (`/push-notify/<node_id>`)
 /// para alertar a Android/iOS cuando un agente espera aprobación o termina un trabajo largo.
 pub fn notify_mobile_push(title: &str, body: &str, kind: &str) {
-    let cfg = load_config();
-    if !cfg.enabled || cfg.relay_url.trim().is_empty() {
+    let Some(active) = resolve_active_relay() else {
         return;
-    }
-    let base = cfg.relay_url.trim().trim_end_matches('/').to_string();
-    let id = crate::p2p_iroh::load_or_create_identity();
-    let auth_secret = crate::p2p_iroh::relay_auth_secret(&id);
-    let url = format!("{base}/push-notify/{}", id.node_id);
+    };
+    let url = format!("{}/push-notify/{}", active.base_url, active.node_id);
     let payload = json!({
         "title": title.chars().take(120).collect::<String>(),
         "body": body.chars().take(280).collect::<String>(),
@@ -187,10 +300,11 @@ pub fn notify_mobile_push(title: &str, body: &str, kind: &str) {
     })
     .to_string();
     std::thread::spawn(move || {
+        let hdrs = active.auth_headers();
         let req = crate::http_client::HttpRequest {
             method: "POST",
             url: &url,
-            headers: &[("X-Cockpit-Secret", auth_secret.as_str())],
+            headers: &hdrs,
             body: Some(payload.as_bytes()),
             content_type: Some("application/json"),
             timeout_secs: 6,
@@ -205,14 +319,10 @@ pub fn notify_mobile_push(title: &str, body: &str, kind: &str) {
 
 /// Registra un token/webhook push móvil (Android/iOS) en el Cloudflare Relay si está activo.
 pub fn forward_push_registration(device_id: &str, platform: &str, push_token: &str, webhook_url: &str) {
-    let cfg = load_config();
-    if !cfg.enabled || cfg.relay_url.trim().is_empty() {
+    let Some(active) = resolve_active_relay() else {
         return;
-    }
-    let base = cfg.relay_url.trim().trim_end_matches('/').to_string();
-    let id = crate::p2p_iroh::load_or_create_identity();
-    let auth_secret = crate::p2p_iroh::relay_auth_secret(&id);
-    let url = format!("{base}/push-register/{}", id.node_id);
+    };
+    let url = format!("{}/push-register/{}", active.base_url, active.node_id);
     let payload = json!({
         "device_id": device_id,
         "platform": platform,
@@ -221,10 +331,11 @@ pub fn forward_push_registration(device_id: &str, platform: &str, push_token: &s
     })
     .to_string();
     std::thread::spawn(move || {
+        let hdrs = active.auth_headers();
         let req = crate::http_client::HttpRequest {
             method: "POST",
             url: &url,
-            headers: &[("X-Cockpit-Secret", auth_secret.as_str())],
+            headers: &hdrs,
             body: Some(payload.as_bytes()),
             content_type: Some("application/json"),
             timeout_secs: 6,
@@ -329,11 +440,177 @@ fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
     }
 }
 
-/// Starts the outbound Cloudflare Worker long-poll tunnel in a background daemon thread
-/// when `relay_config.json` (or `COCKPIT_RELAY_URL`) is enabled. Idempotent.
+fn to_ws_tunnel_url(base_url: &str, node_id: &str) -> Option<String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let ws_base = if let Some(rest) = trimmed.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return None;
+    };
+    Some(format!("{ws_base}/tunnel/{node_id}"))
+}
+
+enum WsOutcome {
+    Stopped,
+    AuthRejected(u16, String),
+    Disconnected(String),
+}
+
+async fn run_ws_tunnel_once(active: &ActiveRelay, local_port: u16, my_gen: u64) -> WsOutcome {
+    let Some(ws_url) = to_ws_tunnel_url(&active.base_url, &active.node_id) else {
+        return WsOutcome::Disconnected("invalid relay url".into());
+    };
+    let mut req = match ws_url.into_client_request() {
+        Ok(r) => r,
+        Err(e) => return WsOutcome::Disconnected(format!("ws request: {e}")),
+    };
+    if let Ok(val) = HeaderValue::from_str(&active.auth_secret) {
+        req.headers_mut().insert("X-Cockpit-Secret", val);
+    }
+    if let Some(ref tok) = active.license_token
+        && let Ok(val) = HeaderValue::from_str(tok)
+    {
+        req.headers_mut().insert("X-Cockpit-License", val);
+    }
+    if let Some(ref dev) = active.device_id
+        && let Ok(val) = HeaderValue::from_str(dev)
+    {
+        req.headers_mut().insert("X-Cockpit-Device-Id", val);
+    }
+
+    let (ws_stream, _) = match tokio::time::timeout(
+        Duration::from_secs(12),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(resp))) => {
+            let code = resp.status().as_u16();
+            if code == 402 || code == 403 {
+                return WsOutcome::AuthRejected(code, format!("Relay rejected license (HTTP {code})"));
+            }
+            return WsOutcome::Disconnected(format!("WS HTTP {code}"));
+        }
+        Ok(Err(e)) => return WsOutcome::Disconnected(format!("WS connect error: {e}")),
+        Err(_) => return WsOutcome::Disconnected("WS connect timeout".into()),
+    };
+
+    set_last_error(None);
+    let (mut ws_tx, mut ws_rx) = ws_stream.split();
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut check_tick = tokio::time::interval(Duration::from_secs(2));
+    check_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            _ = check_tick.tick() => {
+                if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen {
+                    let _ = ws_tx.close().await;
+                    return WsOutcome::Stopped;
+                }
+                let Some(now_active) = resolve_active_relay() else {
+                    let _ = ws_tx.close().await;
+                    return WsOutcome::Stopped;
+                };
+                if now_active.base_url != active.base_url || now_active.license_token != active.license_token {
+                    let _ = ws_tx.close().await;
+                    return WsOutcome::Disconnected("relay config changed".into());
+                }
+            }
+            Some(reply_json) = reply_rx.recv() => {
+                if ws_tx.send(Message::Text(reply_json.into())).await.is_err() {
+                    return WsOutcome::Disconnected("ws write failed".into());
+                }
+            }
+            incoming = ws_rx.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(txt))) => {
+                        if let Ok(req) = serde_json::from_str::<TunnelRequest>(&txt) {
+                            let tx = reply_tx.clone();
+                            tokio::task::spawn_blocking(move || {
+                                let reply_payload = forward_to_local(local_port, &req);
+                                let _ = tx.send(reply_payload.to_string());
+                            });
+                        }
+                    }
+                    Some(Ok(Message::Ping(data))) => {
+                        if ws_tx.send(Message::Pong(data)).await.is_err() {
+                            return WsOutcome::Disconnected("ws pong failed".into());
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        if let Some(cf) = frame {
+                            let code: u16 = cf.code.into();
+                            if code == 4002 || code == 4003 {
+                                return WsOutcome::AuthRejected(code, format!("Relay closed ({code}: {})", cf.reason));
+                            }
+                        }
+                        return WsOutcome::Disconnected("ws closed by relay".into());
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return WsOutcome::Disconnected(format!("ws read error: {e}")),
+                    None => return WsOutcome::Disconnected("ws stream ended".into()),
+                }
+            }
+        }
+    }
+}
+
+/// Fallback single HTTP long-poll step if WebSocket upgrade fails (e.g. corporate HTTP proxy).
+fn run_http_long_poll_once(active: &ActiveRelay, local_port: u16) -> Result<bool, (u16, String)> {
+    let poll_url = format!("{}/tunnel-poll/{}", active.base_url, active.node_id);
+    let reply_url = format!("{}/tunnel-reply/{}", active.base_url, active.node_id);
+    let hdrs = active.auth_headers();
+    let poll_req = crate::http_client::HttpRequest {
+        method: "GET",
+        url: &poll_url,
+        headers: &hdrs,
+        body: None,
+        content_type: None,
+        timeout_secs: 28,
+        connect_timeout_secs: 6,
+        max_bytes: 4 * 1024 * 1024,
+        allow_http: poll_url.starts_with("http://127.0.0.1:") || poll_url.starts_with("http://localhost:"),
+        proxy: None,
+    };
+    match crate::http_client::send(&poll_req) {
+        Ok(resp) if resp.status == 204 => {
+            set_last_error(None);
+            Ok(true)
+        }
+        Ok(resp) if resp.status == 200 => {
+            set_last_error(None);
+            if let Ok(req) = serde_json::from_slice::<TunnelRequest>(&resp.body) {
+                let reply_payload = forward_to_local(local_port, &req);
+                let payload_bytes = reply_payload.to_string();
+                let reply_req = crate::http_client::HttpRequest {
+                    method: "POST",
+                    url: &reply_url,
+                    headers: &hdrs,
+                    body: Some(payload_bytes.as_bytes()),
+                    content_type: Some("application/json"),
+                    timeout_secs: 10,
+                    connect_timeout_secs: 5,
+                    max_bytes: 256 * 1024,
+                    allow_http: reply_url.starts_with("http://127.0.0.1:") || reply_url.starts_with("http://localhost:"),
+                    proxy: None,
+                };
+                let _ = crate::http_client::send(&reply_req);
+            }
+            Ok(true)
+        }
+        Ok(resp) => Err((resp.status, format!("HTTP {}", resp.status))),
+        Err(e) => Err((0, e)),
+    }
+}
+
+/// Starts the outbound Cloudflare Worker tunnel in a background daemon thread when either
+/// a custom self-hosted relay OR a paid Managed 4G Relay license is active. Idempotent.
 pub fn start_tunnel_if_configured(local_port: u16) {
-    let cfg = load_config();
-    if !cfg.enabled || cfg.relay_url.trim().is_empty() {
+    if resolve_active_relay().is_none() {
         return;
     }
     if TUNNEL_RUNNING
@@ -342,60 +619,83 @@ pub fn start_tunnel_if_configured(local_port: u16) {
     {
         return;
     }
+    RUSTLS_INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+    let my_gen = TUNNEL_GEN.load(Ordering::SeqCst);
     let _ = std::thread::Builder::new()
         .name("cockpit-relay-tunnel".into())
         .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+                return;
+            };
             let mut backoff_ms = 1_000u64;
+            let mut consecutive_ws_fails = 0u32;
             loop {
-                let current = load_config();
-                if !current.enabled || current.relay_url.trim().is_empty() {
+                if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen {
                     TUNNEL_RUNNING.store(false, Ordering::SeqCst);
                     return;
                 }
-                let base = current.relay_url.trim().trim_end_matches('/').to_string();
-                let id = crate::p2p_iroh::load_or_create_identity();
-                let auth_secret = crate::p2p_iroh::relay_auth_secret(&id);
-                let poll_url = format!("{base}/tunnel-poll/{}", id.node_id);
-                let reply_url = format!("{base}/tunnel-reply/{}", id.node_id);
-                let poll_req = crate::http_client::HttpRequest {
-                    method: "GET",
-                    url: &poll_url,
-                    headers: &[("X-Cockpit-Secret", auth_secret.as_str())],
-                    body: None,
-                    content_type: None,
-                    timeout_secs: 28,
-                    connect_timeout_secs: 6,
-                    max_bytes: 4 * 1024 * 1024,
-                    allow_http: poll_url.starts_with("http://127.0.0.1:") || poll_url.starts_with("http://localhost:"),
-                    proxy: None,
+                let Some(active) = resolve_active_relay() else {
+                    TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+                    return;
                 };
-                match crate::http_client::send(&poll_req) {
-                    Ok(resp) if resp.status == 204 => {
-                        backoff_ms = 1_000;
-                    }
-                    Ok(resp) if resp.status == 200 => {
-                        backoff_ms = 1_000;
-                        if let Ok(req) = serde_json::from_slice::<TunnelRequest>(&resp.body) {
-                            let reply_payload = forward_to_local(local_port, &req);
-                            let payload_bytes = reply_payload.to_string();
-                            let reply_req = crate::http_client::HttpRequest {
-                                method: "POST",
-                                url: &reply_url,
-                                headers: &[("X-Cockpit-Secret", auth_secret.as_str())],
-                                body: Some(payload_bytes.as_bytes()),
-                                content_type: Some("application/json"),
-                                timeout_secs: 10,
-                                connect_timeout_secs: 5,
-                                max_bytes: 256 * 1024,
-                                allow_http: reply_url.starts_with("http://127.0.0.1:") || reply_url.starts_with("http://localhost:"),
-                                proxy: None,
+
+                // Prefer WebSocket Hibernation ($0 idle DO cost). If WS fails 2x in a row
+                // (e.g. corporate HTTP proxy), run HTTP long-poll fallback for a few cycles.
+                if consecutive_ws_fails < 2 {
+                    match rt.block_on(run_ws_tunnel_once(&active, local_port, my_gen)) {
+                        WsOutcome::Stopped => {
+                            TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+                            return;
+                        }
+                        WsOutcome::AuthRejected(code, msg) => {
+                            set_last_error(Some(msg));
+                            let sleep_s = if code == 402 || code == 4002 || code == 403 || code == 4003 {
+                                60
+                            } else {
+                                15
                             };
-                            let _ = crate::http_client::send(&reply_req);
+                            for _ in 0..sleep_s {
+                                if TUNNEL_GEN.load(Ordering::SeqCst) != my_gen || resolve_active_relay().is_none() {
+                                    TUNNEL_RUNNING.store(false, Ordering::SeqCst);
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_secs(1));
+                            }
+                            continue;
+                        }
+                        WsOutcome::Disconnected(reason) => {
+                            set_last_error(Some(reason));
+                            consecutive_ws_fails += 1;
+                            std::thread::sleep(Duration::from_millis(backoff_ms));
+                            backoff_ms = (backoff_ms * 2).min(15_000);
                         }
                     }
-                    _ => {
-                        std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
-                        backoff_ms = (backoff_ms * 2).min(15_000);
+                } else {
+                    match run_http_long_poll_once(&active, local_port) {
+                        Ok(_) => {
+                            backoff_ms = 1_000;
+                            // Periodically re-attempt WebSocket upgrade to minimize DO duration.
+                            consecutive_ws_fails += 1;
+                            if consecutive_ws_fails >= 8 {
+                                consecutive_ws_fails = 0;
+                            }
+                        }
+                        Err((code, msg)) => {
+                            set_last_error(Some(msg));
+                            if code == 402 || code == 403 || code == 429 {
+                                std::thread::sleep(Duration::from_secs(45));
+                            } else {
+                                std::thread::sleep(Duration::from_millis(backoff_ms));
+                                backoff_ms = (backoff_ms * 2).min(15_000);
+                            }
+                            consecutive_ws_fails = 0;
+                        }
                     }
                 }
             }
@@ -428,5 +728,17 @@ mod tests {
         assert!(is_allowed_relay_base("http://127.0.0.1:8787"));
         assert!(!is_allowed_relay_base("http://cockpit-relay.demo.workers.dev"));
         assert!(!is_allowed_relay_base("http://192.168.1.5:8787"));
+    }
+
+    #[test]
+    fn derives_wss_tunnel_url_cleanly() {
+        assert_eq!(
+            to_ws_tunnel_url("https://cockpit-relay.maqzdev.workers.dev/", "ckpt-abc").as_deref(),
+            Some("wss://cockpit-relay.maqzdev.workers.dev/tunnel/ckpt-abc")
+        );
+        assert_eq!(
+            to_ws_tunnel_url("http://127.0.0.1:8787", "ckpt-abc").as_deref(),
+            Some("ws://127.0.0.1:8787/tunnel/ckpt-abc")
+        );
     }
 }

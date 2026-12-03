@@ -745,9 +745,11 @@ impl AgentCockpitApp {
             .filter(|p| p.exists())
             .unwrap_or_else(|| self.working_dir.clone());
         let mut turns = Vec::with_capacity(item.turns.len());
-        let model_label = MODELS
-            .iter().find(|model| model.kind == item.kind)
-            .map(|m| m.label.to_string())
+        let model_label = self
+            .available_models()
+            .into_iter()
+            .find(|model| model.kind == item.kind && !model.id.is_empty())
+            .map(|m| m.label)
             .unwrap_or_else(|| item.kind.display_name().to_string());
 
         for t in item.turns {

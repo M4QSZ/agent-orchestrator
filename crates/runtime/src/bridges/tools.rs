@@ -134,7 +134,9 @@ pub(crate) fn find_uvx_exe() -> Option<PathBuf> {
 }
 
 /// Puerto local fijo del perfil dedicado de trabajo Chrome (solo loopback `127.0.0.1`).
-pub const CHROME_WORK_CDP_PORT: u16 = 9222;
+/// Usa `9223` en lugar del `9222` por defecto de `chrome://inspect/#remote-debugging`
+/// (Chrome 144+) para evitar colisiones y falsos positivos HTTP 404 con el Chrome personal.
+pub const CHROME_WORK_CDP_PORT: u16 = 9223;
 
 /// Carpeta persistente dedicada de Chrome para sesiones de trabajo (sin popups de `--autoConnect`,
 /// separada del perfil personal del usuario y multiplataforma).
@@ -142,15 +144,169 @@ pub fn browser_work_profile_dir() -> PathBuf {
     crate::skills::app_data_dir().join("browser-work-profile")
 }
 
-/// Carpeta persistente dedicada para `@playwright/mcp` cuando Chrome Trabajo `:9222` no está abierto.
+/// Carpeta persistente dedicada para `@playwright/mcp` cuando Chrome Trabajo `:9223` no está abierto.
 pub fn playwright_work_profile_dir() -> PathBuf {
     crate::skills::app_data_dir().join("playwright-work-profile")
 }
 
-/// Comprueba en <80ms si Chrome Trabajo ya escucha CDP en `127.0.0.1:9222`.
+/// Modo de conexión activo para los puentes de navegador (`chrome-devtools` y `playwright`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromeAttachMode {
+    /// Chrome Trabajo dedicado (`127.0.0.1:9223`, HTTP `/json/version` verificado, 0-popup, apto 4G).
+    WorkCdp,
+    /// Chrome personal ya abierto del usuario con `chrome://inspect/#remote-debugging` activo
+    /// (`DevToolsActivePort` válido + puerto loopback escuchando).
+    PersonalAutoConnect(u16),
+    /// Ningún Chrome debuggable activo: perfil persistente aislado de Cockpit.
+    IsolatedProfile,
+}
+
+static CHROME_ATTACH_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::time::Instant, ChromeAttachMode)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+fn invalidate_chrome_work_cdp_cache() {
+    if let Ok(mut g) = CHROME_ATTACH_CACHE.lock() {
+        *g = None;
+    }
+}
+
+/// Carpeta `User Data` por defecto de Google Chrome estable en Windows, macOS o Linux.
+pub(crate) fn default_chrome_user_data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|base| base.join("Google").join("Chrome").join("User Data"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join("Library").join("Application Support").join("Google").join("Chrome"))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let base = std::env::var_os("CHROME_USER_DATA_DIR").map(PathBuf::from).or_else(|| {
+            let cfg = std::env::var_os("CHROME_CONFIG_HOME")
+                .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            Some(cfg.join("google-chrome"))
+        })?;
+        Some(base)
+    }
+}
+
+/// Parsea `DevToolsActivePort` (`<puerto>\n/devtools/browser/<id>`).
+pub(crate) fn parse_devtools_active_port(raw: &str) -> Option<(u16, String)> {
+    let mut lines = raw.lines().map(str::trim).filter(|l| !l.is_empty());
+    let port: u16 = lines.next()?.parse().ok()?;
+    let ws_path = lines.next()?;
+    if port == 0 || !ws_path.starts_with("/devtools/browser/") {
+        return None;
+    }
+    Some((port, ws_path.to_string()))
+}
+
+/// Verifica si un directorio de perfil Chrome tiene `DevToolsActivePort` válido y puerto loopback vivo.
+pub(crate) fn personal_chrome_remote_debugging_port_from(user_data_dir: &std::path::Path) -> Option<u16> {
+    let raw = std::fs::read_to_string(user_data_dir.join("DevToolsActivePort")).ok()?;
+    let (port, _ws_path) = parse_devtools_active_port(&raw)?;
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80))
+        .ok()
+        .map(|_| port)
+}
+
+/// Comprueba si el Chrome ya abierto del usuario expone `chrome://inspect/#remote-debugging`.
+pub fn personal_chrome_remote_debugging_port() -> Option<u16> {
+    let dir = default_chrome_user_data_dir()?;
+    personal_chrome_remote_debugging_port_from(&dir)
+}
+
+/// Comprueba en <200ms que `127.0.0.1:{port}/json/version` responde HTTP 200 con JSON CDP válido
+/// (`webSocketDebuggerUrl`). Rechaza puertos cerrados y el socket WebSocket-only `404` de
+/// `chrome://inspect/#remote-debugging` en Chrome 144+.
+pub(crate) fn is_cdp_http_live_on_port(port: u16) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::{Duration, Instant};
+
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(80)) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(120)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let req = format!(
+        "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 2048];
+    let mut total = 0usize;
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while total < buf.len() && Instant::now() < deadline {
+        match stream.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                total += n;
+                if let Ok(so_far) = std::str::from_utf8(&buf[..total])
+                    && so_far.contains("webSocketDebuggerUrl")
+                {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let resp = String::from_utf8_lossy(&buf[..total]);
+    let status_ok = resp
+        .lines()
+        .next()
+        .is_some_and(|line| line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"));
+    status_ok && resp.contains("webSocketDebuggerUrl")
+}
+
+/// Detecta el mejor modo de conexión Chrome:
+/// 1) Chrome Trabajo `:9223` (HTTP CDP 0-popup, apto 4G) si está abierto.
+/// 2) Chrome personal abierto del usuario con `chrome://inspect/#remote-debugging` (`DevToolsActivePort` vivo).
+/// 3) Perfil aislado persistente de Cockpit si ninguno está activo.
+pub fn detect_chrome_attach_mode() -> ChromeAttachMode {
+    let mode = if is_cdp_http_live_on_port(CHROME_WORK_CDP_PORT) {
+        ChromeAttachMode::WorkCdp
+    } else if let Some(port) = personal_chrome_remote_debugging_port() {
+        ChromeAttachMode::PersonalAutoConnect(port)
+    } else {
+        ChromeAttachMode::IsolatedProfile
+    };
+    if let Ok(mut g) = CHROME_ATTACH_CACHE.lock() {
+        *g = Some((std::time::Instant::now(), mode));
+    }
+    mode
+}
+
+/// Versión con caché breve (1.5s) para renderizado UI sin bloquear frames GPUI.
+pub fn detect_chrome_attach_mode_cached() -> ChromeAttachMode {
+    if let Ok(g) = CHROME_ATTACH_CACHE.lock()
+        && let Some((ts, mode)) = *g
+        && ts.elapsed() < std::time::Duration::from_millis(1500)
+    {
+        return mode;
+    }
+    detect_chrome_attach_mode()
+}
+
+/// Comprueba en <200ms si Chrome Trabajo sirve CDP HTTP válido en `127.0.0.1:9223/json/version`.
 pub fn is_chrome_work_cdp_live() -> bool {
-    let addr: std::net::SocketAddr = ([127, 0, 0, 1], CHROME_WORK_CDP_PORT).into();
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80)).is_ok()
+    matches!(detect_chrome_attach_mode(), ChromeAttachMode::WorkCdp)
+}
+
+/// Versión con caché breve (1.5s) para renderizado UI sin bloquear frames GPUI.
+pub fn is_chrome_work_cdp_live_cached() -> bool {
+    matches!(detect_chrome_attach_mode_cached(), ChromeAttachMode::WorkCdp)
 }
 
 /// Localiza el binario instalado de Google Chrome / Chromium en Windows, macOS o Linux.
@@ -200,7 +356,7 @@ pub fn find_chrome_executable() -> Option<PathBuf> {
     }
 }
 
-/// Abre el navegador Chrome Trabajo con perfil persistente y CDP local `127.0.0.1:9222`
+/// Abre el navegador Chrome Trabajo con perfil persistente y CDP local `127.0.0.1:9223`
 /// para iniciar sesión una sola vez en Gmail/Drive/Canva/portales sin popups de permiso.
 pub fn launch_chrome_work_profile() -> Result<String, String> {
     let profile_dir = browser_work_profile_dir();
@@ -213,7 +369,7 @@ pub fn launch_chrome_work_profile() -> Result<String, String> {
             true,
         );
         return Ok(format!(
-            "Chrome Trabajo ya está activo en 127.0.0.1:{CHROME_WORK_CDP_PORT} (perfil persistente, sin popups)."
+            "Chrome Trabajo ya está activo en 127.0.0.1:{CHROME_WORK_CDP_PORT} (CDP verificado, sin popups)."
         ));
     }
 
@@ -238,20 +394,31 @@ pub fn launch_chrome_work_profile() -> Result<String, String> {
     cmd.spawn()
         .map_err(|e| format!("No se pudo abrir Chrome Trabajo ({}): {e}", chrome.display()))?;
 
-    // Espera breve para que CDP abra el puerto antes de resincronizar los MCPs.
-    for _ in 0..12 {
+    // Espera hasta ~3s para que CDP abra `/json/version` antes de resincronizar los MCPs.
+    let mut live = false;
+    for _ in 0..25 {
         if is_chrome_work_cdp_live() {
+            live = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    invalidate_chrome_work_cdp_cache();
+    if !live {
+        live = is_chrome_work_cdp_live();
     }
     let _ = super::storage::regenerate_mcp_file(
         &super::storage::load_state(),
         &super::storage::load_custom_bridges(),
         true,
     );
+    if !live {
+        return Err(format!(
+            "Chrome abrió pero no expuso CDP HTTP en 127.0.0.1:{CHROME_WORK_CDP_PORT}/json/version. Si ya había otra ventana usando `browser-work-profile`, ciérrala y vuelve a pulsar Abrir Chrome."
+        ));
+    }
     Ok(format!(
-        "✓ Chrome Trabajo abierto en 127.0.0.1:{CHROME_WORK_CDP_PORT}. Inicia sesión 1 vez en tus páginas de trabajo (Gmail, Drive, Canva…); la IA lo reutilizará sin pedir permisos."
+        "✓ Chrome Trabajo abierto en 127.0.0.1:{CHROME_WORK_CDP_PORT} (CDP verificado). Inicia sesión 1 vez en tus páginas de trabajo (Gmail, Drive, Canva…); la IA lo reutilizará sin pedir permisos."
     ))
 }
 
@@ -280,10 +447,16 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
         "blender" => if is_blender_mcp_live() { "live(:9876)".into() } else { "offline(:9876 -> ensure_mcp)".into() },
         "roblox-studio" => if is_roblox_studio_running() { "live(Studio)".into() } else { "offline(abre .rbxlx en Studio)".into() },
         "chrome-devtools" | "playwright" => {
-            if !cfg!(test) && is_chrome_work_cdp_live() {
-                format!("live(:{CHROME_WORK_CDP_PORT} trabajo)")
-            } else {
+            if cfg!(test) {
                 "ready".into()
+            } else {
+                match detect_chrome_attach_mode() {
+                    ChromeAttachMode::WorkCdp => format!("live(:{CHROME_WORK_CDP_PORT} trabajo)"),
+                    ChromeAttachMode::PersonalAutoConnect(port) => {
+                        format!("live(:{port} tu Chrome)")
+                    }
+                    ChromeAttachMode::IsolatedProfile => "ready".into(),
+                }
             }
         }
         "windows" => "redundant(usa cockpit pc_*)".into(),

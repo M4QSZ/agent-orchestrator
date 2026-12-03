@@ -90,25 +90,39 @@ pub fn optimize_prompt_with_ai(
     }
     let instruction = build_prompt_optimizer_instruction(trimmed, lang);
     let proxy = proxy_url.or_else(detect_live_proxy_url);
-    let candidates: &[(AgentKind, &str, &str)] = &[
-        (
+    let disc = crate::models::load_discovered_models();
+    let live_or = |kind: AgentKind, fallback: &str| -> String {
+        crate::models::resolve_live_engine_model(kind, &disc, true)
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let oc_fast = live_or(AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free");
+    let agy_fast = live_or(AgentKind::Antigravity, "gemini-4-hydrogen-medium");
+    let claude_fast = live_or(AgentKind::ClaudeCode, "claude-haiku-5-5");
+    let codex_fast = live_or(AgentKind::CodexCli, "gpt-6-luna");
+    let mut candidates: Vec<(AgentKind, String, String)> = vec![(
+        AgentKind::OpenCode,
+        oc_fast.clone(),
+        format!("{oc_fast} ($0)"),
+    )];
+    if oc_fast != "opencode/big-pickle"
+        && (!crate::models::has_authoritative_discovery(AgentKind::OpenCode, &disc)
+            || disc.iter().any(|m| m.kind == AgentKind::OpenCode && m.id == "opencode/big-pickle"))
+    {
+        candidates.push((
             AgentKind::OpenCode,
-            "opencode/deepseek-v4.1-flash-free",
-            "DeepSeek V4.1 Flash ($0)",
-        ),
-        (AgentKind::OpenCode, "opencode/big-pickle", "Big Pickle ($0)"),
-        (
-            AgentKind::Antigravity,
-            "gemini-3.8-flash-medium",
-            "Gemini 3.8 Flash",
-        ),
-        (AgentKind::ClaudeCode, "claude-haiku-5-5", "Claude Haiku 5.5"),
-        (AgentKind::CodexCli, "gpt-6-luna", "GPT-6 Luna"),
-    ];
+            "opencode/big-pickle".to_string(),
+            "Big Pickle ($0)".to_string(),
+        ));
+    }
+    candidates.extend([
+        (AgentKind::Antigravity, agy_fast.clone(), agy_fast),
+        (AgentKind::ClaudeCode, claude_fast.clone(), claude_fast),
+        (AgentKind::CodexCli, codex_fast.clone(), codex_fast),
+    ]);
 
     let mut attempts = 0usize;
     let mut last_err = String::from("No hay CLI rápido disponible para optimizar el prompt");
-    for &(kind, model_id, label) in candidates {
+    for (kind, model_id, label) in candidates {
         if attempts >= 2 {
             break;
         }
@@ -116,7 +130,7 @@ pub fn optimize_prompt_with_ai(
             continue;
         }
         let mut spec = AgentLaunchSpec::new(kind, instruction.clone(), cwd.clone());
-        spec.model = Some(model_id.to_string());
+        spec.model = Some(model_id);
         spec.effort = Some("low".to_string());
         spec.permission_profile = PermissionProfile::SafeReadOnly;
         spec.lean_mcp = true;

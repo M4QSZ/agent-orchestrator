@@ -162,7 +162,7 @@ impl AgentCockpitApp {
                             [
                                 ("Opus 5.5", "Arquitectura", &["claude-opus-5-5", "claude-sonnet-5-5"][..], AgentKind::ClaudeCode),
                                 ("GPT-6.2 Sol", "Código diario", &["gpt-6.2-sol", "gpt-6.1-sol"][..], AgentKind::CodexCli),
-                                ("Gemini 4 Neon", "Multimodal", &["gemini-4-neon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
+                                ("Gemini 4 Neon", "Multimodal", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
                                 ("DeepSeek V4.1", "Gratis $0", &["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"][..], AgentKind::OpenCode),
                             ]
                             .into_iter()
@@ -171,6 +171,7 @@ impl AgentCockpitApp {
                                 let target_ix = preferred_ids
                                     .iter()
                                     .find_map(|pid| all_avail.iter().position(|m| m.kind == kind && m.id == *pid))
+                                    .or_else(|| all_avail.iter().position(|m| m.kind == kind && !m.id.is_empty()))
                                     .or_else(|| all_avail.iter().position(|m| m.kind == kind))
                                     .unwrap_or(0);
                                 let model_hint = all_avail
@@ -178,6 +179,11 @@ impl AgentCockpitApp {
                                     .map(|m| format!("{} {}", m.id, m.label))
                                     .unwrap_or_else(|| title.to_string());
                                 let hero_model = all_avail.get(target_ix).cloned();
+                                let display_title = hero_model
+                                    .as_ref()
+                                    .map(|m| compact_model_label(m.kind, &m.label))
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| title.to_string());
                                 let hero_tel = self.account_telemetry[kind_slot(kind)]
                                     .clone()
                                     .unwrap_or_default();
@@ -235,7 +241,7 @@ impl AgentCockpitApp {
                                                                 gpui::FontWeight::MEDIUM
                                                             })
                                                             .text_color(fg)
-                                                            .child(title),
+                                                            .child(display_title),
                                                     )
                                                     .child(
                                                         div()
@@ -250,7 +256,7 @@ impl AgentCockpitApp {
                 )
             })
             .child(
-                // 3 clean starter action cards
+                // Clean starter action cards (2x2 in Simple Mode incl. Canva Studio, 3 in Pro Mode)
                 h_flex()
                     .w_full()
                     .max_w(px(720.))
@@ -259,7 +265,13 @@ impl AgentCockpitApp {
                     .justify_center()
                     .children(
                         (if simple {
-                            [
+                            vec![
+                                (
+                                    LucideIconName::Image,
+                                    "Plantillas para Canva",
+                                    "Crea, mejora diseños, recorta fondos y súbelos a Canva",
+                                    "__CANVA__",
+                                ),
                                 (
                                     LucideIconName::Sparkles,
                                     "Redactar o mejorar texto",
@@ -280,7 +292,7 @@ impl AgentCockpitApp {
                                 ),
                             ]
                         } else {
-                            [
+                            vec![
                                 (
                                     LucideIconName::Search,
                                     "Explorar proyecto",
@@ -307,7 +319,7 @@ impl AgentCockpitApp {
                             div()
                                 .id(("hero-starter", ix))
                                 .flex_1()
-                                .min_w(px(210.))
+                                .min_w(if simple { px(290.) } else { px(210.) })
                                 .px_3p5()
                                 .py_3()
                                 .rounded_xl()
@@ -321,6 +333,18 @@ impl AgentCockpitApp {
                                         this.open_import_history(cx);
                                     } else if prompt == "__ATTACH__" {
                                         this.attach_files_dialog(cx);
+                                    } else if prompt == "__CANVA__" {
+                                        if let Some(preset) = orchestrator_runtime::presets::resolve_preset(
+                                            "canva-studio",
+                                            Some(&this.working_dir),
+                                        ) {
+                                            this.active_preset_id = Some(preset.id);
+                                            this.active_preset_instructions =
+                                                (!preset.system_instructions.trim().is_empty())
+                                                    .then_some(preset.system_instructions);
+                                        }
+                                        let p = orchestrator_runtime::slash::build_canva_template_prompt("");
+                                        this.quick_send(&p, window, cx);
                                     } else {
                                         this.quick_send(prompt, window, cx);
                                     }

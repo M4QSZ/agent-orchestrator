@@ -64,6 +64,26 @@ pub fn build_rlm_cascade_plan(
             });
         }
     }
+    for cand in cands
+        .iter()
+        .filter(|c| c.kind == AgentKind::OpenCode && c.id.starts_with("opencode/") && c.is_free_hint)
+    {
+        if cand.kind == flagship_kind && cand.id.eq_ignore_ascii_case(flagship_model) {
+            continue;
+        }
+        if assess_model(cand, TaskClass::Simple, &budgets, benchmarks, false, now).is_ok() {
+            return Some(CascadePlan {
+                draft_kind: cand.kind,
+                draft_model: cand.id.clone(),
+                flagship_kind,
+                flagship_model: flagship_model.to_string(),
+                reason: format!(
+                    "RLM-Cascade: draft live con {} → escala a {} solo si falla verificación",
+                    cand.id, flagship_model
+                ),
+            });
+        }
+    }
     None
 }
 

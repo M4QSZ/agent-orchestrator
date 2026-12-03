@@ -1,10 +1,10 @@
-//! Estadísticas de 7 días de OpenCode (`stats --json` / tabla) y cuota en vivo de GitHub Copilot.
+//! Estadísticas locales de 7 días de OpenCode (`stats --json` / tabla).
 
 use std::process::Stdio;
 
 use orchestrator_core::AgentKind;
 
-use super::types::{ModelTokenStat, PlanQuotaWindow};
+use super::types::ModelTokenStat;
 
 fn parse_compact_count(raw: &str) -> u64 {
     let t = raw.trim().replace(',', "");
@@ -74,107 +74,6 @@ pub fn parse_opencode_stats_output(raw: &str) -> Vec<ModelTokenStat> {
         out.push(prev);
     }
     out
-}
-
-/// Parsea el JSON de cuota en vivo de `https://api.github.com/copilot_internal/user`.
-pub fn parse_github_copilot_quota_json(raw: &str) -> Option<(String, Vec<PlanQuotaWindow>)> {
-    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
-    let login = v.get("login").and_then(|s| s.as_str()).unwrap_or("GitHub");
-    let sku = v
-        .get("access_type_sku")
-        .and_then(|s| s.as_str())
-        .unwrap_or("");
-    let plan_name = if sku.contains("free") {
-        format!("Copilot Free ({login})")
-    } else if !sku.is_empty() {
-        format!("Copilot {sku} ({login})")
-    } else {
-        format!("Copilot ({login})")
-    };
-    let reset = v
-        .get("quota_reset_date")
-        .and_then(|s| s.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let snaps = v.get("quota_snapshots")?;
-    let mut windows = Vec::new();
-    for (key, title) in [
-        ("chat", "Copilot Chat"),
-        ("completions", "Copilot Completions"),
-        ("premium_interactions", "Copilot Premium"),
-    ] {
-        let Some(q) = snaps.get(key) else {
-            continue;
-        };
-        let ent = q.get("entitlement").and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let unlimited = q
-            .get("unlimited")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false);
-        if !unlimited && ent <= 0.0 && key == "premium_interactions" {
-            continue;
-        }
-        let rem = q.get("remaining").and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let pct_rem = q
-            .get("percent_remaining")
-            .and_then(|x| x.as_f64())
-            .unwrap_or(0.0)
-            .clamp(0.0, 100.0);
-        let label = if unlimited {
-            format!("{title} (Ilimitado)")
-        } else {
-            format!("{title} ({rem:.0}/{ent:.0})")
-        };
-        let reset_at_epoch = reset.as_deref().and_then(|s| {
-            chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                .ok()
-                .and_then(|d| d.and_hms_opt(0, 0, 0))
-                .map(|dt| dt.and_utc().timestamp())
-        });
-        windows.push(PlanQuotaWindow {
-            label,
-            used_percent: (100.0 - pct_rem) as f32,
-            reset_label: reset.clone(),
-            reset_at_epoch,
-            window_minutes: Some(30 * 24 * 60),
-        });
-    }
-    Some((plan_name, windows))
-}
-
-pub(super) fn read_github_copilot_quota(
-    proxy: Option<&str>,
-) -> Option<(String, Vec<PlanQuotaWindow>)> {
-    let (gh_prog, gh_args) = crate::agent_runner::resolve_executable_for_pty(
-        "gh",
-        &["auth".into(), "token".into()],
-    );
-    let mut tok_cmd = crate::bridges::hidden_console_command(&gh_prog, &gh_args);
-    tok_cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let tok_out = tok_cmd.output().ok()?;
-    let token = String::from_utf8_lossy(&tok_out.stdout).trim().to_string();
-    if token.is_empty() {
-        return None;
-    }
-
-    let bearer = format!("Bearer {token}");
-    let raw = crate::http_client::get_text(
-        "https://api.github.com/copilot_internal/user",
-        &[
-            ("Authorization", bearer.as_str()),
-            ("User-Agent", "Cockpit"),
-        ],
-        4,
-        128 * 1024,
-        false,
-        proxy,
-    )
-    .ok()?;
-    parse_github_copilot_quota_json(&raw)
 }
 
 /// Parsea el JSON de `opencode stats --models --cost --days 7 --json --limit 25` (OpenCode v2.3.0+).

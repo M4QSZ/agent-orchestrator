@@ -507,6 +507,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
 
     if opts.sync_global_mcp {
         sync_global_agy_mcp(&stable_mcp_exe, &log_path);
+        crate::bridges::sanitize_antigravity_mcp_config();
     }
 
     refresh_shell_icon_cache();

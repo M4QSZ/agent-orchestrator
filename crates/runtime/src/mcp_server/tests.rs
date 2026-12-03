@@ -78,7 +78,7 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     assert_eq!(blocked["isError"], true);
     let (k, m) = parse_delegate_target("antigravity", None).unwrap();
     assert_eq!(k, orchestrator_core::AgentKind::Antigravity);
-    assert_eq!(m, "gemini-3.8-flash-medium");
+    assert_eq!(m, "gemini-4-hydrogen-medium");
 }
 
 #[test]
@@ -217,4 +217,16 @@ fn mcp_http_discover_and_tasks_work() {
     // 4. DELETE /mcp closes session cleanly
     let closed = dispatch_mcp_http("DELETE", "/mcp", init.session_id.as_deref(), &[], "http://127.0.0.1:48622/mcp", false);
     assert_eq!(closed.status, 204);
+}
+
+#[test]
+fn remote_run_blocks_disallowed_tools_and_allows_read_only_tools() {
+    with_remote_run_for_test(true, || {
+        let blocked = call_tool("fs_patch", &json!({ "path": "demo.txt", "target": "a", "replacement": "b" }), true);
+        assert_eq!(blocked["isError"], true);
+        assert!(blocked["content"][0]["text"].as_str().unwrap().contains("turno remoto"));
+
+        let allowed = call_tool("cockpit_tool_search", &json!({ "query": "skeleton" }), false);
+        assert!(allowed["isError"].is_null());
+    });
 }

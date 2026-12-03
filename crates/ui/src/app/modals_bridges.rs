@@ -35,7 +35,8 @@ impl AgentCockpitApp {
         let row_hover = pal.row_hover;
         let editing = self.bridge_edit;
         let blender_addon_ok = bridges::blender_addon_installed();
-        let chrome_live = bridges::is_chrome_work_cdp_live();
+        let chrome_mode = bridges::detect_chrome_attach_mode_cached();
+        let chrome_live = !matches!(chrome_mode, bridges::ChromeAttachMode::IsolatedProfile);
 
         let skills_count = self.skills.len();
         let active_bridges = self.bridge_state.values().filter(|b| b.enabled).count();
@@ -179,10 +180,16 @@ impl AgentCockpitApp {
                                                     } else {
                                                         gpui::FontWeight::NORMAL
                                                     })
-                                                    .child(if chrome_live {
-                                                        "Chrome Trabajo"
-                                                    } else {
-                                                        "Abrir Chrome"
+                                                    .child(match chrome_mode {
+                                                        bridges::ChromeAttachMode::WorkCdp => {
+                                                            "Chrome Trabajo".to_string()
+                                                        }
+                                                        bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
+                                                            format!("Tu Chrome :{port}")
+                                                        }
+                                                        bridges::ChromeAttachMode::IsolatedProfile => {
+                                                            "Abrir Chrome".to_string()
+                                                        }
                                                     }),
                                             ),
                                     ),
@@ -704,10 +711,16 @@ impl AgentCockpitApp {
                                                     Button::new(("m-bridge-chrome-open", ix))
                                                         .xsmall()
                                                         .ghost()
-                                                        .label(if chrome_live {
-                                                            "En vivo :9222"
-                                                        } else {
-                                                            "Abrir Chrome"
+                                                        .label(match chrome_mode {
+                                                            bridges::ChromeAttachMode::WorkCdp => {
+                                                                format!("En vivo :{}", bridges::CHROME_WORK_CDP_PORT)
+                                                            }
+                                                            bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
+                                                                format!("Tu Chrome :{port}")
+                                                            }
+                                                            bridges::ChromeAttachMode::IsolatedProfile => {
+                                                                "Abrir Chrome".to_string()
+                                                            }
                                                         })
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.launch_chrome_work_action(cx);

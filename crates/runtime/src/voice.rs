@@ -301,10 +301,29 @@ pub fn stop_and_transcribe(
     res
 }
 
-fn transcribe_wav(wav: &Path, proxy: Option<&str>) -> Result<String, String> {
-    let meta = std::fs::metadata(wav).map_err(|e| format!("No se pudo leer WAV: {e}"))?;
-    if meta.len() < 1200 {
-        return Err("Nota de voz demasiado corta.".into());
+fn audio_mime_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a" | "mp4") => "audio/mp4",
+        Some("webm") => "audio/webm",
+        Some("flac") => "audio/flac",
+        _ => "audio/wav",
+    }
+}
+
+/// Transcribe cualquier archivo de audio local (`.ogg`/`.opus` de WhatsApp, `.wav`, `.mp3`, `.m4a`, `.webm`)
+/// usando Groq Whisper (`whisper-large-v3-turbo`) u OpenAI (`whisper-1`).
+pub fn transcribe_audio_file(audio_path: &Path, proxy: Option<&str>) -> Result<String, String> {
+    let meta = std::fs::metadata(audio_path)
+        .map_err(|e| format!("No se pudo leer archivo de audio `{}`: {e}", audio_path.display()))?;
+    if meta.len() < 256 {
+        return Err("Nota de voz demasiado corta o vacía.".into());
     }
     let Some(endpoint) = find_transcription_endpoint() else {
         return Err(
@@ -326,14 +345,15 @@ fn transcribe_wav(wav: &Path, proxy: Option<&str>) -> Result<String, String> {
     };
 
     let bearer = format!("Bearer {key}");
+    let mime = audio_mime_for_path(audio_path);
     let resp = crate::http_client::post_multipart_file(
         url,
         &[("Authorization", bearer.as_str())],
         &[("model", model), ("response_format", "json")],
         "file",
-        wav,
-        "audio/wav",
-        25,
+        audio_path,
+        mime,
+        35,
         proxy,
     )
     .map_err(|e| format!("Error transcribiendo audio: {e}"))?;
@@ -342,6 +362,14 @@ fn transcribe_wav(wav: &Path, proxy: Option<&str>) -> Result<String, String> {
         return Err(format!("Error transcribiendo audio: HTTP {}", resp.status));
     }
     parse_whisper_response(&stdout)
+}
+
+fn transcribe_wav(wav: &Path, proxy: Option<&str>) -> Result<String, String> {
+    let meta = std::fs::metadata(wav).map_err(|e| format!("No se pudo leer WAV: {e}"))?;
+    if meta.len() < 1200 {
+        return Err("Nota de voz demasiado corta.".into());
+    }
+    transcribe_audio_file(wav, proxy)
 }
 
 /// Reproduce un archivo de audio local de forma asíncrona (MCI en Windows, `afplay` en macOS,

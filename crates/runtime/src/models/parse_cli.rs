@@ -14,7 +14,7 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<DiscoveredModel> {
         efforts: Vec<String>,
     }
 
-    let effort_order = ["low", "medium", "high", "xhigh"];
+    let effort_order = ["low", "medium", "high", "xhigh", "max", "ultra"];
     let mut grouped: BTreeMap<String, Entry> = BTreeMap::new();
     let mut ordered_keys: Vec<String> = Vec::new();
 
@@ -62,17 +62,28 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<DiscoveredModel> {
                 " (Medium)",
                 " (High)",
                 " (XHigh)",
+                " (Max)",
+                " (Ultra)",
                 " (low)",
                 " (medium)",
                 " (high)",
                 " (xhigh)",
+                " (max)",
+                " (ultra)",
             ] {
                 if let Some(s) = l.strip_suffix(tag) {
                     l = s.trim().to_string();
                     break;
                 }
             }
-            l.strip_prefix("Claude ").unwrap_or(&l).to_string()
+            let stripped = l.strip_prefix("Claude ").unwrap_or(&l).to_string();
+            if base_id.to_ascii_lowercase().starts_with("claude-")
+                && !stripped.ends_with("(AGY)")
+            {
+                format!("{stripped} (AGY)")
+            } else {
+                stripped
+            }
         };
 
         if !grouped.contains_key(&base_id) {
@@ -151,11 +162,12 @@ pub fn parse_codex_models_cache(json: &str) -> Vec<DiscoveredModel> {
             .get("display_name")
             .and_then(|v| v.as_str())
             .map(|s| {
-                s.replace("GPT-", "GPT-")
-                    .replace("-Sol", " Sol")
-                    .replace("-Astra", " Astra")
-                    .replace("-Luna", " Luna")
-                    .replace("-Terra", " Terra")
+                let trimmed = s.trim();
+                if let Some(rest) = trimmed.strip_prefix("GPT-") {
+                    format!("GPT-{}", rest.replace('-', " "))
+                } else {
+                    trimmed.to_string()
+                }
             })
             .unwrap_or_else(|| prettify_model_slug(slug));
         let desc = item
@@ -205,8 +217,227 @@ pub fn parse_codex_models_cache(json: &str) -> Vec<DiscoveredModel> {
     ranked.into_iter().map(|(_, m)| m).collect()
 }
 
-/// Descubre alias evergreen de Claude Code (`opus`/`sonnet`/`haiku`) y modelos vistos en `stats-cache.json`.
+fn format_ctx_tag(ctx: Option<u64>) -> String {
+    match ctx {
+        Some(c) if c >= 1_000_000 => format!("{}M ctx", c / 1_000_000),
+        Some(c) if c >= 1_000 => format!("{}K ctx", c / 1_000),
+        _ => String::new(),
+    }
+}
+
+/// Parsea un archivo del caché oficial `~/.claude/cache/model-catalog/*.json` de Claude Code.
+/// Devuelve los modelos activos de la sección principal (`section != "overflow"`) más los alias
+/// evergreen (`opus`, `sonnet`, `haiku`) apuntando al destino real del catálogo.
+pub fn parse_claude_model_catalog_json(json: &str) -> Vec<DiscoveredModel> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(config) = val.pointer("/catalog/config") else {
+        return Vec::new();
+    };
+    let Some(arr) = config.get("models").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut primary: Vec<DiscoveredModel> = Vec::new();
+    let mut fallback_all: Vec<DiscoveredModel> = Vec::new();
+
+    for item in arr {
+        let Some(id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| prettify_model_slug(id));
+        let section = item.get("section").and_then(|v| v.as_str()).unwrap_or("main");
+        let billing = item.get("billing").and_then(|v| v.as_str()).unwrap_or("");
+        let runtime = item.get("runtime");
+        let ctx = runtime
+            .and_then(|r| r.get("max_input_tokens"))
+            .and_then(|v| v.as_u64());
+        let mut efforts: Vec<String> = runtime
+            .and_then(|r| r.get("effort_levels"))
+            .and_then(|v| v.as_array())
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|e| e.as_str())
+                    .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if efforts.is_empty()
+            && let Some(opts) = item
+                .pointer("/thinking/effort_options")
+                .and_then(|v| v.as_array())
+        {
+            efforts = opts
+                .iter()
+                .filter_map(|o| o.get("id").and_then(|v| v.as_str()))
+                .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
+                .map(str::to_string)
+                .collect();
+        }
+        let ctx_tag = format_ctx_tag(ctx);
+        let hint = if billing == "usage_credits" {
+            if ctx_tag.is_empty() {
+                "Créditos de uso · Claude Live".into()
+            } else {
+                format!("Créditos de uso · {ctx_tag}")
+            }
+        } else if ctx_tag.is_empty() {
+            "Claude Code (Live)".into()
+        } else {
+            format!("Claude Code (Live) · {ctx_tag}")
+        };
+
+        let model = DiscoveredModel {
+            id: id.to_string(),
+            label,
+            kind: AgentKind::ClaudeCode,
+            hint,
+            efforts,
+            context_window: ctx,
+            is_free: false,
+            source: "claude-catalog".into(),
+        };
+        if !section.eq_ignore_ascii_case("overflow") {
+            primary.push(model.clone());
+        }
+        fallback_all.push(model);
+    }
+
+    let mut out = if primary.is_empty() {
+        fallback_all
+    } else {
+        primary
+    };
+    if out.is_empty() {
+        return out;
+    }
+
+    let alias_targets = config
+        .get("provider_alias_targets")
+        .and_then(|v| v.as_object());
+    for (alias, fallback_label, fallback_hint) in [
+        (
+            "opus",
+            "Claude Opus (Último Auto)",
+            "Alias auto-actualizable al último Opus",
+        ),
+        (
+            "sonnet",
+            "Claude Sonnet (Último Auto)",
+            "Alias auto-actualizable al último Sonnet",
+        ),
+        (
+            "haiku",
+            "Claude Haiku (Último Auto)",
+            "Alias auto-actualizable al último Haiku",
+        ),
+    ] {
+        let target_id = alias_targets
+            .and_then(|m| m.get(alias))
+            .and_then(|v| v.get("default"))
+            .and_then(|v| v.as_str());
+        let target_model = target_id.and_then(|tid| out.iter().find(|m| m.id == tid));
+        let hint = match (target_model, target_id) {
+            (Some(tm), _) => format!("Alias auto -> {}", tm.label),
+            (None, Some(tid)) => format!("Alias auto -> {}", prettify_model_slug(tid)),
+            (None, None) => fallback_hint.to_string(),
+        };
+        let efforts = target_model
+            .map(|tm| tm.efforts.clone())
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| vec!["low".into(), "medium".into(), "high".into(), "max".into()]);
+        let ctx = target_model
+            .and_then(|tm| tm.context_window)
+            .or(Some(1_000_000));
+        out.push(DiscoveredModel {
+            id: alias.into(),
+            label: fallback_label.into(),
+            kind: AgentKind::ClaudeCode,
+            hint,
+            efforts,
+            context_window: ctx,
+            is_free: false,
+            source: "claude-alias".into(),
+        });
+    }
+    out
+}
+
+fn read_latest_claude_model_catalog(claude_dir: &Path) -> Vec<DiscoveredModel> {
+    let catalog_dir = claude_dir.join("cache").join("model-catalog");
+    let Ok(entries) = std::fs::read_dir(&catalog_dir) else {
+        return Vec::new();
+    };
+    let mut best: Option<(u8, u64, Vec<DiscoveredModel>)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let parsed = parse_claude_model_catalog_json(&raw);
+        if parsed.is_empty() {
+            continue;
+        }
+        let surface_rank = match val.pointer("/catalog/surface").and_then(|v| v.as_str()) {
+            Some("cc") => 2u8,
+            Some("ccd") => 1u8,
+            _ => 0u8,
+        };
+        let fetched_at = val
+            .get("fetchedAt")
+            .and_then(|v| v.as_u64())
+            .unwrap_or_else(|| {
+                entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0)
+            });
+        let replace = match &best {
+            None => true,
+            Some((best_rank, best_ts, _)) => {
+                (surface_rank, fetched_at) > (*best_rank, *best_ts)
+            }
+        };
+        if replace {
+            best = Some((surface_rank, fetched_at, parsed));
+        }
+    }
+    best.map(|(_, _, models)| models).unwrap_or_default()
+}
+
+/// Descubre modelos oficiales desde `~/.claude/cache/model-catalog/*.json` si existe;
+/// en caso contrario usa alias evergreen (`opus`/`sonnet`/`haiku`) y `stats-cache.json`.
 pub fn parse_claude_discovered_models(home: Option<&Path>) -> Vec<DiscoveredModel> {
+    if let Some(dir) = home {
+        let catalog = read_latest_claude_model_catalog(dir);
+        if !catalog.is_empty() {
+            return catalog;
+        }
+    }
+
     let mut out = vec![
         DiscoveredModel {
             id: "opus".into(),

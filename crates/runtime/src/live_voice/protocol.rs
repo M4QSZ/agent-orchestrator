@@ -6,6 +6,27 @@ use serde_json::{Value, json};
 use super::LiveVoiceConfig;
 
 pub const LIVE_WS_ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+pub const LIVE_CONSTRAINED_WS_ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
+
+/// Credential mode for Gemini Live WebSocket: user BYOK key or short-lived Managed ephemeral token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveVoiceAuth {
+    ApiKey(String),
+    EphemeralToken {
+        token: String,
+        ws_endpoint: String,
+        session_id: String,
+    },
+}
+
+impl LiveVoiceAuth {
+    pub fn secret(&self) -> &str {
+        match self {
+            Self::ApiKey(k) => k.as_str(),
+            Self::EphemeralToken { token, .. } => token.as_str(),
+        }
+    }
+}
 
 /// Llamada a herramienta emitida por Gemini durante la conversación en vivo.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +56,22 @@ pub fn build_ws_url(api_key: &str) -> String {
     format!("{LIVE_WS_ENDPOINT}?key={}", api_key.trim())
 }
 
-/// Redacta cualquier aparición de la clave BYOK en mensajes de error o trazas.
+/// Construye la URL WebSocket para BYOK (`?key=`) o token efímero gestionado (`?access_token=`).
+pub fn build_ws_url_for_auth(auth: &LiveVoiceAuth) -> String {
+    match auth {
+        LiveVoiceAuth::ApiKey(k) => build_ws_url(k),
+        LiveVoiceAuth::EphemeralToken { token, ws_endpoint, .. } => {
+            let base = if ws_endpoint.trim().is_empty() {
+                LIVE_CONSTRAINED_WS_ENDPOINT
+            } else {
+                ws_endpoint.trim()
+            };
+            format!("{base}?access_token={}", token.trim())
+        }
+    }
+}
+
+/// Redacta cualquier aparición de la clave BYOK o `access_token` efímero en errores o trazas.
 pub fn redact_api_key(text: &str, api_key: &str) -> String {
     let trimmed = api_key.trim();
     let mut out = if trimmed.is_empty() {
@@ -43,13 +79,16 @@ pub fn redact_api_key(text: &str, api_key: &str) -> String {
     } else {
         text.replace(trimmed, "[REDACTED_KEY]")
     };
-    if let Some(pos) = out.find("key=") {
-        let tail = &out[pos + 4..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ']'))
-            .unwrap_or(tail.len());
-        if end > 0 && &tail[..end] != "[REDACTED_KEY]" {
-            out.replace_range(pos + 4..pos + 4 + end, "[REDACTED_KEY]");
+    for marker in ["key=", "access_token="] {
+        if let Some(pos) = out.find(marker) {
+            let start = pos + marker.len();
+            let tail = &out[start..];
+            let end = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ']'))
+                .unwrap_or(tail.len());
+            if end > 0 && &tail[..end] != "[REDACTED_KEY]" {
+                out.replace_range(start..start + end, "[REDACTED_KEY]");
+            }
         }
     }
     out

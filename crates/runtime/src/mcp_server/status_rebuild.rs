@@ -190,7 +190,7 @@ pub(super) fn handle_app_status(args: &Value) -> Value {
             "architecture_map": {
                 "crates/core/src/agent.rs": "Unified NDJSON stream parser (Claude, Codex, AGY, OpenCode) -> ThinkingDelta, FileTouched (with diffs), MarkdownDelta, ToolActivity, Usage",
                 "crates/runtime/src/agent_runner.rs": "Headless CLI process runner (CREATE_NO_WINDOW, .cmd shim resolver, OpenCode v2.3.0 flags, fatal quota/limit detection)",
-                "crates/runtime/src/accounts.rs": "Live OAuth & disk quota telemetry (Claude 5h/7d OAuth API, Codex .codex JSONL, OpenCode stats --json, Copilot Free 200/2000, usage_stats.json)",
+                "crates/runtime/src/accounts.rs": "Local CLI & disk quota telemetry (Claude local JSONL/CLI status, Codex .codex JSONL, OpenCode stats --json, AGY CLI /usage, usage_stats.json)",
                 "crates/runtime/src/bridges.rs": "MCP server config generator, prompt bridge hint, repo detection, 1-click bridges (Roblox, Blender, Unity, Lean 4, REAPER, FL Studio)",
                 "crates/runtime/src/evolve_lab.rs": "Math & Music Discovery/Production Lab (`cockpit_evolve`: OEIS/arXiv/Mathlib novelty_radar, Z3/CaDiCaL/PySR math_solve & sat_solve, BasicPitch/pYIN audio_to_midi, FluidSynth/Pedalboard/Matchering music_render, Librosa music_analyze, LilyPond music_score, 2x2 visual_feedback PNG, Faust DSP)",
                 "crates/runtime/src/mcp_server.rs": "Cockpit stdio MCP tools (cockpit_app_status, cockpit_self_rebuild, cockpit_delegate_agent, cockpit_evolve, fs_*, pc_*)",

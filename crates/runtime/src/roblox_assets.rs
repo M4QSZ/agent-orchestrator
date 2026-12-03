@@ -114,7 +114,7 @@ pub fn generate_vfx_flipbook(
                             (shade, shade, shade * 1.02, a)
                         }
                         "aura" => {
-                            let wisp = ((angle * 6.0 - progress * 6.28).sin() * 0.5 + 0.5).powf(2.0);
+                            let wisp = ((angle * 6.0 - progress * std::f32::consts::TAU).sin() * 0.5 + 0.5).powf(2.0);
                             let y_rise = 1.0 - smoothstep(0.0, 0.95, (v + 0.2 - progress * 0.4).abs());
                             let core = 1.0 - smoothstep(0.15, 0.9, r);
                             let a = clamp01((core * 0.5 + wisp * core * 0.8) * y_rise);

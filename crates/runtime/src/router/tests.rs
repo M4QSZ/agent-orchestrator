@@ -533,3 +533,62 @@ fn paid_non_quota_failover_also_stays_on_paid_engines() {
     ));
     assert_eq!(classify_model_role(picked.0, &picked.1), ModelRole::CodeCapable);
 }
+
+#[test]
+fn authoritative_discovery_prunes_retired_models_from_subagent_and_failover() {
+    let live_agy = vec![
+        crate::models::DiscoveredModel {
+            id: "gemini-4-carbon".into(),
+            label: "Gemini 4 Carbon".into(),
+            kind: AgentKind::Antigravity,
+            hint: "Live".into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            context_window: Some(1_000_000),
+            is_free: false,
+            source: "agy-cli".into(),
+        },
+        crate::models::DiscoveredModel {
+            id: "gemini-4-neon".into(),
+            label: "Gemini 4 Neon".into(),
+            kind: AgentKind::Antigravity,
+            hint: "Live".into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
+            context_window: Some(1_000_000),
+            is_free: false,
+            source: "agy-cli".into(),
+        },
+    ];
+    let cands = super::subagents::merge_discovered_candidates(&live_agy);
+    assert!(!cands.iter().any(|c| c.kind == AgentKind::Antigravity && c.id.contains("3.8-flash")));
+    assert!(!cands.iter().any(|c| c.kind == AgentKind::Antigravity && c.id.contains("4-argon")));
+    assert!(cands.iter().any(|c| c.kind == AgentKind::Antigravity && c.id == "gemini-4-carbon-medium"));
+
+    let agy_ok = AccountTelemetry {
+        logged_in: true,
+        windows: vec![PlanQuotaWindow {
+            label: "Gemini Models · 5h".into(),
+            used_percent: 10.0,
+            reset_label: None,
+            reset_at_epoch: None,
+            window_minutes: Some(300),
+        }],
+        ..Default::default()
+    };
+    let tel = [None, None, Some(agy_ok), None];
+    let picked = pick_failover_candidate_for_error(
+        AgentKind::CodexCli,
+        "HTTP 429 rate limit",
+        "arregla el bug en router.rs",
+        &tel,
+        [None, None, None, None],
+        &BenchmarkStore::default(),
+        &live_agy,
+    )
+    .expect("should fail over to live AGY model");
+    assert_eq!(picked.0, AgentKind::Antigravity);
+    assert!(
+        picked.1 == "gemini-4-carbon-medium" || picked.1 == "gemini-4-neon-medium",
+        "expected live suffixed AGY model, got {}",
+        picked.1
+    );
+}

@@ -1,7 +1,8 @@
 //! Minificación de descripciones MCP y reglas contextuales para ahorrar tokens en cada turno.
 
 use super::tools::{
-    CHROME_WORK_CDP_PORT, is_blender_mcp_live, is_chrome_work_cdp_live, is_roblox_studio_running,
+    CHROME_WORK_CDP_PORT, ChromeAttachMode, detect_chrome_attach_mode, is_blender_mcp_live,
+    is_roblox_studio_running,
 };
 use super::types::State;
 
@@ -58,10 +59,20 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
         "Code (save 60-85% tok): `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_memory(code_search)`, `cockpit_rts`, `cockpit_batch`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_cartridge`, `cockpit_delegate_agent(auto)`".to_string(),
     ];
     if browser {
-        let tag = if !cfg!(test) && is_chrome_work_cdp_live() {
-            format!("Work Chrome LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
+        let tag = if cfg!(test) {
+            "persistent browser-work-profile".to_string()
         } else {
-            "persistent browser-work-profile, 0-popup (NO --autoConnect)".to_string()
+            match detect_chrome_attach_mode() {
+                ChromeAttachMode::WorkCdp => {
+                    format!("Work Chrome LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
+                }
+                ChromeAttachMode::PersonalAutoConnect(port) => {
+                    format!("User Chrome LIVE :{port} (--autoConnect)")
+                }
+                ChromeAttachMode::IsolatedProfile => {
+                    "persistent browser-work-profile".to_string()
+                }
+            }
         };
         parts.push(format!("Browser[{tag}]: `chrome-devtools`/`playwright` for web apps; `cockpit_web_read` ($0) static"));
     }
@@ -95,6 +106,8 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
         parts.push("Godot: `godot-mcp` for live `.tscn`/nodes/GDScript".into());
     }
     parts.push("Math/Music: `cockpit_evolve` (`novelty_radar`/`lean_verify`/`math_solve`/`sat_solve`/`music_render`/`midi_humanize`/`music_analyze`/`music_master`/`stem_separate`/`audio_to_midi`/`audio_preview`/`visual_feedback`/`faust_dsp`/`music_score`/`map_elites`/`playbook`)".into());
+    parts.push("Canva Studio ($0, Win/Mac/Linux + 2026 Canva MCP live-edit): `cockpit_canva_studio` (`presets`/`extract_style`/`compose_pack`[20 archetypes+`fill_photos`]/`import_pptx`[preserves photos/logos]/`polish_pack`[auto-WCAG/safe-zone/align + `before_after`]/`remove_bg`/`vectorize_svg`[<=5 Canva colors]/`before_after`/`audit`/`verify_parity`/`contact_sheet`/`resize_pack`/`rebrand`/`svg_pack`/`fetch_photo`/`sales_kit`/`stage_ephemeral_url`/`open_for_drag`) + official `canva` MCP (`search-designs`/`start-editing-transaction`/`perform-editing-operations`/`commit-editing-transaction` + `edit_design_url`)".into());
+    parts.push("WhatsApp 2026 ($0, Win/Mac/Linux): `cockpit_whatsapp` (Meta Cloud API + Coexistence + Relay 24/7 webhook + SQLite FTS5 `inbox`/`thread`/`search` + Whisper `.ogg` voice notes + Flows/buttons/lists/catalog/media + 24h guard + draft confirmation + prompt-injection taint) + bridges `whatsapp-business` (official Meta MCP) / `whatsapp-personal` (opt-in QR)".into());
     parts.push("Video: `cockpit_video_keyframes` + `cockpit_video_edit`".into());
     let tail = if pc_control {
         "; PC: `pc_ui_tree` -> `pc_act` first, then `pc_screenshot(low, diff_prev:true)`."
@@ -128,7 +141,7 @@ pub fn active_bridge_guardrail_hint(
     }
     if browser_active {
         lines.push(format!(
-            "- Work Browser (0-popup, 4G-safe): use Cockpit's dedicated `browser-work-profile` / CDP `127.0.0.1:{CHROME_WORK_CDP_PORT}` (no `--autoConnect`). If login needed, ask user to click `Abrir Chrome` in MCP Bridges once."
+            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`."
         ));
     }
     if lines.is_empty() {

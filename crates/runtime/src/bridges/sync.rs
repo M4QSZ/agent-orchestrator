@@ -5,11 +5,12 @@ use std::path::PathBuf;
 
 use super::catalog::CATALOG;
 use super::servers::{active_servers, servers_to_opencode_json};
-#[cfg(windows)]
 use super::tools::{
-    CHROME_WORK_CDP_PORT, browser_work_profile_dir, find_roblox_studio_mcp_exe,
-    is_chrome_work_cdp_live, stable_cockpit_mcp_target,
+    CHROME_WORK_CDP_PORT, ChromeAttachMode, browser_work_profile_dir, detect_chrome_attach_mode,
+    find_chrome_executable, playwright_work_profile_dir,
 };
+#[cfg(windows)]
+use super::tools::{find_roblox_studio_mcp_exe, stable_cockpit_mcp_target};
 use super::types::{ServerSpec, ServerTransport, State};
 
 /// Mantiene `~/.gemini/config/mcp_config.json` sincronizado con Cockpit y puentes activos,
@@ -151,42 +152,248 @@ pub(super) fn sync_opencode_config_mcp(servers: &[ServerSpec]) {
     }
 }
 
-/// En Windows, reescribe entradas `npx.cmd`/`cmd.exe` en los `mcp_config.json` de Antigravity
-/// para invocar `node.exe` directamente y evitar ventanas de consola visibles en cada turno.
-pub fn sanitize_antigravity_mcp_config() {
-    #[cfg(windows)]
-    {
-        let Ok(home) = std::env::var("USERPROFILE") else {
-            return;
-        };
-        let paths = [
-            PathBuf::from(&home).join(".gemini").join("config").join("mcp_config.json"),
-            PathBuf::from(&home).join(".gemini").join("antigravity").join("mcp_config.json"),
-        ];
-        for cfg_path in paths {
-            let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
-                continue;
-            };
-            let had_bom = raw.starts_with('\u{feff}');
-            let clean = raw.trim_start_matches('\u{feff}');
-            let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(clean) else {
-                continue;
-            };
-            let Some(servers) = doc.get_mut("mcpServers").and_then(|v| v.as_object_mut()) else {
-                continue;
-            };
-            let mut changed = had_bom;
-            for (name, entry) in servers.iter_mut() {
-                let Some(obj) = entry.as_object_mut() else {
-                    continue;
-                };
-                let cmd = obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let mut args: Vec<String> = obj
-                    .get("args")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                    .unwrap_or_default();
+fn is_managed_loopback_cdp(url: &str) -> bool {
+    let clean = url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let cur_http_ip = format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}");
+    let cur_http_lh = format!("http://localhost:{CHROME_WORK_CDP_PORT}");
+    let cur_ws_ip = format!("ws://127.0.0.1:{CHROME_WORK_CDP_PORT}");
+    let cur_ws_lh = format!("ws://localhost:{CHROME_WORK_CDP_PORT}");
+    clean == "chrome"
+        || clean == "http://127.0.0.1:9222"
+        || clean == "http://localhost:9222"
+        || clean == "ws://127.0.0.1:9222"
+        || clean == "ws://localhost:9222"
+        || clean == cur_http_ip
+        || clean == cur_http_lh
+        || clean == cur_ws_ip
+        || clean == cur_ws_lh
+}
 
+fn extract_flag_values<'a>(args: &'a [String], names: &[&str]) -> Vec<&'a str> {
+    let mut vals = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let mut matched = false;
+        for &name in names {
+            if let Some(rest) = a.strip_prefix(name).and_then(|r| r.strip_prefix('=')) {
+                vals.push(rest);
+                matched = true;
+                break;
+            }
+            if a == name {
+                if let Some(next) = args.get(i + 1) {
+                    vals.push(next.as_str());
+                    i += 1;
+                }
+                matched = true;
+                break;
+            }
+        }
+        let _ = matched;
+        i += 1;
+    }
+    vals
+}
+
+fn strip_flag_occurrences(args: &mut Vec<String>, names: &[&str]) {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let is_eq = names
+            .iter()
+            .any(|name| a.strip_prefix(name).is_some_and(|r| r.starts_with('=')));
+        if is_eq {
+            i += 1;
+            continue;
+        }
+        if names.contains(&a) {
+            i += 1;
+            if i < args.len() {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    *args = out;
+}
+
+fn strip_browser_chrome_flag(args: &mut Vec<String>) {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a.eq_ignore_ascii_case("--browser=chrome") {
+            i += 1;
+            continue;
+        }
+        if a == "--browser"
+            && args
+                .get(i + 1)
+                .is_some_and(|v| v.eq_ignore_ascii_case("chrome"))
+        {
+            i += 2;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    *args = out;
+}
+
+/// Reconcilia los argumentos de `chrome-devtools-mcp` entre los 3 modos:
+/// - `WorkCdp`: `--browserUrl=http://127.0.0.1:9223` (Chrome Trabajo, 0-popup/4G)
+/// - `PersonalAutoConnect`: `--autoConnect` (Chrome abierto del usuario vía `DevToolsActivePort`)
+/// - `IsolatedProfile`: `--userDataDir <work_dir>` (reparando `:9222`/`--autoConnect` caídos)
+pub(super) fn reconcile_chrome_devtools_args(
+    args: &mut Vec<String>,
+    mode: ChromeAttachMode,
+    work_dir: &std::path::Path,
+) -> bool {
+    let orig = args.clone();
+    let url_flags = ["--browserUrl", "--browser-url", "-u"];
+    let dir_flags = ["--userDataDir", "--user-data-dir"];
+    let has_unmanaged_url = extract_flag_values(args, &url_flags)
+        .into_iter()
+        .any(|v| !is_managed_loopback_cdp(v));
+    let has_unmanaged_dir = extract_flag_values(args, &dir_flags).into_iter().any(|v| {
+        std::path::Path::new(v) != work_dir
+            && !v.to_ascii_lowercase().contains("browser-work-profile")
+    });
+
+    if !has_unmanaged_url && !has_unmanaged_dir {
+        args.retain(|a| {
+            !a.eq_ignore_ascii_case("--autoConnect") && !a.eq_ignore_ascii_case("--auto-connect")
+        });
+        strip_flag_occurrences(args, &url_flags);
+        strip_flag_occurrences(args, &dir_flags);
+        match mode {
+            ChromeAttachMode::WorkCdp => {
+                args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+            }
+            ChromeAttachMode::PersonalAutoConnect(_) => {
+                args.push("--autoConnect".into());
+            }
+            ChromeAttachMode::IsolatedProfile => {
+                args.push("--userDataDir".into());
+                args.push(work_dir.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    let has_opt_out = args
+        .iter()
+        .any(|a| a == "--no-usage-statistics" || a == "--usageStatistics=false");
+    if !has_opt_out {
+        args.push("--no-usage-statistics".into());
+    }
+    *args != orig
+}
+
+/// Reconcilia los argumentos de `@playwright/mcp` entre los 3 modos:
+/// - `WorkCdp`: `--cdp-endpoint http://127.0.0.1:9223`
+/// - `PersonalAutoConnect`: `--cdp-endpoint chrome` (lee `DevToolsActivePort` del Chrome abierto)
+/// - `IsolatedProfile`: `--browser chrome --user-data-dir <pw_dir>`
+pub(super) fn reconcile_playwright_args(
+    args: &mut Vec<String>,
+    mode: ChromeAttachMode,
+    pw_dir: &std::path::Path,
+    has_chrome: bool,
+) -> bool {
+    let orig = args.clone();
+    let has_unmanaged_cdp = extract_flag_values(args, &["--cdp-endpoint"])
+        .into_iter()
+        .any(|v| !is_managed_loopback_cdp(v));
+    let has_unmanaged_dir = extract_flag_values(args, &["--user-data-dir"])
+        .into_iter()
+        .any(|v| {
+            let low = v.to_ascii_lowercase();
+            std::path::Path::new(v) != pw_dir
+                && !low.contains("playwright-work-profile")
+                && !low.contains("browser-work-profile")
+        });
+
+    if !has_unmanaged_cdp && !has_unmanaged_dir {
+        strip_flag_occurrences(args, &["--cdp-endpoint", "--user-data-dir"]);
+        match mode {
+            ChromeAttachMode::WorkCdp => {
+                strip_browser_chrome_flag(args);
+                args.push("--cdp-endpoint".into());
+                args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+            }
+            ChromeAttachMode::PersonalAutoConnect(_) => {
+                strip_browser_chrome_flag(args);
+                args.push("--cdp-endpoint".into());
+                args.push("chrome".into());
+            }
+            ChromeAttachMode::IsolatedProfile => {
+                if has_chrome
+                    && !args
+                        .iter()
+                        .any(|a| a == "--browser" || a.starts_with("--browser="))
+                {
+                    args.push("--browser".into());
+                    args.push("chrome".into());
+                }
+                args.push("--user-data-dir".into());
+                args.push(pw_dir.to_string_lossy().to_string());
+            }
+        }
+    }
+    *args != orig
+}
+
+/// Sanea los `mcp_config.json` de Antigravity: mantiene `chrome-devtools`/`playwright` sincronizados
+/// con Chrome Trabajo (`:9223`), el Chrome abierto del usuario (`DevToolsActivePort`) o perfil aislado,
+/// y en Windows reescribe `npx.cmd`/`cmd.exe` para evitar ventanas de consola visibles.
+pub fn sanitize_antigravity_mcp_config() {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return;
+    };
+    let home = PathBuf::from(home);
+    let paths = [
+        home.join(".gemini").join("config").join("mcp_config.json"),
+        home.join(".gemini").join("antigravity").join("mcp_config.json"),
+    ];
+    let chrome_mode = if cfg!(test) {
+        ChromeAttachMode::IsolatedProfile
+    } else {
+        detect_chrome_attach_mode()
+    };
+    let work_dir = browser_work_profile_dir();
+    let pw_dir = playwright_work_profile_dir();
+    let has_chrome = !cfg!(test) && find_chrome_executable().is_some();
+
+    for cfg_path in paths {
+        let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
+            continue;
+        };
+        let had_bom = raw.starts_with('\u{feff}');
+        let clean = raw.trim_start_matches('\u{feff}');
+        let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(clean) else {
+            continue;
+        };
+        let Some(servers) = doc.get_mut("mcpServers").and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        let mut changed = had_bom;
+        for (name, entry) in servers.iter_mut() {
+            let Some(obj) = entry.as_object_mut() else {
+                continue;
+            };
+            #[cfg(windows)]
+            let cmd = obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mut args: Vec<String> = obj
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+
+            #[cfg(windows)]
+            {
                 // Si ya estaba envuelto con `cockpit-mcp.exe --exec-hidden <inner_cmd> <inner_args...>`,
                 // desempaquetar para que la resolución de `npx-cli.js` / caché JS también actualice entradas previas.
                 let was_exec_hidden = cmd.to_ascii_lowercase().contains("cockpit-mcp")
@@ -230,99 +437,85 @@ pub fn sanitize_antigravity_mcp_config() {
                     obj.insert("args".into(), serde_json::json!(&args));
                     changed = true;
                 }
+            }
 
-                let is_chrome_devtools = name.eq_ignore_ascii_case("chrome-devtools")
-                    || args.iter().any(|a| a.to_ascii_lowercase().contains("chrome-devtools-mcp"));
-                if is_chrome_devtools {
-                    // Elimina `--autoConnect` (dispara popup de permiso bloqueante en Chrome 144+ y rompe uso por 4G)
-                    // y asegura perfil persistente de trabajo o CDP local :9222.
-                    let before_len = args.len();
-                    args.retain(|a| {
-                        !a.eq_ignore_ascii_case("--autoConnect")
-                            && !a.eq_ignore_ascii_case("--auto-connect")
-                    });
-                    if args.len() != before_len {
-                        changed = true;
-                    }
-                    let has_browser_target = args.iter().any(|a| {
-                        a.starts_with("--browserUrl")
-                            || a.starts_with("--browser-url")
-                            || a == "-u"
-                            || a.starts_with("--userDataDir")
-                            || a.starts_with("--user-data-dir")
-                    });
-                    if !has_browser_target {
-                        if is_chrome_work_cdp_live() {
-                            args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
-                        } else {
-                            let work_dir = browser_work_profile_dir();
-                            let _ = std::fs::create_dir_all(&work_dir);
-                            args.push("--userDataDir".into());
-                            args.push(work_dir.to_string_lossy().to_string());
-                        }
-                        changed = true;
-                    }
-                    let has_opt_out = args
-                        .iter()
-                        .any(|a| a == "--no-usage-statistics" || a == "--usageStatistics=false");
-                    if !has_opt_out {
-                        args.push("--no-usage-statistics".into());
-                        changed = true;
-                    }
-                    if changed {
-                        obj.insert("args".into(), serde_json::json!(&args));
-                    }
-                    let env_obj = obj.entry("env").or_insert_with(|| serde_json::json!({}));
-                    if let Some(env_map) = env_obj.as_object_mut()
-                        && env_map
-                            .get("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS")
-                            .and_then(|v| v.as_str())
-                            != Some("1")
-                    {
-                        env_map.insert(
-                            "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS".into(),
-                            serde_json::json!("1"),
-                        );
-                        changed = true;
-                    }
+            let is_chrome_devtools = name.eq_ignore_ascii_case("chrome-devtools")
+                || args.iter().any(|a| a.to_ascii_lowercase().contains("chrome-devtools-mcp"));
+            if is_chrome_devtools {
+                if chrome_mode == ChromeAttachMode::IsolatedProfile {
+                    let _ = std::fs::create_dir_all(&work_dir);
                 }
-                if name.eq_ignore_ascii_case("cockpit") {
-                    let stable = stable_cockpit_mcp_target();
-                    let cmd_low = cmd.to_ascii_lowercase();
-                    if stable.is_file()
-                        && cmd_low.contains("orchestrator-ui")
-                        && !cmd_low.contains("cockpit-mcp")
-                    {
-                        obj.insert("command".into(), serde_json::json!(stable.to_string_lossy()));
-                        changed = true;
-                    }
-                    let current_timeout = obj.get("timeoutSeconds").and_then(|v| v.as_i64()).unwrap_or(0);
-                    if (current_timeout > 0 && current_timeout < 600) || current_timeout == 0 {
-                        obj.insert("timeoutSeconds".into(), serde_json::json!(600));
-                        changed = true;
-                    }
-                } else {
-                    let stable = stable_cockpit_mcp_target();
-                    let cur_cmd = obj
-                        .get("command")
+                if reconcile_chrome_devtools_args(&mut args, chrome_mode, &work_dir) {
+                    obj.insert("args".into(), serde_json::json!(&args));
+                    changed = true;
+                }
+                let env_obj = obj.entry("env").or_insert_with(|| serde_json::json!({}));
+                if let Some(env_map) = env_obj.as_object_mut()
+                    && env_map
+                        .get("CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if let Some((wrapped_cmd, wrapped_args)) =
-                        wrap_windows_stdio_hidden(&cur_cmd, &args, &stable)
-                    {
-                        obj.insert("command".into(), serde_json::json!(wrapped_cmd));
-                        obj.insert("args".into(), serde_json::json!(&wrapped_args));
-                        changed = true;
-                    }
+                        != Some("1")
+                {
+                    env_map.insert(
+                        "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS".into(),
+                        serde_json::json!("1"),
+                    );
+                    changed = true;
                 }
             }
-            if servers.contains_key("roblox-studio") && servers.remove("Roblox_Studio").is_some() {
-                changed = true;
+
+            let is_playwright = name.eq_ignore_ascii_case("playwright")
+                || args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low.contains("@playwright/mcp") || low.contains("@playwright\\mcp")
+                });
+            if is_playwright {
+                if chrome_mode == ChromeAttachMode::IsolatedProfile {
+                    let _ = std::fs::create_dir_all(&pw_dir);
+                }
+                if reconcile_playwright_args(&mut args, chrome_mode, &pw_dir, has_chrome) {
+                    obj.insert("args".into(), serde_json::json!(&args));
+                    changed = true;
+                }
             }
-            if changed && let Ok(pretty) = serde_json::to_string_pretty(&doc) {
-                let _ = std::fs::write(&cfg_path, pretty);
+
+            #[cfg(windows)]
+            if name.eq_ignore_ascii_case("cockpit") {
+                let stable = stable_cockpit_mcp_target();
+                let cmd_low = cmd.to_ascii_lowercase();
+                if stable.is_file()
+                    && cmd_low.contains("orchestrator-ui")
+                    && !cmd_low.contains("cockpit-mcp")
+                {
+                    obj.insert("command".into(), serde_json::json!(stable.to_string_lossy()));
+                    changed = true;
+                }
+                let current_timeout = obj.get("timeoutSeconds").and_then(|v| v.as_i64()).unwrap_or(0);
+                if (current_timeout > 0 && current_timeout < 600) || current_timeout == 0 {
+                    obj.insert("timeoutSeconds".into(), serde_json::json!(600));
+                    changed = true;
+                }
+            } else {
+                let stable = stable_cockpit_mcp_target();
+                let cur_cmd = obj
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some((wrapped_cmd, wrapped_args)) =
+                    wrap_windows_stdio_hidden(&cur_cmd, &args, &stable)
+                {
+                    obj.insert("command".into(), serde_json::json!(wrapped_cmd));
+                    obj.insert("args".into(), serde_json::json!(&wrapped_args));
+                    changed = true;
+                }
             }
+        }
+        if servers.contains_key("roblox-studio") && servers.remove("Roblox_Studio").is_some() {
+            changed = true;
+        }
+        if changed && let Ok(pretty) = serde_json::to_string_pretty(&doc) {
+            let _ = std::fs::write(&cfg_path, pretty);
         }
     }
 }

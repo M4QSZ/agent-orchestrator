@@ -436,6 +436,30 @@ impl AgentCockpitApp {
                 let prompt = orchestrator_runtime::slash::build_make_tool_prompt(args);
                 self.quick_send(&prompt, window, cx);
             }
+            "canva" => {
+                if let Some(preset) = orchestrator_runtime::presets::resolve_preset(
+                    "canva-studio",
+                    Some(&self.working_dir),
+                ) {
+                    self.active_preset_id = Some(preset.id);
+                    self.active_preset_instructions = (!preset.system_instructions.trim().is_empty())
+                        .then_some(preset.system_instructions);
+                }
+                let prompt = orchestrator_runtime::slash::build_canva_template_prompt(args);
+                self.quick_send(&prompt, window, cx);
+            }
+            "whatsapp" => {
+                if let Some(preset) = orchestrator_runtime::presets::resolve_preset(
+                    "whatsapp-studio",
+                    Some(&self.working_dir),
+                ) {
+                    self.active_preset_id = Some(preset.id);
+                    self.active_preset_instructions = (!preset.system_instructions.trim().is_empty())
+                        .then_some(preset.system_instructions);
+                }
+                let prompt = orchestrator_runtime::slash::build_whatsapp_prompt(args);
+                self.quick_send(&prompt, window, cx);
+            }
             "marathon" | "maraton" => {
                 let clean = args.trim();
                 if clean.is_empty() || clean.eq_ignore_ascii_case("status") {

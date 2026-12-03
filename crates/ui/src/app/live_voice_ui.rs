@@ -89,13 +89,13 @@ impl AgentCockpitApp {
             self.stop_live_voice(cx);
             return;
         }
-        if live_voice::resolve_api_key(&self.live_voice.config).is_err() {
+        if !live_voice::has_voice_credentials(&self.live_voice.config) {
             self.live_voice.error = None;
             self.live_voice.notice = Some(
                 crate::i18n::tr(
                     self.ui_language,
-                    "Paste your GEMINI_API_KEY (Free Tier or pay-as-you-go) to start Live Voice.",
-                    "Pega tu GEMINI_API_KEY (Free Tier o pago por uso) para hablar en vivo.",
+                    "Paste a BYOK GEMINI_API_KEY or activate a Cockpit Cloud/Pro license in Profile to start Live Voice.",
+                    "Pega tu GEMINI_API_KEY (BYOK) o activa tu clave Cockpit Cloud/Pro en Perfil para hablar en vivo.",
                 )
                 .into(),
             );

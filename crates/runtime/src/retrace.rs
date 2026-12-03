@@ -115,8 +115,14 @@ pub fn run_retrace(
         Ok(result.output)
     };
 
-    review(AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free").or_else(|primary| {
-        review(AgentKind::Antigravity, "gemini-3.8-flash-medium")
+    let disc = crate::models::load_discovered_models();
+    let oc_model = crate::models::resolve_live_engine_model(AgentKind::OpenCode, &disc, true)
+        .unwrap_or_else(|| "opencode/deepseek-v4.1-flash-free".to_string());
+    let agy_model = crate::models::resolve_live_engine_model(AgentKind::Antigravity, &disc, true)
+        .unwrap_or_else(|| "gemini-4-hydrogen-medium".to_string());
+
+    review(AgentKind::OpenCode, &oc_model).or_else(|primary| {
+        review(AgentKind::Antigravity, &agy_model)
             .map_err(|fallback| format!("RETRACE: {primary} | {fallback}"))
     })
 }

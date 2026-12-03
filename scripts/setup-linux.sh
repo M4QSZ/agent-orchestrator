@@ -51,8 +51,9 @@ fi
 DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agent-orchestrator"
 mkdir -p "$DATA_DIR"
 for wg in "$HOME/Downloads"/*.conf; do
-  if [ -f "$wg" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
-    cp -n "$wg" "$DATA_DIR/" && echo "VPN WireGuard importado en $DATA_DIR/$(basename "$wg")"
+  dest="$DATA_DIR/$(basename "$wg")"
+  if [ -f "$wg" ] && [ ! -f "$dest" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
+    cp "$wg" "$dest" && echo "VPN WireGuard importado en $dest"
   fi
 done
 

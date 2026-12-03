@@ -67,6 +67,8 @@ docs/ZERO_TOKEN_CRASH_RESILIENCE_PAPER.md
 Thumbs.db
 
 # Local media studio outputs & Python venv (never commit heavy media)
+canva_packs/
+web/media/tmp/
 media-studio/scripts/.venv/
 media-studio/**/out/
 media-studio/**/scenes/

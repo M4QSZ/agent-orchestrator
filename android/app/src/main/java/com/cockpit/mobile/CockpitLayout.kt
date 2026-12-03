@@ -200,6 +200,14 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         setBackgroundColor(CockpitTheme.dockBg)
         setPadding(dp(12), dp(6), dp(12), dp(12))
     }
+    dockContainer.addView(
+        buildLiveVoiceHud(),
+        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+    )
+    dockContainer.addView(
+        buildDictationStrip(),
+        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+    )
     val composerCard = column().apply {
         background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 22)
         setPadding(dp(14), dp(8), dp(10), dp(8))
@@ -271,7 +279,19 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     }
     actionRow.addView(steerChip, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(6) })
 
-    sendBtn = iconCircleButton(CockpitIcon.ARROW_UP, CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg) { send() }
+    sendBtn = iconCircleButton(CockpitIcon.LIVE_VOICE_WAVE, CockpitTheme.primaryFg, CockpitTheme.primaryBg, CockpitTheme.primaryBg) {
+        toggleLiveVoiceFromAdaptiveButton()
+    }.apply {
+        setOnLongClickListener {
+            val hasText = isInputReady() && !input.text.isNullOrBlank()
+            if (!hasText && !isRunning) {
+                openLiveVoiceSettingsSheet(autoStartAfterSave = false)
+                true
+            } else {
+                false
+            }
+        }
+    }
     actionRow.addView(sendBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
 
     composerCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2))

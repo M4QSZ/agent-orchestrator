@@ -1,4 +1,4 @@
-//! Lectura de metadatos locales, uso reciente por modelo y cuotas OAuth de Claude Code.
+//! Lectura de metadatos locales y uso reciente por modelo de Claude Code (`~/.claude`).
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use orchestrator_core::AgentKind;
 
-use super::agy::{format_iso_reset_local, parse_iso_reset_epoch};
 use super::codex::collect_recent_jsonl;
 use super::profiles::profile_dir;
 use super::types::{ModelTokenStat, PlanQuotaWindow};
@@ -164,104 +163,4 @@ pub fn claude_quota_windows_for_model<'a>(
         "Opus 7d" => model == "opus" || model.starts_with("claude-opus-"),
         _ => true,
     })
-}
-
-/// Parsea el JSON de uso OAuth devuelto por `https://api.anthropic.com/api/oauth/usage`.
-pub fn parse_claude_oauth_usage_json(raw: &str) -> Option<Vec<PlanQuotaWindow>> {
-    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
-    let mut windows = Vec::new();
-    for (key, label, window_minutes) in [
-        ("five_hour", "Ventana 5h", 5 * 60),
-        ("seven_day", "Límite 7d", 7 * 24 * 60),
-        ("seven_day_sonnet", "Sonnet 7d", 7 * 24 * 60),
-        ("seven_day_opus", "Opus 7d", 7 * 24 * 60),
-    ] {
-        let Some(obj) = v.get(key) else {
-            continue;
-        };
-        if obj.is_null() {
-            continue;
-        }
-        let Some(util) = obj.get("utilization").and_then(|x| x.as_f64()) else {
-            continue;
-        };
-        let reset_iso = obj.get("resets_at").and_then(|s| s.as_str());
-        let reset_label = reset_iso.and_then(format_iso_reset_local);
-        let reset_at_epoch = reset_iso.and_then(parse_iso_reset_epoch);
-        windows.push(PlanQuotaWindow {
-            label: label.to_string(),
-            used_percent: (util as f32).clamp(0.0, 100.0),
-            reset_label,
-            reset_at_epoch,
-            window_minutes: Some(window_minutes),
-        });
-    }
-    (!windows.is_empty()).then_some(windows)
-}
-
-#[cfg(target_os = "macos")]
-fn read_claude_keychain_oauth_token() -> Option<String> {
-    let out = std::process::Command::new("security")
-        .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
-    v.get("claudeAiOauth")
-        .and_then(|o| o.get("accessToken"))
-        .and_then(|s| s.as_str())
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-pub(super) fn read_claude_oauth_quota(
-    claude_home: &Path,
-    proxy: Option<&str>,
-) -> Vec<PlanQuotaWindow> {
-    let cred_candidates = [
-        claude_home.join(".credentials.json"),
-        claude_home.join(".claude").join(".credentials.json"),
-    ];
-    let mut token = None;
-    for p in cred_candidates {
-        if let Ok(raw) = std::fs::read_to_string(&p)
-            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
-            && let Some(t) = v
-                .get("claudeAiOauth")
-                .and_then(|o| o.get("accessToken"))
-                .and_then(|s| s.as_str())
-                .filter(|s| !s.is_empty())
-        {
-            token = Some(t.to_string());
-            break;
-        }
-    }
-    #[cfg(target_os = "macos")]
-    if token.is_none() {
-        token = read_claude_keychain_oauth_token();
-    }
-    let Some(tok) = token else {
-        return Vec::new();
-    };
-
-    let auth = format!("Authorization: Bearer {tok}");
-    let bearer = auth.strip_prefix("Authorization: ").unwrap_or(&auth);
-    let Ok(raw) = crate::http_client::get_text(
-        "https://api.anthropic.com/api/oauth/usage",
-        &[
-            ("Authorization", bearer),
-            ("anthropic-beta", "oauth-2025-04-20"),
-            ("User-Agent", "claude-code/2.1.326"),
-        ],
-        4,
-        128 * 1024,
-        false,
-        proxy,
-    ) else {
-        return Vec::new();
-    };
-    parse_claude_oauth_usage_json(&raw).unwrap_or_default()
 }

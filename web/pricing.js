@@ -1,9 +1,10 @@
 /**
- * Cockpit Optional Plans & Venezuela-Compatible Payment Panel
+ * Cockpit 5-Tier Plans (Local+BYOK, Cloud, Pro Voice+Creator, Teams, Top-Ups)
+ * & Global + LATAM Payment Rails (`ckpt2` Ed25519 License Keys).
  * Zero innerHTML with untrusted input; all dynamic text uses textContent.
  */
 
-const PLANS = [
+export const PLANS = [
   {
     id: "free",
     phase: "Siempre gratis",
@@ -11,122 +12,297 @@ const PLANS = [
     monthly: "$0",
     annual: "$0",
     unit: "para siempre",
-    desc: "App completa de escritorio y móvil usando tus propias cuentas o modelos locales.",
+    desc: "App completa de escritorio y móvil usando tus propias cuentas, modelos locales o tu propia clave API.",
     features: [
       "Claude, Codex, AGY, OpenCode + Ollama / LM Studio / llama.cpp",
-      "Cualquier API externa (OpenRouter, DeepSeek, Groq, Anthropic, Gemini)",
-      "Edición por símbolo + LSP en 9 lenguajes (hasta -65% tokens)",
-      "App iOS/Android por Wi-Fi LAN cifrado AES-256-GCM",
+      "Herramientas MCP $0 (edición por símbolo, LSP 9 lenguajes, memoria híbrida)",
+      "App iOS/Android por Wi-Fi LAN cifrado AES-256-GCM + self-host Cloudflare Relay",
+      "Voz en Vivo BYOK ilimitada usando tu propia GEMINI_API_KEY",
     ],
     cta: "Descargar gratis",
     featured: false,
-    checkoutPlan: null,
+    checkoutMonthly: null,
+    checkoutAnnual: null,
   },
   {
     id: "cloud",
-    phase: "Fase 1 · Próximamente",
+    phase: "Infraestructura gestionada",
     name: "Cockpit Cloud",
     monthly: "$8",
     annual: "$69",
     unitMonthly: "/ mes",
     unitAnnual: "/ año (ahorra 28%)",
-    desc: "Infraestructura 4G cifrada gestionada (o despliega tu propio Cloudflare Worker gratis desde el repo).",
+    desc: "Relay 4G cifrado listo en 1 clic, alertas push y Voz en Vivo gestionada para empezar sin configurar claves.",
     features: [
-      "Relay 4G / LTE global con sobres AES-256-GCM (cero lectura)",
-      "Notificaciones push al terminar builds o cuando una IA pide permiso",
-      "Sync E2EE de proyectos, reglas y perfiles entre PCs",
-      "Builds firmadas para Windows, macOS y TestFlight (en preparación)",
+      "60 min/mes de Voz en Vivo gestionada (tope justo 25 min/día)",
+      "Relay 4G / LTE E2EE gestionado (15k req/día · 250 MB/día · 3 equipos)",
+      "Alertas push (100/día), webhook WhatsApp 24/7 (500/día) y Canva staging (30/día)",
+      "Activación 1-clic con clave Ed25519 (ckpt2) sin configurar servidores",
     ],
-    cta: "Unirme a lista de espera",
-    featured: true,
-    checkoutPlan: "cloud_monthly",
+    cta: "Elegir Cloud",
+    featured: false,
+    checkoutMonthly: "cloud_monthly",
+    checkoutAnnual: "cloud_yearly",
   },
   {
-    id: "gpu",
-    phase: "Fase 2 · Créditos sin vencer",
-    name: "Pack GPU 3D y Audio",
-    monthly: "$10",
-    annual: "$10",
-    unit: "pago único · 80 créditos",
-    desc: "Cómputo GPU bajo demanda para creadores sin colas públicas ni tarjeta GPU local.",
+    id: "pro",
+    phase: "Más popular · Voz + 4G Pro",
+    name: "Cockpit Pro",
+    monthly: "$19",
+    annual: "$169",
+    unitMonthly: "/ mes",
+    unitAnnual: "/ año (ahorra 26%)",
+    desc: "Para programar manos libres cada día y operar tu móvil, WhatsApp y Canva 4G con amplia cuota garantizada.",
     features: [
-      "Hunyuan3D-2.1 y TRELLIS.2 en segundos con limpieza <10k tris",
-      "Separación de stems BS-Roformer, F5-TTS y renders rápidos",
-      "Solo pagas cuando lo usas; tus créditos no caducan",
-      "Compatible con el plan gratuito Local + BYOK",
+      "250 min/mes de Voz en Vivo gestionada (tope justo 60 min/día · renovación fluida)",
+      "Relay 4G / LTE prioritario E2EE (50k req/día · 1 GB/día · 3 equipos)",
+      "Alertas push (500/día), webhook WhatsApp 24/7 (2,000/día) y Canva staging (150/día)",
+      "Soporte prioritario + acceso anticipado a funciones Pro",
     ],
-    cta: "Reservar Pack GPU",
-    featured: false,
-    checkoutPlan: "gpu_pack_80",
+    cta: "Elegir Pro",
+    featured: true,
+    checkoutMonthly: "pro_monthly",
+    checkoutAnnual: "pro_yearly",
   },
   {
     id: "teams",
-    phase: "Fase 3 · Estudios",
-    name: "Cockpit Equipos",
-    monthly: "$20",
-    annual: "$192",
+    phase: "Estudios y Equipos",
+    name: "Cockpit Teams",
+    monthly: "$29",
+    annual: "$279",
     unitMonthly: "/ asiento / mes",
-    unitAnnual: "/ asiento / año",
-    desc: "Para estudios de videojuegos, equipos de software y agencias técnicas.",
+    unitAnnual: "/ asiento / año (-20%)",
+    desc: "Para estudios Roblox/3D, equipos de ingeniería y agencias con alta capacidad 4G y múltiples equipos.",
     features: [
-      "Todo lo de Cockpit Cloud + offloads a servidores GPU compartidos",
-      "Reglas, skills y perfiles LSP sincronizados por equipo",
-      "Observatorio agregado de costos, cuotas y tasa de aceptación",
-      "Licencias firmadas por asiento con facturación flexible",
+      "400 min/mes por asiento de Voz en Vivo gestionada (tope 100 min/día)",
+      "Relay 4G Studio E2EE (150k req/día · 3 GB/día · hasta 5 equipos/asiento)",
+      "Alertas push (1,500/día), webhook WhatsApp (5,000/día) y Canva staging (500/día)",
+      "Gestión de licencias por asiento (ckpt2) y sincronización de skills/reglas",
     ],
-    cta: "Solicitar Equipos",
+    cta: "Elegir Teams",
     featured: false,
-    checkoutPlan: "teams_seat",
+    checkoutMonthly: "teams_monthly",
+    checkoutAnnual: "teams_yearly",
+  },
+  {
+    id: "topup",
+    phase: "Sin suscripción · No caduca",
+    name: "Voice Top-Up",
+    monthly: "$10",
+    annual: "$10",
+    unit: "pago único",
+    desc: "Recarga acumulable de Voz en Vivo compatible con cualquier plan, incluido Local + BYOK gratis.",
+    features: [
+      "+150 minutos de Voz en Vivo gestionada (nunca caducan)",
+      "Tope justo de 45 min/día · tokens efímeros seguros sin API key",
+      "Se acreditan directo a tu clave Ed25519 (ckpt2) al confirmarse",
+      "Solo Voz en Vivo (para Relay 4G gestionado elige Cloud, Pro o Teams)",
+    ],
+    cta: "Comprar +150 min",
+    featured: false,
+    checkoutMonthly: "topup_voice_150",
+    checkoutAnnual: "topup_voice_150",
   },
 ];
 
-const PAYMENT_RAILS = {
+export const PAYMENT_RAILS = {
   paypal_kofi: {
-    label: "PayPal / Ko-fi",
-    title: "Apoyo global y reservas vía PayPal / Ko-fi (tarjeta o saldo PayPal)",
-    summary: "Ideal para usuarios internacionales (US/EU/LATAM). Permite apoyar el desarrollo open-source y reservar acceso temprano sin cripto.",
-    hint: "Próximamente enlace directo verificado en Ko-fi / PayPal. Deja tu correo para recibir aviso en cuanto se habilite.",
+    label: "PayPal",
+    title: "Checkout instantáneo vía PayPal (Saldo PayPal o tarjeta)",
+    summary: "Paga en USD con tu cuenta PayPal. Confirmación automática por PayPal IPN y emisión instantánea de tu clave firmada ckpt2.",
+    hint: "Al completar el pago en PayPal regresarás aquí con tu licencia Ed25519 (ckpt2...) lista para copiar.",
     needsRef: false,
+    liveCheckout: "paypal",
   },
   usdt_auto: {
     label: "USDT automático",
-    title: "Checkout global en USDT (NOWPayments / Cryptomus)",
-    summary: "Activación automática 24/7 sin tarjeta internacional. El pago se confirma por webhook criptográfico y se liquida directo a billetera USDT/Binance.",
-    hint: "Redes soportadas: TRC20, BEP20 (BNB Chain) o Polygon. Tu licencia firmada (ckpt1...) llega al correo al confirmarse el bloque.",
+    title: "Checkout instantáneo en USDT / Crypto (NOWPayments)",
+    summary: "Activación automática 24/7 sin tarjeta internacional. Genera factura en vivo con confirmación criptográfica IPN y entrega de clave ckpt2.",
+    hint: "Redes soportadas: USDT BEP20 (BSC), TRC20, Polygon y más. Al confirmarse el bloque, tu licencia ckpt2 queda lista aquí.",
     needsRef: false,
-  },
-  pago_movil: {
-    label: "Pago Móvil (Bs)",
-    title: "Pago Móvil asistido a tasa BCV del día",
-    summary: "Ideal en Venezuela sin tarjeta internacional. Ingresa tu correo y los últimos 6–8 dígitos de tu referencia bancaria para generar el pedido.",
-    hint: "Activación asistida: validamos tu referencia y emitimos la licencia firmada ckpt1 en tu correo (soporte por WhatsApp / Telegram).",
-    needsRef: true,
-    refPlaceholder: "Ej. últimos dígitos ref: 482910",
-  },
-  zinli: {
-    label: "Zinli (USD)",
-    title: "Transferencia directa por Zinli",
-    summary: "Paga exacto en USD desde tu billetera Zinli sin comisiones bancarias internacionales.",
-    hint: "Indica el correo de tu cuenta Zinli o número de operación para enlazar tu licencia firmada automáticamente al aprobar.",
-    needsRef: true,
-    refPlaceholder: "Ej. ref Zinli o correo emisor",
+    liveCheckout: "nowpayments",
   },
   binance_p2p: {
-    label: "Binance ID",
-    title: "Envío interno por Binance Pay ID (0% comisión)",
-    summary: "Transfiere en USDT directo entre cuentas de Binance sin gas de red ni pasarelas intermediarias.",
-    hint: "Coloca el ID de transacción de Binance para que el panel de licencias apruebe tu acceso en un clic.",
+    label: "Binance Pay ID",
+    title: "Envío interno por Binance Pay ID: 775700028 (Alias: MQSZ · 0% comisión)",
+    summary: "Envía el monto exacto en USDT desde tu app de Binance usando Binance ID 775700028 (Alias: MQSZ) sin gas de red.",
+    hint: "Luego pega aquí el ID de orden de Binance para aprobar y emitir tu clave ckpt2 en 1 clic.",
     needsRef: true,
     refPlaceholder: "Ej. Binance Order ID 294810...",
   },
 };
 
-const PLAN_PRICES = {
-  cloud_monthly: { label: "Cockpit Cloud Mensual ($8 USD)", usd: 8 },
-  cloud_annual: { label: "Cockpit Cloud Anual ($69 USD)", usd: 69 },
-  gpu_pack_80: { label: "Pack GPU 80 créditos ($10 USD)", usd: 10 },
-  teams_seat: { label: "Cockpit Equipos — 1 asiento ($20 USD/mes)", usd: 20 },
+export const PLAN_PRICES = {
+  cloud_monthly: { label: "Cockpit Cloud Mensual ($8 USD · Relay 4G + 60 min voz)", labelEn: "Cockpit Cloud Monthly ($8 USD · 4G Relay + 60 voice min)", usd: 8 },
+  cloud_yearly: { label: "Cockpit Cloud Anual ($69 USD · ahorra 28%)", labelEn: "Cockpit Cloud Yearly ($69 USD · save 28%)", usd: 69 },
+  pro_monthly: { label: "Cockpit Pro Mensual ($19 USD · Relay 4G Pro + 250 min voz)", labelEn: "Cockpit Pro Monthly ($19 USD · Pro 4G Relay + 250 voice min)", usd: 19 },
+  pro_yearly: { label: "Cockpit Pro Anual ($169 USD · ahorra 26%)", labelEn: "Cockpit Pro Yearly ($169 USD · save 26%)", usd: 169 },
+  teams_monthly: { label: "Cockpit Teams Mensual ($29 USD/asiento · 400 min voz)", labelEn: "Cockpit Teams Monthly ($29 USD/seat · 400 voice min)", usd: 29 },
+  teams_yearly: { label: "Cockpit Teams Anual ($279 USD/asiento · -20%)", labelEn: "Cockpit Teams Yearly ($279 USD/seat · -20%)", usd: 279 },
+  topup_voice_150: { label: "Voice Top-Up +150 min Voz en Vivo ($10 USD · no caduca)", labelEn: "Voice Top-Up +150 Live Voice min ($10 USD · never expires)", usd: 10 },
 };
+
+const EN_PLANS = {
+  free: {
+    phase: "Always free",
+    unit: "forever",
+    desc: "Full native desktop & mobile apps using your own subscriptions, local models or your own API key.",
+    features: [
+      "Claude, Codex, AGY, OpenCode + Ollama / LM Studio / llama.cpp",
+      "$0 MCP tools (symbol editing, 9-language LSP, hybrid memory)",
+      "iOS/Android app over AES-256-GCM LAN Wi-Fi + self-host Cloudflare Relay",
+      "Unlimited BYOK Live Voice using your own GEMINI_API_KEY",
+    ],
+    cta: "Download free",
+  },
+  cloud: {
+    phase: "Managed infrastructure",
+    unitMonthly: "/ mo",
+    unitAnnual: "/ yr (save 28%)",
+    desc: "One-click encrypted 4G relay, push alerts & managed Live Voice with zero key setup.",
+    features: [
+      "60 min/mo managed Live Voice (25 min/day fair-use cap)",
+      "Managed 4G / LTE E2EE relay (15k req/day · 250 MB/day · 3 devices)",
+      "Push alerts (100/day), 24/7 WhatsApp webhook (500/day) & Canva staging (30/day)",
+      "1-click signed Ed25519 key (ckpt2) activation — zero server setup",
+    ],
+    cta: "Choose Cloud",
+  },
+  pro: {
+    phase: "Most popular · Voice + 4G Pro",
+    unitMonthly: "/ mo",
+    unitAnnual: "/ yr (save 26%)",
+    desc: "For daily hands-free coding and high-capacity 4G mobile, WhatsApp & Canva automation.",
+    features: [
+      "250 min/mo managed Live Voice (60 min/day fair-use cap · seamless renew)",
+      "Priority 4G / LTE E2EE relay (50k req/day · 1 GB/day · 3 devices)",
+      "Push alerts (500/day), 24/7 WA webhook (2,000/day) & Canva staging (150/day)",
+      "Priority support + early access to Pro features",
+    ],
+    cta: "Choose Pro",
+  },
+  teams: {
+    phase: "Studios & Teams",
+    unitMonthly: "/ seat / mo",
+    unitAnnual: "/ seat / yr (-20%)",
+    desc: "For Roblox/3D studios, engineering teams & agencies with multi-device 4G capacity.",
+    features: [
+      "400 min/seat/mo managed Live Voice (100 min/day fair-use cap)",
+      "Studio 4G E2EE relay (150k req/day · 3 GB/day · up to 5 devices/seat)",
+      "Push alerts (1,500/day), 24/7 WA webhook (5,000/day) & Canva staging (500/day)",
+      "Seat license management (ckpt2) & team-synced skills/rules",
+    ],
+    cta: "Choose Teams",
+  },
+  topup: {
+    phase: "No subscription · Never expires",
+    unit: "one-time",
+    desc: "Stackable Live Voice top-up compatible with any plan, including free Local + BYOK.",
+    features: [
+      "+150 managed Live Voice minutes (never expire)",
+      "45 min/day fair-use cap · secure ephemeral tokens, no API key needed",
+      "Credited directly to your signed Ed25519 key (ckpt2)",
+      "Voice only (choose Cloud, Pro or Teams for Managed 4G Relay)",
+    ],
+    cta: "Buy +150 min",
+  },
+};
+
+const EN_RAILS = {
+  paypal_kofi: {
+    label: "PayPal",
+    title: "Instant checkout via PayPal (PayPal balance or card)",
+    summary: "Pay in USD with your PayPal account. Verified automatically via PayPal IPN with instant ckpt2 license delivery.",
+    hint: "After completing checkout on PayPal, you return here with your signed Ed25519 key (ckpt2...) ready to copy.",
+  },
+  usdt_auto: {
+    label: "Instant USDT",
+    title: "Instant USDT / Crypto checkout (NOWPayments)",
+    summary: "24/7 automatic activation without an international card. Live invoice with cryptographic IPN verification and ckpt2 delivery.",
+    hint: "Supported networks: USDT BEP20 (BSC), TRC20, Polygon & more. On block confirmation, your ckpt2 key activates here.",
+  },
+  binance_p2p: {
+    label: "Binance Pay ID",
+    title: "Internal Binance Pay ID: 775700028 (Alias: MQSZ · 0% fee)",
+    summary: "Send the exact USD amount in USDT from Binance to Binance ID 775700028 (Alias: MQSZ) with zero network gas.",
+    hint: "Paste your Binance Order ID below to verify and issue your ckpt2 key in 1 click.",
+    refPlaceholder: "e.g. Binance Order ID 294810...",
+  },
+};
+
+const PRICING_UI = {
+  en: {
+    billingAria: "Billing cycle",
+    monthly: "Monthly",
+    annual: "Yearly (save up to 28%)",
+    guarantee: "Golden rule: zero markup on your CLIs or BYOK keys. Signed ckpt2 licenses unlock Managed 4G Relay & Managed Live Voice with transparent fair-use limits.",
+    checkoutTitle: "Signed license key (ckpt2) & payment rails",
+    checkoutSub: "Local + BYOK core is 100% free today. Activate instantly with PayPal, automatic USDT (NOWPayments), or 0%-fee Binance Pay ID.",
+    railsAria: "Supported payment methods",
+    planLabel: "Plan or top-up",
+    emailLabel: "Email to receive your signed ckpt2 key",
+    emailPlaceholder: "you@domain.com",
+    refLabel: "Reference or receipt ID",
+    submitRef: (l, usd) => `Register order ($${usd} USD) via ${l}`,
+    submitPay: (l, usd) => `Pay $${usd} USD with ${l}`,
+    submitAuto: (l) => `Continue with ${l}`,
+    submitting: "Preparing checkout…",
+    redirecting: (l) => `Checkout ready. Opening ${l}…`,
+    openCheckoutLink: (l) => `Open ${l} checkout`,
+    checkoutCancelled: "Checkout cancelled. You can pick another payment rail or try again.",
+    claimPending: "Payment received — waiting for instant IPN confirmation…",
+    claimReady: "Payment confirmed! Copy your signed ckpt2 license key and paste it in Cockpit:",
+    copyKey: "Copy ckpt2 key",
+    copiedKey: "Copied!",
+    checkAgain: "Check status now",
+    errEmail: "Enter a valid email to receive your ckpt2 license key.",
+    errRail: "Select a valid payment method.",
+    errRef: "Enter your payment reference or receipt ID (at least 4 characters).",
+    okServer: (id, plan, rail, email) => `Registered ${id} (${plan} · ${rail}). Your ckpt2 key will be sent to ${email}.`,
+    okManual: (id, plan, rail, ref, email) => `Order ${id} saved (${plan} · ${rail}, ref. ${ref}). We will email your ckpt2 key to ${email}.`,
+    okWaitlist: (id, plan, usd, rail, email) => `Reservation ${id} noted for ${plan} ($${usd} USD · ${rail}). We will notify ${email} when activation opens.`,
+  },
+  es: {
+    billingAria: "Ciclo de facturación",
+    monthly: "Mensual",
+    annual: "Anual (hasta -28%)",
+    guarantee: "Regla de oro: nunca pagas sobreprecio por tus CLIs ni claves BYOK. Las licencias ckpt2 desbloquean Relay 4G gestionado y Voz en Vivo con límites justos y transparentes.",
+    checkoutTitle: "Activación por clave firmada (ckpt2) y medios de pago",
+    checkoutSub: "El core local + BYOK es 100% gratis hoy. Activa al instante con PayPal, USDT automático (NOWPayments) o Binance Pay ID sin comisión.",
+    railsAria: "Métodos de pago soportados",
+    planLabel: "Plan o recarga",
+    emailLabel: "Correo para recibir tu clave firmada ckpt2",
+    emailPlaceholder: "tu@correo.com",
+    refLabel: "Referencia o comprobante",
+    submitRef: (l, usd) => `Registrar orden ($${usd} USD) vía ${l}`,
+    submitPay: (l, usd) => `Pagar $${usd} USD vía ${l}`,
+    submitAuto: (l) => `Continuar con ${l}`,
+    submitting: "Preparando checkout…",
+    redirecting: (l) => `Checkout listo. Abriendo ${l}…`,
+    openCheckoutLink: (l) => `Abrir checkout de ${l}`,
+    checkoutCancelled: "Pago cancelado. Puedes elegir otro método o intentar de nuevo.",
+    claimPending: "Pago recibido — esperando confirmación IPN instantánea…",
+    claimReady: "¡Pago confirmado! Copia tu clave firmada ckpt2 y pégala en Cockpit:",
+    copyKey: "Copiar clave ckpt2",
+    copiedKey: "¡Copiada!",
+    checkAgain: "Verificar ahora",
+    errEmail: "Escribe un correo válido para enviarte tu clave de licencia ckpt2.",
+    errRail: "Selecciona un método de pago válido.",
+    errRef: "Indica el número de referencia o comprobante (mínimo 4 caracteres).",
+    okServer: (id, plan, rail, email) => `Registrado ${id} (${plan} · ${rail}). Recibirás tu clave ckpt2 en ${email}.`,
+    okManual: (id, plan, rail, ref, email) => `Reserva ${id} registrada (${plan} · ${rail}, ref. ${ref}). Enviaremos tu clave ckpt2 a ${email}.`,
+    okWaitlist: (id, plan, usd, rail, email) => `Reserva ${id} anotada para ${plan} ($${usd} USD · ${rail}). Te avisaremos a ${email} al abrir activaciones.`,
+  },
+};
+
+function currentLang() {
+  if (typeof document !== "undefined") {
+    const l = document.documentElement.lang;
+    if (l === "es") return "es";
+    if (l === "en") return "en";
+  }
+  return "en";
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -138,7 +314,7 @@ function el(tag, className, text) {
 export function validatePricingRequest({ email, rail, reference }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-    return { ok: false, error: "Escribe un correo válido para enviarte tu licencia firmada." };
+    return { ok: false, error: "Escribe un correo válido para enviarte tu clave de licencia ckpt2." };
   }
   const railSpec = PAYMENT_RAILS[rail];
   if (!railSpec) {
@@ -152,31 +328,50 @@ export function validatePricingRequest({ email, rail, reference }) {
   return { ok: true, orderId: code, email: cleanEmail, rail, reference: cleanRef };
 }
 
+function swapBillingCycle(planId, toAnnual) {
+  const pairs = [
+    ["cloud_monthly", "cloud_yearly"],
+    ["pro_monthly", "pro_yearly"],
+    ["teams_monthly", "teams_yearly"],
+  ];
+  for (const [m, y] of pairs) {
+    if (toAnnual && planId === m) return y;
+    if (!toAnnual && planId === y) return m;
+  }
+  return planId;
+}
+
 function mountPricingSection() {
   const root = document.getElementById("pricing-app");
   if (!root) return;
 
   const state = {
+    lang: currentLang(),
     billing: "monthly",
     rail: "paypal_kofi",
-    selectedPlan: "cloud_monthly",
+    selectedPlan: "pro_monthly",
+  };
+  const ui = () => PRICING_UI[state.lang] || PRICING_UI.en;
+  const railFor = (key) => {
+    const base = PAYMENT_RAILS[key];
+    return state.lang === "en" ? { ...base, ...(EN_RAILS[key] || {}) } : base;
+  };
+  const planFor = (plan) => (state.lang === "en" ? { ...plan, ...(EN_PLANS[plan.id] || {}) } : plan);
+  const priceLabelFor = (id) => {
+    const info = PLAN_PRICES[id];
+    return state.lang === "en" ? info.labelEn || info.label : info.label;
   };
 
   const billingRow = el("div", "pricing-billing-row");
   const billingToggle = el("div", "seg-group");
   billingToggle.setAttribute("role", "group");
-  billingToggle.setAttribute("aria-label", "Ciclo de facturación");
-  const btnMonthly = el("button", "seg-btn", "Mensual");
+  const btnMonthly = el("button", "seg-btn", "");
   btnMonthly.type = "button";
-  const btnAnnual = el("button", "seg-btn", "Anual (-28%)");
+  const btnAnnual = el("button", "seg-btn", "");
   btnAnnual.type = "button";
   billingToggle.append(btnMonthly, btnAnnual);
 
-  const guarantee = el(
-    "p",
-    "pricing-guarantee",
-    "Regla de oro: nunca pagas sobreprecio por tokens de IA. Usas tus propias cuentas o modelos locales gratis.",
-  );
+  const guarantee = el("p", "pricing-guarantee", "");
   billingRow.append(billingToggle, guarantee);
 
   const grid = el("div", "pricing-grid");
@@ -185,17 +380,15 @@ function mountPricingSection() {
   const checkout = el("div", "checkout-panel");
   checkout.id = "checkout-panel";
   const left = el("div");
-  left.append(
-    el("h3", "", "Lista de espera y medios de pago planificados"),
-    el("p", "checkout-sub", "El core local + BYOK + self-host es 100% gratis hoy. Los planes Cloud/GPU se activarán en fases con PayPal/Ko-fi, USDT y opciones LATAM."),
-  );
+  const checkoutH3 = el("h3", "", "");
+  const checkoutSub = el("p", "checkout-sub", "");
+  left.append(checkoutH3, checkoutSub);
 
   const railTabs = el("div", "rail-tabs");
   railTabs.setAttribute("role", "tablist");
-  railTabs.setAttribute("aria-label", "Métodos de pago soportados");
   const railButtons = new Map();
-  Object.entries(PAYMENT_RAILS).forEach(([key, spec]) => {
-    const b = el("button", "rail-tab", spec.label);
+  Object.keys(PAYMENT_RAILS).forEach((key) => {
+    const b = el("button", "rail-tab", "");
     b.type = "button";
     b.setAttribute("role", "tab");
     b.dataset.rail = key;
@@ -218,33 +411,54 @@ function mountPricingSection() {
   const form = el("form", "checkout-form");
   form.noValidate = true;
 
-  const planLabel = el("label", "", "Plan opcional");
+  const planLabelText = el("span");
+  const planLabel = el("label");
   const planSelect = el("select");
   planSelect.id = "pricing-plan-select";
-  Object.entries(PLAN_PRICES).forEach(([id, info]) => {
-    const opt = el("option", "", info.label);
+  planSelect.name = "plan_id";
+  const planOptions = new Map();
+  Object.keys(PLAN_PRICES).forEach((id) => {
+    const opt = el("option", "", "");
     opt.value = id;
     planSelect.appendChild(opt);
+    planOptions.set(id, opt);
   });
+  planSelect.value = state.selectedPlan;
   planSelect.addEventListener("change", () => {
     state.selectedPlan = planSelect.value;
+    renderCheckout();
   });
-  planLabel.appendChild(planSelect);
+  planLabel.append(planLabelText, planSelect);
 
-  const emailLabel = el("label", "", "Correo para recibir tu licencia ckpt1");
+  const emailLabelText = el("span");
+  const emailLabel = el("label");
   const emailInput = el("input");
   emailInput.type = "email";
-  emailInput.placeholder = "tu@correo.com";
+  emailInput.name = "email";
   emailInput.autocomplete = "email";
+  emailInput.setAttribute("autocorrect", "off");
+  emailInput.setAttribute("autocapitalize", "none");
+  emailInput.spellcheck = false;
   emailInput.required = true;
-  emailLabel.appendChild(emailInput);
+  emailInput.addEventListener("input", () => {
+    emailInput.removeAttribute("aria-invalid");
+  });
+  emailLabel.append(emailLabelText, emailInput);
 
-  const refLabel = el("label", "", "Referencia o comprobante");
+  const refLabelText = el("span");
+  const refLabel = el("label");
   const refInput = el("input");
   refInput.type = "text";
-  refLabel.appendChild(refInput);
+  refInput.name = "reference";
+  refInput.setAttribute("autocorrect", "off");
+  refInput.setAttribute("autocapitalize", "none");
+  refInput.spellcheck = false;
+  refInput.addEventListener("input", () => {
+    refInput.removeAttribute("aria-invalid");
+  });
+  refLabel.append(refLabelText, refInput);
 
-  const submitBtn = el("button", "btn-primary", "Generar orden de activación");
+  const submitBtn = el("button", "btn-primary", "");
   submitBtn.type = "submit";
   const feedback = el("div", "checkout-feedback");
   feedback.setAttribute("aria-live", "polite");
@@ -253,13 +467,58 @@ function mountPricingSection() {
   checkout.append(left, form);
   root.append(billingRow, grid, checkout);
 
+  function renderStaticCopy() {
+    const t = ui();
+    billingToggle.setAttribute("aria-label", t.billingAria);
+    btnMonthly.textContent = t.monthly;
+    btnAnnual.textContent = t.annual;
+    guarantee.textContent = t.guarantee;
+    checkoutH3.textContent = t.checkoutTitle;
+    checkoutSub.textContent = t.checkoutSub;
+    railTabs.setAttribute("aria-label", t.railsAria);
+    railButtons.forEach((btn, key) => {
+      btn.textContent = railFor(key).label;
+    });
+    planOptions.forEach((opt, id) => {
+      opt.textContent = priceLabelFor(id);
+    });
+    planLabelText.textContent = t.planLabel;
+    emailLabelText.textContent = t.emailLabel;
+    emailInput.placeholder = t.emailPlaceholder;
+    refLabelText.textContent = t.refLabel;
+  }
+
   function renderPlans() {
     btnMonthly.setAttribute("aria-pressed", String(state.billing === "monthly"));
     btnAnnual.setAttribute("aria-pressed", String(state.billing === "annual"));
     grid.replaceChildren();
 
-    PLANS.forEach((plan) => {
-      const card = el("article", plan.featured ? "plan-card featured" : "plan-card");
+    PLANS.forEach((rawPlan) => {
+      const plan = planFor(rawPlan);
+      const cls = ["plan-card"];
+      if (plan.featured) cls.push("featured");
+      if (plan.id === "topup") cls.push("addon");
+      const card = el("article", cls.join(" "));
+      if (plan.id === "topup") {
+        const head = el("div", "addon-head");
+        const priceRow = el("div", "plan-price-row");
+        priceRow.append(el("span", "plan-price tabular", plan.monthly), el("span", "plan-unit", plan.unit));
+        head.append(el("span", "plan-phase", plan.phase), el("h3", "", plan.name), priceRow, el("p", "plan-desc", plan.desc));
+        const ul = el("ul", "plan-list addon-list");
+        plan.features.forEach((feat) => ul.appendChild(el("li", "", feat)));
+        const ctaBtn = el("button", "btn-secondary plan-cta addon-cta", plan.cta);
+        ctaBtn.type = "button";
+        ctaBtn.addEventListener("click", () => {
+          state.selectedPlan = state.billing === "annual" ? plan.checkoutAnnual : plan.checkoutMonthly;
+          planSelect.value = state.selectedPlan;
+          renderCheckout();
+          checkout.scrollIntoView({ behavior: "smooth", block: "center" });
+          emailInput.focus();
+        });
+        card.append(head, ul, ctaBtn);
+        grid.appendChild(card);
+        return;
+      }
       card.append(el("span", "plan-phase", plan.phase), el("h3", "", plan.name));
 
       const priceRow = el("div", "plan-price-row");
@@ -275,12 +534,14 @@ function mountPricingSection() {
       const ctaBtn = el("button", plan.featured ? "btn-primary plan-cta" : "btn-secondary plan-cta", plan.cta);
       ctaBtn.type = "button";
       ctaBtn.addEventListener("click", () => {
-        if (!plan.checkoutPlan) {
+        const chosen = state.billing === "annual" ? plan.checkoutAnnual : plan.checkoutMonthly;
+        if (!chosen) {
           document.getElementById("descargar")?.scrollIntoView({ behavior: "smooth" });
           return;
         }
-        state.selectedPlan = plan.id === "cloud" && state.billing === "annual" ? "cloud_annual" : plan.checkoutPlan;
+        state.selectedPlan = chosen;
         planSelect.value = state.selectedPlan;
+        renderCheckout();
         checkout.scrollIntoView({ behavior: "smooth", block: "center" });
         emailInput.focus();
       });
@@ -290,7 +551,9 @@ function mountPricingSection() {
   }
 
   function renderCheckout() {
-    const spec = PAYMENT_RAILS[state.rail];
+    const t = ui();
+    const spec = railFor(state.rail);
+    const planMeta = PLAN_PRICES[state.selectedPlan] || PLAN_PRICES.pro_monthly;
     railButtons.forEach((btn, key) => {
       btn.setAttribute("aria-selected", String(key === state.rail));
     });
@@ -298,52 +561,243 @@ function mountPricingSection() {
     railSummary.textContent = spec.summary;
     railHint.textContent = spec.hint;
     refLabel.hidden = !spec.needsRef;
+    refInput.required = Boolean(spec.needsRef);
     if (spec.refPlaceholder) refInput.placeholder = spec.refPlaceholder;
     submitBtn.textContent = spec.needsRef
-      ? `Reservar acceso vía ${spec.label}`
-      : state.rail === "paypal_kofi"
-        ? "Anotarme en lista (PayPal / Ko-fi)"
-        : "Anotarme para checkout USDT";
+      ? t.submitRef(spec.label, planMeta.usd)
+      : spec.liveCheckout
+        ? t.submitPay(spec.label, planMeta.usd)
+        : t.submitAuto(spec.label);
     feedback.textContent = "";
     feedback.className = "checkout-feedback";
   }
 
+  function syncLang(lang) {
+    state.lang = lang === "es" ? "es" : "en";
+    renderStaticCopy();
+    renderPlans();
+    renderCheckout();
+  }
+
+  window.addEventListener("cockpit:lang", (ev) => {
+    syncLang(ev.detail || currentLang());
+  });
+
   btnMonthly.addEventListener("click", () => {
     state.billing = "monthly";
-    if (state.selectedPlan === "cloud_annual") state.selectedPlan = "cloud_monthly";
+    state.selectedPlan = swapBillingCycle(state.selectedPlan, false);
     planSelect.value = state.selectedPlan;
     renderPlans();
+    renderCheckout();
   });
 
   btnAnnual.addEventListener("click", () => {
     state.billing = "annual";
-    if (state.selectedPlan === "cloud_monthly") state.selectedPlan = "cloud_annual";
+    state.selectedPlan = swapBillingCycle(state.selectedPlan, true);
     planSelect.value = state.selectedPlan;
     renderPlans();
+    renderCheckout();
   });
 
-  form.addEventListener("submit", (event) => {
+  function resolveBillingBase() {
+    const metaBilling = typeof document !== "undefined"
+      ? document.querySelector('meta[name="cockpit-billing-url"]')?.getAttribute("content")
+      : "";
+    return (
+      (typeof window !== "undefined" && window.COCKPIT_BILLING_URL) ||
+      metaBilling ||
+      ""
+    )
+      .toString()
+      .trim()
+      .replace(/\/+$/, "");
+  }
+
+  function renderClaimedLicense(token) {
+    const t = ui();
+    feedback.replaceChildren();
+    feedback.className = "checkout-feedback ok";
+    const msg = el("div", "", t.claimReady);
+    const box = el("div", "claim-license-box");
+    const code = el("code", "claim-license-code", token);
+    const copyBtn = el("button", "btn-secondary claim-copy-btn", t.copyKey);
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(token);
+        copyBtn.textContent = t.copiedKey;
+        setTimeout(() => { copyBtn.textContent = t.copyKey; }, 2000);
+      } catch {
+        // Clipboard API may be restricted in non-HTTPS contexts.
+      }
+    });
+    box.append(code, copyBtn);
+    feedback.append(msg, box);
+  }
+
+  async function pollCheckoutClaim(claimToken, attempt = 0) {
+    const billingBase = resolveBillingBase();
+    if (!billingBase || !claimToken) return;
+    const t = ui();
+    try {
+      const res = await fetch(`${billingBase}/v1/checkout/status?claim=${encodeURIComponent(claimToken)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === "paid" && data.license_token) {
+        try {
+          sessionStorage.removeItem("cockpit_checkout_claim");
+          localStorage.removeItem("cockpit_checkout_claim");
+        } catch {}
+        renderClaimedLicense(data.license_token);
+        return;
+      }
+      feedback.replaceChildren();
+      feedback.className = "checkout-feedback ok";
+      feedback.append(el("span", "", t.claimPending));
+      if (attempt < 15) {
+        setTimeout(() => { pollCheckoutClaim(claimToken, attempt + 1); }, 4000);
+      } else {
+        const retryBtn = el("button", "btn-secondary claim-copy-btn", t.checkAgain);
+        retryBtn.type = "button";
+        retryBtn.addEventListener("click", () => pollCheckoutClaim(claimToken, 0));
+        feedback.append(" ", retryBtn);
+      }
+    } catch {
+      feedback.className = "checkout-feedback err";
+      feedback.textContent = t.claimPending;
+    }
+  }
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const t = ui();
     const result = validatePricingRequest({
       email: emailInput.value,
       rail: state.rail,
       reference: refInput.value,
     });
     if (!result.ok) {
-      feedback.textContent = result.error;
+      const cleanEmail = String(emailInput.value || "").trim().toLowerCase();
+      const badEmail = !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail);
+      feedback.textContent = badEmail
+        ? t.errEmail
+        : !PAYMENT_RAILS[state.rail]
+          ? t.errRail
+          : t.errRef;
       feedback.className = "checkout-feedback err";
+      if (badEmail) {
+        emailInput.setAttribute("aria-invalid", "true");
+        emailInput.focus();
+      } else if (PAYMENT_RAILS[state.rail]?.needsRef) {
+        refInput.setAttribute("aria-invalid", "true");
+        refInput.focus();
+      }
       return;
     }
-    const planMeta = PLAN_PRICES[state.selectedPlan] || PLAN_PRICES.cloud_monthly;
-    const railSpec = PAYMENT_RAILS[state.rail];
+    const planMeta = PLAN_PRICES[state.selectedPlan] || PLAN_PRICES.pro_monthly;
+    const planText = priceLabelFor(state.selectedPlan);
+    const railSpec = railFor(state.rail);
+    const billingBase = resolveBillingBase();
+
+    if (billingBase) {
+      submitBtn.disabled = true;
+      const prevBtnText = submitBtn.textContent;
+      submitBtn.textContent = t.submitting;
+      try {
+        if (railSpec.liveCheckout) {
+          const cleanPageUrl = `${window.location.origin}${window.location.pathname}#planes`;
+          const endpoint =
+            railSpec.liveCheckout === "paypal"
+              ? `${billingBase}/v1/checkout/paypal`
+              : `${billingBase}/v1/checkout/nowpayments`;
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              email: result.email,
+              plan_id: state.selectedPlan,
+              return_url: cleanPageUrl,
+              cancel_url: cleanPageUrl,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.checkout_url) {
+            feedback.className = "checkout-feedback err";
+            feedback.textContent = data.error || `Server error (${res.status}).`;
+            return;
+          }
+          if (data.claim_token) {
+            try {
+              sessionStorage.setItem("cockpit_checkout_claim", data.claim_token);
+              localStorage.setItem("cockpit_checkout_claim", data.claim_token);
+            } catch {}
+          }
+          feedback.replaceChildren();
+          feedback.className = "checkout-feedback ok";
+          const link = el("a", "claim-checkout-link", t.openCheckoutLink(railSpec.label));
+          link.href = data.checkout_url;
+          link.rel = "noopener";
+          feedback.append(el("span", "", `${t.redirecting(railSpec.label)} `), link);
+          window.location.assign(data.checkout_url);
+          return;
+        }
+
+        const endpoint = railSpec.needsRef ? `${billingBase}/v1/orders/manual` : `${billingBase}/v1/waitlist`;
+        const payload = railSpec.needsRef
+          ? { email: result.email, planId: state.selectedPlan, channel: state.rail, reference: result.reference }
+          : { email: result.email, plan_id: state.selectedPlan, rail: state.rail, reference: result.reference };
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          feedback.className = "checkout-feedback err";
+          feedback.textContent = data.error || `Server error (${res.status}).`;
+          return;
+        }
+        const id = data.order_id || data.lead_id || result.orderId;
+        feedback.className = "checkout-feedback ok";
+        feedback.textContent = t.okServer(id, planText, railSpec.label, result.email);
+        return;
+      } catch {
+        // Fallback to local confirmation below if previewing offline.
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText;
+      }
+    }
+
     feedback.className = "checkout-feedback ok";
     feedback.textContent = railSpec.needsRef
-      ? `Reserva ${result.orderId} registrada (${planMeta.label} · ${railSpec.label}, ref. ${result.reference}). Te avisaremos a ${result.email} al abrir activaciones.`
-      : `Reserva ${result.orderId} anotada para ${planMeta.label} ($${planMeta.usd} USD · ${railSpec.label}). Te notificaremos a ${result.email} en cuanto se habilite el checkout en producción.`;
+      ? t.okManual(result.orderId, planText, railSpec.label, result.reference, result.email)
+      : t.okWaitlist(result.orderId, planText, planMeta.usd, railSpec.label, result.email);
   });
 
+  renderStaticCopy();
   renderPlans();
   renderCheckout();
+
+  // Check post-checkout return query (`?checkout=success&claim=...` or `?checkout=cancel`).
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("checkout");
+    if (status === "cancel") {
+      feedback.className = "checkout-feedback err";
+      feedback.textContent = ui().checkoutCancelled;
+    } else if (status === "success") {
+      const claim =
+        params.get("claim") ||
+        sessionStorage.getItem("cockpit_checkout_claim") ||
+        localStorage.getItem("cockpit_checkout_claim") ||
+        "";
+      if (claim) {
+        pollCheckoutClaim(claim, 0);
+      }
+    }
+  } catch {
+    // Ignore storage/URL parsing issues in restricted environments.
+  }
 }
 
 if (typeof document !== "undefined") {

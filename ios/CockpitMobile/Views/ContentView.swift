@@ -6,6 +6,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: CockpitStore
     @StateObject private var voice = VoiceDictationManager()
+    @StateObject private var liveVoice = LiveVoiceManager()
 
     var body: some View {
         let _ = store.themeRevision
@@ -25,7 +26,7 @@ struct ContentView: View {
                         PairingWelcomeView()
                     } else {
                         ChatView()
-                        ComposerDockView(voice: voice, isLandscape: isLandscape)
+                        ComposerDockView(voice: voice, liveVoice: liveVoice, isLandscape: isLandscape)
                     }
                 }
 
@@ -98,6 +99,22 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showLocalAiKeySheet) {
             LocalAiKeySheetView().environmentObject(store)
+        }
+        .sheet(isPresented: $store.showLiveVoiceSettingsSheet) {
+            LiveVoiceSettingsSheetView(liveVoice: liveVoice).environmentObject(store)
+        }
+        .onAppear {
+            liveVoice.onDispatchPrompt = { [weak store] prompt, model, newChat in
+                store?.dispatchFromLiveVoice(prompt: prompt, modelOverride: model, newChat: newChat)
+                    ?? ["ok": false, "error": "Store unavailable"]
+            }
+            liveVoice.onStatusQuery = { [weak store] in
+                store?.liveVoiceStatusPayload() ?? ["ok": true]
+            }
+        }
+        .onDisappear {
+            voice.stopRecording()
+            liveVoice.stop(clearBanner: false)
         }
         .alert(
             store.errorAlert?.title ?? "Aviso",

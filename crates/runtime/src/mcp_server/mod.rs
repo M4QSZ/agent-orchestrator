@@ -10,6 +10,7 @@
 //! - `tasks_store`, `oracle_offload`, `status_rebuild`: tareas, oráculo, offload y auto-compilación.
 
 mod brain_tools;
+mod canva_tools;
 mod delegate_exec;
 mod delegate_handler;
 mod delegate_helpers;
@@ -38,6 +39,7 @@ mod schemas_ext;
 mod schemas_pc;
 mod status_rebuild;
 mod tasks_store;
+mod whatsapp_tools;
 
 pub(crate) use dispatch::call_tool_from_hook;
 
@@ -64,6 +66,7 @@ use crate::pc_control::{self, MouseAction};
 use crate::router;
 use crate::skills;
 
+use self::canva_tools::*;
 use self::delegate_exec::*;
 use self::delegate_handler::*;
 use self::delegate_helpers::*;
@@ -91,6 +94,7 @@ use self::schemas_ext::*;
 use self::schemas_pc::*;
 use self::status_rebuild::*;
 use self::tasks_store::*;
+use self::whatsapp_tools::*;
 
 /// Punto de entrada público del servidor MCP por entrada/salida estándar y Streamable HTTP 2.0.
 pub use self::http_transport::{

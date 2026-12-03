@@ -20,6 +20,7 @@ pub mod router;
 pub mod skills;
 pub mod voice;
 pub mod live_voice;
+pub mod license;
 pub mod workspace_state;
 
 pub use orchestrator::{OrchestratorCommand, OrchestratorHandle, OrchestratorRuntime};
@@ -76,3 +77,5 @@ pub mod memory_semantic;
 pub mod presets;
 pub mod research;
 pub mod personal_tools;
+pub mod canva_studio;
+pub mod whatsapp;

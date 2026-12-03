@@ -7,9 +7,9 @@ use super::sync::resolve_windows_npx_command;
 #[cfg(not(windows))]
 use super::tools::find_npx_exe;
 use super::tools::{
-    CHROME_WORK_CDP_PORT, browser_work_profile_dir, cockpit_exe_path, expand,
-    find_chrome_executable, find_roblox_studio_mcp_exe, find_uvx_exe, is_chrome_work_cdp_live,
-    missing_requirement, needs_input, playwright_work_profile_dir,
+    CHROME_WORK_CDP_PORT, ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path,
+    detect_chrome_attach_mode, expand, find_chrome_executable, find_roblox_studio_mcp_exe,
+    find_uvx_exe, missing_requirement, needs_input, playwright_work_profile_dir,
 };
 use super::types::{CustomBridge, Input, ServerSpec, ServerTransport, State};
 
@@ -40,7 +40,11 @@ pub fn build_all_servers(
     allow_pc_control: bool,
 ) -> Vec<ServerSpec> {
     let mut out = Vec::new();
-    let chrome_cdp_live = !cfg!(test) && is_chrome_work_cdp_live();
+    let chrome_mode = if cfg!(test) {
+        ChromeAttachMode::IsolatedProfile
+    } else {
+        detect_chrome_attach_mode()
+    };
 
     if include_cockpit && let Some(exe) = cockpit_exe_path() {
         let mut args = vec!["--mcp-bridge".to_string()];
@@ -116,29 +120,43 @@ pub fn build_all_servers(
             command = uvx_exe.to_string_lossy().to_string();
         }
 
-        // Navegador persistente de trabajo sin popups de permiso (funciona en cualquier PC y por 4G).
+        // Conecta en orden: (1) Chrome Trabajo `:9223` (0-popup/4G), (2) Chrome abierto del usuario
+        // con `chrome://inspect/#remote-debugging`, o (3) perfil aislado persistente.
         if b.id == "chrome-devtools" {
-            if chrome_cdp_live {
-                args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
-            } else {
-                let work_dir = browser_work_profile_dir();
-                let _ = std::fs::create_dir_all(&work_dir);
-                args.push("--userDataDir".to_string());
-                args.push(work_dir.to_string_lossy().to_string());
+            match chrome_mode {
+                ChromeAttachMode::WorkCdp => {
+                    args.push(format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+                }
+                ChromeAttachMode::PersonalAutoConnect(_) => {
+                    args.push("--autoConnect".to_string());
+                }
+                ChromeAttachMode::IsolatedProfile => {
+                    let work_dir = browser_work_profile_dir();
+                    let _ = std::fs::create_dir_all(&work_dir);
+                    args.push("--userDataDir".to_string());
+                    args.push(work_dir.to_string_lossy().to_string());
+                }
             }
         } else if b.id == "playwright" {
-            if chrome_cdp_live {
-                args.push("--cdp-endpoint".to_string());
-                args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
-            } else {
-                if !cfg!(test) && find_chrome_executable().is_some() {
-                    args.push("--browser".to_string());
+            match chrome_mode {
+                ChromeAttachMode::WorkCdp => {
+                    args.push("--cdp-endpoint".to_string());
+                    args.push(format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}"));
+                }
+                ChromeAttachMode::PersonalAutoConnect(_) => {
+                    args.push("--cdp-endpoint".to_string());
                     args.push("chrome".to_string());
                 }
-                let pw_dir = playwright_work_profile_dir();
-                let _ = std::fs::create_dir_all(&pw_dir);
-                args.push("--user-data-dir".to_string());
-                args.push(pw_dir.to_string_lossy().to_string());
+                ChromeAttachMode::IsolatedProfile => {
+                    if !cfg!(test) && find_chrome_executable().is_some() {
+                        args.push("--browser".to_string());
+                        args.push("chrome".to_string());
+                    }
+                    let pw_dir = playwright_work_profile_dir();
+                    let _ = std::fs::create_dir_all(&pw_dir);
+                    args.push("--user-data-dir".to_string());
+                    args.push(pw_dir.to_string_lossy().to_string());
+                }
             }
         }
 
@@ -441,6 +459,10 @@ pub fn codex_overrides(servers: &[ServerSpec]) -> Vec<String> {
             ServerTransport::Http { url, headers } => {
                 out.push("-c".to_string());
                 out.push(format!("{key}.url={}", js(url)));
+                if s.id.eq_ignore_ascii_case("canva") || s.id.eq_ignore_ascii_case("whatsapp-business") {
+                    out.push("-c".to_string());
+                    out.push(format!("{key}.tool_timeout_sec=90"));
+                }
                 if !headers.is_empty() {
                     out.push("-c".to_string());
                     out.push(format!(

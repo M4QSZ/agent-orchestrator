@@ -5,8 +5,9 @@ use serde_json::json;
 
 use super::audio::{resample_f32_to_pcm16le, resample_pcm16le_to_f32};
 use super::protocol::{
-    ServerDirective, build_audio_chunk_message, build_audio_stream_end_message,
-    build_setup_message, build_tool_response_message, parse_server_message, redact_api_key,
+    LIVE_CONSTRAINED_WS_ENDPOINT, LiveVoiceAuth, ServerDirective, build_audio_chunk_message,
+    build_audio_stream_end_message, build_setup_message, build_tool_response_message,
+    build_ws_url_for_auth, parse_server_message, redact_api_key,
 };
 use super::{
     LiveVoiceConfig, LiveVoiceMode, load_config_from, mask_api_key, resolve_api_key_with,
@@ -154,4 +155,21 @@ fn voice_dispatch_model_omits_auto_so_cockpit_respects_selected_model() {
         normalize_voice_dispatch_model(Some(" gemini-4-neon ")),
         Some("gemini-4-neon")
     );
+}
+
+#[test]
+fn ephemeral_token_ws_url_uses_constrained_endpoint_and_redacts_access_token() {
+    let auth = LiveVoiceAuth::EphemeralToken {
+        token: "auth_tokens/eph_secret_999".into(),
+        ws_endpoint: String::new(),
+        session_id: "vs_01".into(),
+    };
+    let url = build_ws_url_for_auth(&auth);
+    assert_eq!(
+        url,
+        format!("{LIVE_CONSTRAINED_WS_ENDPOINT}?access_token=auth_tokens/eph_secret_999")
+    );
+    let redacted = redact_api_key(&format!("ws error on {url}&retry=1"), "");
+    assert!(!redacted.contains("eph_secret_999"));
+    assert!(redacted.contains("access_token=[REDACTED_KEY]"));
 }

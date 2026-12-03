@@ -124,21 +124,13 @@ pub(super) fn baseline_subagent_candidates() -> Vec<CandidateModelInfo> {
 }
 
 pub(super) fn merge_discovered_candidates(discovered: &[DiscoveredModel]) -> Vec<CandidateModelInfo> {
-    let mut cands = baseline_subagent_candidates();
-    for dm in discovered {
+    let baseline = baseline_subagent_candidates();
+    let mut cands: Vec<CandidateModelInfo> = Vec::new();
+    let push_discovered = |cands: &mut Vec<CandidateModelInfo>, dm: &DiscoveredModel| {
         if dm.id.is_empty() || dm.id.starts_with("opencode-go/") {
-            continue;
+            return;
         }
-        let concrete_id = if dm.kind == AgentKind::Antigravity && !dm.efforts.is_empty() {
-            let suffix = if dm.efforts.iter().any(|e| e == "medium") {
-                "medium"
-            } else {
-                dm.efforts.first().map(String::as_str).unwrap_or("medium")
-            };
-            format!("{}-{suffix}", dm.id)
-        } else {
-            dm.id.clone()
-        };
+        let concrete_id = crate::models::concrete_cli_model_id(dm, Some("medium"));
         if !cands
             .iter()
             .any(|c| c.kind == dm.kind && c.id.eq_ignore_ascii_case(&concrete_id))
@@ -151,6 +143,24 @@ pub(super) fn merge_discovered_candidates(discovered: &[DiscoveredModel]) -> Vec
                 is_free_hint: dm.is_free,
                 context_window: dm.context_window,
             });
+        }
+    };
+
+    for kind in [
+        AgentKind::OpenCode,
+        AgentKind::ClaudeCode,
+        AgentKind::CodexCli,
+        AgentKind::Antigravity,
+    ] {
+        if crate::models::has_authoritative_discovery(kind, discovered) {
+            for dm in discovered.iter().filter(|dm| dm.kind == kind) {
+                push_discovered(&mut cands, dm);
+            }
+        } else {
+            cands.extend(baseline.iter().filter(|c| c.kind == kind).cloned());
+            for dm in discovered.iter().filter(|dm| dm.kind == kind) {
+                push_discovered(&mut cands, dm);
+            }
         }
     }
     cands
@@ -262,6 +272,12 @@ pub fn pick_auto_subagent_for(
                 AgentKind::CodexCli,
                 "gpt-6.2-astra",
                 "GPT-6.2 Astra (S+ 3D/CAD/math)",
+                TaskClass::DeepArchitecture,
+            ),
+            (
+                AgentKind::Antigravity,
+                "gemini-4-carbon",
+                "Gemini 4 Carbon (S+ 3D respaldo)",
                 TaskClass::DeepArchitecture,
             ),
             (

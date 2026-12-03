@@ -138,6 +138,28 @@ pub const CATALOG: &[Bridge] = &[
         input: Input::None,
         need: Need::None,
     },
+    Bridge {
+        id: "whatsapp-business",
+        name: "WhatsApp Business (Oficial Meta)",
+        category: "Ofimática",
+        description: "Configura números, plantillas, webhooks y mensajes de prueba en Meta WhatsApp Cloud API.",
+        note: "MCP remoto oficial de Meta (`mcp.facebook.com/whatsapp_business_tools`, OAuth Meta). Úsalo junto con `cockpit_whatsapp` para bandeja local SQLite y webhook 24/7.",
+        command: "https://mcp.facebook.com/whatsapp_business_tools",
+        args: &[],
+        input: Input::None,
+        need: Need::None,
+    },
+    Bridge {
+        id: "whatsapp-personal",
+        name: "WhatsApp Personal (Opt-in QR)",
+        category: "Ofimática",
+        description: "Conecta WhatsApp personal por QR (`whatsmeow-mcp`). Úsalo SOLO en bajo volumen y modo borrador.",
+        note: "AVISO ToS: puente externo NO oficial (riesgo de bloqueo si envías masivos). Instala `whatsmeow-mcp` (`go install github.com/Kieldro/whatsmeow-mcp/cmd/whatsmeow-mcp@latest` + `whatsmeow-mcp login`) o usa WhatsApp Web en Chrome Trabajo.",
+        command: "whatsmeow-mcp",
+        args: &["stdio"],
+        input: Input::None,
+        need: Need::Cmd("whatsmeow-mcp"),
+    },
 
     // --- Diseño y Creatividad ---
     Bridge {
@@ -180,7 +202,7 @@ pub const CATALOG: &[Bridge] = &[
         name: "Navegador (Playwright)",
         category: "Navegador",
         description: "Abre webs, rellena formularios, sube CVs y saca capturas con sesión persistente sin popups.",
-        note: "Reutiliza Chrome Trabajo si está abierto en :9222 o su propio perfil persistente.",
+        note: "Reutiliza Chrome Trabajo si está abierto en :9223 o su propio perfil persistente.",
         command: "cmd.exe",
         args: &["/c", "npx", "-y", "@playwright/mcp@latest"],
         input: Input::None,

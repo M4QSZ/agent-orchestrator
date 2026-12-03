@@ -53,6 +53,297 @@ impl AgentCockpitApp {
             .on_drop(cx.listener(|this, dragged: &roblox_explorer_view::DraggedRobloxNode, window, cx| {
                 this.insert_roblox_ref_into_composer(&dragged.composer_ref, window, cx);
             }))
+            .when(self.active_preset_id.as_deref() == Some("canva-studio"), |col| {
+                let pill_bg = pal.pill_bg;
+                let pill_hover = pal.row_hover;
+                let fg = cx.theme().foreground;
+                let canva_connected = self
+                    .bridge_state
+                    .get("canva")
+                    .is_some_and(|s| s.enabled);
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .pb_1p5()
+                        .border_b_1()
+                        .border_color(hairline)
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(pill_bg)
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(Icon::new(LucideIconName::Image).size(px(11.)).text_color(fg))
+                                        .child(if canva_connected { "Canva Studio · ✓" } else { "Canva Studio" }),
+                                )
+                                .child(
+                                    Button::new("canva-bar-new")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Crear pack")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Quiero crear un pack nuevo de plantillas editables para Canva. Pregúntame en 1 línea el tema, formato, cuántas plantillas y si es para usar o vender.",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("canva-bar-improve")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Mejorar diseño")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.attach_notice = Some(
+                                                "Sube tu `.pptx` de Canva o captura (o escribe el nombre/link de tu diseño en Canva) y dime qué quieres mejorar."
+                                                    .into(),
+                                            );
+                                            this.attach_files_dialog(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("canva-bar-clone")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Clonar estilo")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.attach_notice = Some(
+                                                "Elige 1–3 imágenes de inspiración y escribe para qué marca quieres el pack."
+                                                    .into(),
+                                            );
+                                            this.attach_files_dialog(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("canva-bar-fx")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Recortar / SVG")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.attach_notice = Some(
+                                                "Elige una foto o logo y dime si quieres quitar el fondo (PNG transparente) o convertirlo en vector SVG recoloreable para Canva."
+                                                    .into(),
+                                            );
+                                            this.attach_files_dialog(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("canva-bar-resize")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Tamaño / Marca")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Quiero cambiar el tamaño (Magic Resize gratis) o los colores/marca de mi último pack de Canva. Pregúntame qué formato o nueva marca quiero aplicar.",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("canva-bar-open")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Abrir en Canva")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Lleva mi último pack `.pptx` a Canva usando Canva MCP con enlace efímero si está disponible, o ejecuta `open_for_drag` para abrir Canva y el archivo seleccionado.",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .when(!canva_connected, |row| {
+                                    row.child(
+                                        Button::new("canva-bar-connect")
+                                            .xsmall()
+                                            .ghost()
+                                            .label("Conectar Canva")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if let Some(b) = bridges::CATALOG.iter().find(|b| b.id == "canva") {
+                                                    this.toggle_bridge(b, window, cx);
+                                                    this.attach_notice = Some(
+                                                        "Canva (Oficial) conectado. Ya puedes pedir editar tus diseños en vivo desde tu cuenta."
+                                                            .into(),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("canva-bar-exit")
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .hover(move |s| s.bg(pill_hover))
+                                .tooltip(|w, cx| {
+                                    make_wrapped_tooltip("Salir del modo Canva Studio".into(), w, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_preset_id = None;
+                                    this.active_preset_instructions = None;
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        ),
+                )
+            })
+            .when(self.active_preset_id.as_deref() == Some("whatsapp-studio"), |col| {
+                let pill_bg = pal.pill_bg;
+                let pill_hover = pal.row_hover;
+                let fg = cx.theme().foreground;
+                let wa_meta_connected = self
+                    .bridge_state
+                    .get("whatsapp-business")
+                    .is_some_and(|s| s.enabled);
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .pb_1p5()
+                        .border_b_1()
+                        .border_color(hairline)
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(pill_bg)
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(Icon::new(LucideIconName::MessageSquare).size(px(11.)).text_color(fg))
+                                        .child(if wa_meta_connected { "WhatsApp · ✓" } else { "WhatsApp Studio" }),
+                                )
+                                .child(
+                                    Button::new("wa-bar-sync")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Sincronizar bandeja")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Sincroniza mi webhook de WhatsApp (`cockpit_whatsapp(action:'sync_webhook')`), transcribe notas de voz pendientes y muéstrame la bandeja resumida (`inbox`).",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("wa-bar-search")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Buscar chats")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Quiero buscar algo en mi historial local de WhatsApp. Pregúntame qué palabra, cliente o pedido busco.",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("wa-bar-drafts")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Borradores")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Muéstrame los borradores de WhatsApp pendientes de confirmación (`cockpit_whatsapp(action:'list_drafts')`) para aprobar o cancelar.",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("wa-bar-setup")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Configurar")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.quick_send(
+                                                "Revisa `cockpit_whatsapp(action:'status')` y guíame paso a paso para conectar WhatsApp Business (Cloud API + Relay 24/7) o WhatsApp Personal (Chrome Trabajo).",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .when(!wa_meta_connected, |row| {
+                                    row.child(
+                                        Button::new("wa-bar-connect")
+                                            .xsmall()
+                                            .ghost()
+                                            .label("Conectar Meta MCP")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if let Some(b) = bridges::CATALOG.iter().find(|b| b.id == "whatsapp-business") {
+                                                    this.toggle_bridge(b, window, cx);
+                                                    this.attach_notice = Some(
+                                                        "WhatsApp Business (Oficial Meta MCP) activado para configurar números, templates y webhooks."
+                                                            .into(),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("wa-bar-exit")
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .hover(move |s| s.bg(pill_hover))
+                                .tooltip(|w, cx| {
+                                    make_wrapped_tooltip("Salir del modo WhatsApp Studio".into(), w, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_preset_id = None;
+                                    this.active_preset_instructions = None;
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        ),
+                )
+            })
             .when(
                 preparing_attachments
                     || self.voice_error.is_some()

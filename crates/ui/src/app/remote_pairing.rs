@@ -58,6 +58,7 @@ impl AgentCockpitApp {
                 &orchestrator_runtime::relay_bridge::RelayConfig {
                     relay_url: trimmed_addr.to_string(),
                     enabled: true,
+                    managed_disabled: false,
                 },
             );
             orchestrator_runtime::relay_bridge::start_tunnel_if_configured(
@@ -167,22 +168,34 @@ impl AgentCockpitApp {
         if enable {
             if typed.starts_with("https://") && !typed.contains("/n/") {
                 cfg.relay_url = typed;
-            }
-            if cfg.relay_url.trim().is_empty() {
+                cfg.enabled = true;
+                cfg.managed_disabled = false;
+            } else if self.license_state.can_use_managed_relay() {
+                cfg.managed_disabled = false;
+                if !cfg.relay_url.trim().is_empty() {
+                    cfg.enabled = true;
+                }
+            } else if !cfg.relay_url.trim().is_empty() {
+                cfg.enabled = true;
+                cfg.managed_disabled = false;
+            } else {
                 self.remote_notice = Some(
-                    "Escribe abajo la URL HTTPS de tu Worker 4G (ej. https://cockpit-relay.tu-cuenta.workers.dev) y pulsa Activar 4G."
+                    "Activa una licencia Cockpit Cloud/Pro en Perfil para 4G en 1 clic, o pega abajo tu propio Cloudflare Worker self-hosted."
                         .into(),
                 );
                 cx.notify();
                 return;
             }
-            cfg.enabled = true;
             match orchestrator_runtime::relay_bridge::save_config(&cfg) {
                 Ok(()) => {
                     orchestrator_runtime::relay_bridge::start_tunnel_if_configured(
                         orchestrator_runtime::remote_server::PORT,
                     );
-                    self.remote_notice = Some("Relay 4G activado. Comprobando túnel…".into());
+                    self.remote_notice = Some(if orchestrator_runtime::relay_bridge::is_using_managed_relay() {
+                        "Relay 4G Managed Cloud activado. Comprobando túnel WebSocket…".into()
+                    } else {
+                        "Relay 4G activado. Comprobando túnel…".into()
+                    });
                     self.generate_remote_pairing(cx);
                     self.probe_relay_4g(cx);
                 }
@@ -192,9 +205,11 @@ impl AgentCockpitApp {
             }
         } else {
             cfg.enabled = false;
+            cfg.managed_disabled = true;
             self.remote_qr_force_4g = false;
             self.relay_probe_result = None;
             let _ = orchestrator_runtime::relay_bridge::save_config(&cfg);
+            orchestrator_runtime::relay_bridge::stop_tunnel();
             self.remote_notice = Some("Relay 4G desactivado (solo Wi-Fi local).".into());
             self.generate_remote_pairing(cx);
         }

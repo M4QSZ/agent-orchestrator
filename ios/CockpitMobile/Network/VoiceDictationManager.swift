@@ -1,12 +1,14 @@
 import AVFoundation
 import Foundation
 import Speech
+import UIKit
 
 /// Dictado de voz nativo de iOS (`SFSpeechRecognizer` + `AVAudioEngine`) para dictar prompts
-/// directamente al compositor, equivalente a `RecognizerIntent` en Android.
+/// directamente al compositor con nivel RMS en tiempo real y feedback háptico.
 @MainActor
 final class VoiceDictationManager: ObservableObject {
     @Published var isRecording = false
+    @Published var audioLevel: CGFloat = 0
     @Published var errorMessage: String?
 
     private let audioEngine = AVAudioEngine()
@@ -16,6 +18,7 @@ final class VoiceDictationManager: ObservableObject {
         ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
 
     func toggleRecording(onTranscript: @escaping (String) -> Void) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if isRecording {
             stopRecording()
             return
@@ -63,13 +66,21 @@ final class VoiceDictationManager: ObservableObject {
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
             inputNode.removeTap(onBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
+                let lvl = Self.computeBufferLevel(buffer)
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRecording else { return }
+                    if abs(lvl - self.audioLevel) > 0.04 {
+                        self.audioLevel = lvl
+                    }
+                }
             }
 
             audioEngine.prepare()
             try audioEngine.start()
             isRecording = true
+            audioLevel = 0.12
             errorMessage = nil
 
             recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -105,6 +116,20 @@ final class VoiceDictationManager: ObservableObject {
         recognitionTask?.cancel()
         recognitionTask = nil
         isRecording = false
+        audioLevel = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private nonisolated static func computeBufferLevel(_ buffer: AVAudioPCMBuffer) -> CGFloat {
+        guard let ch = buffer.floatChannelData?[0] else { return 0 }
+        let n = Int(buffer.frameLength)
+        if n <= 0 { return 0 }
+        var sumSq: Float = 0
+        for i in 0..<n {
+            let s = ch[i]
+            sumSq += s * s
+        }
+        let rms = sqrt(sumSq / Float(n))
+        return CGFloat(min(1.0, max(0.0, rms * 6.0)))
     }
 }

@@ -424,6 +424,17 @@ impl AgentCockpitApp {
                     }
                     self.quota_dirty = true;
                     self.refresh_account_telemetry(turn_kind, cx);
+                    if err_hint.as_deref().is_some_and(|e| {
+                        let low = e.to_ascii_lowercase();
+                        low.contains("model unavailable")
+                            || low.contains("model not found")
+                            || low.contains("invalid model")
+                            || low.contains("unsupported model")
+                            || low.contains("unknown model")
+                            || low.contains("not available")
+                    }) {
+                        self.sync_discovered_models_async(cx);
+                    }
                     if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
                         th.refresh_cached_images();
                         if !is_active && !manually_stopped {
@@ -433,6 +444,35 @@ impl AgentCockpitApp {
                                 th.needs_attention = Some("Terminó".into());
                             }
                         }
+                    }
+                    if is_active && turn_ok && self.active_preset_id.as_deref() == Some("canva-studio")
+                        && let Some(canva_preview) = self.threads.iter().find(|t| t.id == t_id).and_then(|th| {
+                            th.cached_images
+                                .iter()
+                                .rev()
+                                .find(|it| {
+                                    let n = it
+                                        .path
+                                        .file_name()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    n.contains("before_after")
+                                        || n.contains("contact_sheet")
+                                        || n.contains("sales_mockup")
+                                        || n.contains("cutout")
+                                })
+                                .map(|it| it.path.clone())
+                        })
+                    {
+                        self.media_view = Some(canva_preview);
+                        self.subagent_view = None;
+                        self.right_panel_changes_open = false;
+                        self.right_panel_roblox_open = false;
+                        self.right_panel_terminal_open = false;
+                        self.right_panel_preview_open = false;
+                        self.right_panel_media_open = true;
+                        self.right_panel_open = true;
                     }
                     self.sync_tray_attention_badge();
                     let failed_over = !manually_stopped

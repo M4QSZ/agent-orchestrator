@@ -1,0 +1,746 @@
+package com.cockpit.mobile
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Base64
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class LiveVoiceState {
+    DISCONNECTED,
+    CONNECTING,
+    LISTENING,
+    SPEAKING,
+    EXECUTING_TOOL,
+    ERROR,
+}
+
+internal enum class LiveVoiceMode(val id: String, val label: String) {
+    CONTINUOUS("continuous", "Continuo"),
+    PUSH_TO_TALK("push_to_talk", "Push-to-Talk");
+
+    companion object {
+        fun fromId(raw: String?): LiveVoiceMode =
+            if (raw.equals("push_to_talk", ignoreCase = true)) PUSH_TO_TALK else CONTINUOUS
+    }
+}
+
+internal data class LiveVoiceSnapshot(
+    val state: LiveVoiceState = LiveVoiceState.DISCONNECTED,
+    val micActive: Boolean = false,
+    val speakerMuted: Boolean = false,
+    val collapsed: Boolean = false,
+    val mode: LiveVoiceMode = LiveVoiceMode.CONTINUOUS,
+    val voiceName: String = "Aoede",
+    val echoGuard: Boolean = true,
+    val startedAtMs: Long = 0L,
+    val inputTranscript: String = "",
+    val outputTranscript: String = "",
+    val notice: String? = null,
+    val error: String? = null,
+    val audioLevel: Float = 0f,
+) {
+    val isActive: Boolean
+        get() = state != LiveVoiceState.DISCONNECTED && state != LiveVoiceState.ERROR
+
+    val hasHud: Boolean
+        get() = isActive || !error.isNullOrBlank() || !notice.isNullOrBlank()
+
+    fun elapsedLabel(): String? {
+        if (!isActive || startedAtMs <= 0L) return null
+        val secs = ((SystemClock.elapsedRealtime() - startedAtMs) / 1000L).coerceAtLeast(0L)
+        return "%d:%02d".format(Locale.US, secs / 60L, secs % 60L)
+    }
+}
+
+internal object LiveVoiceDefaults {
+    const val MODEL = "gemini-3.8-live"
+    const val WS_ENDPOINT =
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    val VOICES = listOf("Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Zephyr")
+    const val KEY_API = "live_voice_api_key"
+    const val KEY_VOICE = "live_voice_name"
+    const val KEY_MODE = "live_voice_mode"
+    const val KEY_ECHO = "live_voice_echo_guard"
+
+    fun resolveApiKey(store: PrivateStore): String {
+        val dedicated = store.get(KEY_API)?.trim().orEmpty()
+        if (dedicated.isNotEmpty()) return dedicated
+        val phoneKey = store.get("phone_ai_key")?.trim().orEmpty()
+        if (phoneKey.startsWith("AIza")) return phoneKey
+        return ""
+    }
+
+    fun maskKey(key: String): String {
+        val k = key.trim()
+        if (k.length <= 8) return "••••"
+        return "${k.take(4)}••••${k.takeLast(4)}"
+    }
+
+    fun redactKey(text: String, key: String): String {
+        var out = if (key.isNotBlank()) text.replace(key.trim(), "[REDACTED_KEY]") else text
+        val idx = out.indexOf("key=")
+        if (idx >= 0) {
+            val tail = out.substring(idx + 4)
+            val end = tail.indexOfFirst { it.isWhitespace() || it in setOf('&', '"', '\'', ')', ']') }
+                .let { if (it < 0) tail.length else it }
+            if (end > 0) {
+                out = out.substring(0, idx + 4) + "[REDACTED_KEY]" + tail.substring(end)
+            }
+        }
+        return out
+    }
+
+    fun appendTranscript(existing: String, delta: String, maxChars: Int): String {
+        if (delta.isEmpty()) return existing
+        val noSpaceBefore = delta.first().let { it.isWhitespace() || it in ".,!?;:)]'\"" }
+        val noSpaceAfter = existing.lastOrNull()?.let { it.isWhitespace() || it in "¡¿(['\"" } == true
+        var combined = if (existing.isEmpty() || noSpaceBefore || noSpaceAfter) {
+            existing + delta
+        } else {
+            "$existing $delta"
+        }
+        if (combined.length > maxChars) {
+            combined = combined.takeLast(maxChars).trimStart()
+        }
+        return combined
+    }
+
+    fun normalizeDispatchModel(raw: String?): String? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        if (s.equals("auto", ignoreCase = true) ||
+            s.equals("default", ignoreCase = true) ||
+            s.equals("current", ignoreCase = true)
+        ) {
+            return null
+        }
+        return s
+    }
+}
+
+/**
+ * Motor nativo de Voz en Vivo (Gemini 3.8 Live · BidiGenerateContent) para Android:
+ * - Captura PCM 16 kHz mono con cancelación de eco por hardware (`VOICE_COMMUNICATION`).
+ * - Reproducción fluida PCM 24 kHz mono con barge-in inmediato (`interrupted`) y mute.
+ * - Tools asíncronas (`NON_BLOCKING`): `dispatch_to_cockpit` y `get_cockpit_status`.
+ */
+internal class CockpitLiveVoiceManager(
+    private val context: Context,
+    private val store: PrivateStore,
+    private val onStateChanged: (LiveVoiceSnapshot) -> Unit,
+    private val onDispatchPrompt: (prompt: String, model: String?, newChat: Boolean) -> JSONObject,
+    private val onStatusQuery: () -> JSONObject,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val running = AtomicBoolean(false)
+    private val micEnabled = AtomicBoolean(false)
+    private val speakerMutedFlag = AtomicBoolean(false)
+    private val echoGuardFlag = AtomicBoolean(true)
+    private val lastSpeakerPlayMs = AtomicLong(0L)
+
+    @Volatile private var ws: LiveVoiceWebSocket? = null
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var audioTrack: AudioTrack? = null
+    @Volatile private var aec: AcousticEchoCanceler? = null
+    @Volatile private var ns: NoiseSuppressor? = null
+    @Volatile private var captureThread: Thread? = null
+    @Volatile private var activeKey: String = ""
+    @Volatile private var inputTurnDone = false
+    @Volatile private var outputTurnDone = false
+    @Volatile private var activeTools = 0
+
+    var snapshot: LiveVoiceSnapshot = loadInitialSnapshot()
+        private set
+
+    private val timerTick = object : Runnable {
+        override fun run() {
+            if (snapshot.isActive) {
+                emit(snapshot)
+                mainHandler.postDelayed(this, 1_000L)
+            }
+        }
+    }
+
+    private fun loadInitialSnapshot(): LiveVoiceSnapshot {
+        val voice = store.get(LiveVoiceDefaults.KEY_VOICE)?.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Aoede"
+        val mode = LiveVoiceMode.fromId(store.get(LiveVoiceDefaults.KEY_MODE))
+        val echo = store.get(LiveVoiceDefaults.KEY_ECHO) != "0"
+        echoGuardFlag.set(echo)
+        return LiveVoiceSnapshot(voiceName = voice, mode = mode, echoGuard = echo)
+    }
+
+    fun hasApiKey(): Boolean = LiveVoiceDefaults.resolveApiKey(store).isNotBlank()
+
+    fun saveSettings(apiKey: String?, voiceName: String, mode: LiveVoiceMode, echoGuard: Boolean) {
+        if (apiKey != null) {
+            val trimmed = apiKey.trim()
+            if (trimmed.isEmpty()) store.remove(LiveVoiceDefaults.KEY_API)
+            else store.put(LiveVoiceDefaults.KEY_API, trimmed)
+        }
+        val cleanVoice = voiceName.takeIf { it in LiveVoiceDefaults.VOICES } ?: "Aoede"
+        store.put(LiveVoiceDefaults.KEY_VOICE, cleanVoice)
+        store.put(LiveVoiceDefaults.KEY_MODE, mode.id)
+        store.put(LiveVoiceDefaults.KEY_ECHO, if (echoGuard) "1" else "0")
+        echoGuardFlag.set(echoGuard)
+        emit(snapshot.copy(voiceName = cleanVoice, mode = mode, echoGuard = echoGuard))
+    }
+
+    fun start() {
+        stop(clearBanner = true)
+        val key = LiveVoiceDefaults.resolveApiKey(store)
+        if (key.isBlank()) {
+            emit(snapshot.copy(state = LiveVoiceState.ERROR, error = "Configura tu GEMINI_API_KEY para usar Voz en Vivo."))
+            return
+        }
+        activeKey = key
+        inputTurnDone = false
+        outputTurnDone = false
+        activeTools = 0
+        val startMicOn = snapshot.mode == LiveVoiceMode.CONTINUOUS
+        micEnabled.set(startMicOn)
+        speakerMutedFlag.set(false)
+        echoGuardFlag.set(snapshot.echoGuard)
+        running.set(true)
+
+        emit(
+            snapshot.copy(
+                state = LiveVoiceState.CONNECTING,
+                micActive = startMicOn,
+                speakerMuted = false,
+                collapsed = false,
+                startedAtMs = SystemClock.elapsedRealtime(),
+                inputTranscript = "",
+                outputTranscript = "",
+                notice = null,
+                error = null,
+                audioLevel = 0f,
+            ),
+        )
+        mainHandler.removeCallbacks(timerTick)
+        mainHandler.postDelayed(timerTick, 1_000L)
+
+        setupAudioSession(active = true)
+        initAudioTrack()
+
+        val wsUrl = "${LiveVoiceDefaults.WS_ENDPOINT}?key=$key"
+        val client = LiveVoiceWebSocket(
+            url = wsUrl,
+            onOpen = {
+                val setupMsg = buildSetupMessage(snapshot.voiceName)
+                ws?.sendText(setupMsg.toString())
+            },
+            onMessage = { raw -> handleServerMessage(raw) },
+            onClosed = { code, reason ->
+                if (running.get()) {
+                    val msg = if (code == 1000) null else "Sesión cerrada ($code${if (reason.isNotBlank()) ": $reason" else ""})"
+                    stopInternal(errorMsg = msg?.let { LiveVoiceDefaults.redactKey(it, activeKey) })
+                }
+            },
+            onFailure = { err ->
+                if (running.get()) {
+                    val clean = LiveVoiceDefaults.redactKey(err.message ?: "Error de conexión WebSocket", activeKey)
+                    stopInternal(errorMsg = clean)
+                }
+            },
+        )
+        ws = client
+        client.connect()
+    }
+
+    fun stop(clearBanner: Boolean = false) {
+        stopInternal(errorMsg = null, clearBanner = clearBanner)
+    }
+
+    fun toggleMic() {
+        if (!snapshot.isActive) return
+        val next = !micEnabled.get()
+        micEnabled.set(next)
+        if (!next) {
+            sendAudioStreamEnd()
+        }
+        emit(snapshot.copy(micActive = next, audioLevel = if (next) snapshot.audioLevel else 0f))
+    }
+
+    fun setMicActive(active: Boolean) {
+        if (!snapshot.isActive) return
+        val prev = micEnabled.getAndSet(active)
+        if (prev && !active) {
+            sendAudioStreamEnd()
+        }
+        emit(snapshot.copy(micActive = active, audioLevel = if (active) snapshot.audioLevel else 0f))
+    }
+
+    fun toggleSpeakerMuted() {
+        if (!snapshot.isActive) return
+        val next = !speakerMutedFlag.get()
+        speakerMutedFlag.set(next)
+        if (next) flushPlayback()
+        emit(snapshot.copy(speakerMuted = next))
+    }
+
+    fun toggleCollapsed() {
+        emit(snapshot.copy(collapsed = !snapshot.collapsed))
+    }
+
+    fun dismissNoticeOrError() {
+        emit(snapshot.copy(error = null, notice = null))
+    }
+
+    private fun stopInternal(errorMsg: String?, clearBanner: Boolean = false) {
+        running.set(false)
+        micEnabled.set(false)
+        mainHandler.removeCallbacks(timerTick)
+        ws?.close()
+        ws = null
+        teardownAudio()
+        setupAudioSession(active = false)
+        val nextState = if (errorMsg != null) LiveVoiceState.ERROR else LiveVoiceState.DISCONNECTED
+        emit(
+            snapshot.copy(
+                state = nextState,
+                micActive = false,
+                speakerMuted = false,
+                startedAtMs = 0L,
+                audioLevel = 0f,
+                error = if (clearBanner) null else errorMsg,
+                notice = if (clearBanner) null else snapshot.notice,
+            ),
+        )
+    }
+
+    private fun emit(next: LiveVoiceSnapshot) {
+        snapshot = next
+        mainHandler.post { onStateChanged(next) }
+    }
+
+    private fun buildSetupMessage(voiceName: String): JSONObject {
+        val dispatchProps = JSONObject()
+            .put("prompt", JSONObject().put("type", "STRING").put("description", "Clear, actionable instruction for Cockpit's agent."))
+            .put("model", JSONObject().put("type", "STRING").put("description", "Optional model id ONLY if the user explicitly asks to switch models; omit to use Cockpit's selected model."))
+            .put("new_chat", JSONObject().put("type", "BOOLEAN").put("description", "Set true to start a brand new chat thread."))
+        val dispatchDecl = JSONObject()
+            .put("name", "dispatch_to_cockpit")
+            .put("description", "Dispatch a coding, debugging, or research prompt to Cockpit without blocking this voice conversation.")
+            .put("behavior", "NON_BLOCKING")
+            .put("parameters", JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", dispatchProps)
+                .put("required", JSONArray().put("prompt")))
+        val statusDecl = JSONObject()
+            .put("name", "get_cockpit_status")
+            .put("description", "Inspect current active Cockpit connection, thread, and status.")
+            .put("behavior", "NON_BLOCKING")
+            .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+
+        val setup = JSONObject()
+            .put("model", "models/${LiveVoiceDefaults.MODEL}")
+            .put("generationConfig", JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceName)))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
+                "text",
+                "You are Cockpit Live Voice on mobile, a concise real-time voice copilot inside Cockpit. Match the user's language (Spanish or English). Keep spoken replies brief and natural. Whenever the user asks to edit code, run commands, inspect files, or execute work, call `dispatch_to_cockpit` asynchronously and briefly confirm what you sent. Always omit `model` unless the user explicitly asks for a specific model. Use `get_cockpit_status` when asked about current status.",
+            ))))
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+            .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+            .put("sessionResumption", JSONObject())
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", JSONArray().put(dispatchDecl).put(statusDecl))))
+
+        return JSONObject().put("setup", setup)
+    }
+
+    private fun handleServerMessage(raw: String) {
+        if (!running.get()) return
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+
+        if (json.has("setupComplete")) {
+            startAudioCapture()
+            emit(snapshot.copy(state = LiveVoiceState.LISTENING))
+        }
+
+        val serverContent = json.optJSONObject("serverContent")
+        if (serverContent != null) {
+            if (serverContent.optBoolean("interrupted", false)) {
+                flushPlayback()
+                outputTurnDone = true
+                emit(snapshot.copy(state = LiveVoiceState.LISTENING, audioLevel = 0f))
+            }
+
+            serverContent.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { txt ->
+                val base = if (inputTurnDone) { inputTurnDone = false; "" } else snapshot.inputTranscript
+                emit(snapshot.copy(inputTranscript = LiveVoiceDefaults.appendTranscript(base, txt, 400)))
+            }
+
+            serverContent.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { txt ->
+                val base = if (outputTurnDone) { outputTurnDone = false; "" } else snapshot.outputTranscript
+                emit(snapshot.copy(outputTranscript = LiveVoiceDefaults.appendTranscript(base, txt, 2400)))
+            }
+
+            val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                    val mime = inline.optString("mimeType")
+                    val b64 = inline.optString("data")
+                    if (mime.startsWith("audio/pcm") && b64.isNotEmpty()) {
+                        val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                        playPcm24k(pcm)
+                        inputTurnDone = true
+                        val lvl = computePcmLevel(pcm, pcm.size)
+                        if (snapshot.state != LiveVoiceState.SPEAKING || kotlin.math.abs(lvl - snapshot.audioLevel) > 0.08f) {
+                            emit(snapshot.copy(state = LiveVoiceState.SPEAKING, audioLevel = lvl))
+                        }
+                    }
+                }
+            }
+
+            if (serverContent.optBoolean("turnComplete", false)) {
+                outputTurnDone = true
+                if (activeTools == 0) {
+                    emit(snapshot.copy(state = LiveVoiceState.LISTENING, audioLevel = 0f))
+                }
+            }
+        }
+
+        val toolCall = json.optJSONObject("toolCall")
+        val fcs = toolCall?.optJSONArray("functionCalls")
+        if (fcs != null && fcs.length() > 0) {
+            for (i in 0 until fcs.length()) {
+                val fc = fcs.optJSONObject(i) ?: continue
+                val callId = fc.optString("id")
+                val name = fc.optString("name")
+                val args = fc.optJSONObject("args") ?: JSONObject()
+                if (callId.isNotEmpty() && name.isNotEmpty()) {
+                    activeTools += 1
+                    emit(snapshot.copy(state = LiveVoiceState.EXECUTING_TOOL))
+                    executeToolAsync(callId, name, args)
+                }
+            }
+        }
+    }
+
+    private fun executeToolAsync(callId: String, name: String, args: JSONObject) {
+        Thread({
+            val responseObj = try {
+                when (name) {
+                    "dispatch_to_cockpit" -> {
+                        val prompt = args.optString("prompt").trim()
+                        val model = LiveVoiceDefaults.normalizeDispatchModel(args.optString("model").takeIf { it.isNotBlank() })
+                        val newChat = args.optBoolean("new_chat", false)
+                        if (prompt.isEmpty()) {
+                            JSONObject().put("ok", false).put("error", "Missing prompt")
+                        } else {
+                            val res = onDispatchPrompt(prompt, model, newChat)
+                            if (res.optBoolean("ok", false)) {
+                                emit(snapshot.copy(notice = "Enviado a Cockpit: ${prompt.take(64)}"))
+                            }
+                            res
+                        }
+                    }
+                    "get_cockpit_status" -> onStatusQuery()
+                    else -> JSONObject().put("ok", false).put("error", "Unknown tool $name")
+                }
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("error", t.message ?: "tool error")
+            }
+
+            val wrapped = JSONObject()
+                .put("result", responseObj)
+                .put("scheduling", "WHEN_IDLE")
+            val msg = JSONObject().put(
+                "toolResponse",
+                JSONObject().put(
+                    "functionResponses",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("id", callId)
+                            .put("name", name)
+                            .put("response", wrapped),
+                    ),
+                ),
+            )
+            ws?.sendText(msg.toString())
+            activeTools = (activeTools - 1).coerceAtLeast(0)
+            if (running.get() && activeTools == 0) {
+                emit(snapshot.copy(state = LiveVoiceState.LISTENING))
+            }
+        }, "cockpit-live-tool").start()
+    }
+
+    private fun sendAudioStreamEnd() {
+        val msg = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
+        ws?.sendText(msg.toString())
+    }
+
+    private fun setupAudioSession(active: Boolean) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (active) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            } else {
+                am.mode = AudioManager.MODE_NORMAL
+            }
+        }
+    }
+
+    private fun initAudioTrack() {
+        runCatching {
+            val sampleRate = 24_000
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(4800)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val fmt = AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(fmt)
+                .setBufferSizeInBytes(minBuf * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track.play()
+            audioTrack = track
+        }
+    }
+
+    private fun playPcm24k(pcm: ByteArray) {
+        if (speakerMutedFlag.get()) return
+        val track = audioTrack ?: return
+        lastSpeakerPlayMs.set(SystemClock.elapsedRealtime())
+        runCatching { track.write(pcm, 0, pcm.size) }
+    }
+
+    private fun flushPlayback() {
+        runCatching {
+            audioTrack?.let { t ->
+                t.pause()
+                t.flush()
+                t.play()
+            }
+        }
+        lastSpeakerPlayMs.set(0L)
+    }
+
+    private fun startAudioCapture() {
+        if (captureThread != null) return
+        val t = Thread({
+            try {
+                val sampleRate = 16_000
+                val minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(3200)
+                @Suppress("MissingPermission")
+                val rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2,
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    rec.release()
+                    stopInternal(errorMsg = "No se pudo inicializar el micrófono.")
+                    return@Thread
+                }
+                audioRecord = rec
+                if (AcousticEchoCanceler.isAvailable()) {
+                    aec = runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull()
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    ns = runCatching { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull()
+                }
+                rec.startRecording()
+
+                val chunk = ByteArray(1280) // 40ms @ 16kHz PCM16 mono
+                var lastLevelEmitMs = 0L
+                while (running.get()) {
+                    val read = rec.read(chunk, 0, chunk.size)
+                    if (read <= 0) continue
+                    if (!micEnabled.get()) continue
+
+                    val recentlySpoke = SystemClock.elapsedRealtime() - lastSpeakerPlayMs.get() < 350L
+                    if (echoGuardFlag.get() && recentlySpoke && !speakerMutedFlag.get()) {
+                        continue
+                    }
+
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastLevelEmitMs >= 120L && snapshot.state == LiveVoiceState.LISTENING) {
+                        lastLevelEmitMs = now
+                        val lvl = computePcmLevel(chunk, read)
+                        if (kotlin.math.abs(lvl - snapshot.audioLevel) > 0.06f) {
+                            emit(snapshot.copy(audioLevel = lvl))
+                        }
+                    }
+
+                    val b64 = Base64.encodeToString(chunk, 0, read, Base64.NO_WRAP)
+                    val frame = JSONObject().put(
+                        "realtimeInput",
+                        JSONObject().put(
+                            "audio",
+                            JSONObject()
+                                .put("mimeType", "audio/pcm;rate=16000")
+                                .put("data", b64),
+                        ),
+                    )
+                    ws?.sendText(frame.toString())
+                }
+            } catch (sec: SecurityException) {
+                if (running.get()) stopInternal(errorMsg = "Activa el permiso de Micrófono para Voz en Vivo.")
+            } catch (e: Throwable) {
+                if (running.get()) stopInternal(errorMsg = e.message ?: "Error de captura de audio.")
+            }
+        }, "cockpit-live-mic")
+        t.isDaemon = true
+        captureThread = t
+        t.start()
+    }
+
+    private fun computePcmLevel(buf: ByteArray, len: Int): Float {
+        if (len < 2) return 0f
+        var sumSq = 0.0
+        var samples = 0
+        var i = 0
+        while (i + 1 < len) {
+            val s = (buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)
+            val norm = s / 32768.0
+            sumSq += norm * norm
+            samples++
+            i += 2
+        }
+        if (samples == 0) return 0f
+        val rms = sqrt(sumSq / samples).toFloat()
+        return (rms * 5.2f).coerceIn(0f, 1f)
+    }
+
+    private fun teardownAudio() {
+        captureThread = null
+        runCatching { aec?.release() }; aec = null
+        runCatching { ns?.release() }; ns = null
+        runCatching {
+            audioRecord?.let { r ->
+                if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
+                r.release()
+            }
+        }
+        audioRecord = null
+        runCatching {
+            audioTrack?.let { t ->
+                t.pause()
+                t.flush()
+                t.release()
+            }
+        }
+        audioTrack = null
+    }
+}
+
+/**
+ * Dictado inline nativo en Android (`SpeechRecognizer`) que escribe resultados parciales
+ * directo en el compositor con nivel RMS en vivo, y cae limpiamente a `RecognizerIntent` si no está disponible.
+ */
+internal class CockpitInlineDictation(
+    private val context: Context,
+    private val onStateChanged: (recording: Boolean, level: Float) -> Unit,
+    private val onTranscript: (String) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    private var recognizer: SpeechRecognizer? = null
+    var isRecording: Boolean = false
+        private set
+
+    fun isAvailable(): Boolean = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
+    fun start() {
+        stop()
+        if (!isAvailable()) {
+            onError("fallback_intent")
+            return
+        }
+        val rec = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isRecording = true
+                onStateChanged(true, 0.15f)
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {
+                val lvl = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                if (isRecording) onStateChanged(true, lvl)
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permiso de micrófono requerido"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Sin red para dictado"
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ""
+                    else -> "Dictado interrumpido"
+                }
+                stop()
+                if (msg.isNotEmpty()) onError(msg)
+            }
+            override fun onResults(results: Bundle?) {
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) onTranscript(spoken)
+                stop()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val spoken = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) onTranscript(spoken)
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        isRecording = true
+        onStateChanged(true, 0.1f)
+        rec.startListening(intent)
+    }
+
+    fun stop() {
+        val was = isRecording
+        isRecording = false
+        runCatching { recognizer?.stopListening() }
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+        if (was) onStateChanged(false, 0f)
+    }
+}

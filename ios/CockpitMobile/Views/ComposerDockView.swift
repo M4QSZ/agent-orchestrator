@@ -1,14 +1,27 @@
 import SwiftUI
+import UIKit
 
-/// Compositor flotante inferior en paridad 1:1 con `CockpitLayout.kt` / `CockpitActivity.kt`:
-/// - Sin chip de Permisos en el compositor (Permisos vive dentro del botón de IA).
+/// Compositor flotante inferior en paridad 1:1 con Desktop y Android (`CockpitLayout.kt` / `CockpitActivity.kt`):
+/// - Panel acoplado de Voz en Vivo y tira de dictado inline sobre el compositor con transiciones suaves.
 /// - Píldora IA/ritmo adaptativa (retrato compacto + esfuerzo; horizontal completo sin "Auto" duplicado).
-/// - Botón Guiar a la derecha junto a Enviar (solo cuando el agente corre y hay texto; icono en retrato, icono+etiqueta en horizontal).
-/// - El botón Enviar se transforma en Detener cuando el agente corre y la caja está vacía.
+/// - Botón de dictado con pulso reactivo al nivel de audio (`voice.audioLevel`).
+/// - Botón principal adaptativo:
+///   - Agente corriendo + caja vacía (sin Voz en Vivo) -> Detener
+///   - Texto escrito -> Enviar / Encolar (+ Guiar si el agente corre)
+///   - Caja vacía + Voz en Vivo activa -> Onda animada en color de estado (toca para colgar)
+///   - Caja vacía + en reposo -> Onda de Voz en Vivo (toca para hablar en vivo, mantén para ajustes)
 struct ComposerDockView: View {
     @EnvironmentObject var store: CockpitStore
     @ObservedObject var voice: VoiceDictationManager
+    @ObservedObject var liveVoice: LiveVoiceManager
     let isLandscape: Bool
+
+    private enum AdaptiveMode: Equatable {
+        case stop
+        case send
+        case liveActive(LiveVoiceState)
+        case liveIdle
+    }
 
     private var placeholder: String {
         if store.localAiMode { return "Escribe en modo sin PC…" }
@@ -25,7 +38,7 @@ struct ComposerDockView: View {
     }
 
     private var showStop: Bool {
-        store.isRunning && !hasText && !store.localAiMode
+        store.isRunning && !hasText && !store.localAiMode && !liveVoice.isActive
     }
 
     private var showSteer: Bool {
@@ -36,12 +49,31 @@ struct ComposerDockView: View {
         store.localAiMode || store.node != nil
     }
 
+    private var adaptiveMode: AdaptiveMode {
+        if showStop { return .stop }
+        if hasText { return .send }
+        if liveVoice.isActive { return .liveActive(liveVoice.state) }
+        return .liveIdle
+    }
+
     var body: some View {
         let _ = store.themeRevision
         let pillLabel = store.aiPillLabel(landscape: isLandscape)
         let pillMeta = store.aiPillMeta(landscape: isLandscape)
 
-        VStack(spacing: 0) {
+        VStack(spacing: 8) {
+            if liveVoice.hasHud {
+                LiveVoiceHudView(liveVoice: liveVoice)
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if voice.isRecording {
+                DictationStripView(voice: voice)
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             VStack(spacing: 8) {
                 TextField(placeholder, text: $store.composerText, axis: .vertical)
                     .lineLimit(1...5)
@@ -94,17 +126,32 @@ struct ComposerDockView: View {
                         }
                     }
 
+                    // Botón de dictado inline con feedback reactivo al audio
                     Button {
+                        if liveVoice.isActive {
+                            liveVoice.stop()
+                        }
                         let base = store.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
                         voice.toggleRecording { spoken in
                             store.composerText = base.isEmpty ? spoken : "\(base) \(spoken)"
                         }
                     } label: {
-                        Image(systemName: voice.isRecording ? "waveform.circle.fill" : "mic")
-                            .font(.system(size: 17))
+                        Image(systemName: voice.isRecording ? "mic.fill" : "mic")
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundColor(voice.isRecording ? CockpitTheme.dangerRed : CockpitTheme.muted)
                             .frame(width: 36, height: 36)
+                            .background(voice.isRecording ? CockpitTheme.dangerTint : Color.clear)
+                            .overlay(
+                                Circle().stroke(
+                                    voice.isRecording ? CockpitTheme.dangerRed : Color.clear,
+                                    lineWidth: 1
+                                )
+                            )
+                            .clipShape(Circle())
+                            .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
                     }
+                    .animation(.easeOut(duration: 0.12), value: voice.audioLevel)
+                    .accessibilityLabel(voice.isRecording ? "Detener dictado" : "Dictar por voz")
 
                     if showSteer {
                         Button {
@@ -127,35 +174,10 @@ struct ComposerDockView: View {
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
                             .cornerRadius(18)
                         }
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
 
-                    if showStop {
-                        Button {
-                            store.stopRunning()
-                        } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 13))
-                                .foregroundColor(CockpitTheme.dangerRed)
-                                .frame(width: 36, height: 36)
-                                .background(CockpitTheme.dangerTint)
-                                .overlay(Circle().stroke(CockpitTheme.dangerRed, lineWidth: 1))
-                                .clipShape(Circle())
-                        }
-                    } else {
-                        Button {
-                            if voice.isRecording { voice.stopRecording() }
-                            store.sendPrompt()
-                        } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(CockpitTheme.primaryFg)
-                                .frame(width: 36, height: 36)
-                                .background(CockpitTheme.primaryBg)
-                                .clipShape(Circle())
-                        }
-                        .opacity(canSend ? 1 : 0.35)
-                        .disabled(!canSend)
-                    }
+                    adaptivePrimaryActionButton
                 }
             }
             .padding(.horizontal, 14)
@@ -164,12 +186,113 @@ struct ComposerDockView: View {
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(CockpitTheme.border, lineWidth: 1))
             .cornerRadius(22)
             .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 10)
         }
+        .padding(.top, 6)
+        .padding(.bottom, 10)
         .background(CockpitTheme.dockBg)
+        .animation(.spring(response: 0.28, dampingFraction: 0.80), value: liveVoice.hasHud)
+        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: adaptiveMode)
+        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showSteer)
         .onChange(of: voice.errorMessage) { err in
             if let err { store.statusBanner = err }
+        }
+    }
+
+    @ViewBuilder
+    private var adaptivePrimaryActionButton: some View {
+        switch adaptiveMode {
+        case .stop:
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                store.stopRunning()
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(CockpitTheme.dangerRed)
+                    .frame(width: 36, height: 36)
+                    .background(CockpitTheme.dangerTint)
+                    .overlay(Circle().stroke(CockpitTheme.dangerRed, lineWidth: 1))
+                    .clipShape(Circle())
+            }
+            .transition(.scale(scale: 0.82).combined(with: .opacity))
+            .accessibilityLabel("Detener turno")
+
+        case .send:
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if voice.isRecording { voice.stopRecording() }
+                store.sendPrompt()
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(CockpitTheme.primaryFg)
+                    .frame(width: 36, height: 36)
+                    .background(CockpitTheme.primaryBg)
+                    .clipShape(Circle())
+            }
+            .opacity(canSend ? 1 : 0.35)
+            .disabled(!canSend)
+            .transition(.scale(scale: 0.82).combined(with: .opacity))
+            .accessibilityLabel("Enviar mensaje")
+
+        case .liveActive(let lvState):
+            let activeBg: Color = {
+                switch lvState {
+                case .connecting: return CockpitTheme.workingAmber
+                case .speaking, .executingTool: return CockpitTheme.primaryBg
+                default: return CockpitTheme.connectedGreen
+                }
+            }()
+            LiveVoiceWaveformView(
+                color: CockpitTheme.primaryFg,
+                active: true,
+                level: liveVoice.audioLevel
+            )
+            .frame(width: 36, height: 36)
+            .background(activeBg)
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .onTapGesture {
+                liveVoice.stop(clearBanner: true)
+            }
+            .onLongPressGesture(minimumDuration: 0.45) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                store.liveVoiceAutoStartAfterSave = false
+                store.showLiveVoiceSettingsSheet = true
+            }
+            .transition(.scale(scale: 0.82).combined(with: .opacity))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Finalizar Voz en Vivo")
+
+        case .liveIdle:
+            LiveVoiceWaveformView(
+                color: CockpitTheme.primaryFg,
+                active: false,
+                level: 0
+            )
+            .frame(width: 36, height: 36)
+            .background(CockpitTheme.primaryBg)
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .onTapGesture {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if voice.isRecording { voice.stopRecording() }
+                if !liveVoice.hasApiKey() {
+                    store.liveVoiceAutoStartAfterSave = true
+                    store.showLiveVoiceSettingsSheet = true
+                } else {
+                    liveVoice.start()
+                }
+            }
+            .onLongPressGesture(minimumDuration: 0.45) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                store.liveVoiceAutoStartAfterSave = false
+                store.showLiveVoiceSettingsSheet = true
+            }
+            .transition(.scale(scale: 0.82).combined(with: .opacity))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Iniciar Voz en Vivo")
         }
     }
 }

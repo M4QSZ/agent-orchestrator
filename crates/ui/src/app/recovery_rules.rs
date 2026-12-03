@@ -275,8 +275,10 @@ impl AgentCockpitApp {
                     &orchestrator_runtime::relay_bridge::RelayConfig {
                         relay_url: String::new(),
                         enabled: false,
+                        managed_disabled: true,
                     },
                 );
+                orchestrator_runtime::relay_bridge::stop_tunnel();
                 self.remote_notice = Some("Relay 4G desactivado (solo Wi-Fi LAN).".into());
             } else if val.starts_with("https://") || val.starts_with("http://") {
                 let clean = val.trim_end_matches('/').to_string();
@@ -284,6 +286,7 @@ impl AgentCockpitApp {
                     &orchestrator_runtime::relay_bridge::RelayConfig {
                         relay_url: clean.clone(),
                         enabled: true,
+                        managed_disabled: false,
                     },
                 );
                 orchestrator_runtime::relay_bridge::start_tunnel_if_configured(

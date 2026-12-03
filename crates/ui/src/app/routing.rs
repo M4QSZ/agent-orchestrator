@@ -67,13 +67,13 @@ impl AgentCockpitApp {
         let avail = self.available_models();
         let cooldowns = self.current_engine_cooldowns();
         let budgets = router::compute_engine_budgets(&self.account_telemetry, cooldowns);
-        let fast_preferred = [
-            (AgentKind::Antigravity, "gemini-3.8-flash-medium"),
-            (AgentKind::OpenCode, "opencode/deepseek-v4.1-flash-free"),
-            (AgentKind::ClaudeCode, "claude-haiku-5-5"),
-            (AgentKind::CodexCli, "gpt-6-luna"),
+        let fast_rules: &[(AgentKind, &[&str])] = &[
+            (AgentKind::OpenCode, &["opencode/deepseek", "opencode/big-pickle", "opencode/"]),
+            (AgentKind::Antigravity, &["flash", "hydrogen", "neon", "carbon"]),
+            (AgentKind::ClaudeCode, &["haiku", "sonnet"]),
+            (AgentKind::CodexCli, &["luna", "mini", "nano", "sol"]),
         ];
-        for (k, id) in fast_preferred {
+        for &(k, needles) in fast_rules {
             let slot = kind_slot(k);
             if budgets[slot].exhausted_or_cooldown {
                 continue;
@@ -81,9 +81,24 @@ impl AgentCockpitApp {
             if !accounts::preflight_engine_health(k, self.account_telemetry[slot].as_ref()).healthy {
                 continue;
             }
-            if let Some(found) = avail.iter().find(|m| m.kind == k && m.id == id).cloned()
-                && self.is_model_connected_for_picker(&found, true)
-            {
+            let pick = needles
+                .iter()
+                .find_map(|needle| {
+                    avail.iter().find(|m| {
+                        m.kind == k
+                            && !m.id.is_empty()
+                            && m.id.to_ascii_lowercase().contains(needle)
+                            && self.is_model_connected_for_picker(m, true)
+                    })
+                })
+                .or_else(|| {
+                    avail.iter().find(|m| {
+                        m.kind == k
+                            && !m.id.is_empty()
+                            && self.is_model_connected_for_picker(m, true)
+                    })
+                });
+            if let Some(found) = pick.cloned() {
                 let fast_eff = found
                     .efforts
                     .iter()
@@ -137,19 +152,38 @@ impl AgentCockpitApp {
             return;
         }
         self.models_syncing = true;
+        let profiles = self.account_choice.clone();
+        let proxy = self.vpn_proxy().map(str::to_string);
         cx.spawn(async move |weak_self, cx| {
             let cache = cx
                 .background_executor()
-                .spawn(async move { models::refresh_discovered_models() })
+                .spawn(async move {
+                    models::refresh_discovered_models_with_options(&profiles, proxy.as_deref())
+                })
                 .await;
             let _ = weak_self.update(cx, |this, cx| {
+                let prev_selected = this
+                    .available_models()
+                    .get(this.selected_model_ix)
+                    .map(|m| (m.kind, m.id.clone()));
                 let before = this.discovered_models.len();
                 this.discovered_models = cache.models;
                 this.models_syncing = false;
+                if let Some((prev_kind, prev_id)) = prev_selected {
+                    let next_list = this.available_models();
+                    if let Some(ix) = next_list
+                        .iter()
+                        .position(|m| m.kind == prev_kind && m.id.eq_ignore_ascii_case(&prev_id))
+                        .or_else(|| next_list.iter().position(|m| m.kind == prev_kind && !m.id.is_empty()))
+                        .or_else(|| next_list.iter().position(|m| m.kind == prev_kind))
+                    {
+                        this.selected_model_ix = ix;
+                    }
+                }
                 let after = this.discovered_models.len();
                 if this.active_modal == Some(ActiveModal::Models) {
                     this.model_notice = Some(format!(
-                        "Modelos live sincronizados: {after} detectados desde tus CLIs (Carbon/Codex/OpenCode/Claude).",
+                        "Modelos live sincronizados: {after} disponibles en tus CLIs (AGY/Codex/Claude/OpenCode).",
                     ));
                 } else if after != before {
                     tracing::info!(before, after, "Auto-discovered live CLI models updated");
@@ -171,21 +205,54 @@ impl AgentCockpitApp {
         let cwd = self.working_dir.clone();
         let proxy = self.vpn_proxy().map(str::to_string);
         let avail = self.available_models();
-        let mut targets: Vec<(AgentKind, String, String)> = vec![
-            (AgentKind::OpenCode, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free".into(), "Nemotron 3 Ultra 550B Free".into()),
-            (AgentKind::ClaudeCode, "claude-haiku-5-5".into(), "Haiku 5.5".into()),
-            (AgentKind::CodexCli, "gpt-6-luna".into(), "GPT-6 Luna".into()),
-            (AgentKind::CodexCli, "gpt-6.1-sol".into(), "GPT-6.1 Sol".into()),
-            (AgentKind::Antigravity, "gemini-3.8-flash-medium".into(), "Gemini 3.8 Flash".into()),
-            (AgentKind::Antigravity, "gemini-4-hydrogen-medium".into(), "Gemini 4 Hydrogen".into()),
-            (AgentKind::Antigravity, "gemini-4-argon-medium".into(), "Gemini 4 Argon".into()),
-        ];
-        // Also benchmark newly discovered Carbon or Copilot models automatically if available!
-        for m in avail {
-            if m.kind == AgentKind::Antigravity && m.id.contains("carbon") {
-                let (res_id, _) = resolve_active_model(&m, Some("medium"));
-                if let Some(rid) = res_id {
-                    targets.push((m.kind, rid, m.label));
+        let mut targets: Vec<(AgentKind, String, String)> = Vec::new();
+        let push_target = |targets: &mut Vec<(AgentKind, String, String)>, m: &ActiveModel| {
+            let (res_id, _) = resolve_active_model(m, Some("medium"));
+            let Some(rid) = res_id else {
+                return;
+            };
+            if !targets
+                .iter()
+                .any(|(k, existing, _)| *k == m.kind && existing.eq_ignore_ascii_case(&rid))
+            {
+                targets.push((m.kind, rid, m.label.clone()));
+            }
+        };
+        let pick_matching = |kind: AgentKind, needles: &[&str]| -> Option<&ActiveModel> {
+            needles.iter().find_map(|needle| {
+                avail.iter().find(|m| {
+                    m.kind == kind
+                        && !m.id.is_empty()
+                        && !m.id.starts_with("opencode-go/")
+                        && m.id.to_ascii_lowercase().contains(needle)
+                        && self.is_live_verified_opencode_route(m)
+                })
+            })
+        };
+        for (kind, needles) in [
+            (AgentKind::OpenCode, &["opencode/deepseek", "opencode/big-pickle", "opencode/"][..]),
+            (AgentKind::ClaudeCode, &["haiku", "sonnet", "opus"][..]),
+            (AgentKind::CodexCli, &["luna", "sol"][..]),
+            (AgentKind::CodexCli, &["gpt-6.2-sol", "sol", "astra"][..]),
+            (AgentKind::Antigravity, &["hydrogen", "flash", "neon"][..]),
+            (AgentKind::Antigravity, &["neon", "carbon"][..]),
+            (AgentKind::Antigravity, &["carbon"][..]),
+        ] {
+            if let Some(m) = pick_matching(kind, needles) {
+                push_target(&mut targets, m);
+            }
+        }
+        if targets.is_empty() {
+            for kind in [
+                AgentKind::OpenCode,
+                AgentKind::ClaudeCode,
+                AgentKind::CodexCli,
+                AgentKind::Antigravity,
+            ] {
+                if let Some(m) = avail.iter().find(|m| {
+                    m.kind == kind && !m.id.is_empty() && !m.id.starts_with("opencode-go/")
+                }) {
+                    push_target(&mut targets, m);
                 }
             }
         }
@@ -217,6 +284,14 @@ impl AgentCockpitApp {
                 return list[ix].clone();
             }
             if let Some(selection) = &thread.model_selection {
+                if models::has_authoritative_discovery(selection.kind, &self.discovered_models)
+                    && let Some(replacement) = list
+                        .iter()
+                        .find(|m| m.kind == selection.kind && !m.id.is_empty())
+                        .or_else(|| list.iter().find(|m| m.kind == selection.kind))
+                {
+                    return replacement.clone();
+                }
                 return unavailable_model(selection.kind, &selection.id, &selection.label);
             }
         }

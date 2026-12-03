@@ -329,7 +329,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }),
     ];
 
-    if std::env::var_os("COCKPIT_REMOTE_RUN").is_none() {
+    if !is_remote_run_session() {
         tools.extend([
             json!({"name":"cockpit_terminal_status","description":"Read bounded output from the current project's queued terminal jobs, including running jobs. Use one job ID plus a few lines instead of re-running commands.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"id":{"type":"string"},"lines":{"type":"integer","maximum":80}}}}),
             json!({"name":"cockpit_decide","description":"Classify a focused coding task with local rules or an explicitly configured provider. Send only the task, never a log or transcript.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"task":{"type":"string"},"provider":{"enum":["local","jev","openai","google"]}},"required":["task"]}}),

@@ -35,8 +35,40 @@ pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: b
     apply_loop_guard(name, args, result)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_REMOTE_RUN_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Returns true when the MCP server is running inside a restricted mobile/remote turn.
+/// In unit tests, reads a thread-local flag (default `false`) so ambient `COCKPIT_REMOTE_RUN=1`
+/// from a caller session cannot break deterministic tests.
+pub(super) fn is_remote_run_session() -> bool {
+    #[cfg(test)]
+    {
+        TEST_REMOTE_RUN_OVERRIDE.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        std::env::var_os("COCKPIT_REMOTE_RUN").is_some()
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_remote_run_for_test<T>(remote: bool, f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_REMOTE_RUN_OVERRIDE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = TEST_REMOTE_RUN_OVERRIDE.with(|c| c.replace(remote));
+    let _reset = Reset(prev);
+    f()
+}
+
 pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_control: bool, depth: u32) -> Value {
-    if std::env::var_os("COCKPIT_REMOTE_RUN").is_some()
+    if is_remote_run_session()
         && !matches!(
             name,
             "cockpit_app_status" | "fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_lsp" | "cockpit_cartridge" | "cockpit_video_keyframes" | "cockpit_tool_search" | "cockpit_batch"
@@ -221,6 +253,8 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_unity_audit" => handle_unity_audit(args),
         "cockpit_web_read" => handle_web_read(args),
         "cockpit_doc" => handle_doc(args),
+        "cockpit_canva_studio" => handle_canva_studio(args),
+        "cockpit_whatsapp" => handle_whatsapp(args),
         "cockpit_memory" => super::brain_tools::handle_memory(args),
         "cockpit_personal" => super::brain_tools::handle_personal(args),
         "cockpit_research" => super::brain_tools::handle_research(args),

@@ -1,9 +1,9 @@
 //! Gestión multi-cuenta, autenticación silenciosa y telemetría local de planes/cuotas.
 //!
-//! - **Claude Code**: lee su sesión desde `CLAUDE_CONFIG_DIR` y consulta cuotas OAuth 5h/7d.
+//! - **Claude Code**: lee su sesión desde `CLAUDE_CONFIG_DIR` y uso local JSONL (`~/.claude/projects/`).
 //! - **Codex CLI**: lee su sesión desde `CODEX_HOME` y extrae `rate_limits` de sesiones JSONL.
 //! - **Antigravity**: consulta modelos y ventanas de cuota por familia mediante `agy`.
-//! - **OpenCode / GitHub Copilot**: combina estadísticas de 7 días y cuota en vivo de Copilot.
+//! - **OpenCode**: consulta proveedores conectados y estadísticas locales de 7 días (`opencode stats`).
 
 mod agy;
 mod agy_auth;
@@ -43,13 +43,11 @@ pub use auth::{
     account_status, disconnect_opencode_provider, extract_device_code, inspect_github_user,
     logout_account, open_login, open_login_with_switch, setup_free_opencode_zero_config,
 };
-pub use claude::{claude_quota_windows_for_model, parse_claude_oauth_usage_json};
+pub use claude::claude_quota_windows_for_model;
 pub use codex::{read_codex_quota_and_models_from_dir, read_codex_quota_from_dir};
 pub use health::{preflight_engine_health, sanitize_legacy_usage_stats_from_events};
 pub use inspect::inspect_account_and_plan;
-pub use opencode::{
-    parse_github_copilot_quota_json, parse_opencode_stats_json, parse_opencode_stats_output,
-};
+pub use opencode::{parse_opencode_stats_json, parse_opencode_stats_output};
 pub use pricing::{
     api_rates_per_1m, append_usage_event, append_usage_event_to, classify_task_category,
     estimate_api_cost_usd, estimate_cache_saved_usd, is_free_model_label, load_usage_events,

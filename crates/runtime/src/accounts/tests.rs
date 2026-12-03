@@ -68,15 +68,19 @@ fn decodes_codex_jwt_email_and_opencode_providers() {
 
 #[test]
 fn applies_claude_specialized_windows_only_to_matching_families() {
-    let windows = parse_claude_oauth_usage_json(
-        r#"{
-            "five_hour":{"utilization":20.0},
-            "seven_day":{"utilization":35.0},
-            "seven_day_sonnet":{"utilization":100.0},
-            "seven_day_opus":{"utilization":75.0}
-        }"#,
-    )
-    .unwrap();
+    let win = |label: &str, used_percent: f32| PlanQuotaWindow {
+        label: label.to_string(),
+        used_percent,
+        reset_label: None,
+        reset_at_epoch: None,
+        window_minutes: None,
+    };
+    let windows = vec![
+        win("Ventana 5h", 20.0),
+        win("Límite 7d", 35.0),
+        win("Sonnet 7d", 100.0),
+        win("Opus 7d", 75.0),
+    ];
     let labels = |model: &str| {
         claude_quota_windows_for_model(&windows, model)
             .map(|window| window.label.as_str())
@@ -173,45 +177,10 @@ fn parses_opencode_stats_and_codex_models() {
 }
 
 #[test]
-fn parses_github_copilot_quota_json_and_device_code() {
+fn extracts_github_device_code_from_ansi_output() {
     let code_out =
         "\x1b[32mGo to:\x1b[0m https://github.com/login/device\nEnter code: a270-2d57\n";
     assert_eq!(extract_device_code(code_out).as_deref(), Some("A270-2D57"));
-
-    let json = r#"{
-      "login": "octocat",
-      "access_type_sku": "free_limited_copilot",
-      "quota_reset_date": "2026-12-01",
-      "quota_snapshots": {
-        "chat": { "percent_remaining": 100.0, "remaining": 200, "entitlement": 200 },
-        "completions": { "percent_remaining": 95.5, "remaining": 1910, "entitlement": 2000 },
-        "premium_interactions": { "percent_remaining": 0.0, "remaining": 0, "entitlement": 0 }
-      }
-    }"#;
-    let (plan, wins) = parse_github_copilot_quota_json(json).unwrap();
-    assert_eq!(plan, "Copilot Free (octocat)");
-    assert_eq!(wins.len(), 2);
-    assert_eq!(wins[0].label, "Copilot Chat (200/200)");
-    assert_eq!(wins[0].used_percent, 0.0);
-    assert_eq!(wins[0].reset_label.as_deref(), Some("2026-12-01"));
-    assert_eq!(wins[1].label, "Copilot Completions (1910/2000)");
-    assert!((wins[1].used_percent - 4.5).abs() < 0.01);
-}
-
-#[test]
-fn parses_claude_oauth_usage_json_5h_and_7d() {
-    let json = r#"{
-      "five_hour": { "utilization": 0.0, "resets_at": "2026-11-17T19:10:00.160485+00:00" },
-      "seven_day": { "utilization": 89.0, "resets_at": "2026-11-22T17:00:00.160508+00:00" },
-      "seven_day_sonnet": null
-    }"#;
-    let wins = parse_claude_oauth_usage_json(json).unwrap();
-    assert_eq!(wins.len(), 2);
-    assert_eq!(wins[0].label, "Ventana 5h");
-    assert_eq!(wins[0].used_percent, 0.0);
-    assert!(wins[0].reset_label.is_some());
-    assert_eq!(wins[1].label, "Límite 7d");
-    assert_eq!(wins[1].used_percent, 89.0);
 }
 
 #[test]

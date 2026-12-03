@@ -9,7 +9,7 @@ pub fn run_stdio(allow_pc_control: bool) {
         std::process::exit(0);
     });
 
-    let allow_pc_control = allow_pc_control && std::env::var_os("COCKPIT_REMOTE_RUN").is_none();
+    let allow_pc_control = allow_pc_control && !is_remote_run_session();
     let stdin = std::io::stdin();
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
 
@@ -244,7 +244,7 @@ pub(super) fn handle_request_with_depth(
                         "name": "cockpit",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
+                    "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. CANVA DESIGN: `cockpit_canva_studio`. WHATSAPP: `cockpit_whatsapp`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
                 }
             })
         }
@@ -374,6 +374,14 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
             )
         ),
         "cockpit_unity_audit" => matches!(action.as_deref(), None | Some("audit" | "toolchain")),
+        "cockpit_canva_studio" => matches!(
+            action.as_deref(),
+            None | Some("presets" | "audit" | "verify_parity" | "contact_sheet" | "upload_plan" | "extract_style")
+        ),
+        "cockpit_whatsapp" => matches!(
+            action.as_deref(),
+            None | Some("status" | "inbox" | "thread" | "search" | "contacts" | "check_window" | "list_drafts")
+        ),
         _ => false,
     }
 }

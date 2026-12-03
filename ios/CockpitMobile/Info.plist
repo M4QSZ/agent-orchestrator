@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>es</string>
+    <string>en</string>
     <key>CFBundleDisplayName</key>
     <string>Cockpit</string>
     <key>CFBundleExecutable</key>
@@ -42,6 +42,13 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -56,13 +63,13 @@
         </dict>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>Cockpit usa la cámara para escanear el código QR de emparejamiento de tu equipo.</string>
+    <string>Cockpit uses the camera to scan your desktop pairing QR code.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Cockpit usa el micrófono para dictar instrucciones por voz a tus agentes.</string>
+    <string>Cockpit uses the microphone for voice dictation and Gemini Live Voice sessions.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Cockpit transcribe tu dictado de voz directamente al compositor de chat.</string>
+    <string>Cockpit transcribes your voice dictation directly into the chat composer.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Cockpit descubre tus equipos de escritorio en Wi-Fi local (UDP 47824 / TCP 47823).</string>
+    <string>Cockpit discovers your desktop machines over local Wi-Fi (UDP 47824 / TCP 47823).</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

@@ -3,12 +3,9 @@
 use orchestrator_core::AgentKind;
 
 use super::agy::{read_agy_available_models, read_agy_quota};
-use super::claude::{
-    claude_home_dir, read_claude_local_meta, read_claude_oauth_quota,
-    read_claude_recent_model_usage,
-};
+use super::claude::{claude_home_dir, read_claude_local_meta, read_claude_recent_model_usage};
 use super::codex::{codex_home_dir, read_codex_auth_meta, read_codex_quota_and_models_from_dir};
-use super::opencode::{read_github_copilot_quota, read_opencode_stats_7d};
+use super::opencode::read_opencode_stats_7d;
 use super::profiles::run_hidden_status;
 use super::types::AccountTelemetry;
 
@@ -36,16 +33,11 @@ fn inspect_claude(kind: AgentKind, profile: Option<&str>, proxy: Option<&str>) -
         .as_deref()
         .map(read_claude_recent_model_usage)
         .unwrap_or_default();
-    let claude_windows = home
-        .as_deref()
-        .map(|h| read_claude_oauth_quota(h, proxy))
-        .unwrap_or_default();
     let Ok(raw) = run_hidden_status(kind, profile, proxy) else {
         return AccountTelemetry {
             account_label: "Claude CLI no responde".into(),
             email: meta_email,
             plan_label: meta_plan,
-            windows: claude_windows,
             models_usage,
             ..Default::default()
         };
@@ -111,7 +103,7 @@ fn inspect_claude(kind: AgentKind, profile: Option<&str>, proxy: Option<&str>) -
             email,
             plan_label: resolved_plan,
             providers: Vec::new(),
-            windows: claude_windows,
+            windows: Vec::new(),
             models_usage,
             note,
         };
@@ -205,47 +197,29 @@ fn inspect_antigravity(profile: Option<&str>, proxy: Option<&str>) -> AccountTel
 
 fn inspect_opencode(profile: Option<&str>, proxy: Option<&str>) -> AccountTelemetry {
     let providers = crate::models::read_opencode_connected_providers();
-    let (models_usage, copilot) = std::thread::scope(|s| {
-        let u_handle = s.spawn(|| read_opencode_stats_7d(profile, proxy));
-        let c_handle = s.spawn(|| read_github_copilot_quota(proxy));
-        (
-            u_handle.join().unwrap_or_default(),
-            c_handle.join().unwrap_or(None),
-        )
-    });
+    let models_usage = read_opencode_stats_7d(profile, proxy);
     let has_copilot_auth = providers.iter().any(|p| p == "github-copilot");
     let n = providers.len();
-    let (plan_label, windows, extra_note) = match copilot {
-        Some((cp_plan, cp_wins)) => {
-            let status_note = if has_copilot_auth {
-                format!(
-                    "{cp_plan} conectado en OpenCode + OpenRouter :free. xAI Grok no tiene API directa gratis."
-                )
+    let (plan_label, extra_note) = if has_copilot_auth {
+        (
+            Some(if n > 1 {
+                format!("OpenCode + Copilot · {n} APIs")
             } else {
-                format!(
-                    "{cp_plan} disponible en tu GitHub (pulsa «Conectar Copilot Free» arriba). xAI Grok no tiene API directa gratis."
-                )
-            };
-            (
-                Some(if n > 0 {
-                    format!("{cp_plan} · {n} APIs")
-                } else {
-                    cp_plan
-                }),
-                cp_wins,
-                status_note,
-            )
-        }
-        None => (
+                "OpenCode + Copilot".into()
+            }),
+            "Estadísticas locales de 7 días (`opencode stats`), GitHub Copilot conectado y OpenRouter :free."
+                .into(),
+        )
+    } else {
+        (
             Some(if n > 0 {
                 format!("OpenCode + {n} APIs")
             } else {
                 "OpenCode Free".into()
             }),
-            Vec::new(),
-            "Estadísticas reales de 7 días (`opencode stats`) + OpenRouter :free. xAI Grok no tiene API directa gratis."
+            "Estadísticas locales de 7 días (`opencode stats`) + OpenRouter :free. xAI Grok no tiene API directa gratis."
                 .into(),
-        ),
+        )
     };
     let cli_ready = crate::updater::is_engine_cli_installed(AgentKind::OpenCode);
     AccountTelemetry {
@@ -260,7 +234,7 @@ fn inspect_opencode(profile: Option<&str>, proxy: Option<&str>) -> AccountTeleme
         email: None,
         plan_label,
         providers,
-        windows,
+        windows: Vec::new(),
         models_usage,
         note: Some(extra_note),
     }

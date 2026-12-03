@@ -38,12 +38,22 @@ fn main() {
     let res_path = out_dir.join("cockpit.res");
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
 
+    let pkg_ver = env!("CARGO_PKG_VERSION");
+    let mut parts = pkg_ver.split('.').map(|s| s.parse::<u16>().unwrap_or(0));
+    let (v_maj, v_min, v_pat) = (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(2),
+        parts.next().unwrap_or(0),
+    );
+    let ver_comma = format!("{v_maj},{v_min},{v_pat},0");
+    let ver_dot = format!("{v_maj}.{v_min}.{v_pat}.0");
+
     let rc_content = format!(
         r#"1 ICON "{ico_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION {ver_comma}
+PRODUCTVERSION {ver_comma}
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -56,11 +66,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Cockpit"
             VALUE "FileDescription", "Cockpit"
-            VALUE "FileVersion", "0.1.0.0"
+            VALUE "FileVersion", "{ver_dot}"
             VALUE "InternalName", "Cockpit"
             VALUE "OriginalFilename", "orchestrator-ui.exe"
             VALUE "ProductName", "Cockpit"
-            VALUE "ProductVersion", "0.1.0.0"
+            VALUE "ProductVersion", "{ver_dot}"
         END
     END
     BLOCK "VarFileInfo"
