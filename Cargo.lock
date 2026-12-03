@@ -6236,7 +6236,7 @@ dependencies = [
  "ureq",
  "wgproxyrs",
  "windows 0.57.0",
- "zip 2.6.1",
+ "zip 9.8.2",
 ]
 
 [[package]]
