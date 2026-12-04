@@ -286,6 +286,36 @@ impl Remote {
                 audit(Some(device_id), "push_register", None);
                 reply(StatusCode::OK, json!({"ok":true}))
             }
+            "/v1/approvals/decide" => {
+                let req_id = value
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .to_string();
+                let raw_dec = value
+                    .get("decision")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let Some(decision) = crate::approvals::ApprovalDecision::parse(raw_dec) else {
+                    return reply(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"decision inválida (usa allow_once, allow_session o deny)"}),
+                    );
+                };
+                if req_id.is_empty() {
+                    return reply(StatusCode::BAD_REQUEST, json!({"error":"id requerido"}));
+                }
+                let by = format!("{} (remoto)", caller.label);
+                drop(state);
+                match crate::approvals::decide_approval(&req_id, decision, &by) {
+                    Ok(updated) => {
+                        audit(Some(device_id), "approval_decide", None);
+                        reply(StatusCode::OK, json!({"ok":true,"approval":updated}))
+                    }
+                    Err(e) => reply(StatusCode::NOT_FOUND, json!({"error":e})),
+                }
+            }
             "/v1/device/respond" => {
                 let req_id = value.get("request_id").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
                 if req_id.is_empty() {

@@ -14,8 +14,14 @@ impl AgentCockpitApp {
             }
             self.right_panel_open = false;
             self.split_thread = None;
+            if self.threads.is_empty() {
+                self.sidebar_open = false;
+                self.chat_timeline_open = false;
+            }
             let _ = bridges::save_state_with_pc(&self.bridge_state, true);
             let _ = bridges::regenerate_mcp_file(&self.bridge_state, &self.custom_bridges, true);
+        } else {
+            self.sidebar_open = true;
         }
         self.save_workspace_snapshot();
         cx.notify();

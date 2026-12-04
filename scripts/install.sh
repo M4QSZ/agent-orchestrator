@@ -64,14 +64,19 @@ install_cockpit() {
                 printf 'The release archive is missing the Cockpit app executable.\n' >&2
                 exit 1
             fi
+            killall Cockpit 2>/dev/null || true
             if [ -e "$app" ] || [ -L "$app" ]; then
                 mv "$app" "$stage/previous.app"
             fi
             mv "$bundle" "$app"
+            xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
             ln -sfn "$app/Contents/MacOS/Cockpit" "$launcher"
-            printf 'Installed %s\n' "$app"
-            printf '%s\n' 'If Gatekeeper blocks the app, run:' \
-                '  xattr -dr com.apple.quarantine "$HOME/Applications/Cockpit.app"'
+            printf 'Installed %s (Gatekeeper quarantine cleared).\n' "$app"
+            if [ "${COCKPIT_OPEN:-0}" = "1" ]; then
+                open "$app" || true
+            else
+                printf 'Open Cockpit from Applications or run: open "%s"\n' "$app"
+            fi
             ;;
         Linux:x86_64)
             install -m 755 "$stage/$release/orchestrator-ui" "$stage/cockpit"

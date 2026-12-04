@@ -420,6 +420,15 @@ impl Remote {
                 json!({"ok": true, "host": crate::remote_client::this_device_label(), "threads": threads}),
             ));
         }
+        if path == "/v1/approvals" {
+            let state = self.lock_state();
+            if device(&state, token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            drop(state);
+            let list = crate::approvals::list_pending_approvals();
+            return Some(reply(StatusCode::OK, json!({"approvals": list})));
+        }
         if path == "/v1/device/pending" {
             let state = self.lock_state();
             if device(&state, token).is_none() {

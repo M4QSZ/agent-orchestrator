@@ -1,0 +1,184 @@
+//! Banner interactivo de aprobación por comando (PC de escritorio + sincronizado con móvil 4G).
+
+use orchestrator_runtime::approvals::{self, ApprovalDecision, CommandRisk};
+
+use super::*;
+
+impl AgentCockpitApp {
+    /// Refresca las solicitudes pendientes de aprobación de comandos sin bloquear el hilo UI.
+    pub(in crate::app) fn tick_pending_approvals(&mut self, cx: &mut Context<Self>) {
+        let fresh = approvals::list_pending_approvals();
+        if fresh != self.pending_approvals {
+            self.pending_approvals = fresh;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn resolve_pending_approval(
+        &mut self,
+        id: String,
+        decision: ApprovalDecision,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = approvals::decide_approval(&id, decision, "PC (Cockpit)");
+        self.pending_approvals.retain(|it| it.id != id);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn render_pending_approvals_banner(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let req = self.pending_approvals.first()?.clone();
+        let total = self.pending_approvals.len();
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let is_high = req.risk == CommandRisk::High;
+        let accent = if is_high { pal.err } else { pal.warn };
+        let id_once = req.id.clone();
+        let id_sess = req.id.clone();
+        let id_deny = req.id.clone();
+
+        let meta_line = if req.working_dir.is_empty() {
+            format!("{} · {}", req.engine, req.reason)
+        } else {
+            format!(
+                "{} · {} · {}",
+                req.engine,
+                short_file_label(&req.working_dir),
+                req.reason
+            )
+        };
+
+        Some(
+            v_flex()
+                .w_full()
+                .mb_2()
+                .p_3()
+                .gap_2()
+                .rounded_xl()
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(accent)
+                .occlude()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w_0()
+                                .child(
+                                    Icon::new(LucideIconName::ShieldAlert)
+                                        .size(px(14.))
+                                        .text_color(accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(if total > 1 {
+                                            format!("Aprobación requerida ({total} pendientes)")
+                                        } else {
+                                            "Aprobación requerida".to_string()
+                                        }),
+                                )
+                                .child(menu_pill_badge(
+                                    req.risk.label(),
+                                    is_high,
+                                    false,
+                                    pal.is_dark,
+                                    fg,
+                                    muted,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .truncate()
+                                .child(meta_line),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded_lg()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(11.))
+                        .text_color(fg)
+                        .whitespace_normal()
+                        .child(clip_chars(&req.command, 320)),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .child("También puedes aprobar desde tu móvil (Wi-Fi / 4G)."),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Button::new("approval-deny-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Denegar")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.resolve_pending_approval(
+                                                id_deny.clone(),
+                                                ApprovalDecision::Deny,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("approval-session-btn")
+                                        .xsmall()
+                                        .outline()
+                                        .label("Permitir sesión")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.resolve_pending_approval(
+                                                id_sess.clone(),
+                                                ApprovalDecision::AllowSession,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("approval-allow-btn")
+                                        .xsmall()
+                                        .primary()
+                                        .label("Permitir una vez")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.resolve_pending_approval(
+                                                id_once.clone(),
+                                                ApprovalDecision::AllowOnce,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}

@@ -116,6 +116,43 @@ pub fn render_ansi_lines(lines: &[Vec<StyledSegment>], _cx: &gpui::App) -> impl 
         )
 }
 
+/// Builds a GPUI `StyledText` for a single ANSI-styled terminal line (preserving SGR colors).
+pub fn render_styled_ansi_line(segments: &[StyledSegment], default_fg: Hsla) -> StyledText {
+    const MAX_LINE_BYTES: usize = 800;
+    let mut full_text = String::new();
+    let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    let mut truncated = false;
+
+    for seg in segments {
+        if full_text.len() >= MAX_LINE_BYTES {
+            truncated = true;
+            break;
+        }
+        let remaining = MAX_LINE_BYTES - full_text.len();
+        let slice = if seg.text.len() <= remaining {
+            seg.text.as_str()
+        } else {
+            truncated = true;
+            let cut = seg.text.floor_char_boundary(remaining);
+            &seg.text[..cut]
+        };
+        let start = full_text.len();
+        full_text.push_str(slice);
+        let end = full_text.len();
+        if end > start {
+            runs.push((start..end, ansi_to_highlight_style(&seg.style, default_fg)));
+        }
+    }
+
+    if truncated {
+        full_text.push('…');
+    }
+    if full_text.is_empty() {
+        full_text.push(' ');
+    }
+    StyledText::new(full_text).with_highlights(runs)
+}
+
 fn ansi_to_highlight_style(style: &AnsiStyle, default_fg: Hsla) -> HighlightStyle {
     let mut color = style.fg.map(map_ansi_color).unwrap_or(default_fg);
     if style.dim {

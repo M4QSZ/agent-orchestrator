@@ -294,6 +294,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn tick_remote(&mut self, cx: &mut Context<Self>) {
         self.tick_local_dispatch(cx);
         self.tick_settings_ipc(cx);
+        self.tick_pending_approvals(cx);
         use orchestrator_runtime::remote_server::Action;
         let Some(remote) = self.remote.clone() else { return; };
         if remote.should_publish_snapshot() {
@@ -429,6 +430,7 @@ impl AgentCockpitApp {
                 "quotas": quotas,
                 "resources": orchestrator_runtime::resource_guard::snapshot().label(),
                 "usage": self.collect_usage_tips(),
+                "pending_approvals": self.pending_approvals,
             }));
         }
         let mut deferred: HashSet<_> = self.threads.iter().filter(|thread| thread.should_enqueue_message()).map(|thread| thread.id).collect();

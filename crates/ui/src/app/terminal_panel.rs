@@ -216,6 +216,10 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        if let Some(ref term) = self.embedded_terminal {
+            let est_cols = ((self.right_panel_width - 36.0) / 6.6).clamp(44.0, 220.0) as u16;
+            term.resize(32, est_cols);
+        }
         let snap = self
             .embedded_terminal
             .as_ref()
@@ -407,17 +411,20 @@ impl AgentCockpitApp {
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(10.5))
                             .text_color(fg)
-                            .child(if snap.lines.is_empty() {
+                            .child(if snap.styled_lines.is_empty() {
                                 div()
                                     .text_color(muted)
-                                    .child("Shell lista. Escribe un comando abajo y pulsa Enter o Enviar.")
+                                    .child("Shell lista. Escribe un comando abajo y pulsa Enter o Enviar (Ctrl+L limpia, Ctrl+C interrumpe).")
                                     .into_any_element()
                             } else {
                                 v_flex()
                                     .w_full()
                                     .gap(px(1.))
-                                    .children(snap.lines.into_iter().map(|line| {
-                                        div().w_full().whitespace_normal().child(line)
+                                    .children(snap.styled_lines.into_iter().map(|segs| {
+                                        div()
+                                            .w_full()
+                                            .whitespace_normal()
+                                            .child(crate::stream_viewer::render_styled_ansi_line(&segs, fg))
                                     }))
                                     .into_any_element()
                             }),
@@ -438,7 +445,18 @@ impl AgentCockpitApp {
                     .items_center()
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                         let k = ev.keystroke.key.as_str();
-                        if k == "up" {
+                        let ctrl = ev.keystroke.modifiers.control;
+                        if ctrl && k.eq_ignore_ascii_case("l") {
+                            if let Some(ref t) = this.embedded_terminal {
+                                t.clear_buffer();
+                            }
+                            cx.notify();
+                        } else if ctrl && k.eq_ignore_ascii_case("c") {
+                            if let Some(ref t) = this.embedded_terminal {
+                                let _ = t.send_ctrl_c();
+                            }
+                            cx.notify();
+                        } else if k == "up" {
                             this.step_terminal_history(true, window, cx);
                         } else if k == "down" {
                             this.step_terminal_history(false, window, cx);

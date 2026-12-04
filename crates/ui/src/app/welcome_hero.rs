@@ -375,6 +375,43 @@ impl AgentCockpitApp {
                         }),
                     ),
             )
+            .when(simple, |root| {
+                let any_ready = self
+                    .account_telemetry
+                    .iter()
+                    .any(|t| t.as_ref().is_some_and(|acc| acc.logged_in));
+                root.child(
+                    h_flex()
+                        .w_full()
+                        .max_w(px(720.))
+                        .gap_2()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .when(!any_ready, |row| {
+                            row.child(
+                                Button::new("hero-simple-setup-ai")
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::Sparkles)
+                                    .label("Conectar tu IA en 1 clic")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_modal = Some(ActiveModal::Onboarding);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("hero-switch-dev-mode")
+                                .xsmall()
+                                .ghost()
+                                .label("Cambiar a modo Programador")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_simple_mode(false, cx);
+                                })),
+                        ),
+                )
+            })
             .when(!simple, |root| {
                 root.child(
                     // Quiet keyboard shortcuts strip

@@ -346,6 +346,9 @@ impl AgentCockpitApp {
                                             .when_some(self.render_autocomplete_popup(cx), |dock, popup| {
                                                 dock.child(div().w_full().pb_2().occlude().child(popup))
                                             })
+                                            .when_some(self.render_pending_approvals_banner(cx), |dock, card| {
+                                                dock.child(card)
+                                            })
                                             .when_some(self.render_continuity(cx), |dock, tray| {
                                                 dock.child(tray)
                                             })
@@ -413,7 +416,10 @@ impl AgentCockpitApp {
                 h += 38.0;
             }
         }
-        h.clamp(152.0, 440.0)
+        if !self.pending_approvals.is_empty() {
+            h += 124.0;
+        }
+        h.clamp(152.0, 520.0)
     }
 
     pub(in crate::app) fn sync_chat_list_state(&mut self) {

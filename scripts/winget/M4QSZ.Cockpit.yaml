@@ -1,0 +1,32 @@
+﻿# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+PackageIdentifier: M4QSZ.Cockpit
+PackageVersion: 0.2.1
+PackageLocale: en-US
+Publisher: M4QSZ
+PublisherUrl: https://github.com/M4QSZ/agent-orchestrator
+PublisherSupportUrl: https://github.com/M4QSZ/agent-orchestrator/issues
+PackageName: Cockpit
+PackageUrl: https://cockpit-web.pages.dev
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/M4QSZ/agent-orchestrator/blob/main/LICENSE-MIT
+ShortDescription: Native Rust + GPUI workspace for Claude Code, Codex CLI, Antigravity, and OpenCode.
+Tags:
+  - ai
+  - coding-agent
+  - claude
+  - codex
+  - gemini
+  - rust
+  - gpui
+ReleaseNotesUrl: https://github.com/M4QSZ/agent-orchestrator/releases/tag/v0.2.1
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: orchestrator-ui.exe
+        PortableCommandAlias: cockpit
+    InstallerUrl: https://github.com/M4QSZ/agent-orchestrator/releases/download/v0.2.1/Cockpit-windows-x86_64.zip
+    InstallerSha256: 19F521C6693878287DED7A0732C430BEE5DF25949A03DFCB215AF807EBE57F25
+ManifestType: singleton
+ManifestVersion: 1.6.0

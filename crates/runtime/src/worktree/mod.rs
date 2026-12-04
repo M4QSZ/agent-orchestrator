@@ -2,6 +2,7 @@
 //! compartido (evita reconstrucciones multi-GB), además de diff interactivo, merge, PR y bisect.
 
 mod bisect;
+mod config;
 mod diff;
 mod git;
 mod lifecycle;
@@ -16,6 +17,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use bisect::bisect_in_worktree;
+pub use config::{
+    CockpitWorktreeConfig, HookCommandOutcome, WorktreeHookReport, load_cockpit_worktree_config,
+};
 pub use diff::{diff_summary, discard_diff_hunk};
 pub use git::{current_branch, is_git_repo, sanitize_slug};
 pub use lifecycle::{create_pr_with_gh, create_worktree, merge_into_base, remove_worktree};
@@ -36,6 +40,8 @@ pub struct WorktreeInfo {
     pub base_branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_cargo_target: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap_report: Option<WorktreeHookReport>,
 }
 
 /// Estadísticas de líneas añadidas/eliminadas de un archivo dentro de un diff.

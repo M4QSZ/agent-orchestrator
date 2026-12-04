@@ -203,17 +203,19 @@ impl AgentCockpitApp {
                             .justify_between()
                             .items_center()
                             .child(modal_section_label("2 · CONECTA UNA IA", muted))
-                            .child(
-                                Button::new("onboard-open-accounts")
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Gestionar cuentas")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::Accounts);
-                                        this.refresh_all_accounts_telemetry(cx);
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(!simple, |row| {
+                                row.child(
+                                    Button::new("onboard-open-accounts")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Gestionar cuentas")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.active_modal = Some(ActiveModal::Accounts);
+                                            this.refresh_all_accounts_telemetry(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
                     )
                     .child(
                         v_flex()
@@ -454,7 +456,7 @@ impl AgentCockpitApp {
                         ),
                 )
             })
-            .child(self.render_privacy_transparency_card(true, cx))
+            .when(!simple, |col| col.child(self.render_privacy_transparency_card(true, cx)))
             .child(
                 h_flex()
                     .pt_1()
@@ -467,27 +469,57 @@ impl AgentCockpitApp {
                             .text_color(muted)
                             .child(if any_ready {
                                 "Todo listo. Puedes cambiar de modo cuando quieras desde tu perfil."
+                            } else if simple {
+                                "Tus chats se guardan en tu equipo. Puedes empezar gratis en 1 clic."
                             } else {
                                 "Activa la IA Gratis arriba en 1 clic o conecta tu cuenta favorita."
                             }),
                     )
                     .child(
-                        Button::new("onboard-finish")
-                            .small()
-                            .primary()
-                            .label(if any_ready { "Empezar a chatear" } else { "Empezar" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
-                                let _ = orchestrator_runtime::workspace_state::atomic_write_bytes(&done, b"true");
-                                let _ = bridges::regenerate_mcp_file(
-                                    &this.bridge_state,
-                                    &this.custom_bridges,
-                                    this.pc_control,
-                                );
-                                this.save_workspace_snapshot();
-                                this.active_modal = None;
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .when(!any_ready && simple, |row| {
+                                row.child(
+                                    Button::new("onboard-quick-free")
+                                        .small()
+                                        .primary()
+                                        .label("Empezar gratis ($0)")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_onboarding_engine_connect(AgentKind::OpenCode, true, cx);
+                                            let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
+                                            let _ = orchestrator_runtime::workspace_state::atomic_write_bytes(&done, b"true");
+                                            this.save_workspace_snapshot();
+                                            this.active_modal = None;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("onboard-finish")
+                                    .small()
+                                    .when(any_ready || !simple, |b| b.primary())
+                                    .when(!any_ready && simple, |b| b.ghost())
+                                    .label(if any_ready {
+                                        "Empezar a chatear"
+                                    } else if simple {
+                                        "Ahora no"
+                                    } else {
+                                        "Empezar"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
+                                        let _ = orchestrator_runtime::workspace_state::atomic_write_bytes(&done, b"true");
+                                        let _ = bridges::regenerate_mcp_file(
+                                            &this.bridge_state,
+                                            &this.custom_bridges,
+                                            this.pc_control,
+                                        );
+                                        this.save_workspace_snapshot();
+                                        this.active_modal = None;
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
     }

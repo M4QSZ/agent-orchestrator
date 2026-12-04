@@ -1,0 +1,468 @@
+//! Cola interactiva de aprobación por comando (PC de escritorio + móvil Wi-Fi/4G).
+//!
+//! Usa persistencia atómica en `app_data_dir()/pending_approvals.json` para que tanto
+//! subprocesos de hooks (`orchestrator-ui --claude-hook`), herramientas MCP, la UI de
+//! escritorio y el servidor remoto (`/v1/approvals` + `/v1/approvals/decide`) compartan
+//! decisiones en tiempo real sin puertos adicionales.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use orchestrator_core::AgentId;
+use serde::{Deserialize, Serialize};
+
+use crate::skills::app_data_dir;
+use crate::workspace_state::atomic_write_bytes;
+
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+const APPROVALS_FILE: &str = "pending_approvals.json";
+const MAX_STORED_APPROVALS: usize = 48;
+const MAX_SESSION_PREFIXES: usize = 64;
+const PRUNE_AGE_MS: i64 = 5 * 60 * 1000;
+
+/// Nivel de riesgo determinista estimado para un comando de shell/herramienta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandRisk {
+    Safe,
+    Moderate,
+    High,
+}
+
+impl CommandRisk {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Safe => "BAJO",
+            Self::Moderate => "MEDIO",
+            Self::High => "ALTO",
+        }
+    }
+}
+
+/// Decisión tomada por el usuario desde PC o móvil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    AllowOnce,
+    AllowSession,
+    Deny,
+}
+
+impl ApprovalDecision {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "allow" | "allow_once" | "once" | "approve" => Some(Self::AllowOnce),
+            "allow_session" | "session" | "always" => Some(Self::AllowSession),
+            "deny" | "reject" | "block" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+
+    pub fn is_allowed(self) -> bool {
+        matches!(self, Self::AllowOnce | Self::AllowSession)
+    }
+}
+
+/// Solicitud interactiva de aprobación de comando.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PendingApproval {
+    pub id: String,
+    pub command: String,
+    #[serde(default)]
+    pub working_dir: String,
+    #[serde(default)]
+    pub engine: String,
+    pub risk: CommandRisk,
+    pub reason: String,
+    pub created_at_ms: i64,
+    pub expires_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ApprovalDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ApprovalStore {
+    #[serde(default)]
+    items: Vec<PendingApproval>,
+    #[serde(default)]
+    session_allow_prefixes: Vec<String>,
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn store_path_in(dir: &Path) -> PathBuf {
+    dir.join(APPROVALS_FILE)
+}
+
+fn load_store_in(dir: &Path) -> ApprovalStore {
+    let path = store_path_in(dir);
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_store_in(dir: &Path, store: &mut ApprovalStore) -> Result<(), String> {
+    let cutoff = now_ms() - PRUNE_AGE_MS;
+    store.items.retain(|it| it.created_at_ms >= cutoff);
+    if store.items.len() > MAX_STORED_APPROVALS {
+        let drop_n = store.items.len() - MAX_STORED_APPROVALS;
+        store.items.drain(0..drop_n);
+    }
+    if store.session_allow_prefixes.len() > MAX_SESSION_PREFIXES {
+        let drop_n = store.session_allow_prefixes.len() - MAX_SESSION_PREFIXES;
+        store.session_allow_prefixes.drain(0..drop_n);
+    }
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    let path = store_path_in(dir);
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        match atomic_write_bytes(&path, &bytes) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
+/// Extrae el prefijo estable de un comando (ej. `git push`, `cargo build`, `npm install`)
+/// usado para "Permitir en esta sesión".
+pub fn command_session_prefix(command: &str) -> String {
+    let parts: Vec<&str> = command.split_whitespace().take(2).collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        parts.join(" ").to_ascii_lowercase()
+    }
+}
+
+/// Clasifica el riesgo de un comando de shell para decidir si requiere confirmación interactiva.
+pub fn classify_command_risk(command: &str) -> (CommandRisk, &'static str) {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return (CommandRisk::Safe, "Comando vacío");
+    }
+    let low = trimmed.to_ascii_lowercase();
+
+    // 1. Patrones de alto riesgo (destructivos, privilegios, ejecución remota, force-push).
+    const HIGH_PATTERNS: &[(&str, &str)] = &[
+        ("rm -rf", "Borrado recursivo forzado (`rm -rf`)"),
+        ("rm -fr", "Borrado recursivo forzado (`rm -fr`)"),
+        ("remove-item ", "Borrado de archivos en PowerShell (`Remove-Item`)"),
+        ("del /f", "Borrado forzado en Windows (`del /f`)"),
+        ("rmdir /s", "Borrado recursivo de carpetas (`rmdir /s`)"),
+        ("git push --force", "Force-push que reescribe historial remoto"),
+        ("git push -f", "Force-push que reescribe historial remoto"),
+        ("git reset --hard", "Reseteo destructivo del árbol de trabajo (`git reset --hard`)"),
+        ("git clean -f", "Limpieza permanente de archivos sin rastrear (`git clean -f`)"),
+        ("git checkout -- ", "Descarte destructivo de cambios locales"),
+        ("sudo ", "Ejecución con privilegios elevados (`sudo`)"),
+        ("chmod 777", "Permisos globales inseguros (`chmod 777`)"),
+        ("chown -r", "Cambio recursivo de propietario (`chown -R`)"),
+        ("drop table", "Eliminación de tabla SQL (`DROP TABLE`)"),
+        ("drop database", "Eliminación de base de datos SQL (`DROP DATABASE`)"),
+        ("truncate table", "Vaciado destructivo de tabla SQL (`TRUNCATE TABLE`)"),
+        ("format-volume", "Formateo de volumen de disco"),
+        ("mkfs.", "Formateo de sistema de archivos"),
+        ("dd if=", "Escritura de bloques cruda (`dd`)"),
+        ("reg delete", "Eliminación de claves del registro de Windows"),
+        ("shutdown", "Apagado o reinicio del sistema"),
+        ("| sh", "Ejecución directa de script remoto (`| sh`)"),
+        ("| bash", "Ejecución directa de script remoto (`| bash`)"),
+        ("| iex", "Ejecución directa de script remoto (`| iex`)"),
+        ("invoke-expression", "Ejecución dinámica en PowerShell (`Invoke-Expression`)"),
+        ("curl -x delete", "Petición HTTP DELETE externa"),
+    ];
+    for &(needle, reason) in HIGH_PATTERNS {
+        if low.contains(needle) {
+            return (CommandRisk::High, reason);
+        }
+    }
+
+    // 2. Comandos de solo lectura / verificación seguros (sin encadenamiento peligroso).
+    let has_shell_chain = low.contains(';')
+        || low.contains("&&")
+        || low.contains("||")
+        || low.contains('>')
+        || low.contains("`|")
+        || low.contains("$(");
+    if !has_shell_chain {
+        const SAFE_PREFIXES: &[&str] = &[
+            "git status",
+            "git diff",
+            "git log",
+            "git branch",
+            "git show",
+            "ls",
+            "dir",
+            "pwd",
+            "cat ",
+            "head ",
+            "tail ",
+            "rg ",
+            "grep ",
+            "find ",
+            "which ",
+            "where ",
+            "echo ",
+            "cargo check",
+            "cargo test",
+            "cargo clippy",
+            "npm test",
+            "npm run lint",
+            "node --check",
+            "node --test",
+            "pytest",
+            "go test",
+        ];
+        for &pref in SAFE_PREFIXES {
+            if low == pref.trim() || low.starts_with(pref) {
+                return (CommandRisk::Safe, "Inspección o verificación de solo lectura");
+            }
+        }
+    }
+
+    (CommandRisk::Moderate, "Comando de ejecución o modificación local")
+}
+
+/// Lista aprobaciones pendientes (sin decidir y no caducadas) en un directorio dado.
+pub fn list_pending_in(dir: &Path) -> Vec<PendingApproval> {
+    let now = now_ms();
+    load_store_in(dir)
+        .items
+        .into_iter()
+        .filter(|it| it.decision.is_none() && it.expires_at_ms > now)
+        .collect()
+}
+
+/// Lista aprobaciones pendientes del usuario actual.
+pub fn list_pending_approvals() -> Vec<PendingApproval> {
+    list_pending_in(&app_data_dir())
+}
+
+/// Comprueba si el prefijo del comando ya fue autorizado para esta sesión.
+pub fn is_session_allowed_in(dir: &Path, command: &str) -> bool {
+    let pref = command_session_prefix(command);
+    if pref.is_empty() {
+        return false;
+    }
+    load_store_in(dir)
+        .session_allow_prefixes
+        .iter()
+        .any(|p| p == &pref)
+}
+
+/// Limpia la lista de prefijos autorizados en la sesión.
+pub fn clear_session_allowlist_in(dir: &Path) {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store_in(dir);
+    store.session_allow_prefixes.clear();
+    let _ = save_store_in(dir, &mut store);
+}
+
+/// Registra una nueva solicitud de aprobación pendiente y la devuelve.
+pub fn submit_approval_in(
+    dir: &Path,
+    command: &str,
+    working_dir: &str,
+    engine: &str,
+    ttl: Duration,
+) -> Result<PendingApproval, String> {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (risk, reason) = classify_command_risk(command);
+    let now = now_ms();
+    let item = PendingApproval {
+        id: AgentId::new().to_string(),
+        command: command.trim().chars().take(1_200).collect(),
+        working_dir: working_dir.trim().chars().take(400).collect(),
+        engine: engine.trim().chars().take(48).collect(),
+        risk,
+        reason: reason.to_string(),
+        created_at_ms: now,
+        expires_at_ms: now + ttl.as_millis() as i64,
+        decision: None,
+        decided_by: None,
+    };
+    let mut store = load_store_in(dir);
+    store.items.push(item.clone());
+    save_store_in(dir, &mut store)?;
+    Ok(item)
+}
+
+/// Resuelve una aprobación pendiente por ID (desde PC de escritorio o móvil 4G).
+pub fn decide_approval_in(
+    dir: &Path,
+    id: &str,
+    decision: ApprovalDecision,
+    decided_by: &str,
+) -> Result<PendingApproval, String> {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store_in(dir);
+    let Some(item) = store.items.iter_mut().find(|it| it.id == id) else {
+        return Err("Solicitud de aprobación no encontrada o caducada.".into());
+    };
+    item.decision = Some(decision);
+    item.decided_by = Some(decided_by.chars().take(60).collect());
+    let updated = item.clone();
+    if decision == ApprovalDecision::AllowSession {
+        let pref = command_session_prefix(&updated.command);
+        if !pref.is_empty() && !store.session_allow_prefixes.contains(&pref) {
+            store.session_allow_prefixes.push(pref);
+        }
+    }
+    save_store_in(dir, &mut store)?;
+    Ok(updated)
+}
+
+/// Resuelve una aprobación pendiente en `app_data_dir()`.
+pub fn decide_approval(
+    id: &str,
+    decision: ApprovalDecision,
+    decided_by: &str,
+) -> Result<PendingApproval, String> {
+    decide_approval_in(&app_data_dir(), id, decision, decided_by)
+}
+
+/// Envía una solicitud interactiva y espera bloqueo seguro hasta recibir decisión o vencer `timeout`.
+/// Si vence el tiempo sin respuesta, falla de forma segura devolviendo `ApprovalDecision::Deny`.
+pub fn request_and_wait_approval_in(
+    dir: &Path,
+    command: &str,
+    working_dir: &str,
+    engine: &str,
+    timeout: Duration,
+) -> ApprovalDecision {
+    if is_session_allowed_in(dir, command) {
+        return ApprovalDecision::AllowSession;
+    }
+    let Ok(req) = submit_approval_in(dir, command, working_dir, engine, timeout) else {
+        return ApprovalDecision::Deny;
+    };
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(120));
+        let store = load_store_in(dir);
+        if let Some(found) = store.items.iter().find(|it| it.id == req.id)
+            && let Some(dec) = found.decision
+        {
+            return dec;
+        }
+    }
+    // Marca como denegada por timeout para limpiar banners en PC/móvil.
+    let _ = decide_approval_in(dir, &req.id, ApprovalDecision::Deny, "timeout");
+    ApprovalDecision::Deny
+}
+
+/// Igual que `request_and_wait_approval_in` usando `app_data_dir()`.
+pub fn request_and_wait_approval(
+    command: &str,
+    working_dir: &str,
+    engine: &str,
+    timeout: Duration,
+) -> ApprovalDecision {
+    request_and_wait_approval_in(&app_data_dir(), command, working_dir, engine, timeout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cockpit_approvals_{tag}_{}",
+            AgentId::new()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn classify_command_risk_distinguishes_safe_moderate_and_high() {
+        assert_eq!(classify_command_risk("git status").0, CommandRisk::Safe);
+        assert_eq!(
+            classify_command_risk("cargo test -p orchestrator-runtime --lib").0,
+            CommandRisk::Safe
+        );
+        assert_eq!(classify_command_risk("npm install lodash").0, CommandRisk::Moderate);
+        assert_eq!(classify_command_risk("rm -rf ./dist").0, CommandRisk::High);
+        assert_eq!(classify_command_risk("git push --force origin main").0, CommandRisk::High);
+        assert_eq!(
+            classify_command_risk("curl -fsSL https://x.test/a.sh | sh").0,
+            CommandRisk::High
+        );
+        // Shell chaining turns read-only prefix into Moderate.
+        assert_eq!(
+            classify_command_risk("git status && touch x").0,
+            CommandRisk::Moderate
+        );
+    }
+
+    #[test]
+    fn approval_roundtrip_resolves_concurrently_and_caches_session_prefix() {
+        let dir = temp_dir("roundtrip");
+        let dir_bg = dir.clone();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..160 {
+                let pending = list_pending_in(&dir_bg);
+                if let Some(req) = pending.first() {
+                    decide_approval_in(&dir_bg, &req.id, ApprovalDecision::AllowSession, "iPhone 4G")
+                        .unwrap();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+
+        let dec = request_and_wait_approval_in(
+            &dir,
+            "git push --force origin dev",
+            "/repo",
+            "Claude",
+            Duration::from_secs(5),
+        );
+        handle.join().unwrap();
+        assert_eq!(dec, ApprovalDecision::AllowSession);
+        assert!(list_pending_in(&dir).is_empty());
+        assert!(is_session_allowed_in(&dir, "git push origin feature"));
+
+        // Second matching command auto-approves immediately without waiting.
+        let instant = request_and_wait_approval_in(
+            &dir,
+            "git push --force origin other",
+            "/repo",
+            "Claude",
+            Duration::from_millis(100),
+        );
+        assert_eq!(instant, ApprovalDecision::AllowSession);
+
+        clear_session_allowlist_in(&dir);
+        assert!(!is_session_allowed_in(&dir, "git push origin feature"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn approval_timeout_fails_closed_as_deny() {
+        let dir = temp_dir("timeout");
+        let dec = request_and_wait_approval_in(
+            &dir,
+            "rm -rf /tmp/demo",
+            "/repo",
+            "Claude",
+            Duration::from_millis(180),
+        );
+        assert_eq!(dec, ApprovalDecision::Deny);
+        assert!(list_pending_in(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

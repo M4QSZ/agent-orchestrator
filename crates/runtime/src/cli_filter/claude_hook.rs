@@ -108,6 +108,17 @@ pub fn build_claude_pre_tool_response(
     }))
 }
 
+/// Construye respuesta `PreToolUse` de denegación explícita para Claude Code.
+pub fn build_claude_pre_tool_deny_response(reason: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason
+        }
+    })
+}
+
 /// Genera un archivo aislado `claude-hooks.json` para `--settings` de Claude Code.
 pub fn ensure_claude_settings_hook() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -127,7 +138,7 @@ pub fn ensure_claude_settings_hook() -> Option<PathBuf> {
                         {
                             "type": "command",
                             "command": cmd_str,
-                            "timeout": 5
+                            "timeout": 100
                         }
                     ]
                 }
@@ -153,6 +164,48 @@ pub fn run_claude_pre_tool_hook() -> i32 {
     let Ok(exe) = std::env::current_exe() else {
         return 0;
     };
+
+    // Aprobación interactiva por comando (PC + móvil 4G) cuando está habilitada.
+    let approval_mode = std::env::var("COCKPIT_INTERACTIVE_APPROVAL")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(approval_mode.as_str(), "1" | "high" | "all")
+        && val
+            .get("tool_name")
+            .and_then(|v| v.as_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("bash"))
+        && let Some(cmd_str) = val
+            .get("tool_input")
+            .and_then(|o| o.get("command"))
+            .and_then(|v| v.as_str())
+    {
+        let (risk, reason) = crate::approvals::classify_command_risk(cmd_str);
+        let needs_prompt = match approval_mode.as_str() {
+            "all" => risk != crate::approvals::CommandRisk::Safe,
+            _ => risk == crate::approvals::CommandRisk::High,
+        };
+        if needs_prompt {
+            let cwd = val
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let dec = crate::approvals::request_and_wait_approval(
+                cmd_str,
+                cwd,
+                "Claude",
+                std::time::Duration::from_secs(90),
+            );
+            if !dec.is_allowed() {
+                let deny = build_claude_pre_tool_deny_response(&format!(
+                    "Comando bloqueado en Cockpit ({reason})."
+                ));
+                println!("{deny}");
+                return 0;
+            }
+        }
+    }
+
     let exe_str = exe.to_string_lossy();
     if let Some(out) = build_claude_pre_tool_response(&val, &exe_str) {
         println!("{out}");

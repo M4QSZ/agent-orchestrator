@@ -63,6 +63,7 @@ mod account_panel;
 mod account_switcher;
 mod accounts_actions;
 mod activity_rows;
+mod approvals_ui;
 mod attachments_diff;
 mod autocomplete;
 mod bridges_actions;

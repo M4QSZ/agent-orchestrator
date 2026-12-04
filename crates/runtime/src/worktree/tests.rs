@@ -175,3 +175,68 @@ fn worktree_bootstrap_copies_env_and_discard_hunk_reverts_only_one_hunk() {
     assert!(after.contains("line 19 EDITED\n"), "after={after:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cockpit_json_runs_create_and_remove_hooks_and_copies_paths_safely() {
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit_json_wt_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    git_output(&dir, &["init", "-b", "main"]).unwrap();
+    git_output(&dir, &["config", "user.email", "test@cockpit.local"]).unwrap();
+    git_output(&dir, &["config", "user.name", "Cockpit Test"]).unwrap();
+    std::fs::write(dir.join(".gitignore"), ".env\nconfig/local.json\n").unwrap();
+    std::fs::write(dir.join("README.md"), "# demo\n").unwrap();
+    git_output(&dir, &["add", "."]).unwrap();
+    git_output(&dir, &["commit", "-m", "init"]).unwrap();
+
+    std::fs::write(dir.join(".env"), "API_MODE=test\n").unwrap();
+    std::fs::write(dir.join("config").join("local.json"), "{\"ok\":true}\n").unwrap();
+    let create_cmd = if cfg!(windows) {
+        "echo hook-ok-%COCKPIT_BASE_BRANCH%> hook_created.txt"
+    } else {
+        "printf 'hook-ok-%s' \"$COCKPIT_BASE_BRANCH\" > hook_created.txt"
+    };
+    let marker_path = dir.join("removed_marker.txt");
+    let remove_cmd = if cfg!(windows) {
+        format!("echo removed> \"{}\"", marker_path.display())
+    } else {
+        format!("printf removed > \"{}\"", marker_path.display())
+    };
+    let cockpit_json = serde_json::json!({
+        "worktree": {
+            "copyEnvFiles": [".env"],
+            "copyPaths": ["config/local.json", "../outside.txt"],
+            "runOnWorktreeCreate": [create_cmd],
+            "runOnWorktreeRemove": [remove_cmd],
+            "timeoutSecs": 30
+        }
+    });
+    std::fs::write(
+        dir.join("cockpit.json"),
+        serde_json::to_string_pretty(&cockpit_json).unwrap(),
+    )
+    .unwrap();
+
+    let wt = create_worktree(&dir, "cockpit-json-test").unwrap();
+    let report = wt.bootstrap_report.as_ref().expect("bootstrap_report");
+    assert_eq!(report.config_path.as_deref(), Some("cockpit.json"));
+    assert!(report.copied_files.contains(&".env".to_string()));
+    assert!(report.copied_files.contains(&"config/local.json".to_string()));
+    assert!(
+        !report.copied_files.iter().any(|p| p.contains("..")),
+        "path traversal must be blocked"
+    );
+    assert_eq!(report.commands.len(), 1);
+    assert!(report.commands[0].ok, "hook failed: {:?}", report.commands[0]);
+    let hook_out = std::fs::read_to_string(wt.worktree_path.join("hook_created.txt")).unwrap();
+    assert!(hook_out.contains("hook-ok-main"), "hook_out={hook_out:?}");
+
+    remove_worktree(&wt, true).unwrap();
+    assert!(marker_path.is_file(), "runOnWorktreeRemove should execute before removal");
+    let _ = std::fs::remove_dir_all(&dir);
+}

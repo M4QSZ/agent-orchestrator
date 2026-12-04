@@ -438,6 +438,18 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         .env
         .iter()
         .any(|(key, value)| key == "COCKPIT_DELEGATE_DEPTH" && value != "0" && !value.is_empty());
+    let has_explicit_approval_env = spec
+        .env
+        .iter()
+        .any(|(key, _)| key == "COCKPIT_INTERACTIVE_APPROVAL")
+        || std::env::var_os("COCKPIT_INTERACTIVE_APPROVAL").is_some();
+    if !has_explicit_approval_env {
+        let mode = match spec.permission_profile {
+            PermissionProfile::AcceptEdits if !is_subagent => "high",
+            _ => "0",
+        };
+        cmd.env("COCKPIT_INTERACTIVE_APPROVAL", mode);
+    }
     if is_subagent {
         cmd.env_remove("COCKPIT_DEDUP_SCOPE");
     } else {

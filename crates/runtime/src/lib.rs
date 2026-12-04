@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod agent_runner;
 pub mod app_settings;
+pub mod approvals;
 pub mod attachments;
 pub mod bridges;
 pub mod cli_filter;

@@ -1,67 +1,14 @@
-//! Ciclo de vida de worktrees: creación con `.env`/setup, merge, PR con `gh` y limpieza.
+//! Ciclo de vida de worktrees: creación con `cockpit.json`/`.env`, merge, PR con `gh` y limpieza.
 
 use std::path::Path;
-use std::process::Command;
 
 use super::WorktreeInfo;
+use super::config::{run_create_hooks, run_remove_hooks};
 use super::git::{current_branch, ensure_exclude_entry, git_output, hidden_cmd, is_git_repo, sanitize_slug};
 
-fn bootstrap_worktree_env_and_setup(repo_root: &Path, wt_dir: &Path) {
-    // 1. Copia archivos `.env*` locales (máx. 64 KiB) para no romper tests en worktrees aislados.
-    const ENV_CANDIDATES: &[&str] = &[".env", ".env.local", ".env.development", ".env.test"];
-    for name in ENV_CANDIDATES {
-        let src = repo_root.join(name);
-        let dst = wt_dir.join(name);
-        if src.is_file()
-            && !dst.exists()
-            && src.metadata().map(|m| m.len() <= 65_536).unwrap_or(false)
-        {
-            let _ = std::fs::copy(&src, &dst);
-        }
-    }
-
-    // 2. Comandos opcionales de preparación definidos en `.cockpit/worktree.json`.
-    let cfg_path = repo_root.join(".cockpit").join("worktree.json");
-    let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
-        return;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return;
-    };
-    let Some(cmds) = val.get("setup_commands").and_then(|v| v.as_array()) else {
-        return;
-    };
-    for cmd_str in cmds.iter().filter_map(|v| v.as_str()).take(3) {
-        let trimmed = cmd_str.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        #[cfg(target_os = "windows")]
-        let mut cmd = {
-            let mut c = Command::new("cmd");
-            c.args(["/C", trimmed]);
-            c
-        };
-        #[cfg(not(target_os = "windows"))]
-        let mut cmd = {
-            let mut c = Command::new("sh");
-            c.args(["-c", trimmed]);
-            c
-        };
-        cmd.current_dir(wt_dir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let _ = cmd.status();
-    }
-}
-
 /// Crea un worktree aislado en `<repo_root>/.cockpit-worktrees/<slug>` sobre `cockpit/<slug>`.
-/// En repos Rust comparte `<repo_root>/target` para evitar duplicar artefactos de compilación.
+/// Ejecuta hooks de `cockpit.json` (`runOnWorktreeCreate` + copia `.env*` / `copyPaths`)
+/// y comparte `<repo_root>/target` en repos Rust para evitar duplicar compilaciones.
 pub fn create_worktree(repo_root: &Path, raw_slug: &str) -> Result<WorktreeInfo, String> {
     let root = is_git_repo(repo_root).ok_or_else(|| "Not a git repository".to_string())?;
     let base_branch = current_branch(&root).unwrap_or_else(|| "main".into());
@@ -77,7 +24,15 @@ pub fn create_worktree(repo_root: &Path, raw_slug: &str) -> Result<WorktreeInfo,
 
     let wt_str = wt_dir.to_string_lossy().into_owned();
     git_output(&root, &["worktree", "add", &wt_str, "-b", &branch])?;
-    bootstrap_worktree_env_and_setup(&root, &wt_dir);
+    let report = run_create_hooks(&root, &wt_dir, &branch, &base_branch);
+    let bootstrap_report = if report.config_path.is_some()
+        || !report.copied_files.is_empty()
+        || !report.commands.is_empty()
+    {
+        Some(report)
+    } else {
+        None
+    };
 
     let shared_cargo_target = root
         .join("Cargo.toml")
@@ -90,6 +45,7 @@ pub fn create_worktree(repo_root: &Path, raw_slug: &str) -> Result<WorktreeInfo,
         branch,
         base_branch,
         shared_cargo_target,
+        bootstrap_report,
     })
 }
 
@@ -139,8 +95,9 @@ pub fn create_pr_with_gh(info: &WorktreeInfo, title: &str) -> Result<String, Str
     }
 }
 
-/// Elimina el directorio del worktree y opcionalmente borra su rama local.
+/// Elimina el directorio del worktree (ejecutando `runOnWorktreeRemove` antes) y opcionalmente borra su rama local.
 pub fn remove_worktree(info: &WorktreeInfo, delete_branch: bool) -> Result<(), String> {
+    run_remove_hooks(&info.repo_root, &info.worktree_path, &info.branch, &info.base_branch);
     let wt_str = info.worktree_path.to_string_lossy().into_owned();
     let _ = git_output(&info.repo_root, &["worktree", "remove", "--force", &wt_str]);
     if info.worktree_path.exists() {

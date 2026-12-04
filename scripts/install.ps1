@@ -33,10 +33,21 @@
         $shim = Join-Path $package 'cockpit.cmd'
         Set-Content -LiteralPath $shim -Encoding Ascii -Value '@start "" "%~dp0orchestrator-ui.exe" %*'
 
+        Get-Process -Name 'orchestrator-ui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+
         if (Test-Path -LiteralPath $installDir) {
             Move-Item -LiteralPath $installDir -Destination $previous
         }
         Move-Item -LiteralPath $package -Destination $installDir
+
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if (-not $userPath) { $userPath = '' }
+        $pathEntries = $userPath -split ';' | Where-Object { $_.Trim() -ne '' }
+        if ($pathEntries -notcontains $installDir) {
+            $newPath = if ($userPath.Trim().Length -gt 0) { "$userPath;$installDir" } else { $installDir }
+            [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        }
 
         $programs = [Environment]::GetFolderPath('Programs')
         New-Item -ItemType Directory -Force -Path $programs | Out-Null
@@ -46,9 +57,8 @@
         $shortcut.WorkingDirectory = $installDir
         $shortcut.Save()
 
-        Write-Host "Installed Cockpit at $installDir. Open Cockpit from the Start menu."
-        Write-Host 'Launch from PowerShell with & "$env:LOCALAPPDATA\Cockpit\cockpit.cmd".'
-        Write-Host "Add $installDir to your user PATH to run cockpit from any terminal."
+        Write-Host "Installed Cockpit at $installDir and added it to your user PATH."
+        Write-Host 'Open Cockpit from the Start menu or run `cockpit` in a new terminal.'
     }
     finally {
         [Net.ServicePointManager]::SecurityProtocol = $securityProtocol

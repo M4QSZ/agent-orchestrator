@@ -459,6 +459,7 @@ impl AgentCockpitApp {
             delegated: Vec::new(),
             agent_timers: orchestrator_runtime::timers::list_timers(None),
             active_processes: Vec::new(),
+            pending_approvals: Vec::new(),
             subagent_cache: HashMap::new(),
             subagent_view: None,
             turn_run_ids: HashMap::new(),
@@ -652,11 +653,31 @@ impl AgentCockpitApp {
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {
             if !has_saved_ws {
-                let status = orchestrator_runtime::updater::inspect_onboarding_status();
-                if !status.agy_installed && !status.claude_installed && !status.codex_installed {
-                    app.simple_mode = true;
-                    app.auto_mode = true;
-                }
+                // First run starts calm & distraction-free (no empty sidebar/dev chrome)
+                // and checks installed CLIs asynchronously off the UI thread.
+                app.simple_mode = true;
+                app.auto_mode = true;
+                app.sidebar_open = false;
+                app.chat_timeline_open = false;
+                cx.spawn(async move |weak_self, cx| {
+                    let status = cx
+                        .background_executor()
+                        .spawn(async { orchestrator_runtime::updater::inspect_onboarding_status() })
+                        .await;
+                    if status.agy_installed || status.claude_installed || status.codex_installed {
+                        let _ = weak_self.update(cx, |this, cx| {
+                            if this.active_modal == Some(ActiveModal::Onboarding)
+                                && this.threads.is_empty()
+                                && this.simple_mode
+                            {
+                                this.simple_mode = false;
+                                this.sidebar_open = true;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
             }
             app.active_modal = Some(ActiveModal::Onboarding);
         }

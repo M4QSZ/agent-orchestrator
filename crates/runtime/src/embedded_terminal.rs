@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use orchestrator_core::AnsiParser;
+use orchestrator_core::{AnsiParser, AnsiStyle, StyledSegment};
 
 const MAX_SCROLLBACK_LINES: usize = 1_200;
 
@@ -22,22 +22,167 @@ pub struct TerminalSnapshot {
     pub working_dir: PathBuf,
     pub running: bool,
     pub lines: Vec<String>,
+    pub styled_lines: Vec<Vec<StyledSegment>>,
     pub detected_urls: Vec<String>,
+    pub rows: u16,
+    pub cols: u16,
 }
 
 struct SharedTermState {
-    lines: VecDeque<String>,
-    partial: String,
+    lines: VecDeque<Vec<StyledSegment>>,
+    partial: Vec<StyledSegment>,
     detected_urls: Vec<String>,
     running: bool,
+    rows: u16,
+    cols: u16,
 }
 
-fn push_clean_line(st: &mut SharedTermState, line: String) {
-    extract_local_urls(&line, &mut st.detected_urls);
-    st.lines.push_back(line);
+fn segments_to_plain(segs: &[StyledSegment]) -> String {
+    let mut out = String::new();
+    for s in segs {
+        out.push_str(&s.text);
+    }
+    out
+}
+
+fn push_styled_char(line: &mut Vec<StyledSegment>, ch: char, style: AnsiStyle) {
+    if let Some(last) = line.last_mut()
+        && last.style == style
+    {
+        last.text.push(ch);
+        return;
+    }
+    line.push(StyledSegment {
+        text: ch.to_string(),
+        style,
+    });
+}
+
+fn pop_styled_char(line: &mut Vec<StyledSegment>) {
+    while let Some(last) = line.last_mut() {
+        if last.text.pop().is_some() {
+            if last.text.is_empty() {
+                line.pop();
+            }
+            return;
+        }
+        line.pop();
+    }
+}
+
+fn push_clean_line(st: &mut SharedTermState, segs: Vec<StyledSegment>) {
+    let plain = segments_to_plain(&segs);
+    extract_local_urls(&plain, &mut st.detected_urls);
+    st.lines.push_back(segs);
     while st.lines.len() > MAX_SCROLLBACK_LINES {
         st.lines.pop_front();
     }
+}
+
+fn push_plain_line(st: &mut SharedTermState, line: String) {
+    let segs = if line.is_empty() {
+        Vec::new()
+    } else {
+        vec![StyledSegment {
+            text: line,
+            style: AnsiStyle::default(),
+        }]
+    };
+    push_clean_line(st, segs);
+}
+
+/// Procesa un fragmento crudo de salida PTY/shell preservando colores ANSI SGR,
+/// sobrescritura de barras de progreso (`\r`) y secuencias VT100 de limpieza (`ESC[2J`, `ESC[2K`).
+fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chunk: &str) {
+    let bytes = chunk.as_bytes();
+    let mut i = 0usize;
+    let mut seg_start = 0usize;
+
+    let flush_span = |st: &mut SharedTermState, parser: &mut AnsiParser, span: &str| {
+        if span.is_empty() {
+            return;
+        }
+        // Split around bare '\r' so progress bars overwrite the current line cleanly
+        // without clobbering '\r\n' line endings.
+        let mut cursor = 0usize;
+        let sb = span.as_bytes();
+        while cursor < sb.len() {
+            if let Some(rel_cr) = span[cursor..].find('\r') {
+                let cr_pos = cursor + rel_cr;
+                let before = &span[cursor..cr_pos];
+                for seg in parser.parse_chunk(before) {
+                    for ch in seg.text.chars() {
+                        match ch {
+                            '\n' => {
+                                let finished = std::mem::take(&mut st.partial);
+                                push_clean_line(st, finished);
+                            }
+                            '\x08' => pop_styled_char(&mut st.partial),
+                            other => push_styled_char(&mut st.partial, other, seg.style),
+                        }
+                    }
+                }
+                if sb.get(cr_pos + 1) == Some(&b'\n') {
+                    let finished = std::mem::take(&mut st.partial);
+                    push_clean_line(st, finished);
+                    cursor = cr_pos + 2;
+                } else {
+                    st.partial.clear();
+                    cursor = cr_pos + 1;
+                }
+            } else {
+                for seg in parser.parse_chunk(&span[cursor..]) {
+                    for ch in seg.text.chars() {
+                        match ch {
+                            '\n' => {
+                                let finished = std::mem::take(&mut st.partial);
+                                push_clean_line(st, finished);
+                            }
+                            '\x08' => pop_styled_char(&mut st.partial),
+                            other => push_styled_char(&mut st.partial, other, seg.style),
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    };
+
+    while i < bytes.len() {
+        if bytes[i] == 0x1B && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < bytes.len() && !(0x40..=0x7E).contains(&bytes[j]) {
+                j += 1;
+            }
+            if j < bytes.len() {
+                let final_b = bytes[j];
+                let params = chunk.get(i + 2..j).unwrap_or("");
+                if final_b == b'J' && matches!(params, "2" | "3") {
+                    flush_span(st, parser, &chunk[seg_start..i]);
+                    st.lines.clear();
+                    st.partial.clear();
+                    i = j + 1;
+                    seg_start = i;
+                    continue;
+                }
+                if final_b == b'K' && matches!(params, "" | "0" | "2") {
+                    flush_span(st, parser, &chunk[seg_start..i]);
+                    if params == "2" {
+                        st.partial.clear();
+                    }
+                    i = j + 1;
+                    seg_start = i;
+                    continue;
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    flush_span(st, parser, &chunk[seg_start..]);
+    let cur_preview = segments_to_plain(&st.partial);
+    extract_local_urls(&cur_preview, &mut st.detected_urls);
 }
 
 fn spawn_stream_reader<R: Read + Send + 'static>(
@@ -57,26 +202,8 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let chunk = String::from_utf8_lossy(&buf[..n]);
-                        let segs = parser.parse_chunk(&chunk);
                         let mut st = state_bg.lock().unwrap_or_else(|e| e.into_inner());
-                        for seg in segs {
-                            for ch in seg.text.chars() {
-                                match ch {
-                                    '\n' => {
-                                        let finished = std::mem::take(&mut st.partial);
-                                        let clean = finished.trim_end_matches('\r').to_string();
-                                        push_clean_line(&mut st, clean);
-                                    }
-                                    '\r' => {}
-                                    '\x08' => {
-                                        st.partial.pop();
-                                    }
-                                    other => st.partial.push(other),
-                                }
-                            }
-                        }
-                        let cur_preview = st.partial.clone();
-                        extract_local_urls(&cur_preview, &mut st.detected_urls);
+                        ingest_terminal_chunk(&mut st, &mut parser, &chunk);
                         drop(st);
                         rev_bg.fetch_add(1, Ordering::Relaxed);
                     }
@@ -84,7 +211,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
             }
             if mark_stopped_on_eof {
                 if let Ok(mut st) = state_bg.lock() {
-                    if !st.partial.trim().is_empty() {
+                    if !segments_to_plain(&st.partial).trim().is_empty() {
                         let rest = std::mem::take(&mut st.partial);
                         push_clean_line(&mut st, rest);
                     }
@@ -184,9 +311,11 @@ impl EmbeddedTerminal {
 
         let state = Arc::new(Mutex::new(SharedTermState {
             lines: VecDeque::with_capacity(256),
-            partial: String::new(),
+            partial: Vec::new(),
             detected_urls: Vec::new(),
             running: true,
+            rows: 32,
+            cols: 110,
         }));
         let revision = Arc::new(AtomicU64::new(1));
 
@@ -252,9 +381,11 @@ impl EmbeddedTerminal {
 
         let state = Arc::new(Mutex::new(SharedTermState {
             lines: VecDeque::with_capacity(256),
-            partial: String::new(),
+            partial: Vec::new(),
             detected_urls: Vec::new(),
             running: true,
+            rows: 32,
+            cols: 110,
         }));
         let revision = Arc::new(AtomicU64::new(1));
 
@@ -300,7 +431,7 @@ impl EmbeddedTerminal {
         #[cfg(windows)]
         {
             if let Ok(mut st) = self.state.lock() {
-                push_clean_line(&mut st, format!("PS> {line}"));
+                push_plain_line(&mut st, format!("PS> {line}"));
             }
             self.revision.fetch_add(1, Ordering::Relaxed);
             self.write_input(&format!("{line}\r\n"))
@@ -308,6 +439,30 @@ impl EmbeddedTerminal {
         #[cfg(not(windows))]
         {
             self.write_input(&format!("{line}\n"))
+        }
+    }
+
+    /// Redimensiona la PTY viva (columnas y filas) sin reiniciar la shell.
+    pub fn resize(&self, rows: u16, cols: u16) {
+        let rows = rows.clamp(8, 200);
+        let cols = cols.clamp(30, 320);
+        if let Ok(mut st) = self.state.lock() {
+            if st.rows == rows && st.cols == cols {
+                return;
+            }
+            st.rows = rows;
+            st.cols = cols;
+        }
+        #[cfg(not(windows))]
+        if let Ok(master_guard) = self.master.lock()
+            && let Some(ref master) = *master_guard
+        {
+            let _ = master.resize(portable_pty::PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
         }
     }
 
@@ -321,7 +476,7 @@ impl EmbeddedTerminal {
                 .and_then(|g| g.as_ref().map(|c| c.id()));
             let killed = pid_opt.map(kill_shell_descendants).unwrap_or(0);
             if let Ok(mut st) = self.state.lock() {
-                push_clean_line(
+                push_plain_line(
                     &mut st,
                     if killed > 0 {
                         "^C (proceso detenido)".into()
@@ -351,15 +506,22 @@ impl EmbeddedTerminal {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cap = tail_lines.clamp(20, MAX_SCROLLBACK_LINES);
         let skip = st.lines.len().saturating_sub(cap);
-        let mut lines: Vec<String> = st.lines.iter().skip(skip).cloned().collect();
-        if !st.partial.trim().is_empty() {
-            lines.push(st.partial.clone());
+        let mut styled_lines: Vec<Vec<StyledSegment>> = st.lines.iter().skip(skip).cloned().collect();
+        if !segments_to_plain(&st.partial).trim().is_empty() {
+            styled_lines.push(st.partial.clone());
         }
+        let lines = styled_lines
+            .iter()
+            .map(|segs| segments_to_plain(segs))
+            .collect();
         TerminalSnapshot {
             working_dir: self.working_dir.clone(),
             running: st.running,
             lines,
+            styled_lines,
             detected_urls: st.detected_urls.clone(),
+            rows: st.rows,
+            cols: st.cols,
         }
     }
 
@@ -460,6 +622,32 @@ mod tests {
             term.snapshot(40).lines
         );
         term.shutdown();
+    }
+
+    #[test]
+    fn vt100_ingestion_preserves_ansi_colors_handles_cr_progress_and_clear_screen() {
+        let mut st = SharedTermState {
+            lines: VecDeque::new(),
+            partial: Vec::new(),
+            detected_urls: Vec::new(),
+            running: true,
+            rows: 32,
+            cols: 110,
+        };
+        let mut parser = AnsiParser::new();
+
+        // Styled ANSI line + carriage-return progress overwrite
+        ingest_terminal_chunk(&mut st, &mut parser, "\x1b[32mPASS\x1b[0m build\r\n");
+        ingest_terminal_chunk(&mut st, &mut parser, "Progress 10%\rProgress 100%\n");
+        assert_eq!(st.lines.len(), 2);
+        assert_eq!(segments_to_plain(&st.lines[0]), "PASS build");
+        assert_eq!(st.lines[0][0].style.fg, Some(orchestrator_core::AnsiColor::Green));
+        assert_eq!(segments_to_plain(&st.lines[1]), "Progress 100%");
+
+        // ESC[2J clears screen
+        ingest_terminal_chunk(&mut st, &mut parser, "\x1b[2JFresh screen\n");
+        assert_eq!(st.lines.len(), 1);
+        assert_eq!(segments_to_plain(&st.lines[0]), "Fresh screen");
     }
 }
 

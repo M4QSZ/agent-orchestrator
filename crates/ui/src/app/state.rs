@@ -135,6 +135,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) delegated: Vec<orchestrator_runtime::coordination::ActiveSession>,
     pub(in crate::app) agent_timers: Vec<orchestrator_runtime::timers::AgentTimer>,
     pub(in crate::app) active_processes: Vec<orchestrator_runtime::resource_guard::ActiveTerminalProcess>,
+    /// Solicitudes interactivas de aprobación por comando (PC + móvil 4G).
+    pub(in crate::app) pending_approvals: Vec<orchestrator_runtime::approvals::PendingApproval>,
     /// Last known state of every sub-agent seen this session (kept after it finishes).
     pub(in crate::app) subagent_cache: HashMap<String, orchestrator_runtime::coordination::ActiveSession>,
     /// Sub-agent shown in the right panel (run_id).

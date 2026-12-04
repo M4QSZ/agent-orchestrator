@@ -353,6 +353,19 @@
     <button id="attnClose" type="button" class="mini-btn">OK</button>
   </div>
 
+  <div id="approvalBar" class="attn-bar hide" role="alert" style="flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <strong id="approvalTitle" style="font-size:12px">Aprobación requerida</strong>
+      <span id="approvalMeta" style="font-size:11px;opacity:.78"></span>
+    </div>
+    <code id="approvalCmd" style="display:block;font-size:11px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.22);white-space:pre-wrap;word-break:break-all"></code>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+      <button id="approvalDeny" type="button" class="mini-btn" style="color:var(--red)">Denegar</button>
+      <button id="approvalSession" type="button" class="mini-btn">Permitir sesión</button>
+      <button id="approvalAllow" type="button" class="mini-btn" style="background:var(--fg);color:var(--bg);font-weight:600">Permitir una vez</button>
+    </div>
+  </div>
+
   <main id="pairView" class="pair">
     <div class="pair-spacer"></div>
     <div class="pair-brand">
@@ -865,6 +878,27 @@ function render(){
   if(state.pace){ $("aiPillPace").textContent=state.pace; $("aiPillPace").classList.remove("hide"); }
   else { $("aiPillPace").classList.add("hide"); }
   updateComposerButtons();
+
+  /* Interactive command approval banner (PC + mobile 4G) */
+  const approvals=Array.isArray(state.pending_approvals)?state.pending_approvals:[];
+  const ab=$("approvalBar");
+  if(approvals.length){
+    const ap=approvals[0];
+    ab.classList.remove("hide");
+    ab.classList.toggle("err", ap.risk==="high");
+    $("approvalTitle").textContent="Aprobar comando ("+(ap.risk==="high"?"ALTO RIESGO":"MEDIO")+")"+(approvals.length>1?" · "+approvals.length+" pendientes":"");
+    $("approvalMeta").textContent=[ap.engine, ap.reason].filter(Boolean).join(" · ");
+    $("approvalCmd").textContent=ap.command||"";
+    const sendDec=async(dec)=>{
+      await api("/v1/approvals/decide",{id:ap.id,decision:dec});
+      await poll(true);
+    };
+    $("approvalAllow").onclick=()=>sendDec("allow_once");
+    $("approvalSession").onclick=()=>sendDec("allow_session");
+    $("approvalDeny").onclick=()=>sendDec("deny");
+  } else {
+    ab.classList.add("hide");
+  }
 
   /* Attention bar */
   const attn=cur&&cur.needs_attention||"";

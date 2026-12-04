@@ -10,4 +10,16 @@ cask "cockpit" do
   depends_on arch: :arm64
 
   app "Cockpit.app"
+  binary "#{appdir}/Cockpit.app/Contents/MacOS/Cockpit", target: "cockpit"
+
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{appdir}/Cockpit.app"],
+                   sudo: false
+  end
+
+  zap trash: [
+    "~/Library/Application Support/agent-orchestrator",
+    "~/Library/Saved Application State/com.cockpit.desktop.savedState",
+  ]
 end
