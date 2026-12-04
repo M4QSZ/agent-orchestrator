@@ -2,7 +2,7 @@
   "name": "cockpit-agent-orchestrator",
   "private": true,
   "type": "module",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Cockpit multi-platform workspace preview server for AI Studio",
   "scripts": {
     "dev": "node scripts/dev-preview-server.mjs",

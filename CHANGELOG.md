@@ -2,6 +2,19 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.2] - 2026-12-03
+
+### Added
+- **Interactive Command Approvals (PC + 4G Mobile):** High-risk shell commands can be approved once, allowed for the session, or denied live from Desktop or the 4G companion web/mobile client.
+- **`cockpit.json` Worktree Lifecycle Hooks:** Portable per-repo `.env`/path copying and `runOnWorktreeCreate` / `runOnWorktreeRemove` hooks with path-traversal protection.
+- **ANSI/VT100 Embedded Terminal v1:** Colored ANSI spans, carriage-return progress updates, clear-screen sequences, and live PTY resize.
+- **Clean First-Run UX & Distribution Templates:** Streamlined onboarding/welcome screen, updated 1-line installers (`install.sh` / `install.ps1`), Homebrew Cask (`scripts/homebrew/cockpit.rb`), and WinGet manifest (`scripts/winget/M4QSZ.Cockpit.yaml`).
+
+## [0.2.1] - 2026-12-03
+
+### Fixed
+- **macOS Startup Deadlock:** Avoided `gpui_ce_macos 0.3.0` startup deadlock on Apple Silicon.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added
