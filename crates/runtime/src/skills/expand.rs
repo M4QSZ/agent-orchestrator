@@ -18,7 +18,9 @@ pub fn expand_skills_in_prompt_scoped(
     working_dir: &Path,
     dedup_scope: Option<&str>,
 ) -> String {
-    if !prompt.contains('/') {
+    let has_slash = prompt.contains('/');
+    let auto_matches = super::builtins::auto_detect_builtin_skills(prompt);
+    if !has_slash && auto_matches.is_empty() {
         return prompt.to_string();
     }
     static SKILL_DEDUP: std::sync::OnceLock<
@@ -29,10 +31,15 @@ pub fn expand_skills_in_prompt_scoped(
     let skills = discover_skills(working_dir);
     let mut blocks = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut rewritten = String::with_capacity(prompt.len());
+    let mut rewritten = if has_slash {
+        String::with_capacity(prompt.len())
+    } else {
+        prompt.to_string()
+    };
     let mut fenced = false;
 
-    for line in prompt.split_inclusive('\n') {
+    if has_slash {
+        for line in prompt.split_inclusive('\n') {
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
             rewritten.push_str(line);
@@ -107,6 +114,54 @@ pub fn expand_skills_in_prompt_scoped(
             }
             rewritten.push_str(part);
         }
+        }
+    }
+
+    // Auto-activación `$0` por dominio (deduplicada por sesión `--resume`, máx 3 bloques totales).
+    for auto_name in auto_matches {
+        if blocks.len() >= 3 {
+            break;
+        }
+        if !seen.insert(auto_name.to_string()) {
+            continue;
+        }
+        let already_loaded = scope_key.is_some_and(|sc| {
+            let cache = SKILL_DEDUP.get_or_init(Default::default);
+            let mut map = cache.lock().unwrap();
+            let key = (sc.to_string(), format!("builtin:{auto_name}"));
+            if map.contains_key(&key) {
+                true
+            } else {
+                if map.len() > 256 {
+                    map.clear();
+                }
+                map.insert(key, (0, 1));
+                false
+            }
+        });
+        if already_loaded {
+            continue;
+        }
+        if let Some(skill) = skills
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(auto_name))
+            && let Ok(text) = std::fs::read_to_string(&skill.path)
+        {
+            let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+            let base = skill
+                .path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            blocks.push(format!(
+                "### Skill: {} (auto-activated · folder: `{base}`)\n{body}",
+                skill.name
+            ));
+        } else if let Some(body) = super::builtins::builtin_skill_body(auto_name) {
+            blocks.push(format!(
+                "### Skill: {auto_name} (Cockpit auto-skill)\n{body}"
+            ));
+        }
     }
 
     if blocks.is_empty() {
@@ -121,9 +176,10 @@ pub fn expand_skills_in_prompt_scoped(
 
 /// Carga el bloque formateado de instrucciones de una skill por nombre sin emitir comandos `/`.
 pub fn expand_named_skill(skill_name: &str, working_dir: &Path) -> Option<String> {
+    let resolved = super::builtins::canonical_builtin_name(skill_name).unwrap_or(skill_name);
     let skill = discover_skills(working_dir)
         .into_iter()
-        .find(|s| s.name.eq_ignore_ascii_case(skill_name))?;
+        .find(|s| s.name.eq_ignore_ascii_case(skill_name) || s.name.eq_ignore_ascii_case(resolved))?;
     if let Ok(text) = std::fs::read_to_string(&skill.path) {
         let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
         let base = skill

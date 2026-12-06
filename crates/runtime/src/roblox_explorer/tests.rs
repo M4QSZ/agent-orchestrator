@@ -70,3 +70,12 @@ fn parses_inspect_instance_and_formats_compact_snippet() {
     assert!(snippet.contains("Anchored=true"));
     assert!(snippet.contains("Zone=M07"));
 }
+
+#[test]
+fn ui_audit_script_includes_mobile_safe_zone_and_gamepad_checks() {
+    let luau = build_ui_audit_luau(None, 44).expect("ui audit script");
+    assert!(luau.contains("gamepad_not_selectable"));
+    assert!(luau.contains("top_bar_safe_zone"));
+    assert!(luau.contains("small_tap_target"));
+    assert!(luau.contains("missing_aspect_or_scale"));
+}

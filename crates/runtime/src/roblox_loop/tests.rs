@@ -63,6 +63,24 @@ end)
     assert!(pro_rules.iter().any(|r| r == "remote_nan_or_range_risk"));
     assert!(pro_rules.iter().any(|r| r == "datastore_raw_no_session_lock"));
     assert!(pro_rules.iter().any(|r| r == "remote_fire_in_heartbeat"));
+
+    let economy_bad = r#"
+local ds = game:GetService("DataStoreService"):GetDataStore("Wallet")
+game.Players.PlayerRemoving:Connect(function(plr)
+    pcall(function() ds:SetAsync(plr.UserId, 100) end)
+end)
+MarketplaceService.ProcessReceipt = function(receipt)
+    giveRobuxItem(receipt.PlayerId)
+    return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+"#;
+    let eco_rules: Vec<String> = audit_luau_source("src/Server/Monetization.server.luau", economy_bad)
+        .into_iter()
+        .map(|f| f.rule)
+        .collect();
+    assert!(eco_rules.iter().any(|r| r == "datastore_raw_set_async"));
+    assert!(eco_rules.iter().any(|r| r == "process_receipt_not_idempotent"));
+    assert!(eco_rules.iter().any(|r| r == "datastore_missing_bind_to_close"));
 }
 
 #[test]

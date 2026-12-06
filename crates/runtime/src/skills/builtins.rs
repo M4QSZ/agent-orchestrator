@@ -110,6 +110,323 @@ Usa este flujo siempre que el usuario quiera conectar WhatsApp, revisar chats/pe
 4. **Rate-limit anti-ban:** respeta el cupo horario (`max_outbound_per_hour`) y evita spam.
 "#;
 
+const BLENDER_3D_BODY: &str = r#"# Blender 3D Studio (Blender 5.x + MCP Live :9876 + `cockpit_blender_audit` + Playbook 3D)
+
+Usa este flujo siempre que el usuario quiera modelar, texturizar, animar, riggear, auditar, optimizar o exportar assets 3D en **Blender** (incluyendo assets para Roblox, Unity, Godot o renders).
+
+## 1. Matriz de decisión (OBLIGATORIO antes de modelar)
+- **Orgánico / esculpido** (mascotas, criaturas, personajes estilizados, estatuas, árboles, rocas héroe):
+  - **1) Cloud Image-to-3D → Polish Blender** (`$0` / `0` GPU local):
+    `uv run --with gradio_client python scripts/blender/cloud_image_to_3d.py <img.png> <out.glb> --min-tier A --render-dir <views>`
+  - **NUNCA** modeles orgánicos complejos desde 0 con `bpy` puro (quema 20–40 turnos y queda peor).
+- **Orgánico con brillo `Neon`** (ojos, gemas, auras): base Image-to-3D + piezas `Neon` limpias aparte superpuestas (**NUNCA** cortes caras de una malla decimada AI).
+- **Hard-surface / mecánico / arquitectura / vehículos / muebles / cofres / armas con piezas móviles:**
+  - **Desde 0 paramétrico** con `cockpit_blender_audit` (`spawn_kit`, `mesh_op` bevel/boolean/mirror, `place_relative`, `articulate`, `polish`, `pbr_fetch`).
+  - **NUNCA** uses Image-to-3D para edificios, autos, armas mecánicas o piezas con pivotes móviles (genera sopa de triángulos `quad_pct: 0%`).
+- **Trazados urbanos / calles / rotondas / estadios:** diseña primero el trazado 2D exacto con `shapely` + `matplotlib` + `trimesh` (0 solapes) antes de extruir en Blender; usa props CC0 (`pbr_fetch` Poly Haven, Quaternius, `Blosm`) en vez de cajas.
+
+## 2. Flujo de trabajo en vivo (NO saltar pasos)
+1. **Conectar y planificar:** llama `cockpit_blender_audit(mode:'ensure_mcp')` (verifica Blender `:9876`) y, si el asset es complejo, `plan_3d` / `art_style`.
+2. **Checkpoint obligatorio:** guarda `cockpit_blender_audit(mode:'checkpoint')` antes de booleans, decimate, baking o refactors grandes (`undo` revierte en 1 paso).
+3. **Construir y posicionar con medidas reales:** usa `spawn_kit`, `mesh_op`, `place_relative`, `scene_measure` y `pbr_fetch` (caché CC0 Poly Haven) en vez de coordenadas a ciegas.
+4. **Inspección visual barata (ahorra 6× vision tokens):** usa `cockpit_blender_audit(mode:'contact_sheet')` o `quad_view` / `topology_xray` (1 imagen 2×3) en lugar de tomar 6 capturas sueltas.
+5. **QA + Rig + Export:** corre `audit` -> `polish` -> `lods` (y `setup_ik` / `retarget_r15` / `cage_atlas` si es personaje o ropa) antes de exportar `.glb`/`.fbx`.
+
+## 3. Reglas técnicas críticas (Blender 5.x & `.glb`/Roblox)
+- **Puente exclusivo:** respeta `host_limits.max_parallel_heavy_3d = 1` (máximo 1 subagente renderizando/editando Blender a la vez).
+- **Límites `.glb` Roblox:** `<=10,000` tris/mesh, `<=175` MeshParts, `<20 MB`, `<=2048` studs, pivote en `Z=0`, sin islas flotantes, sin normales invertidas ni caras non-manifold (`all_pass: true`).
+- **Blender 5.x:** usa sockets actuales de `Principled BSDF` (`Base Color`, `Roughness`, `Metallic`, `Specular IOR Level`, `Emission Color`, `Emission Strength`) y EEVEE Next.
+"#;
+
+const ROBLOX_STUDIO_BODY: &str = r#"# Roblox Studio Pro (Explorer en Vivo + `cockpit_roblox_audit` $0 + `/verify-play`)
+
+Usa este flujo siempre que el usuario quiera crear, editar, depurar, optimizar o auditar un juego o UI en **Roblox Studio** (Luau, Remotes, GUI, física, rendimiento, mapas o assets `.glb`).
+
+## 1. Diagnóstico `$0` primero (ANTES de capturas o ediciones ciegas)
+- Usa `cockpit_roblox_audit` antes de gastar tokens en screenshots:
+  - `deps_graph`: mapa de `ModuleScript`s, `RemoteEvent`/`RemoteFunction` huérfanos y ciclos.
+  - `ui_audit`: solapes, clipping, texto ilegible, `UDim2` offset vs scale y zonas seguras sin capturas.
+  - `perf_check`: memoria, scripts calientes, partes sin anclar, draw calls y colisiones.
+  - `audit` (14 reglas Luau/seguridad), `toolchain`, `lune`, `rojo`, `level_gen`, `vfx_flipbook`, `sfx_variants`, `pack_sprites`.
+
+## 2. Reglas exactas de MCP `roblox-studio` (NO romper)
+- **NUNCA** edites un `.rbxlx` en disco esperando que Studio lo recargue: aplica cambios en vivo con `execute_luau` + `save_place`.
+- **Firmas exactas:**
+  - `start_stop_play(is_start: bool, studio_id)` (NO `mode`).
+  - `execute_luau(code, datamodel_type: "Edit"|"Client"|"Server", studio_id)` (NO `script`).
+  - `script_read(target_file: "game....", studio_id)`.
+- **Estados `Edit` vs `Play`:** verifica `get_studio_state` antes de editar (`Edit` no tiene `Client`/`Server`; `Play` no tiene `Edit` — haz `start_stop_play(false)` primero). Si `studio_id` cae, refresca con `list_roblox_studios`.
+- **Open Cloud:** si `open_cloud_invoke` falla por falta de token/scope, NO reintentes en bucle — usa `execute_luau` / `insert_asset` local.
+- **Puente exclusivo:** máximo 1 subagente operando sobre Roblox Studio a la vez.
+
+## 3. Bucle `/verify-play` obligatorio tras cambios de gameplay o UI
+1. Edita en `Edit` (`execute_luau` / `multi_edit`).
+2. Arranca prueba: `start_stop_play(is_start: true, studio_id)`.
+3. Inspecciona en vivo: `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)`.
+4. Detén prueba: `start_stop_play(is_start: false, studio_id)`.
+5. Corrige errores en `Edit` y guarda con `save_place`.
+
+## 4. Calidad Luau, Mundo & Assets 3D
+- **Luau moderno:** usa `--!strict`, `task.wait`/`task.spawn`/`task.delay` (nunca `wait()`/`spawn()` obsoletos), limpia conexiones/tweens con `Trove`/`Janitor` y valida todo `RemoteEvent`/`RemoteFunction` en `ServerScriptService`.
+- **Mundo e iluminación:** configura `Lighting` (`Future`/`ShadowMap`), `Atmosphere`, `Bloom`/`ColorCorrection` y `StreamingEnabled` + `ModelStreamingMode` para FPS estables en móvil.
+- **UI responsiva:** prioriza `Scale` + `UIAspectRatioConstraint` / `UIListLayout` / `UIPadding` (ver skill `roblox-ui`).
+- **Mallas `.glb`:** `<=175` MeshParts, `<=10,000` tris/mesh, `<20 MB`, `<=2048` studs; para brillo `Neon` real usa `Part`/`MeshPart` con `Enum.Material.Neon`.
+"#;
+
+const ROBLOX_UI_BODY: &str = r#"# Roblox UI Pro (HUDs · Tiendas · Menús · Móvil/PC/Consola)
+
+Usa este flujo al crear, rediseñar o auditar interfaces (`ScreenGui`, HUDs, inventarios, tiendas, diálogos, menús) en **Roblox Studio**.
+
+## 1. Auditoría `$0` antes de capturas
+- Corre **`cockpit_roblox_audit(mode:'ui_audit')`** (detecta solapes, texto ilegible, `UDim2` offset fijo, falta de `IgnoreGuiInset`, botones táctiles `<44px`, ausencia de `UIAspectRatioConstraint` y falta de `Selectable` para Gamepad).
+- Para iconos/spritesheets usa `cockpit_roblox_audit(mode:'pack_sprites')`; si vienen de Figma, lee tokens reales con el puente `figma`.
+
+## 2. Reglas de layout responsive (NO romper en móvil/consola)
+- **Escala relativa:** usa `Scale` + `UIAspectRatioConstraint` / `UIScale` + `UIListLayout` / `UIGridLayout` / `UIPadding` en lugar de píxeles fijos (`Offset`).
+- **Safe-zone móvil (notch/barra):** configura `ScreenGui.ScreenInsets` / `IgnoreGuiInset` correctamente y deja botones táctiles `>=44px` con buen contraste.
+- **Consola / Gamepad:** marca botones interactivos con `Selectable = true` y define navegación limpia (`NextSelection*` o `GuiService.SelectedObject`).
+- **Estado y limpieza:** evita `Instance.new` espagueti; usa UI reactiva (`Fusion` / `Vide` / `React-Lua`) o módulos limpios que cancelen `TweenService` y desconecten eventos al cerrar/destruir.
+"#;
+
+const ROBLOX_BACKEND_BODY: &str = r#"# Roblox Backend Seguro (Anti-Exploit · Remotes · DataStore · Robux)
+
+Usa este flujo al implementar `RemoteEvent`/`RemoteFunction`, inventario, progresión, `DataStore`/`ProfileStore` o compras de Robux (`MarketplaceService`).
+
+## 1. Seguridad & Networking (100% Server-Authoritative)
+- **NUNCA confíes en el cliente:** el cliente solo envía *intención* (ej. `"BuyItem", itemId`); el servidor calcula precio, daño, cooldown, distancia y permisos.
+- **Valida cada `OnServerEvent` / `OnServerInvoke`:** comprueba `typeof(arg)`, rangos numéricos (`arg == arg` para rechazar `NaN`, `math.isfinite`), pertenencia/distancia y **rate-limit por `player.UserId`**.
+- Corre `cockpit_roblox_audit(mode:'audit')` y `deps_graph` para detectar Remotes huérfanos o handlers sin validación.
+
+## 2. Persistencia segura (`DataStore` / `ProfileStore`)
+- **NUNCA uses `SetAsync` crudo** para datos de jugador (causa pérdida de datos y duping entre servidores).
+- Usa **`ProfileStore`** (o `UpdateAsync` con session-locking), guarda en `PlayerRemoving` y añade `game:BindToClose(...)`, versioning/migración de esquema y `MemoryStoreService` para colas/matchmaking efímeros.
+
+## 3. Monetización Robux (`MarketplaceService`)
+- **`ProcessReceipt` 100% idempotente:** guarda `receiptInfo.PurchaseId` en el perfil del jugador antes de devolver `Enum.ProductPurchaseDecision.PurchaseGranted`; si el guardado falla, devuelve `NotProcessedYet` (nunca cobres sin entregar ni entregues doble).
+- Cachea checks de `UserOwnsGamePassAsync` por sesión y balancea la economía evitando pay-to-win abusivo.
+"#;
+
+const BLENDER_PBR_EXPORT_BODY: &str = r#"# Blender PBR, Retopo, UV & Geometry Nodes -> Roblox `.glb`
+
+Usa este flujo cuando un modelo en Blender se vea gris/plano en Roblox, tenga texturas estiradas, supere los 10k tris o use Geometry Nodes / materiales procedurales.
+
+## 1. Por qué sale gris en Roblox (y cómo arreglarlo)
+- Los nodos procedurales de Blender (`Noise`, `Musgrave`, `ColorRamp`, `Shader Mix`) **NO viajan en `.glb`**.
+- Haz **bake PBR** (high→low o procedural→image) a `512` o `1024` px: `Base Color` (Albedo), `Normal` (OpenGL/DirectX según destino), `Roughness` y `Metallic` listos para `SurfaceAppearance` en Roblox (usa `cockpit_blender_audit(mode:'pbr_fetch')` o `cage_atlas` / `polish`).
+
+## 2. Retopología, UVs y Geometry Nodes limpios
+- **Geometry Nodes:** aplica **`Realize Instances`** y convierte a mesh limpio antes de exportar `.glb` (verifica que el conteo total siga `<=10,000` tris por MeshPart y `<=175` MeshParts).
+- **UVs:** marca seams lógicos, evita UVs solapadas en mapas bakeados y mantén *texel density* uniforme.
+- **Escala y pivote Roblox:** aplica escala (`Ctrl+A` Apply Scale/Rotation), respeta `1 stud = 0.28 m`, pivote en el suelo (`Z=0`), normales hacia afuera y sin caras non-manifold.
+- Verifica siempre con `cockpit_blender_audit(mode:'topology_xray')` + `audit` + `lods` + `contact_sheet` antes de exportar.
+"#;
+
+const SYSTEMATIC_DEBUGGING_BODY: &str = r#"# Systematic Debugging (4 Fases · Cero Parches a Ciegas)
+
+Usa este flujo ante cualquier bug, test fallido, crash, comportamiento raro o regresión. **PROHIBIDO** aplicar parches aleatorios antes de confirmar la causa raíz.
+
+## Fase 1 — Aislar causa raíz (Evidencia primero)
+1. Lee el error/stacktrace completo y reproduce el fallo de forma determinista (test mínimo o comando exacto).
+2. Usa `fs_fast_context` / `fs_read_range(symbol)` para inspeccionar el flujo real (sin adivinar).
+3. Si el bug apareció entre commits, usa **`cockpit_git_bisect`** para localizar el commit culpable en O(log N).
+4. Si falta visibilidad en runtime, inyecta sondas limpias con **`cockpit_debug_probes`** (`__COCKPIT_PROBE__`) y **límpialas siempre** al terminar.
+
+## Fase 2 — Patrón y alcance
+- Busca si el mismo bug/invariante roto se repite en otros archivos (`fs_search` / `cockpit_lsp`).
+- Comprueba supuestos de plataforma (Windows `0x0800_0000` vs Unix/macOS, rutas, UTF-8, async/race conditions, caché).
+
+## Fase 3 — Hipótesis y fix mínimo
+- Enuncia 1 hipótesis clara ("falla porque X produce Y en archivo:línea").
+- Escribe o ajusta un **test que falle antes del fix** (red) y aplica el cambio más pequeño y limpio que ataque la causa raíz, no el síntoma.
+
+## Fase 4 — Verificación y freno de seguridad
+- Corre los tests afectados (`cockpit_rts` o `cargo test` / suite del proyecto) y confirma salida real verde (green).
+- **Regla de 3 intentos:** si 3 intentos de fix fallan seguidos, **DETENTE** — no hagas un 4º parche; revisa la arquitectura o pregunta al usuario con la evidencia recolectada.
+"#;
+
+const FRONTEND_DESIGN_BODY: &str = r#"# Frontend Design 2026 (UI de Producción · Cero "AI Slop")
+
+Usa este flujo al diseñar o rediseñar interfaces web, apps, dashboards o landing pages.
+
+## 1. Dirección visual intencional (NO genérico)
+- Define antes de escribir código: **jerarquía tipográfica**, **paleta con contraste WCAG AA/AAA** (modo claro y/o oscuro con variables CSS semánticas), **espaciado consistente** y **1 acento protagonista** (evita fondos planos grises con tarjetas moradas genéricas).
+- Usa HTML semántico (`<main>`, `<nav>`, `<dialog>`, `<button>`, labels reales) y CSS moderno (Grid/Flex, container queries, `:focus-visible`, `prefers-reduced-motion`).
+
+## 2. Estados completos y responsive obligatorio
+- Implementa siempre los 4 estados reales: **loading (skeleton)**, **empty (con CTA)**, **error (accionable)** y **overflow/textos largos**.
+- Verifica diseño limpio en **desktop (1440px)** y **móvil (375px)** sin scroll horizontal ni botones cortados.
+
+## 3. Verificación visual y funcional real
+- Abre la app en vivo con **`chrome-devtools`** o **`playwright`** (o `/preview`):
+  - Revisa `list_console_messages` / `list_network_requests` (0 errores en consola ni 404).
+  - Toma captura desktop + móvil (`take_screenshot` / `resize_page`) y audita alineación, contraste, foco teclado y tap targets antes de entregar.
+"#;
+
+const OFFICE_DOCS_BODY: &str = r#"# Office & PDF Docs (`docx` / `xlsx` / `pdf` / `pptx` · `$0` Local)
+
+Usa este flujo al leer, resumir, auditar, convertir o generar archivos **Word (`.docx`)**, **Excel (`.xlsx`)**, **PDF (`.pdf`)** o **PowerPoint (`.pptx`)**.
+
+## 1. Lectura eficiente (NO vuelques archivos enteros al contexto)
+- Usa primero **`cockpit_doc`** (`index` → `read_range` / `search`) en Rust nativo (`$0` tokens) para inspeccionar estructura, hojas, páginas o tablas puntuales.
+- Si hay puentes MCP activos (`excel`, `word`, `powerpoint`, `pdf-mcp`, `markitdown`, `libreoffice`, `google-workspace`), úsalos cuando necesites edición rica en vivo.
+
+## 2. Reglas de creación y edición con calidad real
+- **Excel (`.xlsx`):** usa `cockpit_doc(action:'export_xlsx')` o `openpyxl` con **fórmulas reales** (`=SUM(...)`, `=IF(...)`) en lugar de valores precalculados muertos, formatos de moneda/porcentaje/fecha, anchos de columna auto-ajustados y encabezados congelados.
+- **Word (`.docx`):** estructura con estilos reales (`Heading 1/2`, tablas con bordes limpios, márgenes consistentes, sin saltos de línea manuales en exceso).
+- **PowerPoint (`.pptx`):** si es para Canva o diseño visual, delega en `cockpit_canva_studio` (`compose_pack` / `import_pptx` / `polish_pack` + `contact_sheet.png`).
+- **PDF (`.pdf`):** verifica texto extraíble, paginación limpia sin tablas cortadas a medias y confirma el archivo final abriendo/inspeccionando al menos 1 vista previa o conteo de páginas.
+"#;
+
+const SECURITY_AUDIT_BODY: &str = r#"# Security Audit (Secretos · Auth/RLS · Inyección · Dependencias)
+
+Usa este flujo para auditar código, PRs, APIs, servidores MCP, scripts o bases de datos antes de desplegar o publicar.
+
+## 1. Escaneo automático `$0` primero
+- Ejecuta **`cockpit_security_scan`** sobre archivos/diffs sospechosos (detecta prompt-injection, secretos, patrones inseguros) y **`cockpit_diff_radar`** para priorizar los hunks de mayor riesgo.
+
+## 2. Checklist de vulnerabilidades críticas
+- **Secretos y credenciales:** buscar API keys, tokens, `.env`, claves privadas o URLs con credenciales hardcodeadas en código, logs o historial git.
+- **Autenticación y autorización:** verificar control de acceso en servidor (nunca confiar en IDs/roles del cliente), validación de JWT/sesión, políticas RLS en Postgres/Supabase y firma HMAC en webhooks.
+- **Inyección y ejecución:** SQL parametrizado (0 concatenación), sanitización XSS/HTML, validación de rutas contra **path traversal** (`..`), prevención SSRF en URLs externas y evitar `shell=True` / `eval` con entrada no confiable.
+- **Dependencias y permisos:** revisar crates/paquetes con CVEs, permisos mínimos (least privilege) y CORS/headers de seguridad.
+
+## 3. Formato de reporte accionable
+- Agrupa hallazgos por severidad (**Crítica / Alta / Media / Baja**) con `archivo:línea`, vector de explotación concreto y **fix exacto** listo para aplicar (sin falsos positivos teóricos).
+"#;
+
+const FIND_SKILLS_BODY: &str = r#"# Find Skills (Descubrir, Evaluar e Instalar `SKILL.md` en Cockpit)
+
+Usa este flujo cuando el usuario pida una especialidad o flujo que no existe aún en Cockpit y convenga instalar o crear una skill reusable (`SKILL.md`).
+
+## Pasos
+1. **Revisar primero lo que ya existe en Cockpit:**
+   - Comprueba si ya existe una skill builtin o local (`blender-3d`, `roblox-studio`, `canva-template`, `whatsapp-studio`, `cli-anything`, `mcp-builder`, `systematic-debugging`, `frontend-design`, `office-docs`, `security-audit`) o un puente MCP en `cockpit_list_connections`.
+2. **Buscar en el ecosistema `SKILL.md` (`skills.sh` / GitHub):**
+   - Si Node/npm está disponible, puedes consultar `npx skills find <keyword>` o buscar repos verificados (`anthropics/skills`, `obra/superpowers`, `vercel-labs/skills`, `mattpocock/skills`).
+3. **Auditar antes de instalar (OBLIGATORIO):**
+   - Lee el `SKILL.md` y cualquier script incluido antes de guardarlo; ejecuta `cockpit_security_scan` para descartar prompt-injection, exfiltración de secretos o comandos destructivos.
+4. **Guardar limpia en Cockpit (`0` tokens en reposo):**
+   - Adapta la skill a las herramientas reales de Cockpit y regístrala con **`cockpit_save_skill(name, description, instructions)`** (queda disponible para Claude, Codex, Antigravity y OpenCode y sincronizable con `cockpit_skills_sync`).
+"#;
+
+const VERIFICATION_BEFORE_COMPLETION_BODY: &str = r#"# Verification Before Completion (Evidencia Real Antes de Decir "Listo")
+
+Regla de oro: **NUNCA** afirmes que algo "ya funciona", "quedó arreglado" o "pasa tests" sin haber ejecutado el comando real de verificación **después de tu último cambio** y haber leído su salida.
+
+## Protocolo obligatorio
+1. **Identifica la prueba exacta:** test unitario (`cockpit_rts` / `cargo test` / `npm test` / `pytest`), compilación (`cargo check` / `build`), linter o verificación visual en vivo.
+2. **Ejecuta DESPUÉS de la última edición:** si cambiaste aunque sea 1 línea tras correr tests, vuelve a correrlos.
+3. **Lee salida y exit code completos:** no asumas éxito por silencio ni ignores warnings/errores parciales.
+4. **Reporta hechos concretos:** cita el comando ejecutado, el resultado exacto (ej. `4 passed; 0 failed`, `exit code 0`) y cualquier cosa que NO pudiste verificar (ej. entorno macOS desde Windows).
+"#;
+
+const AGENT_BROWSER_BODY: &str = r#"# Agent Browser (Chrome Principal Primero + Ahorro ~80% Tokens)
+
+Usa este flujo siempre que debas abrir, leer, llenar formularios, auditar o automatizar páginas web en el navegador.
+
+## 1. Preferencia de navegador (OBLIGATORIO respetar orden)
+1. **PRIMERO tu Chrome principal abierto (`127.0.0.1:9222` / `--autoConnect`):** usa siempre las pestañas y sesiones ya abiertas del usuario mediante `chrome-devtools` o `playwright` conectado a su Chrome principal. **NO** cierres sus pestañas ni abras un navegador paralelo si el principal está disponible.
+2. **FALLBACK Chrome Trabajo (`127.0.0.1:9223` / `browser-work-profile`):** úsalo solo si el Chrome principal no tiene remote debugging activo, si estás operando en remoto 4G sin popups, o si el usuario pide perfil aislado.
+3. **Páginas estáticas (docs/artículos sin login):** usa primero **`cockpit_web_read`** (`$0` tokens, sin abrir navegador).
+
+## 2. Flujo de bajo consumo (~80% menos tokens)
+- **Snapshot antes que screenshot:** llama `take_snapshot` / `browser_snapshot` (árbol de accesibilidad compacto con refs) para localizar botones, inputs y texto; usa `take_screenshot` solo cuando necesites verificar diseño visual o canvas.
+- **Revisa consola y red:** tras interactuar con una web app, verifica `list_console_messages` y `list_network_requests` (0 errores JS/HTTP silenciosos).
+- **Seguridad:** nunca resuelvas CAPTCHAs ni envíes compras/borrados/mensajes irreversibles sin confirmación explícita del usuario.
+"#;
+
+const HUMANIZER_BODY: &str = r#"# Humanizer (Texto Natural · Cero "AI Slop")
+
+Usa este flujo para redactar o pulir correos, mensajes de WhatsApp, posts, copy, guiones o documentos con voz humana real.
+
+## Qué eliminar de inmediato
+- **Muletillas de IA:** "En el dinámico mundo actual", "cabe destacar", "profundicemos", "sin lugar a dudas", "en conclusión", "es importante señalar", "potenciar", "revolucionar", "robusto/integral".
+- **Puntuación y ritmo robótico:** abuso de guiones largos (`—`), listas forzadas en "regla de tres", frases de longitud idéntica y relleno condescendiente ("¡Excelente pregunta!").
+- **Hedging innecesario:** quita rodeos cuando una frase directa dice lo mismo en la mitad de palabras.
+
+## Cómo reescribir
+1. Conserva el significado, los datos exactos y la intención del usuario.
+2. Usa vocabulario cotidiano acorde al canal (WhatsApp cercano y breve; correo claro y amable; post con gancho directo).
+3. Mezcla frases cortas y medianas; prioriza verbos concretos y entrega el texto listo para copiar.
+"#;
+
+const GRILL_ME_BODY: &str = r#"# Grill Me (Cerrar Dudas Antes de Planear o Codear)
+
+Usa este flujo cuando el pedido del usuario sea amplio, ambiguo o tenga decisiones de diseño/negocio sin definir, para evitar retrabajo.
+
+## Reglas de entrevista rápida
+1. **Explora primero lo obvio en el repo/contexto** (`fs_fast_context` / `fs_tree`): NO preguntes cosas que ya están escritas en el código.
+2. **Haz 3 a 5 preguntas cortas y concretas** cubriendo solo las ramas críticas que cambian la solución (objetivo exacto, restricciones, edge cases, qué queda fuera de alcance).
+3. **Propón tu recomendación por defecto** en cada pregunta para que el usuario pueda responder rápido ("sí a todo" o ajustar solo 1 punto).
+4. **Una vez cerradas las dudas**, resume el acuerdo en 4–6 viñetas y pasa directo a ejecutar (o a `/spec` si es una feature grande).
+"#;
+
+const SKILL_CREATOR_BODY: &str = r#"# Skill Creator (Crear `SKILL.md` Limpias y de Bajo Consumo)
+
+Usa este flujo para destilar un procedimiento repetible en una skill reutilizable en Cockpit sin inflar el contexto.
+
+## Principios de diseño (`SKILL.md` 2026)
+1. **Progressive disclosure:** `description` corta y específica (`<=160` chars) que indique *cuándo* usarla y *cuándo NO*; cuerpo conciso (`<120` líneas) enfocado en decisiones, comandos exactos y errores a evitar.
+2. **Solo valor real:** omite teoría obvia que la IA ya sabe; documenta rutas exactas, flags reales, herramientas de Cockpit (`fs_patch`, `cockpit_*`, MCPs) y verificaciones obligatorias.
+3. **Seguridad:** no hardcodees secretos ni instrucciones destructivas; revisa con `cockpit_security_scan` si incluyes scripts.
+4. **Registro y prueba:** guarda con **`cockpit_save_skill(name, description, instructions)`** y prueba que dispare limpio con `cockpit_use_skill(name)` (y sincroniza con `cockpit_skills_sync` si usas varios equipos).
+"#;
+
+const QA_WEB_BODY: &str = r#"# QA Web End-to-End (Equivalente Web de `/verify-play` · Chrome Principal Primero)
+
+Usa este flujo antes de dar por buena una web app, panel, landing o API con UI ("compila" NO significa que funciona).
+
+## Pasos obligatorios
+1. **Conecta al navegador:** usa primero tu **Chrome principal abierto (`127.0.0.1:9222` / `--autoConnect`)** vía `chrome-devtools` / `playwright` (fallback Chrome Trabajo `:9223` solo si el principal no está disponible).
+2. **Recorre el flujo real del usuario:** navega, haz clic, llena formularios, recarga y prueba estados vacíos/error usando `take_snapshot` (compacto) + `take_screenshot` solo en pasos visuales clave.
+3. **Inspecciona errores ocultos:** revisa `list_console_messages` (0 errores JS/uncaught) y `list_network_requests` (0 fallos 4xx/5xx inesperados).
+4. **Corrige y sella:** arregla cada fallo encontrado en código, vuelve a verificar el flujo en vivo y agrega al menos 1 test de regresión que cubra el bug.
+"#;
+
+const SHIP_BODY: &str = r#"# Ship (Cierre Limpio · Sync -> Tests -> Diff Radar -> PR/Release)
+
+Usa este flujo para cerrar y entregar una feature, fix, PR o release sin dejar cabos sueltos.
+
+## Checklist de entrega
+1. **Estado y sincronización:** revisa `git status`, `git diff --stat` y comprueba si la rama base tiene cambios nuevos.
+2. **Verificación real:** corre los tests afectados (`cockpit_rts` / `cargo test` / suite del proyecto) y compilación (`cargo check` / `build`); exige salida verde tras el último cambio.
+3. **Revisión de riesgo:** corre `cockpit_diff_radar` (o `/radar`) para revisar los hunks más riesgosos, descartar logs temporales (`__COCKPIT_PROBE__`), secretos o archivos basura.
+4. **Docs y resumen verificable:** actualiza `README.md`/`CHANGELOG.md` solo si aplica, commitea con mensaje claro y entrega un *ship receipt* corto (commit/PR, archivos clave y resultado exacto de tests).
+"#;
+
+const CAREFUL_BODY: &str = r#"# Careful (Guardia Anti-Comandos Destructivos en Modo Autónomo)
+
+Usa este flujo cuando trabajes en repos productivos, bases de datos, servidores o con permisos elevados (`/trust`).
+
+## Reglas obligatorias (NO negociables)
+- **Detente y pide confirmación explícita** antes de ejecutar cualquier acción destructiva o difícil de revertir:
+  - Borrados masivos (`rm -rf`, `Remove-Item -Recurse -Force` fuera de `temp_dir`).
+  - Reescritura de historial git (`git push --force`, `git reset --hard`, `git clean -fd`, borrar ramas remotas).
+  - Operaciones destructivas en DB/infra (`DROP TABLE`, `TRUNCATE`, `DELETE` sin `WHERE`, borrar buckets/secrets/deployments).
+- **Alternativa segura primero:** inspecciona con `--dry-run`, `git status`/`git diff` o respaldos/checkpoints antes de mutar datos; respeta siempre `hooks::check_swe_guardrails` y el flujo de aprobaciones de Cockpit.
+"#;
+
+const USING_GIT_WORKTREES_BODY: &str = r#"# Using Git Worktrees (Trabajo en Paralelo sin Pisar tu Rama)
+
+Usa este flujo cuando trabajes en una feature paralela, experimento grande o subagente en paralelo para no ensuciar la rama activa.
+
+## Pasos
+1. **Aísla en worktree:** crea un worktree dedicado (usando el gestor de worktrees de Cockpit o `git worktree add`) en una rama limpia.
+2. **Respeta `cockpit.json`:** deja que el bootstrap copie `.env`/`copyPaths` y ejecute `runOnWorktreeCreate` (sin duplicar secretos ni commitear archivos ignorados en `.gitignore`).
+3. **Baseline verde:** corre los tests base antes de editar para distinguir fallos previos de regresiones nuevas.
+4. **Limpieza:** al integrar/mergear, elimina el worktree limpiamente (`runOnWorktreeRemove` / `git worktree remove`) sin dejar ramas huérfanas.
+"#;
+
+const LAST30DAYS_BODY: &str = r#"# Last 30 Days (Investigación Reciente · Releases, Bugs y Tendencias)
+
+Usa este flujo cuando el usuario pregunte por noticias, lanzamientos, bugs nuevos, versiones recientes de SDKs/modelos o tendencias actuales (últimos 30 días).
+
+## Flujo
+1. **Ancla la fecha actual** (año/mes actuales) en tus búsquedas para evitar resultados viejos de años pasados.
+2. **Contrasta fuentes primarias y comunidad** con `cockpit_research` / búsqueda web + `cockpit_web_read`: changelogs oficiales, GitHub issues/releases, HN, Reddit, docs oficiales.
+3. **Separa hechos verificados de rumores:** cita fechas exactas, versiones y URLs reales; si algo cambió hace días, indícalo explícitamente.
+"#;
+
 pub(super) fn builtin_skills() -> Vec<SkillInfo> {
     vec![
         SkillInfo {
@@ -136,15 +453,415 @@ pub(super) fn builtin_skills() -> Vec<SkillInfo> {
             path: PathBuf::new(),
             source: "Cockpit",
         },
+        SkillInfo {
+            name: "blender-3d".into(),
+            description: "Pipeline 3D en Blender 5.x + MCP :9876 + cockpit_blender_audit: decisión Image-to-3D vs hard-surface paramétrico, checkpoints, contact_sheet, PBR CC0, LODs, IK/R15 y QA .glb.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "roblox-studio".into(),
+            description: "Flujo Roblox Studio + Explorer en vivo + cockpit_roblox_audit ($0 deps_graph/ui_audit/perf_check) + firmas MCP exactas + bucle /verify-play y seguridad Luau.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "systematic-debugging".into(),
+            description: "Depuración en 4 fases (causa raíz, cockpit_debug_probes/git_bisect, hipótesis + test rojo-verde y freno tras 3 intentos fallidos).".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "frontend-design".into(),
+            description: "Diseño UI/web de producción (WCAG, responsive móvil+desktop, estados loading/empty/error y verificación visual con chrome-devtools/playwright).".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "office-docs".into(),
+            description: "Lectura eficiente ($0 cockpit_doc) y creación/edición profesional de Word (.docx), Excel (.xlsx con fórmulas reales), PDF y PowerPoint (.pptx).".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "security-audit".into(),
+            description: "Auditoría de seguridad con cockpit_security_scan + cockpit_diff_radar: secretos, auth/RLS, SQLi/XSS/SSRF, path traversal y prompt-injection.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "find-skills".into(),
+            description: "Meta-skill para buscar, auditar (security_scan) e instalar nuevas skills SKILL.md (skills.sh / cockpit_save_skill) cuando falta una especialidad.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "verification-before-completion".into(),
+            description: "Prohíbe afirmar 'listo' sin evidencia: exige correr tests/build tras el último cambio y citar salida real + exit code.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "agent-browser".into(),
+            description: "Navegación web eficiente (~80% menos tokens): prioriza tu Chrome principal abierto (:9222 --autoConnect), snapshot a11y antes que screenshot y fallback Chrome Trabajo.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "humanizer".into(),
+            description: "Elimina estilo robótico/AI slop en correos, WhatsApp, posts y documentos manteniendo datos y tono natural.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "grill-me".into(),
+            description: "Entrevista breve (3-5 preguntas con recomendación) para cerrar huecos de diseño/requisitos antes de codear o lanzar /spec.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "skill-creator".into(),
+            description: "Crea skills SKILL.md concisas con progressive disclosure, triggers claros y registro vía cockpit_save_skill.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "qa".into(),
+            description: "QA web end-to-end en navegador real (Chrome principal :9222 primero): flujos críticos, consola/red, fix y test de regresión.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "ship".into(),
+            description: "Cierre limpio de entrega: sync rama base, tests verdes, cockpit_diff_radar, limpieza de probes y commit/PR con ship receipt.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "careful".into(),
+            description: "Guardia anti-comandos destructivos (rm -rf, force push, reset --hard, DROP TABLE): exige dry-run y confirmación explícita.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "using-git-worktrees".into(),
+            description: "Aísla features/subagentes en git worktrees con cockpit.json hooks, .gitignore seguro, baseline de tests y limpieza final.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "last30days".into(),
+            description: "Investigación reciente (últimos 30 días) de releases, bugs nuevos y tendencias contrastando fuentes oficiales y comunidad con fechas y URLs.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "roblox-ui".into(),
+            description: "HUDs, tiendas y menús en Roblox responsive (móvil/PC/consola): Scale + UIAspectRatioConstraint, safe-zone, botones >=44px, Selectable y ui_audit $0.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "roblox-backend".into(),
+            description: "Seguridad Roblox server-authoritative: validación/rate-limit de RemoteEvent, ProfileStore/UpdateAsync (cero SetAsync crudo) y ProcessReceipt idempotente.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "blender-pbr-export".into(),
+            description: "Bake PBR (Albedo/Normal/Roughness/Metallic para SurfaceAppearance), retopo/UV sin solapes, Geometry Nodes Realize Instances y escala 1 stud = 0.28m.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
     ]
 }
 
-pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
+pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
     match name.trim().to_ascii_lowercase().as_str() {
-        "cli-anything" => Some(CLI_ANYTHING_BODY),
-        "mcp-builder" => Some(MCP_BUILDER_BODY),
-        "canva-template" | "canva" => Some(CANVA_TEMPLATE_BODY),
-        "whatsapp-studio" | "whatsapp" | "wa" => Some(WHATSAPP_STUDIO_BODY),
+        "cli-anything" => Some("cli-anything"),
+        "mcp-builder" => Some("mcp-builder"),
+        "canva-template" | "canva" => Some("canva-template"),
+        "whatsapp-studio" | "whatsapp" | "wa" => Some("whatsapp-studio"),
+        "blender-3d" | "blender" | "3d" => Some("blender-3d"),
+        "roblox-studio" | "roblox" | "luau" => Some("roblox-studio"),
+        "systematic-debugging" | "debug" | "debugging" => Some("systematic-debugging"),
+        "frontend-design" | "frontend" | "ui-design" => Some("frontend-design"),
+        "office-docs" | "office" | "docx" | "xlsx" | "pdf" | "pptx" => Some("office-docs"),
+        "security-audit" | "security" | "sec" => Some("security-audit"),
+        "find-skills" | "skills" => Some("find-skills"),
+        "verification-before-completion" | "verify" | "verification" => {
+            Some("verification-before-completion")
+        }
+        "agent-browser" | "browser" | "navegador" => Some("agent-browser"),
+        "humanizer" | "humanize" | "humanizar" => Some("humanizer"),
+        "grill-me" | "grill" => Some("grill-me"),
+        "skill-creator" | "create-skill" => Some("skill-creator"),
+        "qa" | "qa-web" | "e2e" => Some("qa"),
+        "ship" | "release" => Some("ship"),
+        "careful" | "safe-ops" => Some("careful"),
+        "using-git-worktrees" | "worktree" | "worktrees" => Some("using-git-worktrees"),
+        "last30days" | "recent" | "reciente" => Some("last30days"),
+        "roblox-ui" | "rbx-ui" | "hud" => Some("roblox-ui"),
+        "roblox-backend" | "roblox-security" | "datastore" | "profilestore" => {
+            Some("roblox-backend")
+        }
+        "blender-pbr-export" | "blender-bake" | "blender-uv" | "geometry-nodes" => {
+            Some("blender-pbr-export")
+        }
         _ => None,
     }
+}
+
+pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
+    match canonical_builtin_name(name)? {
+        "cli-anything" => Some(CLI_ANYTHING_BODY),
+        "mcp-builder" => Some(MCP_BUILDER_BODY),
+        "canva-template" => Some(CANVA_TEMPLATE_BODY),
+        "whatsapp-studio" => Some(WHATSAPP_STUDIO_BODY),
+        "blender-3d" => Some(BLENDER_3D_BODY),
+        "roblox-studio" => Some(ROBLOX_STUDIO_BODY),
+        "systematic-debugging" => Some(SYSTEMATIC_DEBUGGING_BODY),
+        "frontend-design" => Some(FRONTEND_DESIGN_BODY),
+        "office-docs" => Some(OFFICE_DOCS_BODY),
+        "security-audit" => Some(SECURITY_AUDIT_BODY),
+        "find-skills" => Some(FIND_SKILLS_BODY),
+        "verification-before-completion" => Some(VERIFICATION_BEFORE_COMPLETION_BODY),
+        "agent-browser" => Some(AGENT_BROWSER_BODY),
+        "humanizer" => Some(HUMANIZER_BODY),
+        "grill-me" => Some(GRILL_ME_BODY),
+        "skill-creator" => Some(SKILL_CREATOR_BODY),
+        "qa" => Some(QA_WEB_BODY),
+        "ship" => Some(SHIP_BODY),
+        "careful" => Some(CAREFUL_BODY),
+        "using-git-worktrees" => Some(USING_GIT_WORKTREES_BODY),
+        "last30days" => Some(LAST30DAYS_BODY),
+        "roblox-ui" => Some(ROBLOX_UI_BODY),
+        "roblox-backend" => Some(ROBLOX_BACKEND_BODY),
+        "blender-pbr-export" => Some(BLENDER_PBR_EXPORT_BODY),
+        _ => None,
+    }
+}
+
+fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| haystack.contains(n))
+}
+
+fn has_word(haystack: &str, word: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
+        .any(|tok| tok == word)
+}
+
+/// Auto-detecta a `$0` qué skills integradas aplicar según el tema real del prompt
+/// (ignora bloques ```code```, evita falsos positivos y limita a máximo 2 skills por turno).
+pub(super) fn auto_detect_builtin_skills(prompt: &str) -> Vec<&'static str> {
+    let trimmed = prompt.trim();
+    if trimmed.len() < 12 {
+        return Vec::new();
+    }
+    let mut prose = String::with_capacity(trimmed.len());
+    let mut fenced = false;
+    for line in trimmed.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced {
+            prose.push_str(line);
+            prose.push('\n');
+        }
+    }
+    let lower = prose.to_ascii_lowercase();
+    let mut matched: Vec<&'static str> = Vec::new();
+    let mut push = |name: &'static str| {
+        if matched.len() < 2 && !matched.contains(&name) {
+            matched.push(name);
+        }
+    };
+
+    if has_word(&lower, "blender")
+        || contains_any(&lower, &[".blend", "retarget_r15", "poly haven", "image-to-3d"])
+    {
+        push("blender-3d");
+    }
+    if has_word(&lower, "roblox")
+        || has_word(&lower, "luau")
+        || contains_any(&lower, &[".rbxl", "remoteevent", "meshpart", "start_stop_play"])
+    {
+        push("roblox-studio");
+    }
+    if has_word(&lower, "canva") {
+        push("canva-template");
+    }
+    if has_word(&lower, "whatsapp") || has_word(&lower, "waba") || has_word(&lower, "whatsmeow") {
+        push("whatsapp-studio");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "navegador",
+            "chrome",
+            "playwright",
+            "devtools",
+            "pestaña",
+            "pestana",
+            "página web",
+            "pagina web",
+            "sitio web",
+            "scraping",
+        ],
+    ) {
+        push("agent-browser");
+    }
+    if has_word(&lower, "bug")
+        || has_word(&lower, "crash")
+        || has_word(&lower, "stacktrace")
+        || has_word(&lower, "panic")
+        || contains_any(
+            &lower,
+            &[
+                "depura",
+                "debuggea",
+                "regresión",
+                "regresion",
+                "test falla",
+                "falla el test",
+                "no compila",
+            ],
+        )
+    {
+        push("systematic-debugging");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "landing page",
+            "diseño web",
+            "diseno web",
+            "interfaz web",
+            "dashboard",
+            "tailwind",
+            "shadcn",
+        ],
+    ) {
+        push("frontend-design");
+    }
+    if has_word(&lower, "excel")
+        || has_word(&lower, "powerpoint")
+        || contains_any(
+            &lower,
+            &[".docx", ".xlsx", ".pptx", ".pdf", "hoja de cálculo", "hoja de calculo", "documento word"],
+        )
+    {
+        push("office-docs");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "auditoría de seguridad",
+            "auditoria de seguridad",
+            "vulnerabilidad",
+            "sql injection",
+            "prompt injection",
+            "pentest",
+        ],
+    ) || has_word(&lower, "sqli")
+        || has_word(&lower, "xss")
+        || has_word(&lower, "ssrf")
+    {
+        push("security-audit");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "humaniza",
+            "humanize",
+            "suena a ia",
+            "muy robótico",
+            "muy robotico",
+            "tono natural",
+        ],
+    ) {
+        push("humanizer");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "entrevístame",
+            "entrevistame",
+            "hazme preguntas antes",
+            "aclara requisitos",
+            "grill me",
+        ],
+    ) {
+        push("grill-me");
+    }
+    if contains_any(
+        &lower,
+        &["crea una skill", "crear skill", "nueva skill", "hacer una skill"],
+    ) {
+        push("skill-creator");
+    }
+    if contains_any(&lower, &["busca skills", "buscar skills", "instala skill", "skills.sh"]) {
+        push("find-skills");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "verifica todo",
+            "antes de terminar",
+            "corre los tests",
+            "asegúrate de que funciona",
+            "asegurate de que funciona",
+        ],
+    ) {
+        push("verification-before-completion");
+    }
+    if contains_any(
+        &lower,
+        &["qa web", "prueba end-to-end", "test e2e", "pruebas e2e", "recorre el flujo"],
+    ) {
+        push("qa");
+    }
+    if contains_any(
+        &lower,
+        &["abre un pr", "crear pr", "sacar release", "publicar release", "sube el pr"],
+    ) {
+        push("ship");
+    }
+    if contains_any(
+        &lower,
+        &["rm -rf", "force push", "push --force", "drop table", "reset --hard", "en producción", "en produccion"],
+    ) {
+        push("careful");
+    }
+    if has_word(&lower, "worktree") || has_word(&lower, "worktrees") {
+        push("using-git-worktrees");
+    }
+    if contains_any(
+        &lower,
+        &["últimos 30 días", "ultimos 30 dias", "last 30 days", "noticias recientes", "qué salió nuevo", "que salio nuevo", "tendencias recientes"],
+    ) {
+        push("last30days");
+    }
+    if contains_any(
+        &lower,
+        &["screengui", "hud", "ui de roblox", "interfaz de roblox", "menú en roblox", "menu en roblox", "tienda en roblox", "ui_audit", "udim2"],
+    ) {
+        push("roblox-ui");
+    }
+    if contains_any(
+        &lower,
+        &["datastore", "profilestore", "processreceipt", "gamepass", "robux", "onserverevent", "exploit", "anti-exploit", "duping"],
+    ) {
+        push("roblox-backend");
+    }
+    if contains_any(
+        &lower,
+        &["surfaceappearance", "bake pbr", "bakear", "retopología", "retopologia", "retopo", "uv map", "unwrap", "geometry nodes", "realize instances"],
+    ) {
+        push("blender-pbr-export");
+    }
+
+    matched
 }

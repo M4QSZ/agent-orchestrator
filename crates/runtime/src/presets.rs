@@ -66,12 +66,24 @@ pub fn builtin_presets() -> Vec<PresetProfile> {
             id: "roblox-playtest".into(),
             name: "Roblox Playtest".into(),
             mode: "pro".into(),
-            description: "Ciclo Edit -> Play -> perf_check/ui_audit -> fix -> Stop.".into(),
+            description: "Ciclo Edit -> Play -> perf_check/ui_audit -> fix -> Stop con skill roblox-studio.".into(),
             preferred_model: None,
             effort: "medium".into(),
             token_budget: Some(80_000),
             enabled_bridges: vec!["cockpit".into(), "roblox-studio".into()],
-            system_instructions: "Usa deps_graph y ui_audit ($0) antes de capturas; valida siempre en Play y cierra con Stop.".into(),
+            system_instructions: "Activa y sigue la skill `roblox-studio` (`cockpit_use_skill(name:\"roblox-studio\")`). Usa `deps_graph`, `ui_audit` y `perf_check` ($0) antes de capturas; aplica cambios en `Edit` con `execute_luau` + `save_place`, valida siempre en `Play` (`start_stop_play(true)`) y cierra con `start_stop_play(false)`.".into(),
+            builtin: true,
+        },
+        PresetProfile {
+            id: "blender-studio".into(),
+            name: "Blender 3D · Studio".into(),
+            mode: "pro".into(),
+            description: "Pipeline Blender 5.x + MCP :9876 + cockpit_blender_audit + Playbook 3D (Image-to-3D orgánico vs hard-surface paramétrico, contact_sheet, PBR, LODs, IK/R15).".into(),
+            preferred_model: None,
+            effort: "high".into(),
+            token_budget: Some(100_000),
+            enabled_bridges: vec!["cockpit".into(), "blender".into()],
+            system_instructions: "Activa y sigue la skill `blender-3d` (`cockpit_use_skill(name:\"blender-3d\")`). Empieza siempre con `cockpit_blender_audit(mode:'ensure_mcp')`, respeta la matriz de `scripts/blender/3D_PLAYBOOK.md` (orgánico -> `cloud_image_to_3d.py --min-tier A` -> polish; hard-surface -> `spawn_kit`/`mesh_op`/`place_relative`), crea `checkpoint` antes de cambios grandes, inspecciona con `contact_sheet`/`quad_view` (1 imagen) y valida con `audit` + `polish` antes de exportar `.glb`.".into(),
             builtin: true,
         },
         PresetProfile {
@@ -261,7 +273,10 @@ mod tests {
         assert!(simple.iter().any(|p| p.id == "daily-assistant"));
         assert!(simple.iter().any(|p| p.id == "deep-researcher"));
         assert!(!simple.iter().any(|p| p.id == "roblox-playtest"));
+        assert!(!simple.iter().any(|p| p.id == "blender-studio"));
         assert!(pro.iter().any(|p| p.id == "audit-free"));
+        assert!(pro.iter().any(|p| p.id == "blender-studio"));
+        assert!(pro.iter().any(|p| p.id == "roblox-playtest"));
     }
 
     #[test]

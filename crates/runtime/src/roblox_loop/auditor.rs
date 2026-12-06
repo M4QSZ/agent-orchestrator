@@ -245,6 +245,52 @@ pub fn audit_luau_source(rel_path: &str, src: &str) -> Vec<LuauFinding> {
                 );
             }
         }
+
+        // 14. `:SetAsync(` crudo en DataStore sin ProfileStore/ProfileService (sobrescribe/dupea).
+        if trimmed.contains(":SetAsync(")
+            && !src.contains("ProfileStore")
+            && !src.contains("ProfileService")
+        {
+            push_finding(
+                &mut findings,
+                rel_path,
+                line_no,
+                "high",
+                "datastore_raw_set_async",
+                "Raw DataStore:SetAsync() overwrites concurrent saves & risks item duping; use UpdateAsync() or ProfileStore.",
+            );
+        }
+
+        // 15. `ProcessReceipt` sin idempotencia (`PurchaseId` + `NotProcessedYet`).
+        if trimmed.contains("ProcessReceipt") && trimmed.contains('=') {
+            let has_purchase_id = src.contains("PurchaseId");
+            let has_not_processed = src.contains("NotProcessedYet");
+            if !has_purchase_id || !has_not_processed {
+                push_finding(
+                    &mut findings,
+                    rel_path,
+                    line_no,
+                    "critical",
+                    "process_receipt_not_idempotent",
+                    "MarketplaceService.ProcessReceipt must record `receiptInfo.PurchaseId` and return `NotProcessedYet` on save failure.",
+                );
+            }
+        }
+
+        // 16. DataStore con `PlayerRemoving` sin `BindToClose` (pierde datos al cerrar servidor).
+        if trimmed.contains("PlayerRemoving:Connect")
+            && (src.contains(":GetDataStore(") || src.contains(":SetAsync(") || src.contains(":UpdateAsync("))
+            && !src.contains("BindToClose")
+        {
+            push_finding(
+                &mut findings,
+                rel_path,
+                line_no,
+                "medium",
+                "datastore_missing_bind_to_close",
+                "DataStore save on PlayerRemoving lacks `game:BindToClose()` handler; player progress can drop on shutdown.",
+            );
+        }
     }
     findings
 }

@@ -216,6 +216,14 @@ pub fn build_ui_audit_luau(target_path: Option<&str>, min_tap_px: u32) -> Result
                      pushIssue(\"warn\", \"small_tap_target\", pStr, nil,\n\
                        string.format(\"Botón pequeño %.0fx%.0f px (< %dpx móvil)\", sz.X, sz.Y, MIN_TAP))\n\
                    end\n\
+                   if obj:IsA(\"GuiButton\") and not obj.Selectable then\n\
+                     pushIssue(\"warn\", \"gamepad_not_selectable\", pStr, nil,\n\
+                       \"Botón no navegable en consola/Gamepad (Selectable=false)\")\n\
+                   end\n\
+                   if ignoreInset and insetTop.Y > 0 and not isClippedDescendant(obj, sg) and pos.Y < insetTop.Y then\n\
+                     pushIssue(\"warn\", \"top_bar_safe_zone\", pStr, nil,\n\
+                       string.format(\"Interactivo en TopBar/safe-zone (Y=%.0f < inset %.0f con IgnoreGuiInset=true)\", pos.Y, insetTop.Y))\n\
+                   end\n\
                    if not isClippedDescendant(obj, sg) then\n\
                      table.insert(interactives, {{ inst = obj, path = pStr, x1 = pos.X, y1 = pos.Y, x2 = pos.X + sz.X, y2 = pos.Y + sz.Y, w = sz.X, h = sz.Y }})\n\
                    end\n\

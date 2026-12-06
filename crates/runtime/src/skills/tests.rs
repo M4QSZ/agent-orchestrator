@@ -75,11 +75,69 @@ fn parses_frontmatter_and_expands_skill() {
 
     assert!(found.iter().any(|s| s.name == "cli-anything"));
     assert!(found.iter().any(|s| s.name == "mcp-builder"));
+    assert!(found.iter().any(|s| s.name == "blender-3d"));
+    assert!(found.iter().any(|s| s.name == "roblox-studio"));
     let cli_skill = expand_named_skill("cli-anything", &root).unwrap();
     assert!(cli_skill.contains("cli-anything-hub"));
     let mcp_skill = expand_named_skill("mcp-builder", &root).unwrap();
     assert!(mcp_skill.contains("cockpit_add_connection"));
+    let blender_skill = expand_named_skill("blender", &root).unwrap();
+    assert!(blender_skill.contains("cockpit_blender_audit"));
+    let roblox_skill = expand_named_skill("roblox", &root).unwrap();
+    assert!(roblox_skill.contains("cockpit_roblox_audit"));
     let slash_expanded = expand_skills_in_prompt("usa /cli-anything para obs", &root);
     assert!(slash_expanded.contains("CLI-Anything"));
+    let blender_slash = expand_skills_in_prompt("usa /blender-3d para una silla", &root);
+    assert!(blender_slash.contains("Blender 3D Studio"));
+    let roblox_slash = expand_skills_in_prompt("usa /roblox-studio para auditar UI", &root);
+    assert!(roblox_slash.contains("Roblox Studio Pro"));
+    for (name, alias, needle) in [
+        ("systematic-debugging", "debug", "cockpit_debug_probes"),
+        ("frontend-design", "frontend", "chrome-devtools"),
+        ("office-docs", "xlsx", "cockpit_doc"),
+        ("security-audit", "security", "cockpit_security_scan"),
+        ("find-skills", "skills", "cockpit_save_skill"),
+        ("verification-before-completion", "verify", "exit code"),
+        ("agent-browser", "browser", "127.0.0.1:9222"),
+        ("humanizer", "humanize", "AI Slop"),
+        ("grill-me", "grill", "3 a 5 preguntas"),
+        ("skill-creator", "create-skill", "Progressive disclosure"),
+        ("qa", "e2e", "127.0.0.1:9222"),
+        ("ship", "release", "cockpit_diff_radar"),
+        ("careful", "safe-ops", "DROP TABLE"),
+        ("using-git-worktrees", "worktree", "cockpit.json"),
+        ("last30days", "reciente", "últimos 30 días"),
+        ("roblox-ui", "hud", "IgnoreGuiInset"),
+        ("roblox-backend", "profilestore", "ProcessReceipt"),
+        ("blender-pbr-export", "blender-bake", "SurfaceAppearance"),
+    ] {
+        assert!(found.iter().any(|s| s.name == name), "missing skill {name}");
+        let body = expand_named_skill(alias, &root).unwrap();
+        assert!(body.contains(needle), "{name} missing {needle}");
+    }
+
+    // Auto-activación `$0` por tema + deduplicación en sesión `--resume`.
+    let auto_blender = expand_skills_in_prompt_scoped(
+        "Necesito modelar una silla en Blender con textura madera",
+        &root,
+        Some("session-auto-test"),
+    );
+    assert!(auto_blender.contains("### Skill: blender-3d (Cockpit auto-skill)"));
+    let auto_blender_again = expand_skills_in_prompt_scoped(
+        "Ahora hazle bevel en Blender",
+        &root,
+        Some("session-auto-test"),
+    );
+    assert!(
+        !auto_blender_again.contains("### Skill: blender-3d"),
+        "auto-skill should deduplicate within same session: {auto_blender_again}"
+    );
+    let auto_browser = expand_skills_in_prompt(
+        "Abre el navegador Chrome y revisa esa pestaña",
+        &root,
+    );
+    assert!(auto_browser.contains("### Skill: agent-browser (Cockpit auto-skill)"));
+    assert!(auto_browser.contains("Chrome principal abierto"));
+
     let _ = std::fs::remove_dir_all(&root);
 }
