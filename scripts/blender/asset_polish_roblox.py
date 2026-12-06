@@ -29,6 +29,7 @@ from roblox_polish.rigging import (
     retarget_to_r15,
     setup_r15_ik,
 )
+from roblox_polish.roblox_pbr import blender_to_roblox_pbr
 from roblox_polish.scene_ops import (
     articulate_mechanical,
     generate_lods,
@@ -44,6 +45,7 @@ __all__ = [
     "audit_mesh",
     "bake_cage_atlas",
     "bake_pbr_maps",
+    "blender_to_roblox_pbr",
     "build_roblox_r15_rig",
     "export_asset",
     "generate_lods",

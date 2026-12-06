@@ -55,6 +55,26 @@ pub fn build_mcp_snippet(repo_root: &Path, opts: &BlenderAuditOptions) -> String
          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
     );
     match opts.mode.to_ascii_lowercase().as_str() {
+        "blender_to_roblox_pbr" => {
+            let ts = opts
+                .target_studs
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| format!("{v}"))
+                .unwrap_or_else(|| "None".into());
+            format!(
+                "{header}res = mod.blender_to_roblox_pbr(export_path={export}, bake_pbr_dir={bake}, \
+                 bake_res={bres}, max_tris={max_tris}, target_studs={ts}, studs_to_meters={s2m}, \
+                 material_preset={mat}, import_mesh={imp})\n\
+                 print(json.dumps(res, ensure_ascii=False))",
+                export = py_opt_str(opts.export_path.as_deref()),
+                bake = py_opt_str(opts.bake_pbr_dir.as_deref()),
+                bres = opts.bake_res.clamp(256, 1024),
+                max_tris = opts.max_tris.clamp(100, 10_000),
+                s2m = if opts.studs_to_meters { "True" } else { "False" },
+                mat = py_opt_str(opts.material_preset.as_deref()),
+                imp = py_opt_str(opts.import_mesh.as_deref()),
+            )
+        }
         "setup_ik" => format!(
             "{header}res = mod.setup_r15_ik(armature_name={})\nprint(json.dumps(res, ensure_ascii=False))",
             py_opt_str(opts.object_name.as_deref())

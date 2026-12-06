@@ -77,6 +77,12 @@ pub struct BlenderAuditOptions {
     pub checkpoint_tag: Option<String>,
     #[serde(default)]
     pub wireframe: Option<bool>,
+    /// Altura objetivo opcional en studs de Roblox (`1 stud = 0.28m`) para `blender_to_roblox_pbr`.
+    #[serde(default)]
+    pub target_studs: Option<f64>,
+    /// Si es `true`, convierte escala 1 BU = 1 stud multiplicando por `0.28m`.
+    #[serde(default)]
+    pub studs_to_meters: bool,
 }
 
 /// Tarjeta de estilo artístico 3D por proyecto (`.cockpit/art_style.json`).
@@ -157,6 +163,8 @@ impl Default for BlenderAuditOptions {
             scale: None,
             checkpoint_tag: None,
             wireframe: None,
+            target_studs: None,
+            studs_to_meters: false,
         }
     }
 }

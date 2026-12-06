@@ -78,6 +78,14 @@ pub fn run_headless(repo_root: &Path, opts: &BlenderAuditOptions) -> Result<Stri
     }
     if let Some(ref bake) = opts.bake_pbr_dir {
         cmd.args(["--bake-pbr-dir", bake, "--bake-res", &opts.bake_res.to_string()]);
+    } else if opts.mode.eq_ignore_ascii_case("blender_to_roblox_pbr") {
+        cmd.args(["--bake-res", &opts.bake_res.clamp(256, 1024).to_string()]);
+    }
+    if let Some(ts) = opts.target_studs.filter(|v| v.is_finite() && *v > 0.0) {
+        cmd.args(["--target-studs", &ts.to_string()]);
+    }
+    if opts.studs_to_meters {
+        cmd.arg("--studs-to-meters");
     }
     if opts.rig_r15 {
         cmd.arg("--rig-r15");

@@ -10,6 +10,7 @@ from .materials_bake import bake_cage_atlas, bake_pbr_maps
 from .modeling import spawn_kit_part
 from .renders import render_contact_sheet, render_four_views, render_quad_view, topology_xray
 from .rigging import build_roblox_r15_rig, retarget_to_r15, setup_r15_ik
+from .roblox_pbr import blender_to_roblox_pbr
 from .scene_ops import articulate_mechanical, generate_lods, layout_ground_and_resolve
 
 
@@ -85,6 +86,7 @@ def main_cli():
         choices=[
             "audit",
             "polish",
+            "blender_to_roblox_pbr",
             "setup_ik",
             "contact_sheet",
             "retarget_r15",
@@ -113,6 +115,8 @@ def main_cli():
     parser.add_argument("--material-preset", default=None)
     parser.add_argument("--bake-pbr-dir", default=None)
     parser.add_argument("--bake-res", type=int, default=1024)
+    parser.add_argument("--target-studs", type=float, default=None)
+    parser.add_argument("--studs-to-meters", action="store_true")
     parser.add_argument("--rig-r15", action="store_true")
     parser.add_argument("--source-anim", default=None)
     parser.add_argument("--contact-sheet", default=None)
@@ -123,9 +127,20 @@ def main_cli():
     parser.add_argument("--min-limit", type=float, default=0.0)
     parser.add_argument("--max-limit", type=float, default=90.0)
     args = parser.parse_args(argv)
-    if args.import_mesh and args.mode not in ("audit", "polish"):
+    if args.import_mesh and args.mode not in ("audit", "polish", "blender_to_roblox_pbr"):
         import_external_mesh(args.import_mesh, clear_scene=True)
-    if args.mode == "setup_ik":
+    if args.mode == "blender_to_roblox_pbr":
+        result = blender_to_roblox_pbr(
+            export_path=args.export,
+            bake_pbr_dir=args.bake_pbr_dir,
+            bake_res=args.bake_res,
+            max_tris=args.max_tris,
+            target_studs=args.target_studs,
+            studs_to_meters=args.studs_to_meters,
+            material_preset=args.material_preset,
+            import_mesh=args.import_mesh,
+        )
+    elif args.mode == "setup_ik":
         result = setup_r15_ik()
     elif args.mode == "contact_sheet":
         result = render_contact_sheet(args.contact_sheet or "contact_sheet_2x3.jpg")

@@ -87,6 +87,8 @@ pub(super) fn handle_blender_audit(args: &Value) -> Value {
         scale: args.get("scale").and_then(Value::as_f64),
         checkpoint_tag: args.get("checkpoint_tag").and_then(Value::as_str).map(str::to_string),
         wireframe: args.get("wireframe").and_then(Value::as_bool),
+        target_studs: args.get("target_studs").and_then(Value::as_f64),
+        studs_to_meters: args.get("studs_to_meters").and_then(Value::as_bool).unwrap_or(false),
     };
     let run_headless = args.get("run_headless").and_then(Value::as_bool).unwrap_or(false);
     if run_headless {

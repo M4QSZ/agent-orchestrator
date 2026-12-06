@@ -160,4 +160,23 @@ fn hybrid_3d_router_and_four_view_prompt_classify_accurately() {
         },
     );
     assert!(imp_snip.contains("import_mesh=r'raw/dragon.glb'"));
+
+    let pbr_snip = build_mcp_snippet(
+        dir.path(),
+        &BlenderAuditOptions {
+            mode: "blender_to_roblox_pbr".into(),
+            export_path: Some("out/crate_roblox.glb".into()),
+            bake_res: 2048,
+            max_tris: 25_000,
+            target_studs: Some(6.0),
+            studs_to_meters: true,
+            ..Default::default()
+        },
+    );
+    assert!(pbr_snip.contains("mod.blender_to_roblox_pbr("));
+    assert!(pbr_snip.contains("bake_res=1024"));
+    assert!(pbr_snip.contains("max_tris=10000"));
+    assert!(pbr_snip.contains("target_studs=6"));
+    assert!(pbr_snip.contains("studs_to_meters=True"));
+    assert!(pbr_snip.contains("export_path=r'out/crate_roblox.glb'"));
 }
