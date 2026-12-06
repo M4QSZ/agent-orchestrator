@@ -219,7 +219,10 @@ pub(super) fn to_toon_table(name: &str, headers: &[&str], rows: &[Vec<String>]) 
 }
 
 pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
-    let Some(query) = args.get("query").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+    let Some(query) = ["query", "pattern", "q", "regex", "text"]
+        .iter()
+        .find_map(|k| args.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
+    else {
         return err_text("Missing `query`".into());
     };
     let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));

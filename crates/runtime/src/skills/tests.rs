@@ -110,6 +110,9 @@ fn parses_frontmatter_and_expands_skill() {
         ("roblox-ui", "hud", "IgnoreGuiInset"),
         ("roblox-backend", "profilestore", "ProcessReceipt"),
         ("blender-pbr-export", "blender-bake", "SurfaceAppearance"),
+        ("roblox-level-design", "level-design", "GetPartBoundsInBox"),
+        ("video-edit", "video-keyframes", "cut_list.json"),
+        ("evolve-lab", "math-lab", "novelty_radar"),
     ] {
         assert!(found.iter().any(|s| s.name == name), "missing skill {name}");
         let body = expand_named_skill(alias, &root).unwrap();

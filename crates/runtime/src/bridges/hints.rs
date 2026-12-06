@@ -67,7 +67,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
                     format!("Work Chrome LIVE 127.0.0.1:{CHROME_WORK_CDP_PORT}, 0-popup")
                 }
                 ChromeAttachMode::PersonalAutoConnect(port) => {
-                    format!("User Chrome LIVE :{port} (--autoConnect)")
+                    format!("User Chrome LIVE :{port} (--autoConnect; popup Allow required—if timeout/refused, do NOT loop: tell user to click Allow in Chrome or open Work Chrome :{CHROME_WORK_CDP_PORT})")
                 }
                 ChromeAttachMode::IsolatedProfile => {
                     "persistent browser-work-profile".to_string()

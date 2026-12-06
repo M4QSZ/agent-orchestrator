@@ -221,6 +221,48 @@ Usa este flujo cuando un modelo en Blender se vea gris/plano en Roblox, tenga te
 - Verifica siempre con `cockpit_blender_audit(mode:'topology_xray')` + `audit` + `lods` + `contact_sheet` antes de exportar.
 "#;
 
+const ROBLOX_LEVEL_DESIGN_BODY: &str = r#"# Roblox Level Design, Escala en Studs y Cero Colisiones
+
+Usa este flujo al construir o ajustar mapas, plazas, estaciones, edificios, accesos, escaleras o props en Roblox Studio para evitar que estructuras choquen, floten o queden fuera de proporción.
+
+## 1. Referencias de escala real (Avatar R15 = 5 studs alto)
+- **Puerta / acceso cómodo:** `8–10` studs ancho × `10–12` studs alto (nunca `<6` studs de ancho si pasan 2 jugadores).
+- **Pasillo / acera:** `10–14` studs ancho; calle/avenida `24–36` studs; techo interior `>=14` studs (para que la cámara en 3ª persona no choque).
+- **Escalón:** altura `<=1.2` studs, huella `>=2` studs; rampa `<=30°`.
+
+## 2. Verificación matemática obligatoria ANTES de entregar (`$0` Luau)
+- **Bounds y choques:** corre `execute_luau` en `Edit` calculando `GetBoundingBox()` y `workspace:GetPartBoundsInBox()` alrededor de cada estructura nueva para confirmar **0 solapamientos no deseados** con vecinos (estaciones, muros, árboles, calles) y que las entradas/accesos lleguen completos hasta la acera/piso.
+- **Anclaje al suelo:** apoya la base (`minY`) sobre la superficie real del terreno/piso (`Raycast` o `topY` del suelo); nunca dejes props flotando ni enterrados a medias.
+- **3 vistas obligatorias:** al verificar visualmente, revisa vista aérea (`top`), vista peatón (`eye-level`, altura `5` studs) y vista directa de cada entrada/unión antes de darlo por listo.
+"#;
+
+const VIDEO_STUDIO_BODY: &str = r#"# Video Studio (Keyframes + Subtítulos + Edición No Destructiva · 10x–50x Menos Tokens)
+
+Usa este flujo al analizar, resumir, cortar, limpiar silencios o editar archivos de video locales (`.mp4`, `.mov`, `.mkv`, `.webm`).
+
+## 1. Análisis barato primero
+- Extrae keyframes espaciados con timestamps y subtítulos/audio vía **`cockpit_video_keyframes`** en lugar de cargar cientos de frames crudos.
+- Identifica rangos exactos `start`–`end` en segundos antes de cortar.
+
+## 2. Edición no destructiva (`cut_list.json`)
+- Construye y aplica cortes, trims, concatenación o ajustes con **`cockpit_video_edit`** sin sobrescribir el video original.
+- Verifica duración final, sync de audio y que el archivo de salida exista y sea reproducible.
+"#;
+
+const EVOLVE_LAB_BODY: &str = r#"# Evolve Lab (Matemáticas Formales, Optimización y Música · `cockpit_evolve`)
+
+Usa este flujo para problemas de matemáticas/pruebas formales, SAT/CP, síntesis/análisis/mastering de audio y DSP usando **`cockpit_evolve`**.
+
+## 1. Matemáticas y verificación formal
+- Busca precedentes primero con `novelty_radar` (OEIS + arXiv + Loogle + LeanSearch).
+- Resuelve/verifica con `math_solve` (SymPy/Z3/FLINT/CVXPY), `sat_solve` (CaDiCaL/OR-Tools) o `lean_verify` (Lean 4 + `#print axioms` sin `sorry`).
+- Registra hallazgos y mejores candidatos en `.cockpit/lab_log.jsonl` (`log`/`best`/`map_elites`).
+
+## 2. Música, MIDI y Audio DSP
+- Flujo típico: `audio_to_midi` (Basic Pitch/pYIN) → `midi_humanize` → `music_render` (FluidSynth) → `music_analyze` (LUFS/MIR) → `music_master` (Pedalboard/Matchering) → `music_score` (LilyPond) o `faust_dsp`.
+- Usa `stem_separate` (Demucs) para aislar pistas y `audio_preview`/`visual_feedback` para inspeccionar resultados.
+"#;
+
 const SYSTEMATIC_DEBUGGING_BODY: &str = r#"# Systematic Debugging (4 Fases · Cero Parches a Ciegas)
 
 Usa este flujo ante cualquier bug, test fallido, crash, comportamiento raro o regresión. **PROHIBIDO** aplicar parches aleatorios antes de confirmar la causa raíz.
@@ -332,6 +374,7 @@ Usa este flujo siempre que debas abrir, leer, llenar formularios, auditar o auto
 ## 2. Flujo de bajo consumo (~80% menos tokens)
 - **Snapshot antes que screenshot:** llama `take_snapshot` / `browser_snapshot` (árbol de accesibilidad compacto con refs) para localizar botones, inputs y texto; usa `take_screenshot` solo cuando necesites verificar diseño visual o canvas.
 - **Revisa consola y red:** tras interactuar con una web app, verifica `list_console_messages` y `list_network_requests` (0 errores JS/HTTP silenciosos).
+- **Recuperación rápida de timeout:** si `list_pages` falla por timeout (`60000ms`) o `playwright` reporta `Could not connect to chrome`, **NO reintentes en bucle** — indica al usuario aceptar el popup `Allow remote debugging` en Chrome o abrir **Chrome Trabajo** (`127.0.0.1:9223`, 0 popups) desde Puentes MCP (o usa `cockpit_web_read` si la página es estática).
 - **Seguridad:** nunca resuelvas CAPTCHAs ni envíes compras/borrados/mensajes irreversibles sin confirmación explícita del usuario.
 "#;
 
@@ -573,6 +616,24 @@ pub(super) fn builtin_skills() -> Vec<SkillInfo> {
             path: PathBuf::new(),
             source: "Cockpit",
         },
+        SkillInfo {
+            name: "roblox-level-design".into(),
+            description: "Escala en studs (avatar R15 = 5 studs), accesos/proporciones, chequeo Luau GetBoundingBox/GetPartBoundsInBox para 0 choques y verificación en 3 vistas.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "video-edit".into(),
+            description: "Análisis y edición de video con 10x-50x menos tokens usando cockpit_video_keyframes (timestamps + .srt) y cockpit_video_edit (cut_list.json no destructivo).".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
+        SkillInfo {
+            name: "evolve-lab".into(),
+            description: "Laboratorio de matemáticas formales (Lean 4, Z3, SymPy, SAT, OEIS/arXiv) y audio/música (FluidSynth, Demucs, LUFS, Faust DSP) vía cockpit_evolve.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
     ]
 }
 
@@ -608,6 +669,9 @@ pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
         "blender-pbr-export" | "blender-bake" | "blender-uv" | "geometry-nodes" => {
             Some("blender-pbr-export")
         }
+        "roblox-level-design" | "level-design" | "roblox-map" => Some("roblox-level-design"),
+        "video-edit" | "video-keyframes" => Some("video-edit"),
+        "evolve-lab" | "math-lab" | "music-lab" => Some("evolve-lab"),
         _ => None,
     }
 }
@@ -638,6 +702,9 @@ pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
         "roblox-ui" => Some(ROBLOX_UI_BODY),
         "roblox-backend" => Some(ROBLOX_BACKEND_BODY),
         "blender-pbr-export" => Some(BLENDER_PBR_EXPORT_BODY),
+        "roblox-level-design" => Some(ROBLOX_LEVEL_DESIGN_BODY),
+        "video-edit" => Some(VIDEO_STUDIO_BODY),
+        "evolve-lab" => Some(EVOLVE_LAB_BODY),
         _ => None,
     }
 }
@@ -861,6 +928,25 @@ pub(super) fn auto_detect_builtin_skills(prompt: &str) -> Vec<&'static str> {
         &["surfaceappearance", "bake pbr", "bakear", "retopología", "retopologia", "retopo", "uv map", "unwrap", "geometry nodes", "realize instances"],
     ) {
         push("blender-pbr-export");
+    }
+    if contains_any(
+        &lower,
+        &["proporciones", "choca con", "colisión", "colision", "level design", "diseño de nivel", "diseno de nivel", "studs", "pasillo", "estación", "estacion", "plaza"],
+    ) && contains_any(&lower, &["roblox", "mapa", "mundo", "studs", "entrada", "edificio", "estación", "estacion", "plaza"])
+    {
+        push("roblox-level-design");
+    }
+    if contains_any(
+        &lower,
+        &[".mp4", ".mov", ".mkv", "editar video", "cortar video", "keyframes", "cut_list", "subtítulos", "subtitulos", "ffmpeg"],
+    ) {
+        push("video-edit");
+    }
+    if contains_any(
+        &lower,
+        &["lean 4", "lean4", "cockpit_evolve", "fluidsynth", "demucs", "faust dsp", "lufs", "mastering", "oeis", "z3", "sat_solve"],
+    ) {
+        push("evolve-lab");
     }
 
     matched

@@ -81,12 +81,25 @@ pub fn spawn_detached_self_update(repo_root: &Path, skip_tests: bool) -> Result<
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS (sin consola ni herencia de grupo)
-        cmd.creation_flags(0x0800_0000 | 0x0000_0200);
+        // Intentar CREATE_BREAKAWAY_FROM_JOB (0x0100_0000) para sobrevivir al cierre del Job Object
+        // padre (cockpit-mcp / sesión CLI); fallback a CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        if cmd.spawn().is_err() {
+            cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+            cmd.spawn().map_err(|e| {
+                format!("Falló lanzar `{}` --apply-update: {e}", updater_exe.display())
+            })?;
+        }
     }
 
-    cmd.spawn()
-        .map_err(|e| format!("Falló lanzar `{}` --apply-update: {e}", updater_exe.display()))?;
+    #[cfg(not(windows))]
+    {
+        cmd.spawn()
+            .map_err(|e| format!("Falló lanzar `{}` --apply-update: {e}", updater_exe.display()))?;
+    }
 
     Ok(crate::skills::app_data_dir().join("self-update.log"))
 }
