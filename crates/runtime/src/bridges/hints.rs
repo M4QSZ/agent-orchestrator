@@ -127,7 +127,7 @@ pub fn active_bridge_guardrail_hint(
     let mut lines = Vec::new();
     if roblox_active {
         lines.push(
-            "- Roblox Studio: never reloads external `.rbxlx` disk edits (apply via `execute_luau` + `save_place`); exact MCP args: `start_stop_play(is_start:bool, studio_id)` (not `mode`), `execute_luau(code, datamodel_type:\"Edit\"|\"Client\"|\"Server\", studio_id)` (not `script`), `script_read(target_file:\"game....\", studio_id)`. If `open_cloud_invoke` lacks scope/token, do not retry in loop—use local `execute_luau`/`insert_asset`. Verify `get_studio_state` in `Edit` before editing (`Edit` has no `Client`/`Server`; `Play` has no `Edit`—stop first; refresh `studio_id` via `list_roblox_studios` if dropped). `/verify-play`: `Edit` -> `start_stop_play(true)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` -> `start_stop_play(false)` -> fix in `Edit`.".to_string(),
+            "- Roblox Studio: never reloads external `.rbxlx` disk edits (apply via `execute_luau` + `save_place`); exact MCP args: `start_stop_play(is_start:bool, studio_id)` (not `mode`), `execute_luau(code, datamodel_type:\"Edit\"|\"Client\"|\"Server\", studio_id)` (not `script`), `script_read(target_file:\"game....\", studio_id)`, `user_mouse_input` targets `GuiObject` only (never `MeshPart`). If `open_cloud_invoke` lacks scope/token, do not retry in loop—use local `execute_luau`/`insert_asset`. Verify `get_studio_state` in `Edit` before editing (`Edit` has no `Client`/`Server`; `Play` has no `Edit`—stop first; refresh `studio_id` via `list_roblox_studios` if dropped). `/verify-play`: `Edit` -> `start_stop_play(true)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` -> `start_stop_play(false)` -> fix in `Edit`.".to_string(),
         );
         lines.push(
             "- Roblox GLB: <=175 MeshParts, <=10k tris/mesh, <20 MB, <=2048 studs; run `cockpit_roblox_audit(deps_graph/ui_audit)` ($0) first (exclusive bridge: max 1 subagent).".to_string(),
@@ -141,7 +141,7 @@ pub fn active_bridge_guardrail_hint(
     }
     if browser_active {
         lines.push(format!(
-            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`."
+            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`; call `list_pages` first to get `pageId` before `evaluate_script`."
         ));
     }
     if lines.is_empty() {

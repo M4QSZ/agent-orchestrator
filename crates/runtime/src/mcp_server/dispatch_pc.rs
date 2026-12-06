@@ -153,7 +153,14 @@ pub(super) fn dispatch_pc_tool(name: &str, args: &Value) -> Value {
             ))
         }
         "pc_focus_window" => {
-            let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let title = ["title", "title_contains", "window_title", "query"]
+                .iter()
+                .find_map(|k| {
+                    args.get(*k)
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .unwrap_or("");
             match pc_control::focus_window(title) {
                 Ok(msg) => ok_text(msg),
                 Err(e) => err_text(e),
