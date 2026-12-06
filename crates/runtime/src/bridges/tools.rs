@@ -438,6 +438,21 @@ pub fn is_roblox_studio_running() -> bool {
     })
 }
 
+/// Diagnóstico rápido (`<200ms`) del modo Chrome CDP disponible antes de lanzar herramientas browser.
+pub fn chrome_cdp_preflight_summary() -> String {
+    match detect_chrome_attach_mode() {
+        ChromeAttachMode::WorkCdp => format!(
+            "WorkCdp live on 127.0.0.1:{CHROME_WORK_CDP_PORT} (0-popup, ready)"
+        ),
+        ChromeAttachMode::PersonalAutoConnect(port) => format!(
+            "PersonalAutoConnect live on 127.0.0.1:{port} (requires Allow popup in Chrome; use Work Chrome :{CHROME_WORK_CDP_PORT} for 0-popup)"
+        ),
+        ChromeAttachMode::IsolatedProfile => format!(
+            "No live Chrome CDP detected (open Work Chrome :{CHROME_WORK_CDP_PORT} in Puentes MCP or enable chrome://inspect/#remote-debugging)"
+        ),
+    }
+}
+
 /// Devuelve el estado conciso en vivo para puentes que dependen de una app de escritorio.
 pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
     if !enabled {
@@ -451,9 +466,9 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
                 "ready".into()
             } else {
                 match detect_chrome_attach_mode() {
-                    ChromeAttachMode::WorkCdp => format!("live(:{CHROME_WORK_CDP_PORT} trabajo)"),
+                    ChromeAttachMode::WorkCdp => format!("live(:{CHROME_WORK_CDP_PORT} trabajo · 0-popup)"),
                     ChromeAttachMode::PersonalAutoConnect(port) => {
-                        format!("live(:{port} tu Chrome)")
+                        format!("live(:{port} tu Chrome · popup Allow)")
                     }
                     ChromeAttachMode::IsolatedProfile => "ready".into(),
                 }

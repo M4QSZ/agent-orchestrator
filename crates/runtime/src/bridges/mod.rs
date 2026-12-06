@@ -45,7 +45,7 @@ pub use tools::{
     find_chrome_executable, find_roblox_studio_mcp_exe, has_configurable_input,
     install_blender_addon, install_blender_mcp_autostart, is_blender_mcp_live,
     is_chrome_work_cdp_live, is_chrome_work_cdp_live_cached, is_roblox_studio_running,
-    launch_chrome_work_profile, live_bridge_status, missing_requirement, needs_input,
+    chrome_cdp_preflight_summary, launch_chrome_work_profile, live_bridge_status, missing_requirement, needs_input,
     personal_chrome_remote_debugging_port, playwright_work_profile_dir,
     stable_cockpit_mcp_exe_path, test_bridge_command,
 };

@@ -27,6 +27,43 @@ pub fn get_studio_state(studio_id: &str) -> Result<(String, Vec<String>), String
     Ok(parse_state_text(&text))
 }
 
+/// Garantiza que Roblox Studio esté en modo `Edit` (`$0`): si estaba colgado en `Play`
+/// (`Client`/`Server`), detiene la sesión (`start_stop_play(is_start:false)`) y re-verifica.
+pub fn ensure_edit_mode(studio_id: Option<&str>) -> Result<String, String> {
+    let resolved_id = match studio_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => id.to_string(),
+        None => {
+            let studios = list_studios()?;
+            studios
+                .into_iter()
+                .next()
+                .map(|s| s.id)
+                .ok_or_else(|| "No live Roblox Studio instance found (open a .rbxlx place in Studio).".to_string())?
+        }
+    };
+    let (mode, available) = get_studio_state(&resolved_id)?;
+    if mode.eq_ignore_ascii_case("Edit") || available.iter().any(|d| d.eq_ignore_ascii_case("Edit")) {
+        return Ok(format!(
+            "Studio `{resolved_id}` already in Edit mode (available: {}).",
+            available.join(", ")
+        ));
+    }
+    let _ = with_session(|s| {
+        s.call_tool_text(
+            "start_stop_play",
+            json!({
+                "studio_id": resolved_id,
+                "is_start": false,
+            }),
+        )
+    })?;
+    let (next_mode, next_avail) = get_studio_state(&resolved_id)?;
+    Ok(format!(
+        "Stopped Play mode on Studio `{resolved_id}` -> now `{next_mode}` (available: {}).",
+        next_avail.join(", ")
+    ))
+}
+
 /// Obtiene hijos directos (`max_depth: 1`) de la raíz (`path: None`) o de una ruta separada por puntos.
 pub fn fetch_children(
     studio_id: &str,

@@ -130,6 +130,13 @@ pub(super) fn handle_roblox_audit(args: &Value) -> Value {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("audit");
     let root = resolve_fs_path(args.get("working_dir").and_then(Value::as_str));
     match action {
+        "ensure_edit" | "stop_play" => {
+            let studio_id = args.get("studio_id").and_then(Value::as_str);
+            match crate::roblox_explorer::ensure_edit_mode(studio_id) {
+                Ok(msg) => ok_text(msg),
+                Err(e) => err_text(e),
+            }
+        }
         "deps_graph" => {
             let max_files = args.get("max_files").and_then(Value::as_u64).unwrap_or(400) as usize;
             let graph = crate::roblox_loop::build_luau_deps_graph(&root, max_files);

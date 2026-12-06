@@ -6,6 +6,7 @@ pub fn remote_origin(raw: &str) -> Option<String> {
     orchestrator_runtime::remote_client::normalize_origin(raw)
 }
 
+#[allow(dead_code)]
 pub fn code_for(origin: &str, otp: &str) -> Result<QrCode, qrcode::types::QrError> {
     code_for_dual(origin, otp, None, None)
 }

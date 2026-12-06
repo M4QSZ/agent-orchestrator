@@ -15,7 +15,9 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub use api::{fetch_children, get_studio_state, inspect_node, list_studios, search_nodes};
+pub use api::{
+    ensure_edit_mode, fetch_children, get_studio_state, inspect_node, list_studios, search_nodes,
+};
 pub use audits_watch::{
     RobloxPerfReport, RobloxUiAuditIssue, RobloxUiAuditReport, WatchItem, WatchKind,
     WatchReadResult, build_perf_memory_check_luau, build_ui_audit_luau, build_watchlist_read_luau,
