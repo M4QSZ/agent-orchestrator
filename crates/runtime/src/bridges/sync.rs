@@ -510,6 +510,22 @@ pub fn sanitize_antigravity_mcp_config() {
                     changed = true;
                 }
             }
+            #[cfg(not(windows))]
+            if name.eq_ignore_ascii_case("cockpit") {
+                let cmd_low = cmd.to_ascii_lowercase();
+                if cmd_low.contains("cockpit-mcp")
+                    && let Some(direct_exe) = super::tools::stable_cockpit_mcp_exe_path()
+                    && direct_exe.to_string_lossy() != cmd
+                {
+                    obj.insert("command".into(), serde_json::json!(direct_exe.to_string_lossy()));
+                    changed = true;
+                }
+                let current_timeout = obj.get("timeoutSeconds").and_then(|v| v.as_i64()).unwrap_or(0);
+                if (current_timeout > 0 && current_timeout < 600) || current_timeout == 0 {
+                    obj.insert("timeoutSeconds".into(), serde_json::json!(600));
+                    changed = true;
+                }
+            }
         }
         if servers.contains_key("roblox-studio") && servers.remove("Roblox_Studio").is_some() {
             changed = true;

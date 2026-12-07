@@ -98,6 +98,11 @@ fn main() {
             &args[pos + 1..],
         ));
     }
+    if let Some(pos) = args.iter().position(|a| a == "--apply-release-update") {
+        std::process::exit(orchestrator_runtime::updater::run_apply_release_update_cli(
+            &args[pos + 1..],
+        ));
+    }
     if args.iter().any(|a| a == "--open-lan-firewall") {
         std::process::exit(orchestrator_runtime::remote_server::run_open_lan_firewall_cli());
     }

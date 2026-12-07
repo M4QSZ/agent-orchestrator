@@ -358,6 +358,8 @@ pub(super) fn push_codex_args(
     args.extend(codex_bridge_args(spec, &mut servers));
     match spec.permission_profile {
         PermissionProfile::SafeReadOnly => {
+            args.push("-c".into());
+            args.push("approval_policy=\"never\"".into());
             if resume_sid.is_some() {
                 args.push("-c".into());
                 args.push("sandbox_mode=\"read-only\"".into());
@@ -367,6 +369,8 @@ pub(super) fn push_codex_args(
             }
         }
         PermissionProfile::AcceptEdits => {
+            args.push("-c".into());
+            args.push("approval_policy=\"never\"".into());
             if resume_sid.is_some() {
                 args.push("-c".into());
                 args.push("sandbox_mode=\"workspace-write\"".into());

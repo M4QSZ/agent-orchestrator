@@ -195,6 +195,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) update_banner_dismissed: bool,
     pub(in crate::app) update_check_status: Option<String>,
     pub(in crate::app) checking_update: bool,
+    pub(in crate::app) update_installing: bool,
+    pub(in crate::app) staged_update: Option<orchestrator_runtime::updater::StagedRelease>,
+    pub(in crate::app) auto_update_enabled: bool,
     // Optional Cockpit Cloud Session (Supabase Auth) + Privacy-first Telemetry
     pub(in crate::app) cloud_config: orchestrator_runtime::cloud_session::SupabaseConfig,
     pub(in crate::app) cloud_session: Option<orchestrator_runtime::cloud_session::CloudSession>,

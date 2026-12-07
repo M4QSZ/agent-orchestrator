@@ -39,18 +39,19 @@ pub(in crate::app) fn spawn_app_background_tasks(
             let mut fast_tick = false;
             let mut last_quota_refresh = std::time::Instant::now();
             let mut last_models_refresh = std::time::Instant::now();
+            let mut last_update_check = std::time::Instant::now();
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
                 .unwrap_or_else(std::time::Instant::now);
             loop {
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
-                let delay = if hidden_now {
-                    std::time::Duration::from_secs(5)
-                } else if agy_active {
+                let delay = if agy_active {
                     std::time::Duration::from_millis(700)
                 } else if fast_tick {
-                    std::time::Duration::from_millis(1500)
+                    std::time::Duration::from_millis(900)
+                } else if hidden_now {
+                    std::time::Duration::from_secs(5)
                 } else {
                     std::time::Duration::from_secs(3)
                 };
@@ -134,6 +135,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     })
                     .await;
                 fast_tick = has_auto_resume
+                    || has_running_threads
                     || !active_timers.is_empty()
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
                 let should_refresh_quotas = !crate::showcase_mode() && !hidden_after
@@ -148,6 +150,11 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if should_refresh_models {
                     last_models_refresh = std::time::Instant::now();
                 }
+                let should_check_updates = !crate::showcase_mode()
+                    && last_update_check.elapsed() >= std::time::Duration::from_secs(14_400);
+                if should_check_updates {
+                    last_update_check = std::time::Instant::now();
+                }
                 let ok = weak_self
                     .update(cx, |this, cx| {
                         if should_refresh_quotas {
@@ -155,6 +162,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         }
                         if should_refresh_models {
                             this.sync_discovered_models_async(cx);
+                        }
+                        if should_check_updates {
+                            this.check_for_updates(false, cx);
                         }
                         let procs_changed = if let Some(procs) = active_procs {
                             let changed = this.active_processes != procs;

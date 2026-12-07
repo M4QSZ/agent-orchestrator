@@ -82,6 +82,8 @@ pub fn spawn_agent_headless(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     configure_headless_env(&mut cmd, &spec, &program);
 
@@ -246,8 +248,17 @@ pub fn spawn_agent_headless(
         };
         #[cfg(not(windows))]
         let reap_child_tree = |root_handle_live: bool| {
-            if root_handle_live && child_pid != 0 {
-                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+            if child_pid != 0 {
+                if root_handle_live {
+                    let _ = crate::resource_guard::kill_pid_tree(child_pid);
+                }
+                // Reap entire process group (-PGID) so lingering MCP children die even after child.wait().
+                let _ = std::process::Command::new("kill")
+                    .args(["-TERM", &format!("-{child_pid}")])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
             }
         };
         let mut terminal_rx_done = stdout_task.is_none();
@@ -286,10 +297,17 @@ pub fn spawn_agent_headless(
                             let _ = reader.await;
                         }
                     }).await;
-                    if let Some(cp) = checkpoint.clone()
-                        && let Err(e) = crate::checkpoints::finish(cp)
-                    {
-                        warn!(%e, "Checkpoint final no disponible");
+                    if let Some(cp) = checkpoint.clone() {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            tokio::task::spawn_blocking(move || crate::checkpoints::finish(cp)),
+                        )
+                        .await
+                        {
+                            Ok(Ok(Err(e))) => warn!(%e, "Checkpoint final no disponible"),
+                            Err(_) => warn!("Checkpoint final excedió timeout (5s)"),
+                            _ => {}
+                        }
                     }
                     let ok = post_result_ok.unwrap_or(true);
                     crate::coordination::finish(&agent_id.to_string(), ok);
@@ -330,10 +348,17 @@ pub fn spawn_agent_headless(
                                 let _ = reader.await;
                             }
                         }).await;
-                        if let Some(cp) = checkpoint
-                            && let Err(e) = crate::checkpoints::finish(cp)
-                        {
-                            warn!(%e, "Checkpoint final no disponible");
+                        if let Some(cp) = checkpoint {
+                            match tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                tokio::task::spawn_blocking(move || crate::checkpoints::finish(cp)),
+                            )
+                            .await
+                            {
+                                Ok(Ok(Err(e))) => warn!(%e, "Checkpoint final no disponible"),
+                                Err(_) => warn!("Checkpoint final excedió timeout (5s)"),
+                                _ => {}
+                            }
                         }
                         crate::coordination::finish(&agent_id.to_string(), false);
                         let _ = wait_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
@@ -359,10 +384,17 @@ pub fn spawn_agent_headless(
                                     let _ = reader.await;
                                 }
                             }).await;
-                            if let Some(cp) = checkpoint.clone()
-                                && let Err(e) = crate::checkpoints::finish(cp)
-                            {
-                                warn!(%e, "Checkpoint final no disponible");
+                            if let Some(cp) = checkpoint.clone() {
+                                match tokio::time::timeout(
+                                    std::time::Duration::from_secs(5),
+                                    tokio::task::spawn_blocking(move || crate::checkpoints::finish(cp)),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(Err(e))) => warn!(%e, "Checkpoint final no disponible"),
+                                    Err(_) => warn!("Checkpoint final excedió timeout (5s)"),
+                                    _ => {}
+                                }
                             }
                             crate::coordination::finish(&agent_id.to_string(), exit.success());
                             let code = exit.code();

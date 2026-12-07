@@ -2,6 +2,18 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.3] - 2026-12-06
+
+### Added
+- **In-App 1-Click OTA Auto-Updater (macOS, Windows, Linux):** Automatically detects new GitHub Releases on startup and every 4 hours, downloads and verifies the archive silently in the background (`.tar.gz` with signed `Cockpit.app` on macOS, `.zip` on Windows, `.tar.gz` on Linux), clears macOS quarantine, and atomically replaces & relaunches Cockpit on 1 click (`Reiniciar y actualizar` / `Actualizar`) with rollback protection and an `Auto-actualizar` toggle in Settings.
+- **20+ Built-in 2026 Skills & Blender→Roblox PBR Pipeline:** Auto-activating skills, `blender-studio` preset, 1-click `blender_to_roblox_pbr`, and Roblox Studio `ensure_edit` recovery + UI/anti-exploit checks.
+
+### Fixed
+- **macOS MCP Hang (`cockpit-mcp` Quarantine/Codesign):** Use `current_exe()` directly inside `Cockpit.app` on macOS/Linux instead of copying the binary outside the signed bundle (and auto-heal existing `mcp_config.json` entries).
+- **Git Checkpoints Hanging on macOS / `$HOME`:** Pure-Rust `.git` ancestor check (never spawns `/usr/bin/git` without `.git`), `$HOME`/root exclusion (avoids macOS TCC prompts), 4s subprocess timeout, and off-thread `checkpoints::finish`.
+- **macOS App Nap & 4G Relay Mobile Sync:** Added `NSAppSleepDisabled` to macOS `Info.plist`, raised 4G Relay per-minute burst limits (`180/300/600 req/min`), whitelisted `/v1/approvals` + `/v1/approvals/decide` in Relay 4G, increased remote publish cadence during active runs (~900ms), and fixed PWA status display.
+- **UI `"Pensando…"` State Machine & Codex Warning:** Flush buffered `MarkdownDelta` before `Completed`/`Error`/`StatusChanged`, guard stale `StatusChanged` events against closed runs, show real `status_reason` in thinking indicator, pass `-c approval_policy="never"` to non-interactive `codex exec`, and reap Unix child process groups (`-PGID`).
+
 ## [0.2.2] - 2026-12-03
 
 ### Added

@@ -44,6 +44,8 @@ const ALLOWED_FORWARD_PATHS = new Set([
   "/v1/push/register",
   "/v1/peer-link/propose",
   "/v1/peer-link/exchange",
+  "/v1/approvals",
+  "/v1/approvals/decide",
 ]);
 
 function isPublicHttpsWebhook(raw) {

@@ -12,6 +12,9 @@ pub struct UpdateInfo {
     pub update_available: bool,
     pub release_url: String,
     pub asset_url: Option<String>,
+    /// URL del archivo comprimido óptimo para actualización automática in-app (`.tar.gz` en macOS/Linux, `.zip` en Windows).
+    pub install_asset_url: Option<String>,
+    pub install_asset_name: Option<String>,
     pub notes_preview: String,
 }
 
@@ -90,6 +93,59 @@ pub(super) fn matches_current_os_asset(lower_name: &str) -> bool {
     matches_os_and_arch(lower_name, std::env::consts::OS, std::env::consts::ARCH)
 }
 
+/// Puntúa la idoneidad de un asset para auto-actualización in-app sin instalador externo.
+/// Mayor puntuación = mejor; `None` = no compatible para OTA automática.
+pub(super) fn ota_install_priority(lower_name: &str, os: &str, arch: &str) -> Option<u8> {
+    if !matches_os_and_arch(lower_name, os, arch) {
+        return None;
+    }
+    match os {
+        "macos" => {
+            if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
+                Some(30)
+            } else if lower_name.ends_with(".zip") {
+                Some(20)
+            } else {
+                None
+            }
+        }
+        "windows" => {
+            if lower_name.ends_with(".zip") {
+                Some(30)
+            } else if lower_name.ends_with(".exe") {
+                Some(10)
+            } else {
+                None
+            }
+        }
+        _ => {
+            if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
+                Some(30)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+pub(super) fn select_install_asset(
+    assets: &[serde_json::Value],
+    os: &str,
+    arch: &str,
+) -> Option<(String, String)> {
+    assets
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?;
+            let lower = name.to_ascii_lowercase();
+            let prio = ota_install_priority(&lower, os, arch)?;
+            let url = item.get("browser_download_url")?.as_str()?.to_string();
+            Some((prio, name.to_string(), url))
+        })
+        .max_by_key(|(prio, _, _)| *prio)
+        .map(|(_, name, url)| (name, url))
+}
+
 /// Consulta `releases/latest` del repositorio configurado y selecciona el artefacto del SO actual.
 pub fn check_github_release() -> Result<UpdateInfo, String> {
     let repo = configured_repo_slug();
@@ -125,27 +181,33 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
         .chars()
         .take(400)
         .collect::<String>();
-    let asset_url = val
+    let assets_slice = val
         .get("assets")
         .and_then(|a| a.as_array())
-        .and_then(|arr| {
-            arr.iter().find_map(|item| {
-                let name = item.get("name")?.as_str()?.to_ascii_lowercase();
-                if matches_current_os_asset(&name) {
-                    item.get("browser_download_url")?
-                        .as_str()
-                        .map(str::to_string)
-                } else {
-                    None
-                }
-            })
-        });
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let asset_url = assets_slice.iter().find_map(|item| {
+        let name = item.get("name")?.as_str()?.to_ascii_lowercase();
+        if matches_current_os_asset(&name) {
+            item.get("browser_download_url")?
+                .as_str()
+                .map(str::to_string)
+        } else {
+            None
+        }
+    });
+    let (install_asset_name, install_asset_url) =
+        select_install_asset(assets_slice, std::env::consts::OS, std::env::consts::ARCH)
+            .map(|(n, u)| (Some(n), Some(u)))
+            .unwrap_or((None, None));
     Ok(UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
         latest_version: tag.trim_start_matches('v').to_string(),
         update_available: is_newer_semver(CURRENT_VERSION, tag),
         release_url,
         asset_url,
+        install_asset_url,
+        install_asset_name,
         notes_preview,
     })
 }

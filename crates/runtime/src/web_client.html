@@ -919,7 +919,9 @@ function render(){
     const p=document.createElement("p"); p.textContent="Escribe abajo o abre ☰ para ver tus chats.";
     emp.append(h2,p); f.appendChild(emp);
   } else {
-    turns.slice(-30).forEach(m=>{
+    const visibleTurns=turns.slice(-30);
+    visibleTurns.forEach((m,idx)=>{
+      const isLast=idx===visibleTurns.length-1;
       const isUser=Boolean(m.user ?? m.is_user);
       if(isUser){
         const w=document.createElement("div"); w.className="u-wrap";
@@ -946,7 +948,16 @@ function render(){
             card.appendChild(th);
           }
         }
-        if(m.text) renderMarkdownBlocks(card, m.text);
+        if(m.text){
+          renderMarkdownBlocks(card, m.text);
+        } else if(!m.error){
+          const stText=(m.status&&String(m.status).trim())||((isLast&&cur&&cur.running)?"Pensando…":"");
+          if(stText){
+            const st=document.createElement("div"); st.className="a-meta";
+            st.style.opacity=(isLast&&cur&&cur.running)?"0.9":"0.65";
+            st.textContent=stText; card.appendChild(st);
+          }
+        }
         if(Array.isArray(m.modified_files) && m.modified_files.length){
           const mb=document.createElement("div"); mb.className="mod-box";
           const mh=document.createElement("div"); mh.className="mod-hdr";

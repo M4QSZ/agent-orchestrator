@@ -2,9 +2,12 @@
 //! Undo refuses to overwrite edits made after the turn. Binary files are handled by Git.
 use crate::skills::app_data_dir;
 use serde::{Deserialize, Serialize};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const GIT_CHECKPOINT_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Checkpoint {
@@ -35,7 +38,12 @@ fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, Stri
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .env("GCM_INTERACTIVE", "never");
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index);
     }
@@ -44,12 +52,100 @@ fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, Stri
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(out.stdout)
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + GIT_CHECKPOINT_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    return Err(format!(
+                        "git {} excedió el timeout ({}s)",
+                        args.first().copied().unwrap_or(""),
+                        GIT_CHECKPOINT_TIMEOUT.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(e.to_string());
+            }
+        }
+    };
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    if status.success() {
+        Ok(stdout)
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).into())
+        Err(String::from_utf8_lossy(&stderr).into())
     }
+}
+
+fn find_git_root_fast(start: &Path) -> Option<PathBuf> {
+    let mut cur = if start.is_dir() {
+        start.to_path_buf()
+    } else {
+        start.parent()?.to_path_buf()
+    };
+    loop {
+        if cur.join(".git").exists() {
+            return Some(cur);
+        }
+        if !cur.pop() {
+            return None;
+        }
+    }
+}
+
+fn is_disallowed_checkpoint_root(dir: &Path) -> bool {
+    let norm = |p: &Path| {
+        let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        c.to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    };
+    let target = norm(dir);
+    if target.is_empty() || target.len() <= 3 {
+        // `/` or `c:` drive root
+        return true;
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        && norm(&home) == target
+    {
+        return true;
+    }
+    let app_dir = norm(&app_data_dir());
+    if !app_dir.is_empty() && (target == app_dir || target.starts_with(&format!("{app_dir}/"))) {
+        return true;
+    }
+    false
 }
 
 fn with_worktree_index<T>(
@@ -79,8 +175,19 @@ fn tree(root: &Path) -> Result<String, String> {
 }
 
 fn repo_root(root: &Path) -> Result<PathBuf, String> {
-    let repo = git(root, None, &["rev-parse", "--show-toplevel"])?;
-    Ok(PathBuf::from(String::from_utf8_lossy(&repo).trim()))
+    // Fast pure-Rust `.git` lookup avoids spawning `/usr/bin/git` on macOS without Xcode CLT
+    // and never scans `$HOME` / `/` (which triggers TCC dialogs and hangs).
+    let candidate = find_git_root_fast(root)
+        .ok_or_else(|| "Sin repositorio Git en la carpeta actual".to_string())?;
+    if is_disallowed_checkpoint_root(&candidate) {
+        return Err("Checkpoint omitido en carpeta HOME/raíz".into());
+    }
+    let repo = git(&candidate, None, &["rev-parse", "--show-toplevel"])?;
+    let resolved = PathBuf::from(String::from_utf8_lossy(&repo).trim());
+    if is_disallowed_checkpoint_root(&resolved) {
+        return Err("Checkpoint omitido en carpeta HOME/raíz".into());
+    }
+    Ok(resolved)
 }
 fn uuid_name() -> String {
     orchestrator_core::AgentId::new().to_string()

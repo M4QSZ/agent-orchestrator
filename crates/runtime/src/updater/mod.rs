@@ -6,6 +6,7 @@
 //! - `launch_agy_google_login`: prepara `agy` y abre el inicio de sesión de Google sin mostrar consola.
 
 mod onboarding;
+mod ota;
 mod releases;
 mod self_update;
 
@@ -15,6 +16,10 @@ mod tests;
 pub use onboarding::{
     OnboardingStatus, ensure_engine_installed, ensure_uv_installed, inspect_onboarding_status,
     is_engine_cli_installed, launch_agy_google_login,
+};
+pub use ota::{
+    StagedRelease, auto_update_enabled, download_and_stage_release, is_packaged_install,
+    run_apply_release_update_cli, set_auto_update_enabled, spawn_release_update_installer,
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
 pub use self_update::{SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update};

@@ -306,6 +306,21 @@ impl AgentCockpitApp {
                                             .find(|l| !l.is_empty())
                                             .map(|l| clip_chars(l, 110))
                                             .unwrap_or_default();
+                                        let status_heading = turn
+                                            .status_reason
+                                            .as_deref()
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(|s| {
+                                                if !live_thought_line.is_empty()
+                                                    && s.starts_with("Pensando… ")
+                                                {
+                                                    "Pensando…".to_string()
+                                                } else {
+                                                    clip_chars(s, 72)
+                                                }
+                                            })
+                                            .unwrap_or_else(|| "Pensando…".to_string());
                                         col.child(
                                             v_flex()
                                                 .w_full()
@@ -322,7 +337,7 @@ impl AgentCockpitApp {
                                                                 .text_xs()
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(fg)
-                                                                .child("Pensando…"),
+                                                                .child(status_heading),
                                                         ),
                                                 )
                                                 .when(!live_thought_line.is_empty(), |v| {

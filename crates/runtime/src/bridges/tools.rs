@@ -718,6 +718,7 @@ pub(crate) fn stable_cockpit_mcp_target() -> PathBuf {
 }
 
 /// Copia atómicamente el binario de Cockpit a una ruta estable fuera de `target/release/`.
+#[allow(dead_code)]
 pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
     let Ok(src_meta) = std::fs::metadata(source) else {
         return source.to_path_buf();
@@ -784,7 +785,16 @@ pub fn stable_cockpit_mcp_exe_path() -> Option<PathBuf> {
         return Some(exe);
     }
     if (stem.contains("orchestrator-ui") || stem == "cockpit") && exe.is_file() {
-        return Some(sync_stable_mcp_binary(&exe, &stable_cockpit_mcp_target()));
+        #[cfg(windows)]
+        {
+            return Some(sync_stable_mcp_binary(&exe, &stable_cockpit_mcp_target()));
+        }
+        #[cfg(not(windows))]
+        {
+            // On macOS/Linux open executables can be atomically replaced without file locks,
+            // and copying outside `Cockpit.app` on macOS breaks bundle signing / inherits quarantine.
+            return Some(exe);
+        }
     }
     None
 }

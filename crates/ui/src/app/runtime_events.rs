@@ -76,6 +76,20 @@ impl AgentCockpitApp {
                     }
                 }
                 RuntimeEvent::Agent(agent_ev) => {
+                    // Flush buffered markdown deltas BEFORE lifecycle transitions (Completed/Error/StatusChanged)
+                    // so handle_completed_event always sees the full text delivered in the same 66ms batch.
+                    let needs_md_flush = matches!(
+                        agent_ev,
+                        AgentEvent::Completed { .. }
+                            | AgentEvent::Error { .. }
+                            | AgentEvent::StatusChanged { .. }
+                    );
+                    if needs_md_flush && !pending_md.is_empty() {
+                        let (flushed_active, flushed_notify) =
+                            self.flush_pending_markdown(&mut pending_md, cx);
+                        touched_active |= flushed_active;
+                        should_notify |= flushed_notify;
+                    }
                     let sidebar_visible = matches!(
                         agent_ev,
                         AgentEvent::StatusChanged { .. }
@@ -91,7 +105,36 @@ impl AgentCockpitApp {
                 }
             }
         }
-        for (agent_id, merged) in pending_md {
+        if !pending_md.is_empty() {
+            let (flushed_active, flushed_notify) = self.flush_pending_markdown(&mut pending_md, cx);
+            touched_active |= flushed_active;
+            should_notify |= flushed_notify;
+        }
+        if touched_active
+            && (self.chat_list_state.is_following_tail()
+                || self.chat_list_state.max_offset_for_scrollbar().y
+                    + self.chat_list_state.scroll_px_offset_for_scrollbar().y
+                    <= px(48.))
+        {
+            self.scroll_chat_to_bottom();
+        }
+        if self.threads.iter().any(|t| t.is_running()) && self.last_stream_save.elapsed().as_secs() >= 12 {
+            self.last_stream_save = std::time::Instant::now();
+            self.save_workspace_snapshot();
+        }
+        if should_notify {
+            cx.notify();
+        }
+    }
+
+    fn flush_pending_markdown(
+        &mut self,
+        pending_md: &mut Vec<(AgentId, String)>,
+        cx: &mut Context<Self>,
+    ) -> (bool, bool) {
+        let mut touched_active = false;
+        let mut should_notify = false;
+        for (agent_id, merged) in pending_md.drain(..) {
             let now_inst = std::time::Instant::now();
             self.last_event_at_by_run.insert(agent_id, now_inst);
             self.first_delta_at.entry(agent_id).or_insert(now_inst);
@@ -129,21 +172,7 @@ impl AgentCockpitApp {
                 }
             }
         }
-        if touched_active
-            && (self.chat_list_state.is_following_tail()
-                || self.chat_list_state.max_offset_for_scrollbar().y
-                    + self.chat_list_state.scroll_px_offset_for_scrollbar().y
-                    <= px(48.))
-        {
-            self.scroll_chat_to_bottom();
-        }
-        if self.threads.iter().any(|t| t.is_running()) && self.last_stream_save.elapsed().as_secs() >= 12 {
-            self.last_stream_save = std::time::Instant::now();
-            self.save_workspace_snapshot();
-        }
-        if should_notify {
-            cx.notify();
-        }
+        (touched_active, should_notify)
     }
 
     pub(in crate::app) fn find_turn_mut(&mut self, agent_id: AgentId) -> Option<(&mut ChatThread, usize)> {
@@ -198,6 +227,10 @@ impl AgentCockpitApp {
                 ..
             } => {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    // Prevent stale active status updates from reverting a finished/stopped turn to Thinking.
+                    if status.is_active() && thread.active_run_id != Some(agent_id) {
+                        return false;
+                    }
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
                     turn.status = status;

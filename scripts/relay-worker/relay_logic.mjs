@@ -16,7 +16,7 @@ export const RELAY_LIMITS_BY_TIER = {
     maxEphemeralPerDay: 30,
     maxWaWebhooksPerDay: 500,
     maxLongPollsPerDay: 2_400,
-    maxReqPerMin: 60,
+    maxReqPerMin: 180,
   },
   pro: {
     maxRequestsPerDay: 50_000,
@@ -25,7 +25,7 @@ export const RELAY_LIMITS_BY_TIER = {
     maxEphemeralPerDay: 150,
     maxWaWebhooksPerDay: 2_000,
     maxLongPollsPerDay: 4_800,
-    maxReqPerMin: 120,
+    maxReqPerMin: 300,
   },
   teams: {
     maxRequestsPerDay: 150_000,
@@ -34,7 +34,7 @@ export const RELAY_LIMITS_BY_TIER = {
     maxEphemeralPerDay: 500,
     maxWaWebhooksPerDay: 5_000,
     maxLongPollsPerDay: 8_000,
-    maxReqPerMin: 240,
+    maxReqPerMin: 600,
   },
 };
 
