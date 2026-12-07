@@ -189,6 +189,9 @@ pub fn structural_micro_diff(
     if edited_files.is_empty() || max_bytes < 64 {
         return String::new();
     }
+    if !cwd.ancestors().any(|p| p.join(".git").exists()) {
+        return String::new();
+    }
     let mut cmd = std::process::Command::new("git");
     cmd.args(["diff", "--unified=0", "--no-color", "--"])
         .args(edited_files)

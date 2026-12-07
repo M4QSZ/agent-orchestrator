@@ -51,9 +51,24 @@ fn open_db(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let already_non_empty = std::fs::metadata(path).is_ok_and(|m| m.len() > 0);
     let conn =
         Connection::open(path).map_err(|e| format!("No se pudo abrir SQLite `{}`: {e}", path.display()))?;
-    init_schema(&conn)?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
+    static INITIALIZED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    let set = INITIALIZED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let needs_init = !already_non_empty
+        || set
+            .lock()
+            .map(|guard| !guard.contains(path))
+            .unwrap_or(true);
+    if needs_init {
+        init_schema(&conn)?;
+        if let Ok(mut guard) = set.lock() {
+            guard.insert(path.to_path_buf());
+        }
+    }
     Ok(conn)
 }
 

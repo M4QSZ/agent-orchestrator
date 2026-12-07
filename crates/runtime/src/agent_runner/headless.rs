@@ -278,7 +278,7 @@ pub fn spawn_agent_headless(
                     if let Ok(ok) = res {
                         post_result_ok = Some(ok);
                         post_result_deadline = Some(
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(3),
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(500),
                         );
                     }
                 }

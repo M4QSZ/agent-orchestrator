@@ -221,13 +221,6 @@ impl AgentCockpitApp {
             self.last_cumulative_usage.remove(&(thread_id, slot));
         }
         self.threads[t_ix].compact_pending = false;
-        let request = skills::expand_skills_in_prompt(&user_prompt, &self.threads[t_ix].working_dir);
-        let cli_prompt = capsule.combine(request);
-        let user_needs_bridges =
-            orchestrator_runtime::agent_runner::prompt_or_workspace_needs_optional_bridges(
-                if native_resume.is_none() { &cli_prompt } else { &user_prompt },
-                &self.threads[t_ix].working_dir,
-            );
 
         let attach_paths: Vec<PathBuf> = staged_attachments.iter().map(|a| a.path.clone()).collect();
         let attach_badge = if staged_attachments.is_empty() {
@@ -241,15 +234,6 @@ impl AgentCockpitApp {
         };
         let shown_user_prompt = format!("{user_prompt}{attach_badge}");
 
-        let mut cli_base = cli_prompt;
-        if !smart_mention_blocks.is_empty() {
-            cli_base.push_str("\n\n");
-            cli_base.push_str(&smart_mention_blocks.join("\n\n"));
-        }
-        if self.caveman_mode {
-            cli_base.push_str("\n[Caveman] Reply concisely. Keep code, paths, and errors verbatim.");
-        }
-
         // Auto-seed thread Action Plan if user pasted a structured markdown checklist (>= 3 items).
         if self.threads[t_ix].action_plan.as_ref().is_none_or(|p| p.is_empty())
             && let Some(parsed) = orchestrator_core::TaskPlan::from_markdown_checklists(&user_prompt)
@@ -260,41 +244,34 @@ impl AgentCockpitApp {
         }
         // Silently sync living Action Plan only on fresh/compacted/switched sessions so the AI
         // keeps track of unfinished plans without user-forced reopening; the AI owns plan state.
-        if native_resume.is_none()
-            && let Some(plan_ctx) = self.threads[t_ix]
+        let plan_ctx_opt = if native_resume.is_none() {
+            self.threads[t_ix]
                 .action_plan
                 .as_ref()
                 .and_then(|p| p.prompt_context_summary(false))
-        {
-            cli_base.push_str("\n\n");
-            cli_base.push_str(&plan_ctx);
-        }
-
-        if native_resume.is_none() {
-            let shared = orchestrator_runtime::coordination::context(&thread_id.to_string());
-            if !shared.is_empty() { cli_base.push_str(&format!("\n\n{shared}")); }
-            let merit = orchestrator_runtime::cli_filter::merit_handoff_notes(&self.threads[t_ix].working_dir, &[]);
-            if !merit.is_empty() { cli_base.push_str(&format!("\n\n{merit}")); }
-            let mem_ctx = orchestrator_runtime::memory_db::format_prompt_context(
-                &user_prompt,
-                Some(&self.threads[t_ix].working_dir),
-                900,
-            );
-            if !mem_ctx.is_empty() { cli_base.push_str(&format!("\n\n{mem_ctx}")); }
-            if let Some(ref preset_instr) = self.active_preset_instructions {
-                cli_base.push_str(&format!("\n\n[Active Preset]\n{preset_instr}"));
-            }
-        }
+        } else {
+            None
+        };
+        let preset_instr_opt = if native_resume.is_none() {
+            self.active_preset_instructions.clone()
+        } else {
+            None
+        };
         // Coordination & delegation are always available on every local model
         let coordinating = true;
-        if native_resume.is_none() && coordinating && self.remote_profile.is_none() && status_hint.as_deref() != Some("Desde Android") {
-            cli_base.push_str("\n\n");
-            cli_base.push_str(if self.simple_mode {
+        let coord_ctx_opt = if native_resume.is_none()
+            && coordinating
+            && self.remote_profile.is_none()
+            && status_hint.as_deref() != Some("Desde Android")
+        {
+            Some(if self.simple_mode {
                 router::simple_coordinator_context()
             } else {
                 router::coordinator_context()
-            });
-        }
+            })
+        } else {
+            None
+        };
         let cwd = self.threads[t_ix].working_dir.clone();
         if self.threads[t_ix].title == "Nuevo chat" {
             self.threads[t_ix].title = make_chat_title(&user_prompt);
@@ -395,45 +372,31 @@ impl AgentCockpitApp {
 
         let untrusted_remote = from_remote
             && remote_override.is_none_or(|p| p == PermissionProfile::SafeReadOnly);
-        let epoch_lean = if native_resume.is_none() {
-            let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;
-            let lean = self.lean_mcp || untrusted_remote || (!user_needs_bridges && !preserve_bridges);
-            self.threads[t_ix].cli_epoch_lean[slot] = lean;
-            lean
-        } else {
-            if self.threads[t_ix].cli_epoch_lean[slot]
-                && !self.lean_mcp
-                && !untrusted_remote
-                && user_needs_bridges
-            {
-                self.threads[t_ix].cli_epoch_lean[slot] = false;
-            }
-            self.lean_mcp || untrusted_remote || self.threads[t_ix].cli_epoch_lean[slot]
-        };
-
         let thread_access = self.threads[t_ix].permission_profile;
-        let mut spec = AgentLaunchSpec {
-            permission_profile: if from_remote { remote_override.unwrap_or(PermissionProfile::SafeReadOnly) } else { thread_access },
-            browser: self.browser && !from_remote,
-            pc_control: self.pc_control && !from_remote,
-            lean_mcp: epoch_lean,
-            resume_id: native_resume,
-            env: accounts::env_for(kind, self.account_choice[slot].as_deref()),
-            attachments: attach_paths,
-            skills_expanded: true,
-            ..AgentLaunchSpec::new(kind, cli_base, cwd)
-        };
-        (spec.model, spec.effort) = resolve_active_model(&model, effort_override);
-
-        if coordinating && !from_remote { spec.env.push(("COCKPIT_COORDINATOR".into(), "1".into())); }
-        if from_remote { spec.env.push(("COCKPIT_REMOTE_RUN".into(), "1".into())); }
-        spec.env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
-        if let Some(wt) = self.threads[t_ix].worktree.as_ref() {
-            if let Some(target_dir) = wt.shared_cargo_target.as_ref() {
-                spec.env.push(("CARGO_TARGET_DIR".into(), target_dir.display().to_string()));
-            }
+        let run_id = AgentId::new();
+        let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
+        let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
+        if coordinating && !from_remote {
+            base_env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
         }
-        let run_id = spec.id;
+        if from_remote {
+            base_env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
+        }
+        base_env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
+        if let Some(wt) = self.threads[t_ix].worktree.as_ref()
+            && let Some(target_dir) = wt.shared_cargo_target.as_ref()
+        {
+            base_env.push(("CARGO_TARGET_DIR".into(), target_dir.display().to_string()));
+        }
+        let permission_profile = if from_remote {
+            remote_override.unwrap_or(PermissionProfile::SafeReadOnly)
+        } else {
+            thread_access
+        };
+        let browser = self.browser && !from_remote;
+        let pc_control = self.pc_control && !from_remote;
+        let caveman_mode = self.caveman_mode;
+
         self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
         let now_inst = std::time::Instant::now();
         self.turn_started_at.insert(run_id, now_inst);
@@ -447,11 +410,115 @@ impl AgentCockpitApp {
         self.run_to_thread.insert(run_id, (thread_id, assistant_turn_ix));
 
         self.save_workspace_snapshot();
-        self.orchestrator.launch_agent(spec);
         if self.active_thread == Some(thread_id) {
             self.scroll_chat_to_bottom();
         }
         cx.notify();
+
+        // Offload all filesystem / SQLite / skill / workspace-scan enrichment off the GPUI main
+        // thread so sending a message never stalls the UI (eliminates macOS beachball freezes).
+        let is_fresh_turn = native_resume.is_none();
+        let thread_id_str = thread_id.to_string();
+        let bg_cwd = cwd.clone();
+        cx.spawn(async move |weak, cx| {
+            let (cli_base, user_needs_bridges) = cx
+                .background_executor()
+                .spawn(async move {
+                    let request = skills::expand_skills_in_prompt(&user_prompt, &bg_cwd);
+                    let cli_prompt = capsule.combine(request);
+                    let user_needs_bridges =
+                        orchestrator_runtime::agent_runner::prompt_or_workspace_needs_optional_bridges(
+                            if is_fresh_turn { &cli_prompt } else { &user_prompt },
+                            &bg_cwd,
+                        );
+                    let mut cli_base = cli_prompt;
+                    if !smart_mention_blocks.is_empty() {
+                        cli_base.push_str("\n\n");
+                        cli_base.push_str(&smart_mention_blocks.join("\n\n"));
+                    }
+                    if caveman_mode {
+                        cli_base.push_str(
+                            "\n[Caveman] Reply concisely. Keep code, paths, and errors verbatim.",
+                        );
+                    }
+                    if let Some(plan_ctx) = plan_ctx_opt {
+                        cli_base.push_str("\n\n");
+                        cli_base.push_str(&plan_ctx);
+                    }
+                    if is_fresh_turn {
+                        let shared = orchestrator_runtime::coordination::context(&thread_id_str);
+                        if !shared.is_empty() {
+                            cli_base.push_str(&format!("\n\n{shared}"));
+                        }
+                        let merit =
+                            orchestrator_runtime::cli_filter::merit_handoff_notes(&bg_cwd, &[]);
+                        if !merit.is_empty() {
+                            cli_base.push_str(&format!("\n\n{merit}"));
+                        }
+                        let mem_ctx = orchestrator_runtime::memory_db::format_prompt_context(
+                            &user_prompt,
+                            Some(&bg_cwd),
+                            900,
+                        );
+                        if !mem_ctx.is_empty() {
+                            cli_base.push_str(&format!("\n\n{mem_ctx}"));
+                        }
+                        if let Some(preset_instr) = preset_instr_opt {
+                            cli_base.push_str(&format!("\n\n[Active Preset]\n{preset_instr}"));
+                        }
+                    }
+                    if let Some(coord_ctx) = coord_ctx_opt {
+                        cli_base.push_str("\n\n");
+                        cli_base.push_str(coord_ctx);
+                    }
+                    (cli_base, user_needs_bridges)
+                })
+                .await;
+
+            let _ = weak.update(cx, |this, _cx| {
+                let Some(t_ix) = this.threads.iter().position(|t| t.id == thread_id) else {
+                    return;
+                };
+                if this.threads[t_ix].active_run_id != Some(run_id) || this.threads[t_ix].interrupting
+                {
+                    return;
+                }
+                let epoch_lean = if is_fresh_turn {
+                    let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;
+                    let lean = this.lean_mcp
+                        || untrusted_remote
+                        || (!user_needs_bridges && !preserve_bridges);
+                    this.threads[t_ix].cli_epoch_lean[slot] = lean;
+                    lean
+                } else {
+                    if this.threads[t_ix].cli_epoch_lean[slot]
+                        && !this.lean_mcp
+                        && !untrusted_remote
+                        && user_needs_bridges
+                    {
+                        this.threads[t_ix].cli_epoch_lean[slot] = false;
+                    }
+                    this.lean_mcp || untrusted_remote || this.threads[t_ix].cli_epoch_lean[slot]
+                };
+
+                let mut spec = AgentLaunchSpec {
+                    id: run_id,
+                    permission_profile,
+                    browser,
+                    pc_control,
+                    lean_mcp: epoch_lean,
+                    resume_id: native_resume,
+                    env: base_env,
+                    attachments: attach_paths,
+                    skills_expanded: true,
+                    ..AgentLaunchSpec::new(kind, cli_base, cwd)
+                };
+                spec.model = resolved_model;
+                spec.effort = resolved_effort;
+                this.orchestrator.launch_agent(spec);
+            });
+        })
+        .detach();
     }
 
 }

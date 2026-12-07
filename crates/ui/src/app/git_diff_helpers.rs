@@ -4,6 +4,9 @@ use super::*;
 
 pub(in crate::app) fn run_git_bounded(dir: &Path, args: &[&str], max_bytes: usize) -> Option<(String, bool)> {
     use std::io::Read;
+    if !dir.ancestors().any(|p| p.join(".git").exists()) {
+        return None;
+    }
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C")
         .arg(dir)

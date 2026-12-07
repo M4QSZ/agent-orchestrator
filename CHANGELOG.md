@@ -2,6 +2,14 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.4] - 2026-12-07
+
+### Fixed
+- **macOS UI Thread Freeze (Beachball) on Send:** Moved skill expansion, optional-bridge workspace scanning, SQLite memory lookup, and handoff/merit enrichment off the GPUI main thread in `dispatch_turns.rs` (`cx.background_executor()`).
+- **Non-Blocking Agent Launch & Faster Turn Completion:** Offloaded `spawn_agent_headless` to `tokio::task::spawn_blocking` in `orchestrator.rs` (with pending-cancel tracking) and reduced post-result exit wait from `3s` to `500ms` in `headless.rs`.
+- **SQLite Lock & Repeated DDL Overhead:** Added `1500ms` `busy_timeout` and per-path `OnceLock` schema initialization cache in `memory_db.rs`.
+- **macOS `scutil` & Non-Git `git` Shim Guard:** Cached `this_device_label()` via `OnceLock` in `lan.rs` so `scutil` is never called repeatedly on the UI thread, and added pure-Rust `.git` ancestor guards before spawning `git` in `compact_context/text.rs`, `git_diff_helpers.rs`, and `turn_steer_fork.rs`.
+
 ## [0.2.3] - 2026-12-06
 
 ### Added

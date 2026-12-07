@@ -76,7 +76,9 @@ impl AgentCockpitApp {
             .collect::<Vec<_>>()
             .join(", ");
         let cwd = thread.working_dir.clone();
-        let git_dirty = {
+        let git_dirty = if !cwd.ancestors().any(|p| p.join(".git").exists()) {
+            String::new()
+        } else {
             let mut cmd = std::process::Command::new("git");
             cmd.args(["status", "--short"]).current_dir(&cwd);
             #[cfg(target_os = "windows")]

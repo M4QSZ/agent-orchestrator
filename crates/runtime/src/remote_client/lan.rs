@@ -91,16 +91,22 @@ pub fn discover_lan_peers(timeout_ms: u64) -> Vec<LanPeer> {
 }
 
 /// Nombre mostrado en la lista de dispositivos emparejados del host (Windows, Linux y macOS).
+/// Se cachea en proceso para no invocar `scutil` repetidamente en el hilo UI de macOS.
 pub fn this_device_label() -> String {
-    let name = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .or_else(macos_computer_name)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "PC".into());
-    format!("Cockpit · {name}").chars().take(60).collect()
+    static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let name = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .ok()
+                .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+                .or_else(macos_computer_name)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "PC".into());
+            format!("Cockpit · {name}").chars().take(60).collect()
+        })
+        .clone()
 }
 
 #[cfg(target_os = "macos")]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -152,7 +152,10 @@ impl OrchestratorRuntime {
                     let _ = event_tx.send(RuntimeEvent::Vpn(VpnEvent::StatusUpdated(refreshed)));
                 }
 
-                let mut active_agents: HashMap<AgentId, RunningAgent> = HashMap::new();
+                let active_agents: Arc<tokio::sync::Mutex<HashMap<AgentId, RunningAgent>>> =
+                    Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+                let cancelled_pending: Arc<tokio::sync::Mutex<HashSet<AgentId>>> =
+                    Arc::new(tokio::sync::Mutex::new(HashSet::new()));
 
                 while let Some(cmd) = command_rx.recv().await {
                     match cmd {
@@ -202,22 +205,53 @@ impl OrchestratorRuntime {
                             }
 
                             let agent_id = spec.id;
-                            match spawn_agent_headless(spec, event_tx.clone()) {
-                                Ok(running) => {
-                                    active_agents.insert(agent_id, running);
+                            let agents_map = active_agents.clone();
+                            let cancelled_set = cancelled_pending.clone();
+                            let tx = event_tx.clone();
+                            tokio::spawn(async move {
+                                let rt_handle = tokio::runtime::Handle::current();
+                                let tx_for_spawn = tx.clone();
+                                let spawn_res = tokio::task::spawn_blocking(move || {
+                                    let _guard = rt_handle.enter();
+                                    spawn_agent_headless(spec, tx_for_spawn)
+                                })
+                                .await;
+                                match spawn_res {
+                                    Ok(Ok(running)) => {
+                                        let was_cancelled = cancelled_set.lock().await.remove(&agent_id);
+                                        if was_cancelled {
+                                            let _ = running.input_tx.send(AgentInputCommand::Kill).await;
+                                        } else {
+                                            agents_map.lock().await.insert(agent_id, running);
+                                        }
+                                    }
+                                    Ok(Err(err)) => {
+                                        let _ = cancelled_set.lock().await.remove(&agent_id);
+                                        let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                                            agent_id,
+                                            message: err.to_string(),
+                                            timestamp: Utc::now(),
+                                        }));
+                                    }
+                                    Err(join_err) => {
+                                        let _ = cancelled_set.lock().await.remove(&agent_id);
+                                        let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                                            agent_id,
+                                            message: format!("Agent launch task failed: {join_err}"),
+                                            timestamp: Utc::now(),
+                                        }));
+                                    }
                                 }
-                                Err(err) => {
-                                    let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Error {
-                                        agent_id,
-                                        message: err.to_string(),
-                                        timestamp: Utc::now(),
-                                    }));
-                                }
-                            }
+                            });
                         }
                         OrchestratorCommand::SendAgentInput { agent_id, line } => {
-                            if let Some(agent) = active_agents.get(&agent_id) {
-                                let _ = agent.input_tx.send(AgentInputCommand::SendLine(line)).await;
+                            let input_tx = active_agents
+                                .lock()
+                                .await
+                                .get(&agent_id)
+                                .map(|a| a.input_tx.clone());
+                            if let Some(input_tx) = input_tx {
+                                let _ = input_tx.send(AgentInputCommand::SendLine(line)).await;
                                 let _ = event_tx.send(RuntimeEvent::Agent(
                                     AgentEvent::StatusChanged {
                                         agent_id,
@@ -229,9 +263,11 @@ impl OrchestratorRuntime {
                             }
                         }
                         OrchestratorCommand::InterruptAgent { agent_id } => {
-                            if let Some(agent) = active_agents.remove(&agent_id) {
+                            let removed = active_agents.lock().await.remove(&agent_id);
+                            if let Some(agent) = removed {
                                 let _ = agent.input_tx.send(AgentInputCommand::Interrupt).await;
                             } else {
+                                cancelled_pending.lock().await.insert(agent_id);
                                 let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::Completed {
                                     agent_id,
                                     exit_code: None,
@@ -240,17 +276,20 @@ impl OrchestratorRuntime {
                             }
                         }
                         OrchestratorCommand::StopAgent { agent_id } => {
-                            if let Some(agent) = active_agents.remove(&agent_id) {
+                            let removed = active_agents.lock().await.remove(&agent_id);
+                            if let Some(agent) = removed {
                                 let _ = agent.input_tx.send(AgentInputCommand::Kill).await;
-                                let _ = event_tx.send(RuntimeEvent::Agent(
-                                    AgentEvent::StatusChanged {
-                                        agent_id,
-                                        status: AgentStatus::Idle,
-                                        reason: Some("Stopped by user".into()),
-                                        timestamp: Utc::now(),
-                                    },
-                                ));
+                            } else {
+                                cancelled_pending.lock().await.insert(agent_id);
                             }
+                            let _ = event_tx.send(RuntimeEvent::Agent(
+                                AgentEvent::StatusChanged {
+                                    agent_id,
+                                    status: AgentStatus::Idle,
+                                    reason: Some("Stopped by user".into()),
+                                    timestamp: Utc::now(),
+                                },
+                            ));
                         }
                         OrchestratorCommand::VpnConnect { server_or_country } => {
                             let vpn_mgr = vpn_manager.clone();
