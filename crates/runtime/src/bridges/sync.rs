@@ -384,7 +384,6 @@ pub fn sanitize_antigravity_mcp_config() {
             let Some(obj) = entry.as_object_mut() else {
                 continue;
             };
-            #[cfg(windows)]
             let cmd = obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let mut args: Vec<String> = obj
                 .get("args")
@@ -515,7 +514,7 @@ pub fn sanitize_antigravity_mcp_config() {
                 let cmd_low = cmd.to_ascii_lowercase();
                 if cmd_low.contains("cockpit-mcp")
                     && let Some(direct_exe) = super::tools::stable_cockpit_mcp_exe_path()
-                    && direct_exe.to_string_lossy() != cmd
+                    && direct_exe.to_string_lossy().as_ref() != cmd.as_str()
                 {
                     obj.insert("command".into(), serde_json::json!(direct_exe.to_string_lossy()));
                     changed = true;

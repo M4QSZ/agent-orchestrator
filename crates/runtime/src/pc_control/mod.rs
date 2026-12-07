@@ -44,7 +44,7 @@ pub fn screen_bounds() -> (i32, i32, i32, i32) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        (0, 0, 1920, 1080)
+        unix_desktop::screen_bounds()
     }
 }
 
@@ -96,8 +96,7 @@ pub fn inspect_ui_tree(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (window_query, max_nodes);
-        Err("Windows UI Automation tree is only implemented on Windows".into())
+        unix_desktop::inspect_ui_tree(window_query, max_nodes)
     }
 }
 
@@ -140,8 +139,7 @@ pub fn mouse_action(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (action, x, y, end_x, end_y, scroll_delta);
-        Err("Mouse control is only implemented on Windows".into())
+        unix_desktop::mouse_action(action, x, y, end_x, end_y, scroll_delta)
     }
 }
 
@@ -167,8 +165,7 @@ pub fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<(), Str
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (text, keys);
-        Err("Keyboard control is only implemented on Windows".into())
+        unix_desktop::keyboard_action(text, keys)
     }
 }
 
