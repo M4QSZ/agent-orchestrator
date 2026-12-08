@@ -113,6 +113,10 @@ impl AgentCockpitApp {
             InputState::new(window, cx)
                 .placeholder("Filtrar errores por texto, modelo, herramienta o proyecto…")
         });
+        let bug_note_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Nota opcional: ¿qué estabas haciendo cuando pasó el error?…")
+        });
         let _bug_search_sub = cx.subscribe_in(
             &bug_search_input,
             window,
@@ -335,6 +339,26 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let browser_url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://... o buscar en Chrome Trabajo"));
+        let _browser_url_sub = cx.subscribe_in(
+            &browser_url_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.cdp_navigate_from_input(cx);
+                }
+            },
+        );
+        let browser_type_input = cx.new(|cx| InputState::new(window, cx).placeholder("Escribir texto en el elemento enfocado + Enter…"));
+        let _browser_type_sub = cx.subscribe_in(
+            &browser_type_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.cdp_type_from_input(window, cx);
+                }
+            },
+        );
 
         let mut app = Self {
             orchestrator,
@@ -364,6 +388,17 @@ impl AgentCockpitApp {
             preview_selected_label: None,
             preview_busy: false,
             preview_notice: None,
+            preview_browser_tab: true,
+            browser_url_input,
+            _browser_url_sub,
+            browser_type_input,
+            _browser_type_sub,
+            cdp_pages: Vec::new(),
+            cdp_session: None,
+            cdp_frame_image: None,
+            cdp_last_seq: 0,
+            cdp_canvas_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            cdp_poll_task: None,
             media_view: None,
             selected_change_file: None,
             chat_timeline_open: true,
@@ -397,6 +432,7 @@ impl AgentCockpitApp {
             last_event_at_by_run: HashMap::new(),
             watchdog_killed_runs: HashSet::new(),
             long_run_retry_counts: HashMap::new(),
+            toggled_plan_parts: HashSet::new(),
             cached_git_diff_stat: HashMap::new(),
             last_cumulative_usage: HashMap::new(),
             turn_model_ids: HashMap::new(),
@@ -451,6 +487,7 @@ impl AgentCockpitApp {
             peers,
             copied_turn: None,
             turn_checks: HashMap::new(),
+            turn_verify_auto_retries: HashMap::new(),
             expanded_user_turns: HashSet::new(),
             expanded_subagent_stacks: HashSet::new(),
             structuring_prompt_ai: false,
@@ -476,6 +513,10 @@ impl AgentCockpitApp {
             diff_seq: 0,
             diff_file_seq: 0,
             diff_status_note: None,
+            diff_review_running: false,
+            diff_review_model: None,
+            diff_review_result: None,
+            diff_review_error: None,
             working_dir,
             workspace_entries,
             autocomplete: None,
@@ -596,6 +637,9 @@ impl AgentCockpitApp {
             bug_copied: false,
             bug_copied_id: None,
             bug_notice: None,
+            bug_sending: false,
+            bug_sent_ok: false,
+            bug_note_input,
             expanded_bug_ids: HashSet::new(),
             bug_filter: None,
             bug_search_input,
@@ -652,6 +696,10 @@ impl AgentCockpitApp {
             rename_thread_input,
             _rename_thread_sub,
             roblox_explorer,
+            colab_status: orchestrator_runtime::colab_runner::cached_status_snapshot(),
+            colab_busy: false,
+            colab_notice: None,
+            colab_guide_open: false,
         };
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {

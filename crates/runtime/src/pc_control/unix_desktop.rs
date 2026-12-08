@@ -233,9 +233,63 @@ pub(super) fn capture_screen_diff(
     Ok(ScreenDiffCapture::Changed { capture: cap, changed_pct: 100.0, cropped_diff: false })
 }
 
-/// Lista ventanas visibles en macOS (`osascript`) o Linux (`wmctrl -lG`).
+/// Lista ventanas visibles en macOS (`osascript` JXA/AppleScript) o Linux (`wmctrl` / `hyprctl` / `swaymsg`).
 pub(super) fn list_windows() -> Vec<WindowInfo> {
     if cfg!(target_os = "macos") {
+        let jxa = r#"
+var se = Application("System Events");
+var procs = se.applicationProcesses.whose({ visible: true })();
+var out = [];
+for (var i = 0; i < procs.length; i++) {
+  var p = procs[i];
+  var pname = "";
+  try { pname = String(p.name() || ""); } catch (e) { continue; }
+  if (!pname || pname.toLowerCase() === "cockpit" || pname.toLowerCase() === "orchestrator-ui") continue;
+  var active = false;
+  try { active = Boolean(p.frontmost()); } catch (e) {}
+  var wins = [];
+  try { wins = p.windows(); } catch (e) {}
+  if (wins.length > 0) {
+    for (var w = 0; w < wins.length && out.length < 40; w++) {
+      var wt = "";
+      try { wt = String(wins[w].name() || ""); } catch (e) {}
+      var pos = [0, 0], sz = [1440, 900];
+      try { var gp = wins[w].position(); if (gp && gp.length >= 2) pos = gp; } catch (e) {}
+      try { var gs = wins[w].size(); if (gs && gs.length >= 2) sz = gs; } catch (e) {}
+      var title = wt ? (pname + " — " + wt) : pname;
+      out.push({
+        hwnd: out.length + 1,
+        title: title,
+        x: Math.round(pos[0]),
+        y: Math.round(pos[1]),
+        width: Math.max(1, Math.round(sz[0])),
+        height: Math.max(1, Math.round(sz[1])),
+        minimized: false,
+        active: active && w === 0
+      });
+    }
+  } else {
+    out.push({
+      hwnd: out.length + 1,
+      title: pname,
+      x: 0, y: 0, width: 1440, height: 900,
+      minimized: false,
+      active: active
+    });
+  }
+}
+JSON.stringify(out);
+"#;
+        if let Ok(out) = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", jxa])
+            .stdin(Stdio::null())
+            .output()
+            && out.status.success()
+            && let Ok(parsed) = serde_json::from_slice::<Vec<WindowInfo>>(&out.stdout)
+            && !parsed.is_empty()
+        {
+            return parsed;
+        }
         let script = r#"tell application "System Events" to get name of every application process whose visible is true"#;
         let Ok(out) = Command::new("osascript").args(["-e", script]).output() else {
             return Vec::new();
@@ -263,36 +317,130 @@ pub(super) fn list_windows() -> Vec<WindowInfo> {
             .collect();
     }
 
-    let Ok(out) = Command::new("wmctrl").arg("-lG").output() else {
-        return Vec::new();
-    };
-    let mut windows = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 8 {
-            continue;
+    if let Ok(out) = Command::new("wmctrl").arg("-lG").output()
+        && out.status.success()
+    {
+        let mut windows = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 8 {
+                continue;
+            }
+            let hwnd = usize::from_str_radix(parts[0].trim_start_matches("0x"), 16).unwrap_or(0);
+            let x = parts[2].parse::<i32>().unwrap_or(0);
+            let y = parts[3].parse::<i32>().unwrap_or(0);
+            let width = parts[4].parse::<i32>().unwrap_or(0);
+            let height = parts[5].parse::<i32>().unwrap_or(0);
+            let title = parts[7..].join(" ");
+            if title.is_empty() || title.contains("Cockpit") {
+                continue;
+            }
+            windows.push(WindowInfo {
+                hwnd,
+                title,
+                x,
+                y,
+                width,
+                height,
+                minimized: false,
+                active: false,
+            });
         }
-        let hwnd = usize::from_str_radix(parts[0].trim_start_matches("0x"), 16).unwrap_or(0);
-        let x = parts[2].parse::<i32>().unwrap_or(0);
-        let y = parts[3].parse::<i32>().unwrap_or(0);
-        let width = parts[4].parse::<i32>().unwrap_or(0);
-        let height = parts[5].parse::<i32>().unwrap_or(0);
-        let title = parts[7..].join(" ");
-        if title.is_empty() || title.contains("Cockpit") {
-            continue;
+        if !windows.is_empty() {
+            return windows;
         }
-        windows.push(WindowInfo {
+    }
+
+    // Wayland fallback: Hyprland (`hyprctl clients -j`)
+    if let Ok(out) = Command::new("hyprctl").args(["clients", "-j"]).output()
+        && out.status.success()
+        && let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout)
+    {
+        let mut windows = Vec::new();
+        for (ix, item) in arr.into_iter().enumerate() {
+            let title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() || title.contains("Cockpit") {
+                continue;
+            }
+            let at = item.get("at").and_then(|v| v.as_array());
+            let sz = item.get("size").and_then(|v| v.as_array());
+            let x = at.and_then(|a| a.first()).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = at.and_then(|a| a.get(1)).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let width = sz.and_then(|a| a.first()).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let height = sz.and_then(|a| a.get(1)).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let active = item.get("focusHistoryID").and_then(|v| v.as_i64()) == Some(0);
+            windows.push(WindowInfo {
+                hwnd: ix + 1,
+                title,
+                x,
+                y,
+                width,
+                height,
+                minimized: false,
+                active,
+            });
+        }
+        if !windows.is_empty() {
+            return windows;
+        }
+    }
+
+    // Wayland/i3 fallback: `swaymsg -t get_tree`
+    if let Ok(out) = Command::new("swaymsg").args(["-t", "get_tree"]).output()
+        && out.status.success()
+        && let Ok(root) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+    {
+        let mut windows = Vec::new();
+        collect_sway_windows(&root, &mut windows);
+        if !windows.is_empty() {
+            return windows;
+        }
+    }
+
+    Vec::new()
+}
+
+fn collect_sway_windows(node: &serde_json::Value, out: &mut Vec<WindowInfo>) {
+    if out.len() >= 40 {
+        return;
+    }
+    let has_app = node.get("app_id").and_then(|v| v.as_str()).is_some()
+        || node.get("window_properties").is_some();
+    if has_app
+        && let Some(title) = node.get("name").and_then(|v| v.as_str())
+        && !title.trim().is_empty()
+        && !title.contains("Cockpit")
+    {
+        let rect = node.get("rect");
+        let x = rect.and_then(|r| r.get("x")).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let y = rect.and_then(|r| r.get("y")).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let width = rect.and_then(|r| r.get("width")).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let height = rect.and_then(|r| r.get("height")).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let active = node.get("focused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let hwnd = node.get("id").and_then(|v| v.as_u64()).unwrap_or(out.len() as u64 + 1) as usize;
+        out.push(WindowInfo {
             hwnd,
-            title,
+            title: title.trim().to_string(),
             x,
             y,
             width,
             height,
             minimized: false,
-            active: false,
+            active,
         });
     }
-    windows
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node.get(key).and_then(|v| v.as_array()) {
+            for child in children {
+                collect_sway_windows(child, out);
+            }
+        }
+    }
 }
 
 /// Enfoca la primera ventana/aplicación que coincida con `query` en macOS o Linux.
@@ -328,10 +476,27 @@ pub(super) fn focus_window(query: &str) -> Result<String, String> {
     {
         return Ok(q.to_string());
     }
-    Err(format!("No se pudo enfocar `{q}` (instala `wmctrl` o `xdotool` en Linux)."))
+    if Command::new("hyprctl")
+        .args(["dispatch", "focuswindow", &format!("title:{q}")])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Ok(q.to_string());
+    }
+    let sway_escaped = q.replace('"', "\\\"");
+    if Command::new("swaymsg")
+        .arg(format!("[title=\"{sway_escaped}\"] focus"))
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Ok(q.to_string());
+    }
+    Err(format!(
+        "No se pudo enfocar `{q}` (instala `wmctrl`/`xdotool` en X11 o usa `hyprctl`/`swaymsg` en Wayland)."
+    ))
 }
 
-/// Límites lógicos de pantalla principal en macOS (CoreGraphics) o Linux.
+/// Límites lógicos de pantalla principal en macOS (CoreGraphics) o Linux (`xrandr`/`wlr-randr`).
 pub(super) fn screen_bounds() -> (i32, i32, i32, i32) {
     #[cfg(target_os = "macos")]
     {
@@ -351,20 +516,391 @@ JSON.stringify([Math.round(b.origin.x), Math.round(b.origin.y), Math.round(b.siz
             return (arr[0], arr[1], arr[2], arr[3]);
         }
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(out) = Command::new("xrandr")
+            .arg("--current")
+            .stdin(Stdio::null())
+            .output()
+            && out.status.success()
+            && let Some(bounds) = parse_xrandr_current_bounds(&String::from_utf8_lossy(&out.stdout))
+        {
+            return bounds;
+        }
+        if let Ok(out) = Command::new("wlr-randr")
+            .stdin(Stdio::null())
+            .output()
+            && out.status.success()
+            && let Some(bounds) = parse_wlr_randr_bounds(&String::from_utf8_lossy(&out.stdout))
+        {
+            return bounds;
+        }
+    }
     (0, 0, 1440, 900)
 }
 
-/// Inspecciona el árbol de controles accesibles en macOS (System Events / Accessibility).
+#[cfg(not(target_os = "macos"))]
+fn parse_xrandr_current_bounds(stdout: &str) -> Option<(i32, i32, i32, i32)> {
+    for line in stdout.lines() {
+        if let Some(idx) = line.find("current ") {
+            let rest = &line[idx + "current ".len()..];
+            let seg = rest.split(',').next().unwrap_or(rest);
+            let mut parts = seg.split('x');
+            let w = parts.next()?.trim().parse::<i32>().ok()?;
+            let h = parts.next()?.trim().parse::<i32>().ok()?;
+            if w > 100 && h > 100 {
+                return Some((0, 0, w, h));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn parse_wlr_randr_bounds(stdout: &str) -> Option<(i32, i32, i32, i32)> {
+    for line in stdout.lines() {
+        if line.contains("(current)") {
+            let first = line.split_whitespace().next()?;
+            let (w_s, h_s) = first.split_once('x')?;
+            let w = w_s.trim().parse::<i32>().ok()?;
+            let h = h_s.trim().parse::<i32>().ok()?;
+            if w > 100 && h > 100 {
+                return Some((0, 0, w, h));
+            }
+        }
+    }
+    None
+}
+
+/// Intenta ejecutar una acción de accesibilidad en segundo plano sin mover el cursor ni robar foco:
+/// - macOS: JXA `System Events` (`click()` / `value = ...`)
+/// - Linux: AT-SPI2 vía `python3` (`pyatspi` / `gi.repository.Atspi`)
+pub(super) fn try_background_act(
+    window_query: Option<&str>,
+    target: &str,
+    control_type: Option<&str>,
+    action: &str,
+    text: Option<&str>,
+) -> Option<Result<String, String>> {
+    let act_norm = action.trim().to_ascii_lowercase();
+    if matches!(act_norm.as_str(), "double_click" | "right_click") {
+        return None;
+    }
+    let q_json = serde_json::to_string(window_query.unwrap_or("").trim()).ok()?;
+    let target_json = serde_json::to_string(target.trim()).ok()?;
+    let ct_json = serde_json::to_string(control_type.unwrap_or("").trim()).ok()?;
+    let act_json = serde_json::to_string(&act_norm).ok()?;
+    let text_json = serde_json::to_string(text.unwrap_or("")).ok()?;
+
+    if cfg!(target_os = "macos") {
+        let script = format!(
+            r#"
+var se = Application("System Events");
+var query = {q_json}.toLowerCase();
+var target = {target_json}.toLowerCase();
+var typeFilter = {ct_json}.toLowerCase();
+var act = {act_json};
+var inputText = {text_json};
+var procs = se.applicationProcesses.whose({{ visible: true }})();
+var targetProc = null;
+if (query.length > 0) {{
+  for (var i = 0; i < procs.length; i++) {{
+    var pname = "";
+    try {{ pname = String(procs[i].name() || ""); }} catch (e) {{}}
+    if (pname.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
+    try {{
+      var wins = procs[i].windows();
+      for (var w = 0; w < wins.length; w++) {{
+        var wt = String(wins[w].name() || "");
+        if (wt.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
+      }}
+    }} catch (e) {{}}
+    if (targetProc) break;
+  }}
+}}
+if (!targetProc) {{
+  for (var i = 0; i < procs.length; i++) {{
+    try {{
+      if (procs[i].frontmost()) {{
+        var pn = String(procs[i].name() || "");
+        if (pn.toLowerCase() !== "cockpit" && pn.toLowerCase() !== "orchestrator-ui") {{
+          targetProc = procs[i]; break;
+        }}
+      }}
+    }} catch (e) {{}}
+  }}
+}}
+if (!targetProc) {{
+  JSON.stringify({{ fallback: true }});
+}} else {{
+  var winTitle = String(targetProc.name() || "");
+  var wins = [];
+  try {{ wins = targetProc.windows(); }} catch (e) {{}}
+  var bestEl = null, bestScore = 0, bestName = "", bestRole = "";
+  if (wins.length > 0) {{
+    try {{ var wt = String(wins[0].name() || ""); if (wt) winTitle += " — " + wt; }} catch (e) {{}}
+    var elems = [];
+    try {{ elems = wins[0].entireContents(); }} catch (e) {{}}
+    for (var idx = 0; idx < elems.length && idx < 400; idx++) {{
+      var el = elems[idx];
+      var role = "";
+      try {{ role = String(el.role() || ""); }} catch (e) {{ continue; }}
+      var shortRole = role.replace(/^AX/, "").toLowerCase();
+      if (typeFilter && shortRole.indexOf(typeFilter) === -1) continue;
+      var label = "";
+      try {{ label = String(el.title() || ""); }} catch (e) {{}}
+      if (!label) {{ try {{ label = String(el.description() || ""); }} catch (e) {{}} }}
+      var llow = label.toLowerCase();
+      var score = 0;
+      if (llow === target) score += 100;
+      else if (llow.indexOf(target) !== -1) score += 60;
+      if (score === 0) continue;
+      if (role === "AXButton" || role === "AXTextField" || role === "AXTextArea" || role === "AXCheckBox" || role === "AXRadioButton" || role === "AXMenuItem" || role === "AXPopUpButton") score += 15;
+      if (score > bestScore) {{ bestScore = score; bestEl = el; bestName = label; bestRole = role.replace(/^AX/, ""); }}
+    }}
+  }}
+  if (!bestEl) {{
+    JSON.stringify({{ fallback: true }});
+  }} else {{
+    try {{
+      if (act === "type") {{
+        bestEl.value = inputText;
+        JSON.stringify({{ ok: "OK background `type` on " + bestRole + " `" + bestName + "` in `" + winTitle + "` (macOS AX, 0 vision tokens)." }});
+      }} else {{
+        bestEl.click();
+        JSON.stringify({{ ok: "OK background `click` on " + bestRole + " `" + bestName + "` in `" + winTitle + "` (macOS AX, 0 vision tokens)." }});
+      }}
+    }} catch (e) {{
+      JSON.stringify({{ fallback: true }});
+    }}
+  }}
+}}
+"#
+        );
+        let out = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", &script])
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        return val
+            .get("ok")
+            .and_then(|v| v.as_str())
+            .map(|msg| Ok(msg.to_string()));
+    }
+
+    // Linux AT-SPI2 background action (`pyatspi`)
+    let py_script = format!(
+        r#"
+import json
+def _main():
+    try:
+        import pyatspi
+    except Exception:
+        print(json.dumps({{"fallback": True}}))
+        return
+    query = {q_json}.lower()
+    target = {target_json}.lower()
+    type_filter = {ct_json}.lower()
+    act = {act_json}
+    input_text = {text_json}
+    desk = pyatspi.Registry.getDesktop(0)
+    win = None
+    win_title = ""
+    for app in desk:
+        if app is None: continue
+        aname = (app.name or "").lower()
+        if aname in ("cockpit", "orchestrator-ui"): continue
+        for frame in app:
+            if frame is None: continue
+            fname = frame.name or ""
+            full = (app.name or "") + (" — " + fname if fname else "")
+            if query and (query in aname or query in fname.lower()):
+                win = frame; win_title = full; break
+            if not query and win is None:
+                try:
+                    if frame.getState().contains(pyatspi.STATE_ACTIVE):
+                        win = frame; win_title = full; break
+                except Exception:
+                    pass
+        if win is not None: break
+    if win is None:
+        print(json.dumps({{"fallback": True}}))
+        return
+    best = None; best_score = 0; best_name = ""; best_role = ""
+    stack = [win]
+    visited = 0
+    while stack and visited < 500:
+        el = stack.pop(0); visited += 1
+        try:
+            role = el.getRoleName() or ""
+            name = (el.name or "").strip()
+            if not type_filter or type_filter in role.lower():
+                nl = name.lower()
+                sc = 100 if nl == target else (60 if target in nl else 0)
+                if sc > 0:
+                    if role.lower() in ("push button", "toggle button", "check box", "radio button", "text", "entry", "menu item", "combo box"):
+                        sc += 15
+                    if sc > best_score:
+                        best_score = sc; best = el; best_name = name; best_role = role
+            for c in el:
+                if c is not None: stack.append(c)
+        except Exception:
+            pass
+    if best is None:
+        print(json.dumps({{"fallback": True}}))
+        return
+    try:
+        if act == "type":
+            et = best.queryEditableText()
+            et.setTextContents(input_text)
+            print(json.dumps({{"ok": f"OK background `type` on {{best_role}} `{{best_name}}` in `{{win_title}}` (Linux AT-SPI2, 0 vision tokens)."}}))
+        else:
+            ai = best.queryAction()
+            if ai.nActions > 0 and ai.doAction(0):
+                print(json.dumps({{"ok": f"OK background `click` on {{best_role}} `{{best_name}}` in `{{win_title}}` (Linux AT-SPI2, 0 vision tokens)."}}))
+            else:
+                print(json.dumps({{"fallback": True}}))
+    except Exception:
+        print(json.dumps({{"fallback": True}}))
+_main()
+"#
+    );
+    let out = Command::new("python3")
+        .args(["-c", &py_script])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    val.get("ok")
+        .and_then(|v| v.as_str())
+        .map(|msg| Ok(msg.to_string()))
+}
+
+/// Inspecciona el árbol de controles accesibles en macOS (System Events / Accessibility)
+/// o Linux (AT-SPI2 vía `python3` + `pyatspi` / `gi.repository.Atspi`).
 pub(super) fn inspect_ui_tree(
     window_query: Option<&str>,
     max_nodes: usize,
 ) -> Result<UiTreeSnapshot, String> {
-    if !cfg!(target_os = "macos") {
-        return Err("UI tree inspection is currently supported on Windows and macOS.".into());
-    }
     let limit = max_nodes.clamp(10, 200);
     let q_json = serde_json::to_string(window_query.unwrap_or("").trim())
         .unwrap_or_else(|_| "\"\"".into());
+
+    if !cfg!(target_os = "macos") {
+        let py_script = format!(
+            r#"
+import json
+def _main():
+    query = {q_json}.lower()
+    limit = {limit}
+    KEEP = {{"push button", "toggle button", "check box", "radio button", "text", "entry", "password text", "menu item", "combo box", "page tab", "link", "label", "menu"}}
+    try:
+        import pyatspi
+    except Exception:
+        print(json.dumps({{"error": "Árbol UI en Linux requiere AT-SPI2 (`python3-pyatspi` o `at-spi2-core`). Instálalo o usa `pc_screenshot`."}}))
+        return
+    desk = pyatspi.Registry.getDesktop(0)
+    win = None
+    win_title = ""
+    fallback_win = None
+    fallback_title = ""
+    for app in desk:
+        if app is None: continue
+        aname = (app.name or "").strip()
+        alow = aname.lower()
+        if alow in ("cockpit", "orchestrator-ui", "gnome-shell", ""): continue
+        for frame in app:
+            if frame is None: continue
+            fname = (frame.name or "").strip()
+            full = f"{{aname}} — {{fname}}" if fname else aname
+            if query and (query in alow or query in fname.lower()):
+                win = frame; win_title = full; break
+            if not query:
+                try:
+                    if frame.getState().contains(pyatspi.STATE_ACTIVE):
+                        win = frame; win_title = full; break
+                except Exception:
+                    pass
+                if fallback_win is None:
+                    fallback_win = frame; fallback_title = full
+        if win is not None: break
+    if win is None:
+        win = fallback_win; win_title = fallback_title
+    if win is None:
+        print(json.dumps({{"error": "No se encontró ninguna ventana accesible vía AT-SPI2 en Linux."}}))
+        return
+    nodes = []
+    stack = [win]
+    visited = 0
+    nid = 1
+    while stack and len(nodes) < limit and visited < 1200:
+        el = stack.pop(0); visited += 1
+        try:
+            role = (el.getRoleName() or "").lower()
+            if role in KEEP:
+                comp = el.queryComponent()
+                ext = comp.getExtents(pyatspi.DESKTOP_COORDS)
+                if ext.width >= 4 and ext.height >= 4:
+                    name = (el.name or "").strip()
+                    if not name and role == "label":
+                        pass
+                    else:
+                        nodes.append({{
+                            "id": nid,
+                            "control_type": role.title().replace(" ", ""),
+                            "name": name[:120],
+                            "automation_id": "",
+                            "x": int(ext.x), "y": int(ext.y),
+                            "width": int(ext.width), "height": int(ext.height),
+                            "cx": int(ext.x + ext.width // 2), "cy": int(ext.y + ext.height // 2),
+                        }})
+                        nid += 1
+            for c in el:
+                if c is not None: stack.append(c)
+        except Exception:
+            pass
+    print(json.dumps({{"window_title": win_title, "nodes": nodes}}))
+_main()
+"#
+        );
+        let out = Command::new("python3")
+            .args(["-c", &py_script])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Error ejecutando python3 AT-SPI2 UI tree en Linux: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "No se pudo leer el árbol UI AT-SPI2 en Linux: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let val: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("UI tree JSON inválido en Linux AT-SPI2: {e}"))?;
+        if let Some(err) = val.get("error").and_then(|v| v.as_str()) {
+            return Err(err.to_string());
+        }
+        let window_title = val
+            .get("window_title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let nodes: Vec<UiControlNode> = val
+            .get("nodes")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        return Ok(UiTreeSnapshot {
+            window_title,
+            nodes,
+        });
+    }
     let script = format!(
         r#"
 var se = Application("System Events");
@@ -573,7 +1109,7 @@ if (act === "move") {{
         ));
     }
 
-    // Linux (`xdotool`)
+    // Linux (`xdotool` X11, con fallback `ydotool` para Wayland)
     let xs = x.to_string();
     let ys = y.to_string();
     let ok = match action {
@@ -611,10 +1147,51 @@ if (act === "move") {{
         }
     };
     if ok {
-        Ok(())
-    } else {
-        Err("Control de ratón en Linux requiere `xdotool` instalado.".into())
+        return Ok(());
     }
+    // Wayland fallback via `ydotool`
+    let ydo_move = Command::new("ydotool")
+        .args(["mousemove", "--absolute", "-x", &xs, "-y", &ys])
+        .status()
+        .is_ok_and(|s| s.success());
+    if ydo_move {
+        let ydo_ok = match action {
+            MouseAction::Move => true,
+            MouseAction::Click => Command::new("ydotool")
+                .args(["click", "0xC0"])
+                .status()
+                .is_ok_and(|s| s.success()),
+            MouseAction::DoubleClick => Command::new("ydotool")
+                .args(["click", "--repeat", "2", "0xC0"])
+                .status()
+                .is_ok_and(|s| s.success()),
+            MouseAction::RightClick => Command::new("ydotool")
+                .args(["click", "0xC1"])
+                .status()
+                .is_ok_and(|s| s.success()),
+            MouseAction::Drag => {
+                let exs = end_x.unwrap_or(x).to_string();
+                let eys = end_y.unwrap_or(y).to_string();
+                Command::new("ydotool").args(["click", "0x40"]).status().is_ok_and(|s| s.success())
+                    && Command::new("ydotool")
+                        .args(["mousemove", "--absolute", "-x", &exs, "-y", &eys])
+                        .status()
+                        .is_ok_and(|s| s.success())
+                    && Command::new("ydotool").args(["click", "0x80"]).status().is_ok_and(|s| s.success())
+            }
+            MouseAction::Scroll => {
+                let d = scroll_delta.clamp(-20, 20).to_string();
+                Command::new("ydotool")
+                    .args(["mousemove", "--wheel", "-y", &d])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }
+        };
+        if ydo_ok {
+            return Ok(());
+        }
+    }
+    Err("Control de ratón en Linux requiere `xdotool` (X11) o `ydotool` (Wayland).".into())
 }
 
 /// Escribe texto y/o pulsa atajos de teclado en macOS (`System Events`) o Linux (`xdotool`).
@@ -702,24 +1279,90 @@ pub(super) fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<
         ));
     }
 
-    // Linux (`xdotool`)
+    // Linux (`xdotool` X11, con fallback `wtype` / `ydotool` en Wayland)
     if let Some(t) = text
         && !t.is_empty()
-        && !Command::new("xdotool")
+    {
+        let typed = Command::new("xdotool")
             .args(["type", "--clearmodifiers", "--", t])
             .status()
             .is_ok_and(|s| s.success())
-    {
-        return Err("Control de teclado en Linux requiere `xdotool` instalado.".into());
+            || Command::new("wtype")
+                .args(["--", t])
+                .status()
+                .is_ok_and(|s| s.success())
+            || Command::new("ydotool")
+                .args(["type", "--", t])
+                .status()
+                .is_ok_and(|s| s.success());
+        if !typed {
+            return Err("Control de teclado en Linux requiere `xdotool` (X11), `wtype` o `ydotool` (Wayland).".into());
+        }
     }
     if let Some(k) = keys
         && !k.trim().is_empty()
-        && !Command::new("xdotool")
-            .args(["key", "--clearmodifiers", k.trim()])
+    {
+        let k_trim = k.trim();
+        let sent = Command::new("xdotool")
+            .args(["key", "--clearmodifiers", k_trim])
             .status()
             .is_ok_and(|s| s.success())
-    {
-        return Err("Control de atajos en Linux requiere `xdotool` instalado.".into());
+            || send_wtype_hotkey(k_trim);
+        if !sent {
+            return Err("Control de atajos en Linux requiere `xdotool` (X11) o `wtype` (Wayland).".into());
+        }
     }
     Ok(())
+}
+
+fn send_wtype_hotkey(combo: &str) -> bool {
+    let parts: Vec<String> = combo
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return false;
+    }
+    let mut args: Vec<String> = Vec::new();
+    let mut mods: Vec<&str> = Vec::new();
+    let mut main_key: Option<&str> = None;
+    for p in &parts {
+        match p.as_str() {
+            "ctrl" | "control" => mods.push("ctrl"),
+            "alt" | "option" | "opt" => mods.push("alt"),
+            "shift" => mods.push("shift"),
+            "meta" | "super" | "win" | "cmd" | "command" => mods.push("logo"),
+            other => main_key = Some(other),
+        }
+    }
+    for m in &mods {
+        args.push("-M".into());
+        args.push((*m).into());
+    }
+    if let Some(mk) = main_key {
+        let key_sym = match mk {
+            "enter" | "return" => "Return",
+            "tab" => "Tab",
+            "space" => "space",
+            "backspace" => "BackSpace",
+            "delete" => "Delete",
+            "esc" | "escape" => "Escape",
+            "left" => "Left",
+            "right" => "Right",
+            "up" => "Up",
+            "down" => "Down",
+            other => other,
+        };
+        args.push("-k".into());
+        args.push(key_sym.into());
+    }
+    for m in mods.iter().rev() {
+        args.push("-m".into());
+        args.push((*m).into());
+    }
+    Command::new("wtype")
+        .args(&args)
+        .status()
+        .is_ok_and(|s| s.success())
 }

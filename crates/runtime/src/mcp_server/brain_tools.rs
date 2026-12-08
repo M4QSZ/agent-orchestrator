@@ -64,6 +64,30 @@ pub(super) fn handle_memory(args: &Value) -> Value {
                 Err(e) => err_text(e),
             }
         }
+        "supersede" => {
+            let Some(id) = args.get("id").and_then(Value::as_i64) else {
+                return err_text("Pasa `id` entero para `action:'supersede'`.".into());
+            };
+            let replaced_by = args.get("replaced_by_id").and_then(Value::as_i64);
+            match crate::memory_db::supersede(id, replaced_by) {
+                Ok(true) => ok_text(format!(
+                    "Memoria #{id} marcada como `superseded` (replaced_by={:?}); ya no se inyectará en prompts.",
+                    replaced_by
+                )),
+                Ok(false) => err_text(format!("No existe la memoria #{id}.")),
+                Err(e) => err_text(e),
+            }
+        }
+        "reinforce" => {
+            let Some(id) = args.get("id").and_then(Value::as_i64) else {
+                return err_text("Pasa `id` entero para `action:'reinforce'`.".into());
+            };
+            match crate::memory_db::reinforce(id) {
+                Ok(true) => ok_text(format!("Memoria #{id} reforzada (mayor prioridad ACE/decay).")),
+                Ok(false) => err_text(format!("No existe la memoria activa #{id}.")),
+                Err(e) => err_text(e),
+            }
+        }
         "search_threads" => {
             let q = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;

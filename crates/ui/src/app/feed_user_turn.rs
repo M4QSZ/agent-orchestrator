@@ -104,6 +104,7 @@ impl AgentCockpitApp {
                                                             let attachment = att.clone();
                                                             let open_path = att.path.clone();
                                                             let panel_path = att.path.clone();
+                                                            let dl_path = att.path.clone();
                                                             let caption = if att.name.starts_with("captura-") {
                                                                 format!("Captura {}", index + 1)
                                                             } else {
@@ -147,6 +148,16 @@ impl AgentCockpitApp {
                                                                         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(caption))
                                                                         .when(att.is_image, |row| {
                                                                             row.child(
+                                                                                Button::new(("sent-att-dl", turn.id * 100 + index))
+                                                                                    .xsmall()
+                                                                                    .ghost()
+                                                                                    .label("↓")
+                                                                                    .tooltip("Descargar imagen a Descargas")
+                                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                                        this.download_image_to_downloads(&dl_path, cx);
+                                                                                    })),
+                                                                            )
+                                                                            .child(
                                                                                 Button::new(("sent-att-panel", turn.id * 100 + index))
                                                                                     .xsmall()
                                                                                     .ghost()
@@ -202,6 +213,21 @@ impl AgentCockpitApp {
                                                                         .text_size(px(10.))
                                                                         .text_color(muted)
                                                                         .child("Vista acotada a 8k caracteres para fluidez · usa Copiar para el texto completo."),
+                                                                ),
+                                                        )
+                                                    } else if preview.is_none() || expanded {
+                                                        bubble.child(
+                                                            div()
+                                                                .w_full()
+                                                                .min_w_0()
+                                                                .overflow_x_hidden()
+                                                                .child(
+                                                                    TextView::new(&turn.markdown_state)
+                                                                        .w_full()
+                                                                        .min_w_0()
+                                                                        .overflow_x_hidden()
+                                                                        .style(Self::markdown_view_style(is_dark))
+                                                                        .selectable(true),
                                                                 ),
                                                         )
                                                     } else {

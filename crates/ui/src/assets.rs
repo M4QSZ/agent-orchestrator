@@ -75,6 +75,7 @@ const PROVIDER_SVG_PATHS: &[&str] = &[
 const BRIDGE_SVG_PATHS: &[&str] = &[
     "bridges/google.svg",
     "bridges/google-cli.svg",
+    "bridges/colab.svg",
     "bridges/gmail.svg",
     "bridges/excel.svg",
     "bridges/word.svg",
@@ -110,9 +111,13 @@ const BRIDGE_SVG_PATHS: &[&str] = &[
     "bridges/pantograph.svg",
 ];
 
+/// Arco orbital ligero (125°) para el spinner GPU (`orbital_arc`) sin `PathBuilder`/MSAA por frame.
+pub(crate) const ORBITAL_ARC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="3.0" stroke-linecap="round"><path d="M12 1.5A10.5 10.5 0 0 1 20.9 17.56"/></svg>"#;
+
 impl AssetSource for CockpitAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let embedded: Option<&'static [u8]> = match path {
+            "ui/orbital-arc.svg" => Some(ORBITAL_ARC_SVG),
             "providers/claude.svg" => Some(include_bytes!("../assets/providers/claude.svg")),
             "providers/openai.svg" => Some(include_bytes!("../assets/providers/openai.svg")),
             "providers/antigravity.svg" => {
@@ -136,6 +141,7 @@ impl AssetSource for CockpitAssets {
             "providers/xai.svg" => Some(include_bytes!("../assets/providers/xai.svg")),
             "bridges/google.svg" => Some(include_bytes!("../assets/bridges/google.svg")),
             "bridges/google-cli.svg" => Some(include_bytes!("../assets/bridges/google-cli.svg")),
+            "bridges/colab.svg" => Some(include_bytes!("../assets/bridges/colab.svg")),
             "bridges/gmail.svg" => Some(include_bytes!("../assets/bridges/gmail.svg")),
             "bridges/excel.svg" => Some(include_bytes!("../assets/bridges/excel.svg")),
             "bridges/word.svg" => Some(include_bytes!("../assets/bridges/word.svg")),
@@ -185,6 +191,9 @@ impl AssetSource for CockpitAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut items = CockpitExtraAssets.list(path)?;
         items.extend(DefaultAssets.list(path)?);
+        if path.is_empty() || path == "ui" {
+            items.push(SharedString::from("ui/orbital-arc.svg"));
+        }
         if path.is_empty() || path == "providers" {
             items.extend(PROVIDER_SVG_PATHS.iter().map(|p| SharedString::from(*p)));
         }

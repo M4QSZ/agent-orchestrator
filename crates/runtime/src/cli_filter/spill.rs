@@ -29,7 +29,8 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     h
 }
 
-fn save_spill_ticket(raw: &str) -> Option<String> {
+/// Persiste `raw` en el almacén `@spill` y devuelve su identificador `<id>`.
+pub fn save_spill_ticket(raw: &str) -> Option<String> {
     let dir = spill_dir();
     std::fs::create_dir_all(&dir).ok()?;
     let hash = fnv1a64(raw.as_bytes());

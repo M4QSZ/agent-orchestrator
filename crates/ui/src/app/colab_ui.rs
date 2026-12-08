@@ -1,0 +1,1342 @@
+//! Interfaz nativa y acciones asíncronas de Google Colab GPU en Cockpit:
+//! - Pill de estado en cabecera (con logo oficial de Colab cuando hay VM activa).
+//! - Tarjeta interactiva + guía paso a paso ("¿Cómo funciona?") en `Usos`.
+//! - Intérprete de `/colab start | run 3d | run audio | status | stop | idle`.
+
+use super::*;
+use crate::bridge_icons::{bridge_visual_meta, render_bridge_icon};
+use orchestrator_runtime::colab_runner::{
+    self, Colab3dJobRequest, Colab3dModel, ColabAudioJobRequest, ColabAudioModel, ColabAudioTask,
+    ColabGpu, ColabLlmSize, Glm53Tier,
+};
+
+fn colab_brand_icon(size: f32, is_dark: bool) -> gpui::AnyElement {
+    render_bridge_icon(bridge_visual_meta("colab"), size, is_dark)
+}
+
+fn format_remaining_countdown(secs: u64) -> String {
+    let mins = secs / 60;
+    let rem = secs % 60;
+    if mins > 0 {
+        format!("{mins}m {rem:02}s")
+    } else {
+        format!("{rem}s")
+    }
+}
+
+fn colab_install_copy_cmd() -> &'static str {
+    "uv tool install google-colab-cli && colab usage"
+}
+
+impl AgentCockpitApp {
+    /// Refresca en segundo plano sesiones vivas y `CU/hr` de Google Colab sin bloquear el hilo UI.
+    pub(in crate::app) fn refresh_colab_status_async(&mut self, cx: &mut Context<Self>) {
+        if self.colab_busy {
+            return;
+        }
+        self.colab_busy = true;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let snap = cx
+                .background_executor()
+                .spawn(async { colab_runner::refresh_status_snapshot() })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.colab_busy = false;
+                this.colab_status = snap;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Inicia un perfil LLM adaptativo en Colab (`Auto` o tamaño elegido) y recarga modelos personalizados.
+    pub(in crate::app) fn start_colab_llm_async(
+        &mut self,
+        size: ColabLlmSize,
+        tier: Glm53Tier,
+        gpu_override: Option<ColabGpu>,
+        ctx_override: Option<u32>,
+        announce_in_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.colab_busy {
+            self.colab_notice = Some("Ya hay una operación de Google Colab en curso…".into());
+            cx.notify();
+            return;
+        }
+        let preview_plan = size.resolve_for(
+            &self.colab_status.usage.eligible_gpus,
+            &self.colab_status.usage.ineligible_gpus,
+            self.colab_status.usage.remaining_cu,
+            tier,
+            gpu_override,
+            ctx_override,
+        );
+        let target_desc = match &preview_plan {
+            Ok(p) => format!(
+                "{} · {} (0 GB en tu PC; {})",
+                p.gpu.label(),
+                p.display_label,
+                if p.uses_maya {
+                    "cold start ~10–20 min"
+                } else {
+                    "arranque ~1–3 min"
+                }
+            ),
+            Err(_) => format!("{} (adaptando a tu cuenta)", size.detail_label()),
+        };
+        self.colab_busy = true;
+        self.colab_notice = Some(format!("Provisionando Google Colab: {target_desc}…"));
+        if announce_in_chat {
+            self.command_result(
+                format!(
+                    "Iniciando Google Colab LLM (`{target_desc}`)… Todo corre en `/content` de la nube (0 GB en tu PC). Túnel local: `http://127.0.0.1:18100`."
+                ),
+                cx,
+            );
+        }
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    colab_runner::start_llm_adaptive(size, tier, gpu_override, ctx_override, None)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.colab_busy = false;
+                this.custom_models = models::load_custom_models();
+                match res {
+                    Ok(snap) => {
+                        let model = snap
+                            .state
+                            .model_id
+                            .clone()
+                            .unwrap_or_else(|| size.model_id(tier));
+                        let gpu_lbl = snap.active_gpu_label();
+                        let msg = format!(
+                            "Google Colab ({gpu_lbl}) listo: modelo `{model}` registrado en el selector (127.0.0.1:{} · auto-stop {} min).",
+                            snap.state.local_port, snap.state.idle_timeout_mins
+                        );
+                        this.colab_status = snap;
+                        this.colab_notice = Some(msg.clone());
+                        if announce_in_chat {
+                            this.command_result(msg, cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.colab_status = colab_runner::cached_status_snapshot();
+                        this.colab_notice = Some(format!("Colab error: {e}"));
+                        if announce_in_chat {
+                            this.command_result(format!("No se pudo iniciar Colab LLM: {e}"), cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Cambia el tamaño LLM preferido (`Auto`, `Small`, `Medium`, `Large`, `Ultra`) y lo persiste.
+    pub(in crate::app) fn set_colab_llm_preference(
+        &mut self,
+        size: ColabLlmSize,
+        tier: Option<Glm53Tier>,
+        cx: &mut Context<Self>,
+    ) {
+        match colab_runner::set_preferred_llm_size(size, tier) {
+            Ok(st) => {
+                self.colab_status.state = st;
+                let supported = size.is_supported_by(
+                    &self.colab_status.usage.eligible_gpus,
+                    &self.colab_status.usage.ineligible_gpus,
+                );
+                self.colab_notice = if supported {
+                    Some(format!("Tamaño Colab seleccionado: {}.", size.detail_label()))
+                } else {
+                    Some(format!(
+                        "{} no está habilitado en tu cuenta actual (habilitadas: {}). Usa `Auto` o `Ligero · T4`.",
+                        size.short_label(),
+                        self.colab_status.usage.eligible_gpus_summary()
+                    ))
+                };
+            }
+            Err(e) => {
+                self.colab_notice = Some(format!("No se pudo guardar tamaño Colab: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Parada forzada de sesiones Colab con verificación estricta `0.00 CU/hr`.
+    pub(in crate::app) fn stop_colab_async(
+        &mut self,
+        session_id: Option<String>,
+        announce_in_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.colab_busy = true;
+        self.colab_notice = Some("Deteniendo túneles y VM Colab (verificando 0.00 CU/hr)…".into());
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
+                        colab_runner::stop_session(Some(&sid))
+                    } else {
+                        colab_runner::force_stop_all()
+                    }
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.colab_busy = false;
+                this.custom_models = models::load_custom_models();
+                match res {
+                    Ok(snap) => {
+                        let verified = if snap.zero_burn_verified {
+                            "Verificado: 0.00 CU/hr (0 sesiones activas)."
+                        } else {
+                            "Atención: `colab usage` aún muestra consumo activo."
+                        };
+                        let msg = format!("Google Colab detenido. {verified}");
+                        this.colab_status = snap;
+                        this.colab_notice = Some(msg.clone());
+                        if announce_in_chat {
+                            this.command_result(msg, cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.colab_status = colab_runner::cached_status_snapshot();
+                        let msg = format!("Aviso al detener Colab: {e}");
+                        this.colab_notice = Some(msg.clone());
+                        if announce_in_chat {
+                            this.command_result(msg, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Cambia el timeout de auto-stop por inactividad (5..120 min).
+    pub(in crate::app) fn set_colab_idle_timeout(&mut self, mins: u32, cx: &mut Context<Self>) {
+        match colab_runner::set_idle_timeout_mins(mins) {
+            Ok(st) => {
+                self.colab_status.state = st;
+                self.colab_notice = Some(format!(
+                    "Auto-stop de Colab configurado en {} min sin actividad.",
+                    self.colab_status.state.idle_timeout_mins
+                ));
+            }
+            Err(e) => {
+                self.colab_notice = Some(format!("No se pudo guardar auto-stop: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Intérprete del comando de chat `/colab ...`.
+    pub(in crate::app) fn execute_colab_slash(&mut self, args: &str, cx: &mut Context<Self>) {
+        let trimmed = args.trim();
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        let sub = parts.first().copied().unwrap_or("help").to_ascii_lowercase();
+        let ws = self.current_project().display().to_string();
+
+        match sub.as_str() {
+            "" | "help" | "ayuda" | "guia" | "guía" => {
+                let help = colab_runner::format_help_markdown(&self.colab_status);
+                self.command_result(help, cx);
+                self.refresh_colab_status_async(cx);
+            }
+            "status" | "estado" => {
+                self.command_result("Consultando `colab sessions` y `colab usage`…".into(), cx);
+                self.colab_busy = true;
+                cx.notify();
+                cx.spawn(async move |weak, cx| {
+                    let snap = cx
+                        .background_executor()
+                        .spawn(async { colab_runner::refresh_status_snapshot() })
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.colab_busy = false;
+                        let summary = format_colab_status_report(&snap);
+                        this.colab_status = snap;
+                        this.command_result(summary, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            "start" | "iniciar" => {
+                let mut size = self.colab_status.state.preferred_llm_size;
+                let mut tier = self.colab_status.state.preferred_glm53_tier;
+                let mut gpu_override: Option<ColabGpu> = None;
+                let rest = parts.get(1..).unwrap_or(&[]);
+                let mut i = 0;
+                while i < rest.len() {
+                    if rest[i] == "--gpu" && i + 1 < rest.len() {
+                        gpu_override = ColabGpu::parse(rest[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if let Some(s) = ColabLlmSize::parse(rest[i]) {
+                        size = s;
+                    } else if let Some(t) = Glm53Tier::parse(rest[i]) {
+                        tier = t;
+                    } else if let Some(g) = ColabGpu::parse(rest[i]) {
+                        gpu_override = Some(g);
+                    }
+                    i += 1;
+                }
+                self.start_colab_llm_async(size, tier, gpu_override, None, true, cx);
+            }
+            "stop" | "detener" | "parar" => {
+                let sid = parts.get(1).map(|s| (*s).to_string());
+                self.stop_colab_async(sid, true, cx);
+            }
+            "idle" | "timeout" | "autostop" => {
+                let Some(mins) = parts.get(1).and_then(|s| s.parse::<u32>().ok()) else {
+                    self.command_result(
+                        format!(
+                            "Auto-stop actual: **{} min**. Cambia con `/colab idle 15` (rango 5–120 min).",
+                            self.colab_status.state.idle_timeout_mins
+                        ),
+                        cx,
+                    );
+                    return;
+                };
+                self.set_colab_idle_timeout(mins, cx);
+                self.command_result(
+                    format!(
+                        "Auto-stop de Google Colab actualizado a **{} min** sin actividad.",
+                        self.colab_status.state.idle_timeout_mins
+                    ),
+                    cx,
+                );
+            }
+            "run" => {
+                let Some(kind) = parts.get(1).map(|s| s.to_ascii_lowercase()) else {
+                    self.command_result(
+                        "Usa `/colab run 3d <imagen.png|prompt> [salida.glb]` o `/colab run audio <sfx|music|tts|stems> <prompt|archivo>`.".into(),
+                        cx,
+                    );
+                    return;
+                };
+                let rest = parts.get(2..).unwrap_or(&[]);
+                if kind == "3d" {
+                    if rest.is_empty() {
+                        self.command_result(
+                            "Uso: `/colab run 3d <imagen.png|prompt> [salida.glb] [--model hunyuan3d2|trellis|triposg] [--gpu auto|t4|l4|a100|h100|g4]`".into(),
+                            cx,
+                        );
+                        return;
+                    }
+                    let req = parse_slash_3d_args(rest, ws);
+                    let gpu_label = req.gpu.map(|g| g.label()).unwrap_or("Auto");
+                    self.command_result(
+                        format!(
+                            "Lanzando job 3D efímero en Colab ({} · {}) -> `{}`. La VM se apagará sola al terminar.",
+                            req.model.label(),
+                            gpu_label,
+                            req.output_path
+                        ),
+                        cx,
+                    );
+                    self.colab_busy = true;
+                    cx.notify();
+                    cx.spawn(async move |weak, cx| {
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move { colab_runner::run_3d_job(req) })
+                            .await;
+                        let _ = weak.update(cx, |this, cx| {
+                            this.colab_busy = false;
+                            this.colab_status = colab_runner::cached_status_snapshot();
+                            match res {
+                                Ok(r) => this.command_result(r.summary, cx),
+                                Err(e) => this.command_result(format!("Error en Colab 3D: {e}"), cx),
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else if kind == "audio" {
+                    if rest.len() < 2 {
+                        self.command_result(
+                            "Uso: `/colab run audio <sfx|music|tts|stems> <prompt o ruta> [salida.wav]`".into(),
+                            cx,
+                        );
+                        return;
+                    }
+                    let req = parse_slash_audio_args(rest, ws);
+                    let gpu_label = req.gpu.map(|g| g.label()).unwrap_or("Auto");
+                    self.command_result(
+                        format!(
+                            "Lanzando job Audio efímero en Colab ({:?} · {}) -> `{}`. La VM se apagará sola al terminar.",
+                            req.task,
+                            gpu_label,
+                            req.output_path
+                        ),
+                        cx,
+                    );
+                    self.colab_busy = true;
+                    cx.notify();
+                    cx.spawn(async move |weak, cx| {
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move { colab_runner::run_audio_job(req) })
+                            .await;
+                        let _ = weak.update(cx, |this, cx| {
+                            this.colab_busy = false;
+                            this.colab_status = colab_runner::cached_status_snapshot();
+                            match res {
+                                Ok(r) => this.command_result(r.summary, cx),
+                                Err(e) => {
+                                    this.command_result(format!("Error en Colab Audio: {e}"), cx)
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else {
+                    self.command_result(
+                        format!(
+                            "Perfil `{kind}` no reconocido en `/colab run`. Usa `3d` o `audio`."
+                        ),
+                        cx,
+                    );
+                }
+            }
+            _ => {
+                let help = colab_runner::format_help_markdown(&self.colab_status);
+                self.command_result(help, cx);
+            }
+        }
+    }
+
+    /// Pill compacto en la cabecera cuando hay una VM Colab GPU encendida o consumiendo Compute Units.
+    pub(in crate::app) fn render_colab_header_pill(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.colab_status.has_live_gpu() {
+            return None;
+        }
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let fg = cx.theme().foreground;
+        let gpu_lbl = self.colab_status.active_gpu_label();
+        let rate = self.colab_status.usage.cu_per_hour;
+        let label = if rate > 0.001 {
+            format!("{gpu_lbl} · {rate:.2}/hr")
+        } else {
+            format!("{gpu_lbl} · {}", self.colab_status.state.phase.label_es())
+        };
+        let idle_note = self
+            .colab_status
+            .idle_remaining_secs
+            .map(|s| format!("\nAuto-stop en {}", format_remaining_countdown(s)))
+            .unwrap_or_default();
+        let tip = format!(
+            "Google Colab GPU activa ({gpu_lbl} · {rate:.2} CU/hr){idle_note}\nClic para ver detalles o detener en 1 clic (0.00 CU/hr)"
+        );
+        let pill_bg = if is_dark {
+            rgba(0xF9AB001c)
+        } else {
+            rgba(0xF9AB0024)
+        };
+        let pill_border = if is_dark {
+            rgba(0xF9AB0055)
+        } else {
+            rgba(0xE8710A66)
+        };
+        let row_hover = pal.row_hover;
+
+        Some(
+            h_flex()
+                .id("header-colab-gpu-pill")
+                .flex_shrink_0()
+                .h(px(24.))
+                .px_2()
+                .gap_1p5()
+                .rounded_full()
+                .items_center()
+                .cursor_pointer()
+                .bg(pill_bg)
+                .border_1()
+                .border_color(pill_border)
+                .hover(move |s| s.bg(row_hover))
+                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.usage_tab = UsageModalTab::Quotas;
+                    this.active_modal = Some(ActiveModal::Usage);
+                    this.refresh_colab_status_async(cx);
+                    cx.notify();
+                }))
+                .child(colab_brand_icon(13.5, is_dark))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(label),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Tarjeta nativa de Google Colab GPU dentro de `Usos` (logo oficial, métricas, controles y guía clara).
+    pub(in crate::app) fn render_colab_usage_card(
+        &self,
+        is_dark: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let surface = modal_surface_bg(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
+        let row_hover = pal.row_hover;
+
+        let snap = &self.colab_status;
+        let live = snap.has_live_gpu();
+        let accent_bg = if is_dark {
+            rgba(0xF9AB0018)
+        } else {
+            rgba(0xF9AB0022)
+        };
+        let accent_border = if live {
+            if is_dark {
+                rgba(0xF9AB0066)
+            } else {
+                rgba(0xE8710A77)
+            }
+        } else {
+            pal.hairline
+        };
+        let status_col = if live {
+            theme_pal.warn
+        } else if snap.zero_burn_verified {
+            theme_pal.ok
+        } else {
+            rgb(0x94a3b8)
+        };
+        let status_label = if live {
+            format!(
+                "{} · {} · {:.2} CU/hr",
+                snap.state.phase.label_es(),
+                snap.active_gpu_label(),
+                snap.usage.cu_per_hour
+            )
+        } else {
+            "Apagada · 0.00 CU/hr".into()
+        };
+        let session_text = snap
+            .sessions
+            .first()
+            .map(|s| s.id.clone())
+            .or_else(|| snap.state.session_id.clone())
+            .unwrap_or_else(|| "Ninguna".into());
+        let remaining_cu_text = snap
+            .usage
+            .remaining_cu
+            .map(|cu| format!("{cu:.1} CU"))
+            .unwrap_or_else(|| "—".into());
+        let idle_text = if let Some(rem) = snap.idle_remaining_secs {
+            format!("En {}", format_remaining_countdown(rem))
+        } else {
+            format!("{} min", snap.state.idle_timeout_mins)
+        };
+        let cli_badge = if snap.cli_available {
+            format!("CLI listo ({})", snap.cli_mode)
+        } else {
+            "Instalar colab CLI".into()
+        };
+        let show_guide = self.colab_guide_open || (!snap.cli_available && !live);
+        let current_idle = snap.state.idle_timeout_mins;
+        let selected_size = snap.state.preferred_llm_size;
+        let selected_tier = snap.state.preferred_glm53_tier;
+        let eligible_summary = snap.usage.eligible_gpus_summary();
+        let resolved_plan = selected_size.resolve_for(
+            &snap.usage.eligible_gpus,
+            &snap.usage.ineligible_gpus,
+            snap.usage.remaining_cu,
+            selected_tier,
+            None,
+            None,
+        );
+        let (start_label, start_tooltip, start_enabled) = match &resolved_plan {
+            Ok(plan) => {
+                let model_tag = match plan.effective_size {
+                    ColabLlmSize::Small | ColabLlmSize::Auto => "7B",
+                    ColabLlmSize::Medium => "14B",
+                    ColabLlmSize::Large => "32B",
+                    ColabLlmSize::Ultra => "GLM-5.3",
+                };
+                (
+                    format!("Iniciar ({} · {})", plan.gpu.short_label(), model_tag),
+                    format!(
+                        "Provisiona Colab {} ({}, {}K ctx), abre túnel local 127.0.0.1:{} y lo registra en el selector",
+                        plan.gpu.label(),
+                        plan.display_label,
+                        plan.ctx / 1024,
+                        snap.state.local_port
+                    ),
+                    true,
+                )
+            }
+            Err(reason) => (
+                format!("No disponible ({})", selected_size.short_label()),
+                reason.clone(),
+                false,
+            ),
+        };
+        let show_ultra_tiers = matches!(selected_size, ColabLlmSize::Ultra)
+            || resolved_plan
+                .as_ref()
+                .is_ok_and(|p| p.effective_size == ColabLlmSize::Ultra);
+        let install_cmd = colab_install_copy_cmd().to_string();
+
+        v_flex()
+            .w_full()
+            .p_3p5()
+            .gap_2p5()
+            .rounded(px(12.))
+            .bg(surface)
+            .border_1()
+            .border_color(accent_border)
+            // ── Cabecera con logo Google Colab + estado + botones 1-clic ──
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .size(px(34.))
+                                    .rounded(px(9.))
+                                    .bg(accent_bg)
+                                    .border_1()
+                                    .border_color(rgba(0xF9AB0044))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(colab_brand_icon(22.0, is_dark)),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child("Google Colab GPU"),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .gap_1()
+                                                    .items_center()
+                                                    .rounded_full()
+                                                    .bg(tile_bg)
+                                                    .border_1()
+                                                    .border_color(pal.hairline)
+                                                    .child(status_dot(status_col))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(fg)
+                                                            .child(status_label),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.5))
+                                                    .rounded_full()
+                                                    .bg(accent_bg)
+                                                    .text_size(px(9.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(if is_dark {
+                                                        rgb(0xFBBF24)
+                                                    } else {
+                                                        rgb(0xB45309)
+                                                    })
+                                                    .child("0 GB en tu PC"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(muted)
+                                            .child("GPU en la nube adaptable a tu cuenta (T4 gratis, L4/A100 Pro o G4 Pro+) para LLM, 3D (.glb) y Audio efímero."),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .child(
+                                Button::new("colab-card-guide-toggle")
+                                    .xsmall()
+                                    .ghost()
+                                    .label(if show_guide {
+                                        "Ocultar guía"
+                                    } else {
+                                        "¿Cómo funciona?"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.colab_guide_open = !this.colab_guide_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("colab-card-refresh")
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label("Actualizar")
+                                    .disabled(self.colab_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_colab_status_async(cx);
+                                    })),
+                            )
+                            .when(!live, |row| {
+                                row.child(
+                                    Button::new("colab-card-start-llm")
+                                        .xsmall()
+                                        .primary()
+                                        .label(start_label.clone())
+                                        .disabled(self.colab_busy || !start_enabled)
+                                        .tooltip(start_tooltip.clone())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.start_colab_llm_async(
+                                                selected_size,
+                                                selected_tier,
+                                                None,
+                                                None,
+                                                false,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("colab-card-stop-all")
+                                    .xsmall()
+                                    .outline()
+                                    .label("Detener (0.00/hr)")
+                                    .disabled(self.colab_busy)
+                                    .tooltip("Mata túneles SSH, apaga toda VM de Colab y verifica `colab usage` = 0.00 CU/hr")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.stop_colab_async(None, false, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            // ── Fila de telemetría rápida + selector de Auto-stop ──
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .child(colab_metric_chip("SESIÓN", &session_text, tile_bg, pal.hairline, fg, muted))
+                    .child(colab_metric_chip(
+                        "GPU",
+                        &snap.active_gpu_label(),
+                        tile_bg,
+                        pal.hairline,
+                        fg,
+                        muted,
+                    ))
+                    .child(colab_metric_chip(
+                        "HABILITADAS",
+                        &eligible_summary,
+                        tile_bg,
+                        pal.hairline,
+                        fg,
+                        muted,
+                    ))
+                    .child(colab_metric_chip(
+                        "CONSUMO",
+                        &format!("{:.2} CU/hr", snap.usage.cu_per_hour),
+                        tile_bg,
+                        pal.hairline,
+                        fg,
+                        muted,
+                    ))
+                    .child(colab_metric_chip(
+                        "BALANCE",
+                        &remaining_cu_text,
+                        tile_bg,
+                        pal.hairline,
+                        fg,
+                        muted,
+                    ))
+                    .child(colab_metric_chip(
+                        "AUTO-STOP",
+                        &idle_text,
+                        tile_bg,
+                        pal.hairline,
+                        fg,
+                        muted,
+                    ))
+                    .child(
+                        h_flex()
+                            .ml_auto()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(muted)
+                                    .child("Inactividad:"),
+                            )
+                            .children([15u32, 20u32, 30u32].into_iter().map(|mins| {
+                                let selected = current_idle == mins;
+                                div()
+                                    .id(("colab-idle-preset", mins as usize))
+                                    .px_1p5()
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .text_size(px(10.))
+                                    .border_1()
+                                    .border_color(if selected {
+                                        pal.row_active_border
+                                    } else {
+                                        pal.hairline
+                                    })
+                                    .when(selected, |d| {
+                                        d.bg(pal.pill_active_bg)
+                                            .text_color(fg)
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .when(!selected, |d| {
+                                        d.bg(tile_bg)
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(row_hover).text_color(fg))
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_colab_idle_timeout(mins, cx);
+                                    }))
+                                    .child(format!("{mins}m"))
+                            })),
+                    ),
+            )
+            // ── Selector de tamaño LLM adaptativo (Auto / T4 / L4 / A100 / G4) ──
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(muted)
+                            .child("Tamaño LLM:"),
+                    )
+                    .children(ColabLlmSize::SELECTABLE.iter().copied().enumerate().map(
+                        |(ix, size)| {
+                            let is_selected = selected_size == size;
+                            let supported = size.is_supported_by(
+                                &snap.usage.eligible_gpus,
+                                &snap.usage.ineligible_gpus,
+                            );
+                            let tip = if supported {
+                                size.detail_label().to_string()
+                            } else {
+                                format!(
+                                    "{} · No habilitado en tu cuenta (disponible: {})",
+                                    size.detail_label(),
+                                    eligible_summary
+                                )
+                            };
+                            div()
+                                .id(("colab-size-preset", ix))
+                                .px_2()
+                                .py(px(2.5))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .text_size(px(10.))
+                                .border_1()
+                                .border_color(if is_selected {
+                                    pal.row_active_border
+                                } else {
+                                    pal.hairline
+                                })
+                                .when(is_selected, |d| {
+                                    d.bg(pal.pill_active_bg)
+                                        .text_color(fg)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                })
+                                .when(!is_selected && supported, |d| {
+                                    d.bg(tile_bg)
+                                        .text_color(muted)
+                                        .hover(move |s| s.bg(row_hover).text_color(fg))
+                                })
+                                .when(!is_selected && !supported, |d| {
+                                    d.bg(tile_bg).text_color(muted).opacity(0.45)
+                                })
+                                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_colab_llm_preference(size, None, cx);
+                                }))
+                                .child(size.short_label())
+                        },
+                    ))
+                    .when(show_ultra_tiers, |row| {
+                        row.child(
+                            h_flex()
+                                .ml_auto()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(muted)
+                                        .child("GLM-5.3:"),
+                                )
+                                .children(
+                                    [Glm53Tier::T251, Glm53Tier::T305, Glm53Tier::T405]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(ix, tier)| {
+                                            let active = selected_tier == tier;
+                                            div()
+                                                .id(("colab-ultra-tier", ix))
+                                                .px_1p5()
+                                                .py(px(2.))
+                                                .rounded(px(6.))
+                                                .cursor_pointer()
+                                                .text_size(px(10.))
+                                                .border_1()
+                                                .border_color(if active {
+                                                    pal.row_active_border
+                                                } else {
+                                                    pal.hairline
+                                                })
+                                                .when(active, |d| {
+                                                    d.bg(pal.pill_active_bg)
+                                                        .text_color(fg)
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                })
+                                                .when(!active, |d| {
+                                                    d.bg(tile_bg)
+                                                        .text_color(muted)
+                                                        .hover(move |s| {
+                                                            s.bg(row_hover).text_color(fg)
+                                                        })
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.set_colab_llm_preference(
+                                                        selected_size,
+                                                        Some(tier),
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(tier.code())
+                                        }),
+                                ),
+                        )
+                    }),
+            )
+            // ── Aviso vivo o último error ──
+            .when_some(
+                self.colab_notice
+                    .clone()
+                    .or_else(|| snap.state.last_error.clone()),
+                |col, notice| {
+                    col.child(
+                        div()
+                            .w_full()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded(px(8.))
+                            .bg(tile_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .text_size(px(11.))
+                            .text_color(fg)
+                            .child(notice),
+                    )
+                },
+            )
+            // ── Guía explicativa clara ("¿Cómo funciona?") ──
+            .when(show_guide, |col| {
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .p_2p5()
+                        .gap_2()
+                        .rounded(px(10.))
+                        .bg(tile_bg)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child("¿Cómo funciona Google Colab GPU en Cockpit?"),
+                                )
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .px_1p5()
+                                                .py(px(1.5))
+                                                .rounded_full()
+                                                .bg(surface)
+                                                .border_1()
+                                                .border_color(pal.hairline)
+                                                .text_size(px(9.5))
+                                                .text_color(if snap.cli_available {
+                                                    theme_pal.ok
+                                                } else {
+                                                    theme_pal.warn
+                                                })
+                                                .child(cli_badge),
+                                        )
+                                        .child(
+                                            Button::new("colab-copy-install-cmd")
+                                                .xsmall()
+                                                .outline()
+                                                .icon(LucideIconName::Copy)
+                                                .label("Copiar setup CLI")
+                                                .tooltip("Copia el comando para instalar y autenticar google-colab-cli")
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        gpui::ClipboardItem::new_string(
+                                                            install_cmd.clone(),
+                                                        ),
+                                                    );
+                                                    this.colab_notice = Some(
+                                                        "Comando de instalación de `google-colab-cli` copiado al portapapeles.".into(),
+                                                    );
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("colab-open-web")
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::ExternalLink)
+                                                .label("Abrir Colab")
+                                                .on_click(cx.listener(|_, _, _, _| {
+                                                    let _ = orchestrator_runtime::browser_open::open_url(
+                                                        "https://colab.research.google.com/",
+                                                    );
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(colab_profile_explain_tile(
+                                    "1. LLM Adaptativo (T4 Gratis → G4 96GB)",
+                                    "En Auto detecta tu plan de Colab: Ligero 7B en T4 (Gratis/Pro), Medio 14B en L4, Grande 32B en A100/H100 o Ultra GLM-5.3 en G4. Pesos en /content (0 GB en PC), solo túnel 127.0.0.1:18100.",
+                                    "/colab start auto",
+                                    surface,
+                                    pal.hairline,
+                                    fg,
+                                    muted,
+                                ))
+                                .child(colab_profile_explain_tile(
+                                    "2. 3D Efímero (Hunyuan3D-2 / TRELLIS)",
+                                    "Genera .glb desde imagen o prompt adaptando GPU según tu cuenta (L4/A100/G4 o T4), descarga al proyecto, aplica polish Roblox opcional y apaga la VM sola.",
+                                    "/colab run 3d hero.png out.glb",
+                                    surface,
+                                    pal.hairline,
+                                    fg,
+                                    muted,
+                                ))
+                                .child(colab_profile_explain_tile(
+                                    "3. Audio Efímero (SFX / Música / TTS / Stems)",
+                                    "Corre AudioGen, Stable Audio, ACE-Step, Chatterbox, F5-TTS o Demucs en T4/L4 (apto para cuenta gratis), descarga .wav/.ogg y apaga la VM sola.",
+                                    "/colab run audio sfx laser_zap",
+                                    surface,
+                                    pal.hairline,
+                                    fg,
+                                    muted,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .child(format!(
+                                    "Seguridad y ahorro: auto-stop a los {} min sin requests · solo túnel SSH 127.0.0.1 (nunca ngrok) · 0 GB en tu disco ni Google Drive. Setup: {}",
+                                    current_idle, snap.cli_install_hint
+                                )),
+                        ),
+                )
+            })
+    }
+}
+
+fn colab_metric_chip(
+    title: &str,
+    value: &str,
+    bg: gpui::Rgba,
+    border: gpui::Rgba,
+    fg: gpui::Hsla,
+    muted: gpui::Hsla,
+) -> impl IntoElement {
+    v_flex()
+        .px_2p5()
+        .py_1p5()
+        .rounded(px(8.))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .gap(px(1.))
+        .child(
+            div()
+                .text_size(px(9.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .child(title.to_string()),
+        )
+        .child(
+            div()
+                .text_size(px(11.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(value.to_string()),
+        )
+}
+
+fn colab_profile_explain_tile(
+    title: &str,
+    body: &str,
+    cmd: &str,
+    bg: gpui::Rgba,
+    border: gpui::Rgba,
+    fg: gpui::Hsla,
+    muted: gpui::Hsla,
+) -> impl IntoElement {
+    v_flex()
+        .flex_1()
+        .min_w(px(190.))
+        .p_2()
+        .gap_1()
+        .rounded(px(8.))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(title.to_string()),
+        )
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(muted)
+                .child(body.to_string()),
+        )
+        .child(
+            div()
+                .text_size(px(10.))
+                .font_family(crate::theme::MONO_FONT)
+                .text_color(fg)
+                .child(cmd.to_string()),
+        )
+}
+
+fn format_colab_status_report(snap: &colab_runner::ColabStatusSnapshot) -> String {
+    let sessions_txt = if snap.sessions.is_empty() {
+        "ninguna".to_string()
+    } else {
+        snap.sessions
+            .iter()
+            .map(|s| format!("{} ({}, {})", s.id, s.gpu, s.status))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let rem = snap
+        .usage
+        .remaining_cu
+        .map(|v| format!("{v:.1} CU"))
+        .unwrap_or_else(|| "—".into());
+    format!(
+        "### Google Colab GPU · Estado\n\
+         - Fase: **{}** · CLI `colab`: **{}** (`{}`)\n\
+         - GPUs habilitadas: **{}**\n\
+         - Tamaño LLM preferido: **{}**\n\
+         - Sesiones activas: {}\n\
+         - Consumo: **{:.2} CU/hr** · Balance: **{}** · Verificado 0.00/hr: **{}**\n\
+         - Auto-stop por inactividad: **{} min**{}",
+        snap.state.phase.label_es(),
+        if snap.cli_available { "disponible" } else { "no detectado" },
+        snap.cli_mode,
+        snap.usage.eligible_gpus_summary(),
+        snap.state.preferred_llm_size.detail_label(),
+        sessions_txt,
+        snap.usage.cu_per_hour,
+        rem,
+        if snap.zero_burn_verified { "sí" } else { "no" },
+        snap.state.idle_timeout_mins,
+        if !snap.cli_available {
+            format!("\n- Instalación: {}", snap.cli_install_hint)
+        } else {
+            String::new()
+        }
+    )
+}
+
+fn parse_slash_3d_args(rest: &[&str], working_dir: String) -> Colab3dJobRequest {
+    let mut model = Colab3dModel::Hunyuan3d2;
+    let mut gpu: Option<ColabGpu> = None;
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i] {
+            "--model" if i + 1 < rest.len() => {
+                if let Some(m) = Colab3dModel::parse(rest[i + 1]) {
+                    model = m;
+                }
+                i += 2;
+            }
+            "--gpu" if i + 1 < rest.len() => {
+                gpu = ColabGpu::parse(rest[i + 1]);
+                i += 2;
+            }
+            tok => {
+                positional.push(tok);
+                i += 1;
+            }
+        }
+    }
+    let first = positional.first().copied().unwrap_or("");
+    let looks_like_image = [".png", ".jpg", ".jpeg", ".webp"]
+        .iter()
+        .any(|ext| first.to_ascii_lowercase().ends_with(ext));
+    let output_path = positional
+        .iter()
+        .rev()
+        .find(|t| t.to_ascii_lowercase().ends_with(".glb"))
+        .map(|s| (*s).to_string())
+        .unwrap_or_else(|| "colab_3d_out.glb".into());
+    let (input_image, prompt) = if looks_like_image {
+        (Some(first.to_string()), None)
+    } else {
+        let p = positional
+            .iter()
+            .filter(|t| !t.to_ascii_lowercase().ends_with(".glb"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
+        (None, (!p.is_empty()).then_some(p))
+    };
+    Colab3dJobRequest {
+        input_image,
+        prompt,
+        output_path,
+        model,
+        gpu,
+        polish_roblox: true,
+        working_dir: Some(working_dir),
+    }
+}
+
+fn parse_slash_audio_args(rest: &[&str], working_dir: String) -> ColabAudioJobRequest {
+    let task = ColabAudioTask::parse(rest[0]).unwrap_or(ColabAudioTask::Sfx);
+    let mut model: Option<ColabAudioModel> = None;
+    let mut gpu: Option<ColabGpu> = None;
+    let mut positional = Vec::new();
+    let mut i = 1;
+    while i < rest.len() {
+        match rest[i] {
+            "--model" if i + 1 < rest.len() => {
+                model = ColabAudioModel::parse(rest[i + 1]);
+                i += 2;
+            }
+            "--gpu" if i + 1 < rest.len() => {
+                gpu = ColabGpu::parse(rest[i + 1]);
+                i += 2;
+            }
+            tok => {
+                positional.push(tok);
+                i += 1;
+            }
+        }
+    }
+    let output_path = positional
+        .iter()
+        .rev()
+        .find(|t| {
+            let low = t.to_ascii_lowercase();
+            low.ends_with(".wav") || low.ends_with(".ogg") || low.ends_with(".tar.gz")
+        })
+        .map(|s| (*s).to_string())
+        .unwrap_or_else(|| {
+            if matches!(task, ColabAudioTask::Stems) {
+                "colab_stems.tar.gz".into()
+            } else {
+                "colab_audio.wav".into()
+            }
+        });
+    let payload: Vec<&str> = positional
+        .into_iter()
+        .filter(|t| *t != output_path.as_str())
+        .collect();
+    let joined = payload.join(" ");
+    let (input_path, prompt) = if matches!(task, ColabAudioTask::Stems) {
+        (Some(joined), None)
+    } else {
+        (None, Some(joined))
+    };
+    ColabAudioJobRequest {
+        task,
+        model,
+        prompt,
+        input_path,
+        output_path,
+        duration_secs: None,
+        gpu,
+        working_dir: Some(working_dir),
+    }
+}

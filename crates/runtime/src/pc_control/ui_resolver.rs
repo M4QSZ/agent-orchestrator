@@ -42,10 +42,27 @@ pub fn find_best_ui_node<'a>(
             if score == 0 {
                 return None;
             }
-            // En caso de empate prioriza controles interactivos sobre texto estático.
+            // En caso de empate prioriza controles interactivos sobre texto estático (Windows UIA, macOS AX, Linux AT-SPI2).
             if matches!(
                 ct.as_str(),
-                "button" | "edit" | "menuitem" | "tabitem" | "checkbox" | "combobox" | "hyperlink"
+                "button"
+                    | "pushbutton"
+                    | "togglebutton"
+                    | "menubutton"
+                    | "popupbutton"
+                    | "radiobutton"
+                    | "edit"
+                    | "textfield"
+                    | "textarea"
+                    | "entry"
+                    | "menuitem"
+                    | "tabitem"
+                    | "tab"
+                    | "pagetab"
+                    | "checkbox"
+                    | "combobox"
+                    | "hyperlink"
+                    | "link"
             ) {
                 score += 15;
             }
@@ -64,6 +81,12 @@ pub fn act_on_ui_control(
     action: &str,
     text: Option<&str>,
 ) -> Result<String, String> {
+    // 1) Intenta primero UIA3 en background (InvokePattern / ValuePattern / TogglePattern / SelectionItemPattern)
+    //    para operar controles Win32/Electron sin mover el cursor ni robar foco al usuario.
+    if let Some(res) = super::try_uia_background_act(window_query, target, control_type, action, text) {
+        return res;
+    }
+
     let snap = inspect_ui_tree(window_query, 100)?;
     let Some(node) = find_best_ui_node(&snap.nodes, target, control_type) else {
         return Err(format!(

@@ -87,6 +87,147 @@ pub(super) fn detect_cargo_package_name(manifest_dir: &std::path::Path) -> Optio
 }
 
 pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> String {
+    let ext = edited_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if ext == "json" {
+        if let Ok(raw) = std::fs::read_to_string(edited_path) {
+            return match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(_) => "\n[Inline verify (json): OK]".to_string(),
+                Err(e) => format!("\n[Inline verify (json) FAILED]\nJSON inválido: {e}"),
+            };
+        }
+        return String::new();
+    }
+
+    if ext == "luau" || ext == "lua" {
+        let mut parts: Vec<String> = Vec::new();
+        let mut sourcemap: Option<std::path::PathBuf> = None;
+        let mut dir = edited_path.parent().unwrap_or(edited_path).to_path_buf();
+        for _ in 0..6 {
+            let sm = dir.join("sourcemap.json");
+            if sm.is_file() {
+                sourcemap = Some(sm);
+                break;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+        let mut luau_cmd = std::process::Command::new("luau-lsp");
+        luau_cmd.arg("analyze");
+        if let Some(ref sm) = sourcemap {
+            luau_cmd.arg(format!("--sourcemap={}", sm.display()));
+        }
+        luau_cmd.arg(edited_path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            luau_cmd.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = luau_cmd.output() {
+            if out.status.success() {
+                parts.push("[Inline verify (luau-lsp): OK]".to_string());
+            } else {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let short: String = combined.trim().chars().take(700).collect();
+                parts.push(format!("[Inline verify (luau-lsp) FAILED]\n{short}"));
+            }
+        }
+
+        let mut selene_cmd = std::process::Command::new("selene");
+        let selene_root = edited_path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        if let Some(cfg) = crate::roblox_loop::ensure_default_selene_config(selene_root) {
+            selene_cmd.arg("--config").arg(cfg);
+        }
+        selene_cmd.args(["--display-style=quiet", &edited_path.to_string_lossy()]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            selene_cmd.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = selene_cmd.output() {
+            if out.status.success() {
+                parts.push("[Inline verify (selene): OK]".to_string());
+            } else {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let short: String = combined.trim().chars().take(700).collect();
+                parts.push(format!("[Inline verify (selene) FAILED]\n{short}"));
+            }
+        }
+        if !parts.is_empty() {
+            return format!("\n{}", parts.join("\n"));
+        }
+        return String::new();
+    }
+
+    if ext == "py" {
+        let mut parts: Vec<String> = Vec::new();
+        let py_bins: &[&str] = if cfg!(windows) {
+            &["python", "py"]
+        } else {
+            &["python3", "python"]
+        };
+        let mut py_out = None;
+        for bin in py_bins {
+            let mut cmd = std::process::Command::new(bin);
+            cmd.args(["-m", "py_compile", &edited_path.to_string_lossy()]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            if let Ok(out) = cmd.output() {
+                py_out = Some(out);
+                break;
+            }
+        }
+        if let Some(out) = py_out {
+            if out.status.success() {
+                parts.push("[Inline verify (py_compile): OK]".to_string());
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let short: String = stderr.trim().chars().take(600).collect();
+                parts.push(format!("[Inline verify (py_compile) FAILED]\n{short}"));
+            }
+        }
+        let mut ruff = std::process::Command::new("ruff");
+        ruff.args([
+            "check",
+            "--output-format=concise",
+            &edited_path.to_string_lossy(),
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            ruff.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = ruff.output()
+            && !out.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let short: String = stdout.trim().chars().take(600).collect();
+            if !short.is_empty() {
+                parts.push(format!("[Inline verify (ruff) ISSUES]\n{short}"));
+            }
+        }
+        if !parts.is_empty() {
+            return format!("\n{}", parts.join("\n"));
+        }
+        return String::new();
+    }
+
     let mut cur = edited_path.parent().unwrap_or(edited_path).to_path_buf();
     let mut project_root: Option<(std::path::PathBuf, &'static str)> = None;
     for _ in 0..8 {
@@ -119,8 +260,8 @@ pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> Strin
         c.args(["--message-format=short", "--quiet"]);
         c
     } else {
-        let mut c = std::process::Command::new("npx");
-        c.args(["tsc", "--noEmit", "--pretty", "false"]);
+        let mut c = std::process::Command::new(if cfg!(windows) { "npx.cmd" } else { "npx" });
+        c.args(["--no-install", "tsc", "--noEmit", "--pretty", "false"]);
         c
     };
     cmd.current_dir(&root);
@@ -136,17 +277,77 @@ pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> Strin
         (Some(p), "cargo") => format!("cargo -p {p}"),
         _ => kind.to_string(),
     };
-    if out.status.success() {
-        return format!("\n[Inline verify ({label}): OK]");
-    }
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    crate::cli_filter::record_compiler_outcome(&root, &combined, out.status.success());
+    if out.status.success() {
+        return format!("\n[Inline verify ({label}): OK]");
+    }
     let filtered = crate::cli_filter::filter_cli_output(Some(kind), &combined, Some(1_200));
     crate::telemetry::record_token_saving("cli_filter", combined.len(), filtered.text.len(), kind);
     format!("\n[Inline verify ({label}) FAILED]\n{}", filtered.text)
+}
+
+/// Retroalimentación determinista post-edición unificada para TODAS las rutas de `fs_patch`:
+/// validación JSON `$0`, verificación inline opcional, hooks `on_file_edit`, frontera
+/// `.cockpit/arch.json`, tests impactados (TDAD) e inmunidad de compilador.
+pub(super) fn collect_post_edit_feedback(
+    resolved: &std::path::Path,
+    content_lf: &str,
+    verify_inline: bool,
+) -> String {
+    let mut out = String::new();
+    let is_json = resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if verify_inline {
+        out.push_str(&run_inline_post_edit_check(resolved));
+    } else if is_json
+        && let Err(e) = serde_json::from_str::<serde_json::Value>(content_lf)
+    {
+        out.push_str(&format!("\n[AVISO sintaxis JSON inválido: {e}]"));
+    }
+
+    let is_py = resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("py"));
+    if is_py
+        && let Some(bpy_warn) = crate::blender_audit::format_bpy_lint_inline(content_lf)
+    {
+        out.push('\n');
+        out.push_str(&bpy_warn);
+    }
+
+    let cwd_fallback = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let hook_root = crate::hooks::detect_hook_root(Some(resolved), &cwd_fallback);
+    if let Some(lsp_diags) = crate::lsp_client::warm_diagnostics(&hook_root, resolved) {
+        out.push_str("\n[LSP post-edit diagnostics]\n");
+        out.push_str(&lsp_diags.join("\n"));
+    }
+    if let Some(n) = crate::hooks::run_on_file_edit(&hook_root, resolved) {
+        out.push('\n');
+        out.push_str(&n);
+    }
+    if let Some(n) = crate::hooks::check_architecture_drift(&hook_root, resolved, content_lf) {
+        out.push('\n');
+        out.push_str(&n);
+    }
+    if let Some(n) = crate::code_intel::impacted_tests_hint(&hook_root, resolved) {
+        out.push('\n');
+        out.push_str(&n);
+    }
+    let immunity = crate::cli_filter::immunity_notes_for_file(&hook_root, resolved);
+    if !immunity.is_empty() {
+        out.push_str("\n[Inmunidad compilador: ");
+        out.push_str(&immunity.into_iter().take(2).collect::<Vec<_>>().join(" ; "));
+        out.push(']');
+    }
+    out
 }
 
 pub(super) fn leading_ws(s: &str) -> &str {

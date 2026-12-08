@@ -214,16 +214,120 @@ pub fn upsert_custom_provider(mut cfg: ExternalProviderConfig) -> Result<(), Str
     std::fs::write(path, data).map_err(|e| e.to_string())
 }
 
-/// Construye el payload OpenAI-compatible o Anthropic nativo (con Prompt Caching si está activo).
+/// Número por defecto de mensajes más recientes preservados íntegros antes de aplicar
+/// Observation Masking intra-sesión (JetBrains *The Complexity Trap*, NeurIPS 2025).
+pub const DEFAULT_KEEP_RECENT_MESSAGES: usize = 6;
+const OBSERVATION_MASK_MIN_BYTES: usize = 900;
+
+fn looks_like_error_text(content: &str) -> bool {
+    let low = content.to_ascii_lowercase();
+    low.contains("error:")
+        || low.contains("error[e")
+        || low.contains("failed")
+        || low.contains("panic")
+        || low.contains("traceback")
+        || low.contains("exception")
+}
+
+fn is_maskable_observation(msg: &UniversalChatMessage) -> bool {
+    if msg.role.eq_ignore_ascii_case("tool") {
+        return msg.content.len() >= 280;
+    }
+    if msg.content.len() < OBSERVATION_MASK_MIN_BYTES {
+        return false;
+    }
+    let trimmed = msg.content.trim_start();
+    trimmed.starts_with('[')
+        || trimmed.starts_with("STDOUT")
+        || trimmed.starts_with("STDERR")
+        || trimmed.starts_with("diff --git")
+        || trimmed.starts_with('{')
+        || msg.content.len() >= 1_800
+}
+
+/// Enmascara observaciones/salidas largas antiguas intra-sesión (`idx > 0` fuera de los
+/// `keep_recent` más recientes), volcando el texto completo a `@spill:<id>` en disco.
+///
+/// Preserva siempre:
+/// - Turno 0 (objetivo original del usuario)
+/// - Los últimos `keep_recent` mensajes íntegros
+/// - El último mensaje con error (evita el "Bypass / Re-turn Tax")
+pub fn mask_old_observations(
+    messages: &[UniversalChatMessage],
+    keep_recent: usize,
+) -> (Vec<UniversalChatMessage>, usize) {
+    let keep = keep_recent.max(2);
+    if messages.len() <= keep + 1 {
+        return (messages.to_vec(), 0);
+    }
+    let cutoff = messages.len().saturating_sub(keep);
+    let last_error_idx = messages[..cutoff]
+        .iter()
+        .rposition(|m| looks_like_error_text(&m.content));
+
+    let mut saved_bytes = 0usize;
+    let out = messages
+        .iter()
+        .enumerate()
+        .map(|(idx, msg)| {
+            let protected = idx == 0 || idx >= cutoff || Some(idx) == last_error_idx;
+            if protected || !is_maskable_observation(msg) {
+                return msg.clone();
+            }
+            let lines = msg.content.lines().count();
+            let first_line: String = msg
+                .content
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(120)
+                .collect();
+            let ticket_note = match crate::cli_filter::save_spill_ticket(&msg.content) {
+                Some(id) => {
+                    format!("completo en @spill:{id} (usa fs_read_range(path=\"@spill:{id}\"))")
+                }
+                None => "salida antigua omitida".to_string(),
+            };
+            let masked = format!(
+                "[Observation masked: role={} turn={} ({} bytes, {} lines) — {ticket_note}. Preview: {first_line}]",
+                msg.role,
+                idx,
+                msg.content.len(),
+                lines
+            );
+            if masked.len() < msg.content.len() {
+                saved_bytes = saved_bytes.saturating_add(msg.content.len() - masked.len());
+                UniversalChatMessage {
+                    role: msg.role.clone(),
+                    content: masked,
+                }
+            } else {
+                msg.clone()
+            }
+        })
+        .collect();
+    (out, saved_bytes)
+}
+
+/// Construye el payload OpenAI-compatible o Anthropic nativo (con Prompt Caching y
+/// Observation Masking intra-sesión automático para reducir tokens en sesiones largas).
 pub fn build_chat_payload(
     cfg: &ExternalProviderConfig,
     model: &str,
     system_prompt: Option<&str>,
     messages: &[UniversalChatMessage],
 ) -> Value {
+    let (masked_msgs, saved_bytes) = mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES);
+    if saved_bytes > 0 {
+        let orig_bytes: usize = messages.iter().map(|m| m.content.len()).sum();
+        let new_bytes = orig_bytes.saturating_sub(saved_bytes);
+        crate::telemetry::record_token_saving("obs_mask", orig_bytes, new_bytes, &cfg.id);
+    }
     match cfg.protocol {
         UniversalProtocol::AnthropicNative => {
-            let msgs: Vec<Value> = messages
+            let msgs: Vec<Value> = masked_msgs
                 .iter()
                 .map(|m| json!({"role": m.role, "content": m.content}))
                 .collect();
@@ -242,11 +346,11 @@ pub fn build_chat_payload(
             body
         }
         UniversalProtocol::OpenAiCompat | UniversalProtocol::GeminiNative => {
-            let mut msgs: Vec<Value> = Vec::with_capacity(messages.len() + 1);
+            let mut msgs: Vec<Value> = Vec::with_capacity(masked_msgs.len() + 1);
             if let Some(sys) = system_prompt.filter(|s| !s.trim().is_empty()) {
                 msgs.push(json!({"role": "system", "content": sys}));
             }
-            for m in messages {
+            for m in &masked_msgs {
                 msgs.push(json!({"role": m.role, "content": m.content}));
             }
             json!({
@@ -271,7 +375,18 @@ pub fn universal_chat(
         .unwrap_or(&cfg.default_model);
 
     if cfg.protocol == UniversalProtocol::GeminiNative {
-        let converted: Vec<super::GeminiChatMessage> = messages
+        let (masked_msgs, saved_bytes) =
+            mask_old_observations(messages, DEFAULT_KEEP_RECENT_MESSAGES);
+        if saved_bytes > 0 {
+            let orig_bytes: usize = messages.iter().map(|m| m.content.len()).sum();
+            crate::telemetry::record_token_saving(
+                "obs_mask",
+                orig_bytes,
+                orig_bytes.saturating_sub(saved_bytes),
+                &cfg.id,
+            );
+        }
+        let converted: Vec<super::GeminiChatMessage> = masked_msgs
             .iter()
             .map(|m| super::GeminiChatMessage {
                 role: m.role.clone(),
@@ -422,5 +537,54 @@ mod tests {
         .unwrap();
         assert_eq!(resp.cached_input_tokens, 1050);
         assert_eq!(resp.text, "Listo");
+    }
+
+    #[test]
+    fn observation_masking_spills_old_tool_outputs_but_keeps_goal_last_error_and_recent() {
+        let huge_ok = format!("[fs_read_range: old.rs]\n{}", "line ok\n".repeat(250));
+        let huge_err = format!("[cargo test]\nerror[E0308]: mismatched types\n{}", "detail\n".repeat(220));
+        let recent_big = format!("[fs_read_range: cur.rs]\n{}", "recent\n".repeat(250));
+        let msgs = vec![
+            UniversalChatMessage {
+                role: "user".into(),
+                content: "Objetivo inicial muy importante".into(),
+            },
+            UniversalChatMessage {
+                role: "tool".into(),
+                content: huge_ok.clone(),
+            },
+            UniversalChatMessage {
+                role: "tool".into(),
+                content: huge_err.clone(),
+            },
+            UniversalChatMessage {
+                role: "assistant".into(),
+                content: "Arreglando tipo".into(),
+            },
+            UniversalChatMessage {
+                role: "user".into(),
+                content: "Sigue".into(),
+            },
+            UniversalChatMessage {
+                role: "tool".into(),
+                content: recent_big.clone(),
+            },
+        ];
+
+        let (masked, saved) = mask_old_observations(&msgs, 3);
+        assert!(saved > 1_000, "Debe ahorrar >1KB al enmascarar tool antiguo");
+        assert_eq!(masked[0].content, msgs[0].content, "Turno 0 protegido");
+        assert!(
+            masked[1].content.contains("[Observation masked:") && masked[1].content.contains("@spill:"),
+            "Observación antigua debe enmascararse con puntero @spill"
+        );
+        assert_eq!(
+            masked[2].content, huge_err,
+            "Último error previo al cutoff debe preservarse intacto"
+        );
+        assert_eq!(
+            masked[5].content, recent_big,
+            "Mensajes recientes deben quedar intactos"
+        );
     }
 }

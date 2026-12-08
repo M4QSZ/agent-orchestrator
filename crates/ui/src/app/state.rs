@@ -31,6 +31,17 @@ pub struct AgentCockpitApp {
     pub(in crate::app) preview_selected_label: Option<String>,
     pub(in crate::app) preview_busy: bool,
     pub(in crate::app) preview_notice: Option<String>,
+    pub(in crate::app) preview_browser_tab: bool,
+    pub(in crate::app) browser_url_input: Entity<InputState>,
+    pub(in crate::app) _browser_url_sub: gpui::Subscription,
+    pub(in crate::app) browser_type_input: Entity<InputState>,
+    pub(in crate::app) _browser_type_sub: gpui::Subscription,
+    pub(in crate::app) cdp_pages: Vec<orchestrator_runtime::cdp_browser::CdpPageInfo>,
+    pub(in crate::app) cdp_session: Option<std::sync::Arc<orchestrator_runtime::cdp_browser::CdpScreencastSession>>,
+    pub(in crate::app) cdp_frame_image: Option<std::sync::Arc<gpui::Image>>,
+    pub(in crate::app) cdp_last_seq: u64,
+    pub(in crate::app) cdp_canvas_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
+    pub(in crate::app) cdp_poll_task: Option<Task<()>>,
     pub(in crate::app) media_view: Option<PathBuf>,
     pub(in crate::app) selected_change_file: Option<String>,
     pub(in crate::app) chat_timeline_open: bool,
@@ -66,6 +77,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) last_event_at_by_run: HashMap<AgentId, std::time::Instant>,
     pub(in crate::app) watchdog_killed_runs: HashSet<AgentId>,
     pub(in crate::app) long_run_retry_counts: HashMap<ThreadId, u32>,
+    pub(in crate::app) toggled_plan_parts: HashSet<(ThreadId, String)>,
     pub(in crate::app) cached_git_diff_stat: HashMap<PathBuf, (std::time::Instant, String)>,
     /// Tracks cumulative session usage watermarks per `(ThreadId, engine_slot)` so engines that
     /// report conversation-lifetime totals (`agy --resume`, `codex`) emit real per-turn deltas.
@@ -125,8 +137,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) peers: remote_view::PeerHub,
     /// Turn whose "Copiar respuesta" button shows the ✓ feedback.
     pub(in crate::app) copied_turn: Option<(usize, std::time::Instant)>,
-    /// On-demand Proof-of-Work verification state per assistant turn.
+    /// On-demand / automatic Stop-Gate Proof-of-Work verification state per assistant turn.
     pub(in crate::app) turn_checks: HashMap<usize, TurnCheckState>,
+    /// Bounded automatic Stop-Gate repair counter per thread (reset on every user prompt; max 1).
+    pub(in crate::app) turn_verify_auto_retries: HashMap<ThreadId, u8>,
     pub(in crate::app) expanded_user_turns: HashSet<usize>,
     pub(in crate::app) expanded_subagent_stacks: HashSet<usize>,
     pub(in crate::app) structuring_prompt_ai: bool,
@@ -155,6 +169,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) diff_seq: u64,
     pub(in crate::app) diff_file_seq: u64,
     pub(in crate::app) diff_status_note: Option<String>,
+    pub(in crate::app) diff_review_running: bool,
+    pub(in crate::app) diff_review_model: Option<String>,
+    pub(in crate::app) diff_review_result: Option<String>,
+    pub(in crate::app) diff_review_error: Option<String>,
     pub(in crate::app) working_dir: PathBuf,
     pub(in crate::app) workspace_entries: Vec<WorkspaceEntry>,
     pub(in crate::app) autocomplete: Option<AutocompleteKind>,
@@ -264,6 +282,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) bug_copied: bool,
     pub(in crate::app) bug_copied_id: Option<usize>,
     pub(in crate::app) bug_notice: Option<String>,
+    pub(in crate::app) bug_sending: bool,
+    pub(in crate::app) bug_sent_ok: bool,
+    pub(in crate::app) bug_note_input: Entity<InputState>,
     pub(in crate::app) expanded_bug_ids: HashSet<usize>,
     pub(in crate::app) bug_filter: Option<orchestrator_runtime::diagnostics::Category>,
     pub(in crate::app) bug_search_input: Entity<InputState>,
@@ -325,4 +346,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) rename_thread_input: Entity<InputState>,
     pub(in crate::app) _rename_thread_sub: gpui::Subscription,
     pub(in crate::app) roblox_explorer: roblox_explorer_view::RobloxExplorerState,
+    pub(in crate::app) colab_status: orchestrator_runtime::colab_runner::ColabStatusSnapshot,
+    pub(in crate::app) colab_busy: bool,
+    pub(in crate::app) colab_notice: Option<String>,
+    pub(in crate::app) colab_guide_open: bool,
 }

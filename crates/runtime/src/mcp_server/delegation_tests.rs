@@ -178,3 +178,56 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
     assert!(report.contains("Archivos revisados (1): crates/runtime/src/mcp_server.rs"));
     assert!(report.contains("Acciones (1): Editando"));
 }
+
+#[test]
+fn auto_worktree_triggers_only_for_parallel_write_subagents_on_same_repo() {
+    let repo = std::path::Path::new("C:/repos/demo");
+    let sibling = crate::coordination::ActiveSession {
+        run_id: "sub-1".into(),
+        thread_id: "t-1".into(),
+        parent_run: Some("parent-0".into()),
+        title: "Edit backend".into(),
+        working_dir: std::path::PathBuf::from("C:/repos/demo/crates/runtime"),
+        engine: "codex".into(),
+        model: "gpt-6.2-sol".into(),
+        pid: 1234,
+        started_at: 1,
+        heartbeat_at: 1,
+        active_files: Vec::new(),
+        modified_files: Vec::new(),
+        activity: Vec::new(),
+        status: "running".into(),
+        input_tokens: 0,
+        output_tokens: 0,
+        result_preview: None,
+    };
+
+    // Idle repo -> no auto-isolation overhead
+    assert!(!should_auto_isolate_worktree(false, None, Some(repo), Some("parent-0"), &[]));
+    // Sibling write subagent active in same repo -> auto-isolates!
+    assert!(should_auto_isolate_worktree(
+        false,
+        None,
+        Some(repo),
+        Some("parent-0"),
+        std::slice::from_ref(&sibling),
+    ));
+    // Read-only subagent -> never isolates
+    assert!(!should_auto_isolate_worktree(
+        true,
+        None,
+        Some(repo),
+        Some("parent-0"),
+        std::slice::from_ref(&sibling),
+    ));
+    // Explicit isolate_worktree=false overrides auto
+    assert!(!should_auto_isolate_worktree(
+        false,
+        Some(false),
+        Some(repo),
+        Some("parent-0"),
+        std::slice::from_ref(&sibling),
+    ));
+    // Explicit isolate_worktree=true always isolates when writable
+    assert!(should_auto_isolate_worktree(false, Some(true), Some(repo), Some("parent-0"), &[]));
+}

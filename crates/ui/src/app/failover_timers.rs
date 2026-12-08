@@ -612,7 +612,7 @@ impl AgentCockpitApp {
     ) -> bool {
         use orchestrator_runtime::long_run;
 
-        let Some((working_dir, tid_str, last_md, modified_files, plan_summary)) =
+        let Some((working_dir, tid_str, last_md, modified_files, plan_summary, thread_action_plan)) =
             self.threads.iter().find(|t| t.id == thread_id).map(|th| {
                 let md = th
                     .turns
@@ -628,7 +628,14 @@ impl AgentCockpitApp {
                     .action_plan
                     .as_ref()
                     .and_then(|p| p.prompt_context_summary(false));
-                (th.working_dir.clone(), th.id.to_string(), md, mods, plan_ctx)
+                (
+                    th.working_dir.clone(),
+                    th.id.to_string(),
+                    md,
+                    mods,
+                    plan_ctx,
+                    th.action_plan.clone(),
+                )
             })
         else {
             return false;
@@ -662,7 +669,7 @@ impl AgentCockpitApp {
                     return false;
                 }
                 let _ = long_run::save_run(&working_dir, &run_state);
-                let next_prompt = long_run::build_continuation_prompt(
+                let next_prompt = long_run::build_part_execution_prompt(
                     &run_state,
                     plan_summary.as_deref(),
                     &modified_files,
@@ -702,22 +709,145 @@ impl AgentCockpitApp {
             self.long_run_retry_counts.remove(&thread_id);
             run_state.consecutive_failures = 0;
             run_state.last_error = None;
+
+            // Extrae o actualiza el Plan Maestro concreto (Partes -> Pasos).
+            let allow_replace_plan = run_state.plan.is_none()
+                || run_state.stage == long_run::LongRunStage::Planning
+                || (run_state.iteration == 1
+                    && run_state
+                        .plan
+                        .as_ref()
+                        .is_some_and(|p| p.parts.iter().all(|pt| pt.iterations_spent == 0)));
+            if allow_replace_plan
+                && let Some(extracted) = long_run::GoalPlan::extract_from_response(
+                    &run_state.goal,
+                    &last_md,
+                    thread_action_plan.as_ref(),
+                )
+            {
+                run_state.plan = Some(extracted);
+            }
+            if let Some(plan) = run_state.plan.as_mut() {
+                if let Some(ref tp) = thread_action_plan {
+                    plan.sync_progress_from_task_plan(tp);
+                }
+                plan.sync_progress_from_markdown(&last_md);
+                if let Some(cur) = plan.current_part_mut() {
+                    cur.iterations_spent = cur.iterations_spent.saturating_add(1);
+                }
+                self.sync_goal_plan_to_thread(thread_id, plan);
+            }
+
+            // Fase 0 con dudas reales: pausa 1 sola vez esperando respuesta del usuario.
+            if run_state.stage == long_run::LongRunStage::Planning
+                && run_state.ask_clarifications
+                && long_run::response_needs_clarification(&last_md)
+            {
+                run_state.stage = long_run::LongRunStage::AwaitingAnswers;
+                run_state.updated_at_utc = chrono::Utc::now().timestamp();
+                let _ = long_run::save_run(&working_dir, &run_state);
+                let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                    th.needs_attention =
+                        Some("Plan Maestro listo · responde dudas para arrancar".into());
+                    if let Some(turn) = th.turns.get_mut(turn_ix) {
+                        turn.status_reason =
+                            Some("Esperando respuestas para arrancar el plan".into());
+                    }
+                }
+                self.save_workspace_snapshot();
+                return false;
+            }
+
+            run_state.stage = long_run::LongRunStage::Executing;
             let signaled_done = long_run::response_signals_completion(&last_md);
+            let signaled_part_done = long_run::response_signals_part_done(&last_md);
+            let part_steps_done = run_state
+                .plan
+                .as_ref()
+                .is_some_and(long_run::GoalPlan::is_current_part_steps_all_done);
+            let has_more_parts_after_current = run_state.plan.as_ref().is_some_and(|p| {
+                p.parts
+                    .iter()
+                    .enumerate()
+                    .any(|(ix, part)| ix != p.current_part_ix && part.status != long_run::GoalPartStatus::Done)
+            });
+            let wants_advance_part = run_state.plan.is_some()
+                && (signaled_part_done
+                    || part_steps_done
+                    || (signaled_done && has_more_parts_after_current));
+            let wants_finish_all = signaled_done && !has_more_parts_after_current;
+            let handoff_note = long_run::extract_part_handoff_summary(&last_md);
             let at_max_iter = run_state.iteration >= run_state.max_iterations;
 
-            if let Some(verify_cmd) = run_state.verify_cmd.clone() {
+            // Persiste el progreso actual del plan antes de decidir verificación o continuación.
+            run_state.updated_at_utc = chrono::Utc::now().timestamp();
+            let _ = long_run::save_run(&working_dir, &run_state);
+            let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+
+            // Comando de verificación aplicable: el de la Parte actual al cerrarla, o el global.
+            let part_verify_cmd = if wants_advance_part {
+                run_state
+                    .plan
+                    .as_ref()
+                    .and_then(|p| p.current_part())
+                    .and_then(|pt| pt.verify_cmd.clone())
+            } else {
+                None
+            };
+            let effective_verify_cmd = if run_state.plan.is_some() {
+                part_verify_cmd.or_else(|| {
+                    if wants_finish_all || (wants_advance_part && !has_more_parts_after_current) {
+                        run_state.verify_cmd.clone()
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                run_state.verify_cmd.clone()
+            }
+            .or_else(|| {
+                if (wants_advance_part || wants_finish_all)
+                    && turn_verify::has_verifiable_code_files(&modified_files)
+                {
+                    Some("__AUTO_RTS__".to_string())
+                } else {
+                    None
+                }
+            });
+
+            if let Some(verify_cmd) = effective_verify_cmd {
                 let dir_bg = working_dir.clone();
                 let tid_bg = tid_str.clone();
                 let cmd_bg = verify_cmd.clone();
+                let verify_label = if verify_cmd == "__AUTO_RTS__" {
+                    "RTS automático".to_string()
+                } else {
+                    verify_cmd.clone()
+                };
                 let plan_bg = plan_summary.clone();
                 let mods_bg = modified_files.clone();
+                let handoff_bg = handoff_note.clone();
                 cx.spawn(async move |weak, cx| {
                     let verify_res = cx
                         .background_executor()
-                        .spawn(async move { long_run::run_verify_cmd(&dir_bg, &cmd_bg) })
+                        .spawn(async move {
+                            let tampering =
+                                orchestrator_runtime::hooks::audit_diff_reward_hacking(&dir_bg);
+                            if !tampering.is_empty() {
+                                return Err(format!(
+                                    "Anti-reward-hacking bloqueó el cierre (restaura los tests reales sin silenciarlos):\n- {}",
+                                    tampering.join("\n- ")
+                                ));
+                            }
+                            if cmd_bg == "__AUTO_RTS__" {
+                                orchestrator_runtime::rts::run_rts(&dir_bg).map(|_| ())
+                            } else {
+                                long_run::run_verify_cmd(&dir_bg, &cmd_bg)
+                            }
+                        })
                         .await;
                     let _ = weak.update(cx, |this, cx| {
-                        // Reload persisted run state and ensure the user didn't stop `/goal` or start a new turn.
                         let Some(mut st) =
                             long_run::load_run(&working_dir, &tid_bg).filter(|r| r.active)
                         else {
@@ -733,17 +863,91 @@ impl AgentCockpitApp {
                         }
                         let is_last = st.iteration >= st.max_iterations;
                         match verify_res {
-                            Ok(()) if signaled_done => {
+                            Ok(()) if wants_advance_part => {
+                                let more_parts = st
+                                    .plan
+                                    .as_mut()
+                                    .is_some_and(|p| p.advance_current_part(handoff_bg.clone()));
+                                if let Some(ref p) = st.plan {
+                                    this.sync_goal_plan_to_thread(thread_id, p);
+                                }
+                                if !more_parts {
+                                    st.stage = long_run::LongRunStage::Completed;
+                                    st.active = false;
+                                    st.updated_at_utc = chrono::Utc::now().timestamp();
+                                    let _ = long_run::save_run(&working_dir, &st);
+                                    let _ = long_run::save_plan_markdown(&working_dir, &st);
+                                    let (it, max_it) = (st.iteration, st.max_iterations);
+                                    let (_, pt) = st
+                                        .plan
+                                        .as_ref()
+                                        .map(long_run::GoalPlan::parts_counts)
+                                        .unwrap_or((1, 1));
+                                    std::thread::spawn(move || {
+                                        orchestrator_runtime::telemetry::record_long_run("verify_ok", it, max_it, true, "done");
+                                        orchestrator_runtime::telemetry::record_long_run("done", it, max_it, true, "verified");
+                                    });
+                                    this.command_result(
+                                        format!("✓ Plan Maestro completado ({pt}/{pt} partes) y verificado (`{verify_label}`) en {it} iteración(es)."),
+                                        cx,
+                                    );
+                                    this.spawn_blind_critic_check(
+                                        thread_id,
+                                        working_dir.clone(),
+                                        st.goal.clone(),
+                                        cx,
+                                    );
+                                } else if is_last {
+                                    st.active = false;
+                                    st.updated_at_utc = chrono::Utc::now().timestamp();
+                                    let _ = long_run::save_run(&working_dir, &st);
+                                    let _ = long_run::save_plan_markdown(&working_dir, &st);
+                                    let (pd, pt) = st
+                                        .plan
+                                        .as_ref()
+                                        .map(long_run::GoalPlan::parts_counts)
+                                        .unwrap_or((0, 0));
+                                    this.command_result(
+                                        format!("✓ Parte verificada (`{verify_label}`), pero se alcanzó el límite de {} iteraciones ({pd}/{pt} partes completadas).", st.max_iterations),
+                                        cx,
+                                    );
+                                } else {
+                                    if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id) {
+                                        th.compact_pending = true;
+                                    }
+                                    st.iteration += 1;
+                                    st.updated_at_utc = chrono::Utc::now().timestamp();
+                                    let _ = long_run::save_run(&working_dir, &st);
+                                    let _ = long_run::save_plan_markdown(&working_dir, &st);
+                                    let cont = long_run::build_part_execution_prompt(
+                                        &st,
+                                        plan_bg.as_deref(),
+                                        &mods_bg,
+                                        None,
+                                        None,
+                                    );
+                                    this.schedule_long_run_continuation_state(thread_id, cont, &st, cx);
+                                }
+                            }
+                            Ok(()) if wants_finish_all => {
+                                st.stage = long_run::LongRunStage::Completed;
                                 st.active = false;
                                 st.updated_at_utc = chrono::Utc::now().timestamp();
                                 let _ = long_run::save_run(&working_dir, &st);
+                                let _ = long_run::save_plan_markdown(&working_dir, &st);
                                 let (it, max_it) = (st.iteration, st.max_iterations);
                                 std::thread::spawn(move || {
                                     orchestrator_runtime::telemetry::record_long_run("verify_ok", it, max_it, true, "done");
                                     orchestrator_runtime::telemetry::record_long_run("done", it, max_it, true, "verified");
                                 });
                                 this.command_result(
-                                    format!("✓ Trabajo largo completado y verificado (`{verify_cmd}`) tras {} iteración(es).", st.iteration),
+                                    format!("✓ Trabajo largo completado y verificado (`{verify_label}`) tras {} iteración(es).", st.iteration),
+                                    cx,
+                                );
+                                this.spawn_blind_critic_check(
+                                    thread_id,
+                                    working_dir.clone(),
+                                    st.goal.clone(),
                                     cx,
                                 );
                             }
@@ -751,13 +955,14 @@ impl AgentCockpitApp {
                                 st.active = false;
                                 st.updated_at_utc = chrono::Utc::now().timestamp();
                                 let _ = long_run::save_run(&working_dir, &st);
+                                let _ = long_run::save_plan_markdown(&working_dir, &st);
                                 let (it, max_it) = (st.iteration, st.max_iterations);
                                 std::thread::spawn(move || {
                                     orchestrator_runtime::telemetry::record_long_run("verify_ok", it, max_it, true, "max_iterations");
                                     orchestrator_runtime::telemetry::record_long_run("done", it, max_it, true, "max_iterations_verified");
                                 });
                                 this.command_result(
-                                    format!("✓ Verificación OK (`{verify_cmd}`) al cerrar el límite de {max_it} iteraciones."),
+                                    format!("✓ Verificación OK (`{verify_label}`) al cerrar el límite de {max_it} iteraciones."),
                                     cx,
                                 );
                             }
@@ -765,31 +970,33 @@ impl AgentCockpitApp {
                                 st.iteration += 1;
                                 st.updated_at_utc = chrono::Utc::now().timestamp();
                                 let _ = long_run::save_run(&working_dir, &st);
+                                let _ = long_run::save_plan_markdown(&working_dir, &st);
                                 let (it, max_it) = (st.iteration, st.max_iterations);
                                 std::thread::spawn(move || {
                                     orchestrator_runtime::telemetry::record_long_run("verify_ok", it, max_it, true, "continuing");
                                 });
-                                let cont = long_run::build_continuation_prompt(
+                                let cont = long_run::build_part_execution_prompt(
                                     &st,
                                     plan_bg.as_deref(),
                                     &mods_bg,
                                     None,
                                     None,
                                 );
-                                this.schedule_long_run_continuation(thread_id, cont, st.iteration, st.max_iterations, cx);
+                                this.schedule_long_run_continuation_state(thread_id, cont, &st, cx);
                             }
                             Err(verr) if is_last => {
                                 st.active = false;
                                 st.last_error = Some(clip_chars(&verr, 220));
                                 st.updated_at_utc = chrono::Utc::now().timestamp();
                                 let _ = long_run::save_run(&working_dir, &st);
+                                let _ = long_run::save_plan_markdown(&working_dir, &st);
                                 let (it, max_it) = (st.iteration, st.max_iterations);
                                 std::thread::spawn(move || {
                                     orchestrator_runtime::telemetry::record_long_run("verify_fail", it, max_it, false, "max_iterations");
                                     orchestrator_runtime::telemetry::record_long_run("abort", it, max_it, false, "verify_failed_at_limit");
                                 });
                                 this.command_result(
-                                    format!("✗ Trabajo largo alcanzó {max_it} iteraciones y la verificación (`{verify_cmd}`) falló:\n{verr}"),
+                                    format!("✗ Trabajo largo alcanzó {max_it} iteraciones y la verificación (`{verify_label}`) falló:\n{verr}"),
                                     cx,
                                 );
                             }
@@ -798,18 +1005,19 @@ impl AgentCockpitApp {
                                 st.last_error = Some(clip_chars(&verr, 220));
                                 st.updated_at_utc = chrono::Utc::now().timestamp();
                                 let _ = long_run::save_run(&working_dir, &st);
+                                let _ = long_run::save_plan_markdown(&working_dir, &st);
                                 let (it, max_it) = (st.iteration, st.max_iterations);
                                 std::thread::spawn(move || {
                                     orchestrator_runtime::telemetry::record_long_run("verify_fail", it, max_it, false, "retrying");
                                 });
-                                let cont = long_run::build_continuation_prompt(
+                                let cont = long_run::build_part_execution_prompt(
                                     &st,
                                     plan_bg.as_deref(),
                                     &mods_bg,
                                     Some(&verr),
                                     None,
                                 );
-                                this.schedule_long_run_continuation(thread_id, cont, st.iteration, st.max_iterations, cx);
+                                this.schedule_long_run_continuation_state(thread_id, cont, &st, cx);
                             }
                         }
                     });
@@ -818,10 +1026,70 @@ impl AgentCockpitApp {
                 return true;
             }
 
-            if signaled_done {
+            if wants_advance_part {
+                let more_parts = run_state
+                    .plan
+                    .as_mut()
+                    .is_some_and(|p| p.advance_current_part(handoff_note));
+                if let Some(ref p) = run_state.plan {
+                    self.sync_goal_plan_to_thread(thread_id, p);
+                }
+                if !more_parts {
+                    run_state.stage = long_run::LongRunStage::Completed;
+                    run_state.active = false;
+                    run_state.updated_at_utc = chrono::Utc::now().timestamp();
+                    let _ = long_run::save_run(&working_dir, &run_state);
+                    let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+                    let (it, max_it) = (run_state.iteration, run_state.max_iterations);
+                    let (_, pt) = run_state
+                        .plan
+                        .as_ref()
+                        .map(long_run::GoalPlan::parts_counts)
+                        .unwrap_or((1, 1));
+                    std::thread::spawn(move || {
+                        orchestrator_runtime::telemetry::record_long_run("done", it, max_it, true, "plan_parts_done");
+                    });
+                    self.command_result(
+                        format!("✓ Plan Maestro completado ({pt}/{pt} partes) en {it} iteración(es)."),
+                        cx,
+                    );
+                    return false;
+                }
+                if at_max_iter {
+                    run_state.active = false;
+                    run_state.updated_at_utc = chrono::Utc::now().timestamp();
+                    let _ = long_run::save_run(&working_dir, &run_state);
+                    let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+                    let (it, max_it) = (run_state.iteration, run_state.max_iterations);
+                    std::thread::spawn(move || {
+                        orchestrator_runtime::telemetry::record_long_run("abort", it, max_it, false, "max_iterations");
+                    });
+                    return false;
+                }
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                    th.compact_pending = true;
+                }
+                run_state.iteration += 1;
+                run_state.updated_at_utc = chrono::Utc::now().timestamp();
+                let _ = long_run::save_run(&working_dir, &run_state);
+                let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+                let cont = long_run::build_part_execution_prompt(
+                    &run_state,
+                    plan_summary.as_deref(),
+                    &modified_files,
+                    None,
+                    None,
+                );
+                self.schedule_long_run_continuation_state(thread_id, cont, &run_state, cx);
+                return true;
+            }
+
+            if wants_finish_all {
+                run_state.stage = long_run::LongRunStage::Completed;
                 run_state.active = false;
                 run_state.updated_at_utc = chrono::Utc::now().timestamp();
                 let _ = long_run::save_run(&working_dir, &run_state);
+                let _ = long_run::save_plan_markdown(&working_dir, &run_state);
                 let (it, max_it) = (run_state.iteration, run_state.max_iterations);
                 std::thread::spawn(move || {
                     orchestrator_runtime::telemetry::record_long_run("done", it, max_it, true, "signaled_done");
@@ -832,6 +1100,7 @@ impl AgentCockpitApp {
                 run_state.active = false;
                 run_state.updated_at_utc = chrono::Utc::now().timestamp();
                 let _ = long_run::save_run(&working_dir, &run_state);
+                let _ = long_run::save_plan_markdown(&working_dir, &run_state);
                 let (it, max_it) = (run_state.iteration, run_state.max_iterations);
                 std::thread::spawn(move || {
                     orchestrator_runtime::telemetry::record_long_run("abort", it, max_it, false, "max_iterations");
@@ -842,20 +1111,15 @@ impl AgentCockpitApp {
             run_state.iteration += 1;
             run_state.updated_at_utc = chrono::Utc::now().timestamp();
             let _ = long_run::save_run(&working_dir, &run_state);
-            let cont = long_run::build_continuation_prompt(
+            let _ = long_run::save_plan_markdown(&working_dir, &run_state);
+            let cont = long_run::build_part_execution_prompt(
                 &run_state,
                 plan_summary.as_deref(),
                 &modified_files,
                 None,
                 None,
             );
-            self.schedule_long_run_continuation(
-                thread_id,
-                cont,
-                run_state.iteration,
-                run_state.max_iterations,
-                cx,
-            );
+            self.schedule_long_run_continuation_state(thread_id, cont, &run_state, cx);
             return true;
         }
 
@@ -913,12 +1177,27 @@ impl AgentCockpitApp {
         false
     }
 
-    fn schedule_long_run_continuation(
+    fn sync_goal_plan_to_thread(
+        &mut self,
+        thread_id: ThreadId,
+        plan: &orchestrator_runtime::long_run::GoalPlan,
+    ) {
+        let task_plan = plan.to_task_plan();
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            th.action_plan = Some(task_plan.clone());
+            th.action_plan_collapsed = false;
+            if let Some(last_ai) = th.turns.iter_mut().rev().find(|tu| !tu.is_user) {
+                last_ai.task_plan = Some(task_plan);
+                last_ai.show_tasks = true;
+            }
+        }
+    }
+
+    fn schedule_long_run_continuation_state(
         &mut self,
         thread_id: ThreadId,
         prompt: String,
-        iteration: u32,
-        max_iterations: u32,
+        state: &orchestrator_runtime::long_run::LongRunState,
         cx: &mut Context<Self>,
     ) {
         let Some((last_kind, last_model_label)) = self
@@ -937,6 +1216,17 @@ impl AgentCockpitApp {
             .cloned()
             .unwrap_or_else(|| self.current_model());
         let kind = model.kind;
+        let hint = if let Some(plan) = state.plan.as_ref().filter(|p| !p.is_empty()) {
+            let total_parts = plan.parts.len();
+            let cur_num = (plan.current_part_ix + 1).min(total_parts);
+            let cur_title = plan
+                .current_part()
+                .map(|p| clip_chars(&p.title, 34))
+                .unwrap_or_default();
+            format!("Plan · Parte {cur_num}/{total_parts} · {cur_title}")
+        } else {
+            format!("Trabajo largo · fase {}/{}", state.iteration, state.max_iterations)
+        };
         self.dispatch_turn_in_thread(
             Some(thread_id),
             prompt,
@@ -945,7 +1235,7 @@ impl AgentCockpitApp {
             kind_slot(kind),
             Vec::new(),
             None,
-            Some(format!("Trabajo largo · fase {iteration}/{max_iterations}")),
+            Some(hint),
             cx,
         );
     }

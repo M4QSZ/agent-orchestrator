@@ -6,21 +6,24 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ButtonControlTypeId,
-    UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_CONTROLTYPE_ID,
-    UIA_CustomControlTypeId, UIA_DataGridControlTypeId, UIA_DataItemControlTypeId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
+    CUIAutomation, IUIAutomation, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_CONTROLTYPE_ID, UIA_CustomControlTypeId,
+    UIA_DataGridControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
     UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId, UIA_HyperlinkControlTypeId,
-    UIA_ImageControlTypeId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+    UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
     UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
     UIA_PaneControlTypeId, UIA_ProgressBarControlTypeId, UIA_RadioButtonControlTypeId,
-    UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
-    UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId, UIA_TabControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TableControlTypeId, UIA_TextControlTypeId,
-    UIA_ThumbControlTypeId, UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
-    UIA_ToolTipControlTypeId, UIA_TreeControlTypeId, UIA_TreeItemControlTypeId,
-    UIA_WindowControlTypeId,
+    UIA_ScrollBarControlTypeId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_SpinnerControlTypeId, UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId,
+    UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TableControlTypeId, UIA_TextControlTypeId,
+    UIA_ThumbControlTypeId, UIA_TitleBarControlTypeId, UIA_TogglePatternId,
+    UIA_ToolBarControlTypeId, UIA_ToolTipControlTypeId, UIA_TreeControlTypeId,
+    UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
+use windows::core::BSTR;
 
 use super::types::{UiControlNode, UiTreeSnapshot};
 use super::win_ffi::GetForegroundWindow;
@@ -228,4 +231,148 @@ pub(super) fn inspect_ui_tree(
         window_title: title,
         nodes,
     })
+}
+
+/// Intenta operar un control mediante patrones UIA3 en segundo plano (`InvokePattern`,
+/// `ValuePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`)
+/// **sin mover el cursor físico ni robar el foco al usuario**.
+///
+/// Devuelve `Some(Ok(..))` si UIA3 ejecutó la acción limpiamente, o `None` si el control
+/// no expone un patrón compatible (para que el llamador haga fallback a `SendInput`).
+pub(super) fn try_uia_background_act(
+    window_query: Option<&str>,
+    target: &str,
+    control_type: Option<&str>,
+    action: &str,
+    text: Option<&str>,
+) -> Option<Result<String, String>> {
+    let act_norm = action.trim().to_ascii_lowercase();
+    if matches!(act_norm.as_str(), "double_click" | "right_click") {
+        return None;
+    }
+    let q = target.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let type_filter = control_type
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+
+    let windows = list_windows();
+    let (hwnd_val, title) = if let Some(wq) = window_query.filter(|s| !s.trim().is_empty()) {
+        let ql = wq.trim().to_ascii_lowercase();
+        windows
+            .iter()
+            .find(|w| w.title.to_ascii_lowercase().contains(&ql))
+            .map(|w| (w.hwnd, w.title.clone()))?
+    } else {
+        let fg = unsafe { GetForegroundWindow() as usize };
+        windows
+            .iter()
+            .find(|w| w.hwnd == fg)
+            .or_else(|| windows.iter().find(|w| !w.minimized))
+            .map(|w| (w.hwnd, w.title.clone()))?
+    };
+
+    let _com = ComGuard::init().ok()?;
+    let uia: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()? };
+    let root = unsafe { uia.ElementFromHandle(HWND(hwnd_val as isize)).ok()? };
+    let cond = unsafe { uia.CreateTrueCondition().ok()? };
+    let all = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
+    let count = unsafe { all.Length().unwrap_or(0) }.min(350);
+
+    let mut best: Option<(usize, windows::Win32::UI::Accessibility::IUIAutomationElement, String, String)> = None;
+    for i in 0..count {
+        let Ok(el) = (unsafe { all.GetElement(i) }) else {
+            continue;
+        };
+        let ct = unsafe { el.CurrentControlType() }
+            .map(control_type_name)
+            .unwrap_or("Control");
+        let ct_low = ct.to_ascii_lowercase();
+        if let Some(ref tf) = type_filter
+            && !ct_low.contains(tf)
+        {
+            continue;
+        }
+        let name = unsafe { el.CurrentName() }
+            .map(|b| clean_and_clip(&b.to_string(), 60))
+            .unwrap_or_default();
+        let aid = unsafe { el.CurrentAutomationId() }
+            .map(|b| clean_and_clip(&b.to_string(), 40))
+            .unwrap_or_default();
+        let name_low = name.to_ascii_lowercase();
+        let aid_low = aid.to_ascii_lowercase();
+        let mut score = 0usize;
+        if name_low == q || aid_low == q {
+            score += 100;
+        } else {
+            if name_low.contains(&q) {
+                score += 60;
+            }
+            if aid_low.contains(&q) {
+                score += 50;
+            }
+        }
+        if score == 0 {
+            continue;
+        }
+        if is_interactive_control(ct) {
+            score += 15;
+        }
+        if best.as_ref().is_none_or(|(bs, _, _, _)| score > *bs) {
+            best = Some((score, el, ct.to_string(), name));
+        }
+    }
+
+    let (_, el, ct, name) = best?;
+
+    if act_norm == "type" || act_norm == "set_value" {
+        let val = text?;
+        if let Ok(vp) = unsafe { el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) } {
+            let is_ro = unsafe { vp.CurrentIsReadOnly() }.map(|b| b.as_bool()).unwrap_or(false);
+            if !is_ro {
+                let bstr = BSTR::from(val);
+                if unsafe { vp.SetValue(&bstr) }.is_ok() {
+                    return Some(Ok(format!(
+                        "OK UIA3 ValuePattern.SetValue on {ct} `{name}` in `{title}` (0 cursor theft, 0 vision tokens)."
+                    )));
+                }
+            }
+        }
+        return None;
+    }
+
+    if let Ok(inv) = unsafe { el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
+        && unsafe { inv.Invoke() }.is_ok()
+    {
+        return Some(Ok(format!(
+            "OK UIA3 InvokePattern.Invoke on {ct} `{name}` in `{title}` (0 cursor theft, 0 vision tokens)."
+        )));
+    }
+    if let Ok(tog) = unsafe { el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
+        && unsafe { tog.Toggle() }.is_ok()
+    {
+        return Some(Ok(format!(
+            "OK UIA3 TogglePattern.Toggle on {ct} `{name}` in `{title}` (0 cursor theft, 0 vision tokens)."
+        )));
+    }
+    if let Ok(sel) = unsafe {
+        el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+    } && unsafe { sel.Select() }.is_ok()
+    {
+        return Some(Ok(format!(
+            "OK UIA3 SelectionItemPattern.Select on {ct} `{name}` in `{title}` (0 cursor theft, 0 vision tokens)."
+        )));
+    }
+    if let Ok(exp) = unsafe {
+        el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+    } && unsafe { exp.Expand() }.is_ok()
+    {
+        return Some(Ok(format!(
+            "OK UIA3 ExpandCollapsePattern.Expand on {ct} `{name}` in `{title}` (0 cursor theft, 0 vision tokens)."
+        )));
+    }
+    None
 }

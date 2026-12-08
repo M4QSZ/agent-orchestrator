@@ -483,7 +483,7 @@ impl AgentCockpitApp {
                         && err_hint.as_deref().is_some_and(|hint| {
                             self.try_schedule_auto_resume(t_id, turn_ix, turn_kind, hint)
                         });
-                    let _long_run_handled = self.handle_long_run_turn_finished(
+                    let long_run_handled = self.handle_long_run_turn_finished(
                         t_id,
                         turn_ix,
                         turn_kind,
@@ -680,6 +680,43 @@ impl AgentCockpitApp {
                     ) {
                         self.pop_and_run_next_queued(t_id, cx);
                     } else {
+                        // Stop-Gate automático post-turno: si el agente editó código verificable
+                        // en un chat normal (fuera de `/goal` o Maratón) y no hay cola pendiente,
+                        // verifica compilación/JSON + anti-reward-hacking y auto-repara hasta 1 vez.
+                        let auto_gate_target = if turn_ok
+                            && !manually_stopped
+                            && !scheduled_resume
+                            && !failed_over
+                            && !long_run_handled
+                        {
+                            self.threads.iter().find(|t| t.id == t_id).and_then(|th| {
+                                if th.permission_profile == PermissionProfile::SafeReadOnly
+                                    || th.marathon.as_ref().is_some_and(|m| m.active)
+                                {
+                                    return None;
+                                }
+                                let turn = th.turns.get(turn_ix)?;
+                                let files: Vec<String> = turn
+                                    .modified_files
+                                    .iter()
+                                    .map(|m| m.path.clone())
+                                    .collect();
+                                turn_verify::has_verifiable_code_files(&files)
+                                    .then(|| (turn.id, th.working_dir.clone(), files))
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some((turn_id_gate, gate_cwd, gate_files)) = auto_gate_target {
+                            self.run_turn_verification_with_gate(
+                                Some(t_id),
+                                turn_id_gate,
+                                gate_cwd,
+                                gate_files,
+                                true,
+                                cx,
+                            );
+                        }
                         self.save_workspace_snapshot();
                     }
                     return is_active;

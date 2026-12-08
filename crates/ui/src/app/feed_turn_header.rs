@@ -99,42 +99,63 @@ impl AgentCockpitApp {
                                                     )
                                                 }),
                                         )
-                                        .when(!self.simple_mode, |hdr| {
-                                            hdr.child(
-                                                h_flex()
-                                                    .flex_shrink_0()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .text_color(muted)
-                                                    .when(!is_active && has_thought, |row| {
-                                                        row.child(
-                                                            div()
-                                                                .id(("toggle-think", turn.id))
-                                                                .px_1p5()
-                                                                .py(px(2.))
-                                                                .rounded_md()
-                                                                .cursor_pointer()
-                                                                .text_size(px(10.5))
-                                                                .text_color(if show_thinking { fg } else { muted })
-                                                                .hover(move |s| s.bg(header_hover).text_color(fg))
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        if let Some(th) = this
-                                                                            .threads
-                                                                            .iter_mut()
-                                                                            .find(|t| t.id == thread_id)
-                                                                            && let Some(tu) =
-                                                                                th.turns.get_mut(turn_ix)
-                                                                        {
-                                                                            tu.show_thinking = !tu.show_thinking;
-                                                                        }
-                                                                        cx.notify();
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap_1()
+                                                .text_color(muted)
+                                                .when(has_thought, |row| {
+                                                    row.child(
+                                                        h_flex()
+                                                            .id(("toggle-think", turn.id))
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .px_1p5()
+                                                            .py(px(2.))
+                                                            .rounded_md()
+                                                            .cursor_pointer()
+                                                            .text_size(px(10.5))
+                                                            .text_color(if show_thinking { fg } else { muted })
+                                                            .hover(move |s| s.bg(header_hover).text_color(fg))
+                                                            .tooltip(move |w, cx| {
+                                                                make_wrapped_tooltip(
+                                                                    if show_thinking {
+                                                                        "Ocultar razonamiento del modelo".into()
+                                                                    } else {
+                                                                        "Desplegar razonamiento del modelo".into()
                                                                     },
-                                                                ))
-                                                                .child("Pensamiento"),
-                                                        )
-                                                    })
-                                                    .when(!is_active && real_tool_count == 0 && analyzed_count > 0, |row| {
+                                                                    w,
+                                                                    cx,
+                                                                )
+                                                            })
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    if let Some(th) = this
+                                                                        .threads
+                                                                        .iter_mut()
+                                                                        .find(|t| t.id == thread_id)
+                                                                        && let Some(tu) =
+                                                                            th.turns.get_mut(turn_ix)
+                                                                    {
+                                                                        tu.show_thinking = !tu.show_thinking;
+                                                                    }
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                Icon::new(if show_thinking {
+                                                                    LucideIconName::ChevronDown
+                                                                } else {
+                                                                    LucideIconName::ChevronRight
+                                                                })
+                                                                .size(px(11.)),
+                                                            )
+                                                            .child(if is_active { "Pensando…" } else { "Pensamiento" }),
+                                                    )
+                                                })
+                                                .when(!self.simple_mode, |row| {
+                                                    row.when(!is_active && real_tool_count == 0 && analyzed_count > 0, |row| {
                                                         row.child(
                                                             h_flex()
                                                                 .id(("toggle-analyzed", turn.id))
@@ -263,8 +284,8 @@ impl AgentCockpitApp {
                                                                 ))
                                                                 .child(Icon::new(LucideIconName::SquareTerminal).size(px(11.5))),
                                                         )
-                                                    }),
-                                            )
-                                        })
+                                                    })
+                                                }),
+                                        )
     }
 }

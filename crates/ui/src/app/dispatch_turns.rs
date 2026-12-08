@@ -59,15 +59,18 @@ impl AgentCockpitApp {
         let user_turn_id = self.alloc_turn_id();
         let assistant_turn_id = self.alloc_turn_id();
         let empty_md = cx.new(|cx| TextViewState::markdown("", cx));
-        let user_md = cx.new(|cx| TextViewState::markdown("", cx));
+        let user_md = cx.new(|cx| TextViewState::markdown(&user_prompt, cx));
 
         let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
             return;
         };
         self.threads[t_ix].auto_resume_at = None;
         self.threads[t_ix].auto_resume_prompt = None;
+        if !user_prompt.trim_start().starts_with("[Stop-Gate") {
+            self.turn_verify_auto_retries.remove(&thread_id);
+        }
 
-        // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or long epochs degrade.
+        // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or context rot ("dumb zone").
         let prev_epoch_needed_bridges = !self.threads[t_ix].cli_epoch_lean[slot];
         let mut did_preventive_rotate = false;
         {
@@ -84,20 +87,34 @@ impl AgentCockpitApp {
                     .filter(|t| !t.is_user && t.kind == kind)
                     .map(|t| t.tools.len())
                     .sum();
-                if orchestrator_runtime::long_run::should_rotate_session(
-                    kind,
-                    turns_in_epoch,
-                    steps_in_epoch,
-                ) {
+                let peak_input_tok: u64 = epoch_slice
+                    .iter()
+                    .rev()
+                    .find(|t| !t.is_user && t.kind == kind && t.usage.input > 0)
+                    .map(|t| t.usage.input)
+                    .unwrap_or(0);
+                let hit_context_rot = peak_input_tok >= 135_000 && turns_in_epoch >= 3;
+                if hit_context_rot
+                    || orchestrator_runtime::long_run::should_rotate_session(
+                        kind,
+                        turns_in_epoch,
+                        steps_in_epoch,
+                    )
+                {
                     th.compact_pending = true;
                     did_preventive_rotate = true;
+                    let rotate_reason = if hit_context_rot {
+                        "preventive_context_rot_rotate"
+                    } else {
+                        "preventive_session_rotate"
+                    };
                     std::thread::spawn(move || {
                         orchestrator_runtime::telemetry::record_long_run(
                             "rotate",
                             turns_in_epoch as u32,
                             steps_in_epoch as u32,
                             true,
-                            "preventive_session_rotate",
+                            rotate_reason,
                         );
                     });
                 }
@@ -374,7 +391,16 @@ impl AgentCockpitApp {
             && remote_override.is_none_or(|p| p == PermissionProfile::SafeReadOnly);
         let thread_access = self.threads[t_ix].permission_profile;
         let run_id = AgentId::new();
-        let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
+        // En Modo Simple, si el usuario no fijó esfuerzo explícito y el modelo soporta "low",
+        // prioriza respuesta rápida (menos pensamiento bloqueante) con dropdown opcional.
+        let effective_effort = effort_override.or_else(|| {
+            if self.simple_mode && model.efforts.iter().any(|e| e == "low") {
+                Some("low")
+            } else {
+                None
+            }
+        });
+        let (resolved_model, resolved_effort) = resolve_active_model(&model, effective_effort);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         if coordinating && !from_remote {
             base_env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
@@ -421,14 +447,34 @@ impl AgentCockpitApp {
         let thread_id_str = thread_id.to_string();
         let bg_cwd = cwd.clone();
         cx.spawn(async move |weak, cx| {
-            let (cli_base, user_needs_bridges) = cx
+            let (cli_base, user_needs_bridges, resumed_goal_plan) = cx
                 .background_executor()
                 .spawn(async move {
-                    let request = skills::expand_skills_in_prompt(&user_prompt, &bg_cwd);
+                    // If this thread has a `/goal` paused in `AwaitingAnswers`, answering in chat
+                    // transitions it to `Executing` and wraps the reply with the Master Plan context.
+                    let mut effective_user_prompt = user_prompt.clone();
+                    let mut resumed_goal_plan = false;
+                    if let Some(mut run_st) =
+                        orchestrator_runtime::long_run::load_run(&bg_cwd, &thread_id_str)
+                        && run_st.active
+                        && run_st.stage == orchestrator_runtime::long_run::LongRunStage::AwaitingAnswers
+                    {
+                        run_st.stage = orchestrator_runtime::long_run::LongRunStage::Executing;
+                        run_st.updated_at_utc = chrono::Utc::now().timestamp();
+                        let _ = orchestrator_runtime::long_run::save_run(&bg_cwd, &run_st);
+                        let _ = orchestrator_runtime::long_run::save_plan_markdown(&bg_cwd, &run_st);
+                        effective_user_prompt =
+                            orchestrator_runtime::long_run::build_clarification_answered_prompt(
+                                &run_st,
+                                &user_prompt,
+                            );
+                        resumed_goal_plan = true;
+                    }
+                    let request = skills::expand_skills_in_prompt(&effective_user_prompt, &bg_cwd);
                     let cli_prompt = capsule.combine(request);
                     let user_needs_bridges =
                         orchestrator_runtime::agent_runner::prompt_or_workspace_needs_optional_bridges(
-                            if is_fresh_turn { &cli_prompt } else { &user_prompt },
+                            if is_fresh_turn { &cli_prompt } else { &effective_user_prompt },
                             &bg_cwd,
                         );
                     let mut cli_base = cli_prompt;
@@ -471,17 +517,26 @@ impl AgentCockpitApp {
                         cli_base.push_str("\n\n");
                         cli_base.push_str(coord_ctx);
                     }
-                    (cli_base, user_needs_bridges)
+                    (cli_base, user_needs_bridges, resumed_goal_plan)
                 })
                 .await;
 
-            let _ = weak.update(cx, |this, _cx| {
+            let _ = weak.update(cx, |this, cx| {
                 let Some(t_ix) = this.threads.iter().position(|t| t.id == thread_id) else {
                     return;
                 };
                 if this.threads[t_ix].active_run_id != Some(run_id) || this.threads[t_ix].interrupting
                 {
                     return;
+                }
+                if resumed_goal_plan {
+                    this.threads[t_ix].needs_attention = None;
+                    if let Some(tu) = this.threads[t_ix].turns.last_mut()
+                        && !tu.is_user
+                    {
+                        tu.status_reason = Some("Trabajo largo · ejecutando Parte 1".into());
+                    }
+                    cx.notify();
                 }
                 let epoch_lean = if is_fresh_turn {
                     let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;

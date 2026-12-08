@@ -65,6 +65,26 @@ fn semantic_ui_node_resolver_prefers_exact_interactive_match() {
     let picked = find_best_ui_node(&nodes, "Exportar", None).expect("match");
     assert_eq!(picked.id, 2);
     assert_eq!((picked.cx, picked.cy), (160, 218));
+
+    // macOS AX (`TextField`) & Linux AT-SPI2 (`PushButton`) interactive tie-breaking
+    let unix_nodes = vec![
+        UiControlNode {
+            id: 10,
+            control_type: "Label".into(),
+            name: "Guardar".into(),
+            automation_id: "".into(),
+            x: 0, y: 0, width: 60, height: 20, cx: 30, cy: 10,
+        },
+        UiControlNode {
+            id: 11,
+            control_type: "PushButton".into(),
+            name: "Guardar".into(),
+            automation_id: "".into(),
+            x: 80, y: 20, width: 90, height: 30, cx: 125, cy: 35,
+        },
+    ];
+    let picked_unix = find_best_ui_node(&unix_nodes, "Guardar", None).expect("unix match");
+    assert_eq!(picked_unix.id, 11);
 }
 
 #[cfg(target_os = "windows")]

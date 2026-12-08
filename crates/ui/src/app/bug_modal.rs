@@ -80,11 +80,24 @@ impl AgentCockpitApp {
 
         let copy_report = format_bug_report_clipboard(&filtered_entries);
         let crash_info = read_recent_crash_log_preview();
+        let crash_full_for_send = crash_info.as_ref().map(|(_, full)| full.clone());
+        let first_entry_meta = filtered_entries.first().map(|e| {
+            let h = humanize_entry(&e.diag);
+            (
+                e.diag.engine.clone(),
+                e.diag.model.clone(),
+                format!("{:?}", e.diag.category).to_ascii_lowercase(),
+                h.title,
+            )
+        });
         let model_now = if self.automatic_model() {
             format!("Automático (último: {})", self.current_model().label)
         } else {
             self.current_model().label.clone()
         };
+        let model_for_send = self.current_model().label.clone();
+        let engine_for_send = kind_short(self.current_model().kind).to_string();
+        let report_for_send = copy_report.clone();
         let all_expanded = !grouped.is_empty()
             && grouped
                 .iter()
@@ -216,6 +229,98 @@ impl AgentCockpitApp {
                 )
             })
             .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .p_3()
+                    .gap_2()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .bg(surface)
+                    .child(modal_section_label("ENVIAR REPORTE DIRECTO (SE REDACTAN SECRETOS)", muted))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.bug_note_input).small()))
+                            .child({
+                                let rep = report_for_send.clone();
+                                let crash_log = crash_full_for_send.clone();
+                                let meta = first_entry_meta.clone();
+                                let eng_fallback = engine_for_send.clone();
+                                let mod_fallback = model_for_send.clone();
+                                Button::new("bug-send-direct-btn")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(LucideIconName::Send)
+                                    .loading(self.bug_sending)
+                                    .disabled(self.bug_sending)
+                                    .label(if self.bug_sending {
+                                        "Enviando…"
+                                    } else if self.bug_sent_ok {
+                                        "Enviado ✓"
+                                    } else {
+                                        "Enviar reporte"
+                                    })
+                                    .tooltip("Sube este reporte (sin claves ni secretos) directo a Supabase bug_reports")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let note = this.bug_note_input.read(cx).value().trim().to_string();
+                                        let (engine, model, category, summary) = meta
+                                            .clone()
+                                            .unwrap_or_else(|| (eng_fallback.clone(), mod_fallback.clone(), "user".into(), String::new()));
+                                        let req = orchestrator_runtime::telemetry::sharing::UserBugReportRequest {
+                                            reporter_note: note,
+                                            summary,
+                                            report_text: rep.clone(),
+                                            crash_log: crash_log.clone(),
+                                            engine,
+                                            model,
+                                            category,
+                                        };
+                                        let features = this.collect_active_feature_tags();
+                                        let also_flush_tel = this.privacy_config.share_crash_reports;
+                                        this.bug_sending = true;
+                                        this.bug_sent_ok = false;
+                                        this.bug_notice = None;
+                                        this.bug_note_input.update(cx, |i, cx| i.set_value("", window, cx));
+                                        cx.notify();
+                                        cx.spawn(async move |weak, cx| {
+                                            let res = cx
+                                                .background_executor()
+                                                .spawn(async move {
+                                                    let sent = orchestrator_runtime::telemetry::sharing::submit_bug_report(&req)?;
+                                                    if also_flush_tel {
+                                                        let _ = orchestrator_runtime::telemetry::sharing::upload_if_due(&features, true);
+                                                    }
+                                                    Ok::<usize, String>(sent)
+                                                })
+                                                .await;
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.bug_sending = false;
+                                                match res {
+                                                    Ok(bytes) => {
+                                                        this.bug_sent_ok = true;
+                                                        this.bug_notice = Some(format!(
+                                                            "Reporte enviado directo a soporte ({bytes} B · secretos redactados)."
+                                                        ));
+                                                    }
+                                                    Err(err) => {
+                                                        this.bug_sent_ok = false;
+                                                        this.bug_notice = Some(err);
+                                                    }
+                                                }
+                                                cx.notify();
+                                            });
+                                        })
+                                        .detach();
+                                    }))
+                            }),
+                    ),
+            )
+            .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
@@ -268,7 +373,11 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(muted)
-                                    .child("Secretos redactados automáticamente · Ctrl+Shift+E abre este panel."),
+                                    .child(if cfg!(target_os = "macos") {
+                                        "Secretos redactados automáticamente · ⌘⇧E abre este panel."
+                                    } else {
+                                        "Secretos redactados automáticamente · Ctrl+Shift+E abre este panel."
+                                    }),
                             ),
                     )
                     .child(
@@ -399,13 +508,18 @@ impl AgentCockpitApp {
                     })),
             )
             .when_some(self.bug_notice.clone(), |column, notice| {
+                let col = if self.bug_sent_ok {
+                    gpui::rgb_to_hsla(theme_pal.ok)
+                } else {
+                    cx.theme().danger
+                };
                 column.child(
                     div()
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
                         .text_xs()
-                        .text_color(cx.theme().danger)
+                        .text_color(col)
                         .child(notice),
                 )
             });

@@ -56,10 +56,13 @@ impl ChatTurn {
             markdown_text: self.markdown_text.clone(),
             frozen_markdown: self.frozen_markdown.clone(),
             markdown_state: cx.new(|cx| {
-                TextViewState::markdown(
-                    self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text),
-                    cx,
-                )
+                let src = if self.is_user {
+                    attachments::split_attachment_summary(&self.user_text)
+                        .map_or(self.user_text.as_str(), |(msg, _)| msg)
+                } else {
+                    self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text)
+                };
+                TextViewState::markdown(src, cx)
             }),
             ansi_parser: AnsiParser::new(),
             ansi_lines: Vec::new(),
@@ -268,7 +271,8 @@ impl ChatThread {
         });
         let original_tokens = original_bytes.div_ceil(3);
         let est_tokens = if rebase.is_some() {
-            (self.rebase_handoff_capsule("").estimated_tokens() as u64).min(original_tokens)
+            (self.rebase_handoff_capsule(model, "", false).estimated_tokens() as u64)
+                .min(original_tokens)
         } else {
             original_bytes.min(4_200).div_ceil(3)
         };
@@ -328,7 +332,21 @@ impl ChatThread {
         let mut ctx = self.prepare_context(model, request);
         let draft = self.handoff_draft(model, request, disabled);
         if !draft.sections.is_empty() {
-            ctx.capsule = draft.render_enabled();
+            let transcript_line = ctx
+                .capsule
+                .text
+                .lines()
+                .find(|l| l.starts_with("TRANSCRIPT: "))
+                .map(str::to_owned);
+            let mut rendered = draft.render_enabled();
+            if let Some(line) = transcript_line
+                && !rendered.text.is_empty()
+                && !rendered.text.contains("TRANSCRIPT: ")
+            {
+                rendered.text.push_str(&line);
+                rendered.text.push('\n');
+            }
+            ctx.capsule = rendered;
         }
         ctx
     }
@@ -346,14 +364,24 @@ impl ChatThread {
         let resume_id = native.filter(|_| rebase.is_none()).cloned();
         let synced = if resume_id.is_some() { self.cli_synced_turns[slot].min(self.turns.len()) } else { 0 };
         let capsule = if rebase.is_some() && !self.turns.is_empty() {
-            self.rebase_handoff_capsule(request)
+            self.rebase_handoff_capsule(model, request, true)
         } else {
             self.history_capsule(synced, request)
         };
         TurnContext { resume_id, capsule, rebase }
     }
 
-    pub(in crate::app) fn rebase_handoff_capsule(&self, request: &str) -> Capsule {
+    pub(in crate::app) fn rebase_handoff_capsule(
+        &self,
+        model: &ActiveModel,
+        request: &str,
+        persist_snapshot: bool,
+    ) -> Capsule {
+        let profile = compact_context::CompactionProfile::for_model(
+            model.kind,
+            &model.id,
+            &model.label,
+        );
         let records = self
             .turns
             .iter()
@@ -368,21 +396,40 @@ impl ChatThread {
                 edited_file: turn.modified_files.last().map(|file| file.path.as_str()),
             })
             .collect::<Vec<_>>();
+        let max_files = if profile.rich_handoff { 12 } else { 8 };
         let mut files: Vec<&str> = Vec::new();
         for t in self.turns.iter().rev() {
             for f in t.modified_files.iter().rev() {
                 if !files.contains(&f.path.as_str()) {
                     files.push(f.path.as_str());
-                    if files.len() >= 6 {
+                    if files.len() >= max_files {
                         break;
                     }
                 }
             }
-            if files.len() >= 6 {
+            if files.len() >= max_files {
                 break;
             }
         }
-        compact_context::build_rebase_handoff(&records, &files, request, Some(&self.working_dir))
+        let snapshot_path = if persist_snapshot {
+            let tid = self.id.to_string();
+            compact_context::write_pre_compact_snapshot(
+                &tid,
+                &self.title,
+                Some(&self.working_dir),
+                &records,
+            )
+        } else {
+            None
+        };
+        compact_context::build_rebase_handoff_with_profile(
+            &records,
+            &files,
+            request,
+            Some(&self.working_dir),
+            profile,
+            snapshot_path.as_deref(),
+        )
     }
 
     pub(in crate::app) fn history_capsule(&self, synced: usize, request: &str) -> Capsule {
@@ -400,6 +447,11 @@ impl ChatThread {
 
     pub(in crate::app) fn context_rebase(&self, model: &ActiveModel, slot: usize) -> Option<RebaseReason> {
         let epoch = &self.turns[self.cli_epoch_start[slot].min(self.turns.len())..];
+        let profile = compact_context::CompactionProfile::for_model(
+            model.kind,
+            &model.id,
+            &model.label,
+        );
         let has_unresolved_error = epoch
             .iter()
             .rev()
@@ -410,18 +462,6 @@ impl ChatThread {
                         .as_deref()
                         .is_some_and(|e| !e.trim().is_empty())
             });
-        if model.kind == AgentKind::Antigravity {
-            let epoch_steps: usize = epoch.iter().map(|t| t.tools.len() + 1).sum();
-            let assistant_turns = epoch.iter().filter(|t| !t.is_user).count();
-            let (step_limit, turn_limit) = if has_unresolved_error {
-                (360, 36)
-            } else {
-                (180, 20)
-            };
-            if epoch_steps >= step_limit || assistant_turns >= turn_limit {
-                return Some(RebaseReason::NearWindow);
-            }
-        }
         let mut samples = epoch.iter().rev().filter(|turn| {
             !turn.is_user && turn.kind == model.kind && turn.model_label == model.label
                 && turn.status == AgentStatus::Completed
@@ -441,13 +481,13 @@ impl ChatThread {
             (fresh_total / steps, usage.cache / steps)
         });
         if let (Some(newest), Some(previous)) = (samples.next(), samples.next()) {
-            let reason = compact_context::rebase_reason([newest, previous], model.context_window);
+            let reason = compact_context::rebase_reason_with_profile(
+                [newest, previous],
+                model.context_window,
+                profile,
+            );
             if has_unresolved_error {
-                let hard_cap = model
-                    .context_window
-                    .filter(|w| *w > 0)
-                    .map(|w| (w.saturating_mul(92) / 100).min(260_000))
-                    .unwrap_or(260_000);
+                let hard_cap = profile.hard_error_threshold(model.context_window);
                 let at_hard = [newest, previous]
                     .iter()
                     .all(|(f, c)| f.saturating_add(*c) >= hard_cap);
@@ -455,11 +495,23 @@ impl ChatThread {
             }
             return reason;
         }
-        let window = model.context_window.filter(|window| *window > 0)?;
+        let has_usage_telemetry = epoch.iter().any(|t| {
+            !t.is_user
+                && t.kind == model.kind
+                && t.usage.input.saturating_add(t.usage.cache) > 0
+        });
+        if model.kind == AgentKind::Antigravity && !has_usage_telemetry {
+            let epoch_steps: usize = epoch.iter().map(|t| t.tools.len() + 1).sum();
+            let assistant_turns = epoch.iter().filter(|t| !t.is_user).count();
+            let (step_limit, turn_limit) = profile.fallback_limits(has_unresolved_error);
+            if epoch_steps >= step_limit || assistant_turns >= turn_limit {
+                return Some(RebaseReason::NearWindow);
+            }
+        }
         let cap = if has_unresolved_error {
-            (window.saturating_mul(92) / 100).min(260_000)
+            profile.hard_error_threshold(model.context_window)
         } else {
-            (window.saturating_mul(88) / 100).min(compact_context::MAX_ACTIVE_CONTEXT_TOKENS)
+            profile.near_window_threshold(model.context_window)
         };
         let visible_bytes = epoch.iter().filter(|turn| turn.kind == model.kind).fold(0u64, |sum, turn| {
             sum.saturating_add(if turn.is_user { turn.user_text.len() } else { turn.markdown_text.len() } as u64)

@@ -23,8 +23,8 @@ En el repositorio público no se incluye ningún proyecto ni clave de Supabase h
 1. **Crear proyecto gratis** en [supabase.com](https://supabase.com/dashboard) (Free Tier).
 2. **Ejecutar las migraciones SQL:**
    - Abre **SQL Editor** en tu proyecto Supabase.
-   - Ejecuta primero [`supabase/migrations/20261127000001_cockpit_auth_devices_telemetry.sql`](migrations/20261127000001_cockpit_auth_devices_telemetry.sql) y después [`supabase/migrations/20261127000002_compact_rollup_telemetry.sql`](migrations/20261127000002_compact_rollup_telemetry.sql).
-   - Esto crea `user_devices`, el esquema privado `cockpit_metrics` con rollups diarios + autolimpieza, la tabla 0-filas `public.telemetry_ingest` (trigger `BEFORE INSERT -> NULL`, cero warnings en Security Advisor) y las vistas analíticas.
+   - Ejecuta primero [`supabase/migrations/20261127000001_cockpit_auth_devices_telemetry.sql`](migrations/20261127000001_cockpit_auth_devices_telemetry.sql), después [`supabase/migrations/20261127000002_compact_rollup_telemetry.sql`](migrations/20261127000002_compact_rollup_telemetry.sql) y por último [`supabase/migrations/20261207000001_user_bug_reports.sql`](migrations/20261207000001_user_bug_reports.sql).
+   - Esto crea `user_devices`, el esquema privado `cockpit_metrics` con rollups diarios + autolimpieza, la tabla 0-filas `public.telemetry_ingest` (trigger `BEFORE INSERT -> NULL`, cero warnings en Security Advisor), `public.bug_reports` (insert-only para el botón «Enviar reporte») y las vistas analíticas.
 3. **Configurar Auth URLs (para Desktop + Android):**
    - Ve a **Authentication → URL Configuration → Redirect URLs** y agrega:
      - `http://127.0.0.1:*/auth/callback`
@@ -49,8 +49,16 @@ select * from public.v_model_token_summary limit 30;
 select * from public.v_tool_health_summary limit 30;
 select * from public.v_tokens_saved_summary;
 select * from public.v_crash_summary limit 30;
+select * from public.v_recent_bug_reports limit 30;
 select * from public.v_storage_footprint;
 ```
+
+## Recibir reportes de bugs al instante (Database Webhook en 1 minuto)
+Para que cada clic en **«Enviar reporte»** (`Ctrl+Shift+E`) te llegue al instante sin montar servidor:
+1. En tu proyecto Supabase ve a **Database → Webhooks → Create a new hook**.
+2. Tabla: `public.bug_reports`, Evento: **Insert**.
+3. Pega la URL de tu **Discord Webhook**, bot de **Telegram**, **Make/Zapier/n8n** o **Edge Function** de correo/WhatsApp.
+   - El payload incluye `record.reporter_note`, `record.summary`, `record.report_text` (ya redactado de secretos), `record.app_version`, `record.os` y `record.model`.
 
 ## Evitar pausa por inactividad (Free Tier 7 días)
 Supabase Free pausa proyectos tras 7 días sin tráfico. Con usuarios activos nunca pausa; si lo tienes solo en pruebas personales, basta un ping semanal automático (`GET <SUPABASE_URL>/rest/v1/` con header `apikey: <PUBLISHABLE_KEY>`).

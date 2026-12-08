@@ -174,6 +174,7 @@ impl AgentCockpitApp {
                                     .label(crate::i18n::tr(lang, "Refresh", "Actualizar"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_all_accounts_telemetry_force(cx);
+                                        this.refresh_colab_status_async(cx);
                                     })),
                             ),
                     ),
@@ -307,6 +308,7 @@ impl AgentCockpitApp {
                             muted,
                         )),
                 )
+                .child(self.render_colab_usage_card(is_dark, cx))
             })
             // --- SECCIÓN 2: AHORRO REAL ACUMULADO (MULTI-EQUIPO + KV-CACHE + ROI) ---
             .when(active_tab == UsageModalTab::Savings, |col| {

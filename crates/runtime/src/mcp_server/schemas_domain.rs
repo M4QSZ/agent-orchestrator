@@ -20,7 +20,7 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                     "lean": { "type": "boolean", "description": "Limit Cockpit tools and optional bridges where supported. Defaults to true for read-only work unless `bridges` is provided. Offline Roblox Studio is automatically omitted for subagents." },
                     "bridges": { "type": "array", "items": { "type":"string" }, "description": "Optional selective MCP bridge allowlist (e.g. ['roblox-studio'] or ['blender']) to reduce startup schema tokens and prevent unrelated bridge calls." },
                     "background": { "type": "boolean", "description": "Default false. When true, runs asynchronously (up to 1200s without hitting the 180s MCP RPC deadline) and immediately returns a `task_id` queryable via `cockpit_tasks(action:'get', id:'<task_id>')` or `cockpit_tasks(action:'delegate_status', ids:[...])`." },
-                    "isolate_worktree": { "type": "boolean", "description": "Default false. When true and read_only is false inside a Git repo, runs the subagent in an isolated Git worktree (sharing CARGO_TARGET_DIR) and returns branch + diff without colliding with parallel agents." },
+                    "isolate_worktree": { "type": "boolean", "description": "Optional. When omitted (auto) and read_only is false inside a Git repo, Cockpit automatically isolates into a Git worktree if another parallel subagent is already active on the same repo (pass false to force shared workspace, or true to always isolate)." },
                     "cascade": { "type": "boolean", "description": "RLM-Cascade (default false, or true if COCKPIT_RLM_CASCADE=1): tries a free/fast draft model first, runs verify_cmd if provided, and escalates to the flagship model ONLY on failure." },
                     "verify_cmd": { "type": "string", "description": "Optional shell verification command (e.g. 'cargo check -p orchestrator-runtime' or 'pytest -q') executed after a cascade draft to decide whether to accept at $0 or escalate." },
                     "timeout_secs": { "type": "integer", "description": "Timeout in seconds (sync: default 120 read-only / 155 edit, max 160 to finish cleanly before the 180s MCP RPC cutoff; background: default 180 read-only / 300 edit, max 1200 with up to +180s sliding grace while actively progressing)." }
@@ -118,7 +118,9 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["audit", "polish", "blender_to_roblox_pbr", "plan_3d", "colab_3d", "art_style", "ensure_mcp", "pbr_fetch", "place_relative", "scene_measure", "quad_view", "topology_xray", "mesh_op", "checkpoint", "undo", "spawn_kit", "cage_atlas", "layout_fix", "lods", "setup_ik", "retarget_r15", "contact_sheet", "articulate"], "description": "Default 'audit'. Use 'blender_to_roblox_pbr' for 1-click Roblox SurfaceAppearance GLB export; 'ensure_mcp' if localhost:9876 is offline; 'pbr_fetch' for CC0 Poly Haven textures." },
+                    "mode": { "type": "string", "enum": ["audit", "polish", "blender_to_roblox_pbr", "plan_3d", "colab_3d", "art_style", "ensure_mcp", "pbr_fetch", "bpy_docs", "bpy_lint", "place_relative", "scene_measure", "quad_view", "topology_xray", "mesh_op", "checkpoint", "undo", "spawn_kit", "cage_atlas", "layout_fix", "lods", "setup_ik", "retarget_r15", "contact_sheet", "articulate"], "description": "Default 'audit'. Use 'bpy_docs' with search_query for verified Blender 5.x API lookup ($0), 'bpy_lint' with code or script_path to block deprecated 3.x/4.x bpy APIs pre-execution ($0), 'blender_to_roblox_pbr' for 1-click Roblox SurfaceAppearance GLB export, 'ensure_mcp' if localhost:9876 is offline, 'pbr_fetch' for CC0 Poly Haven textures." },
+                    "code": { "type": "string", "description": "Python bpy script source to validate in mode='bpy_lint'." },
+                    "script_path": { "type": "string", "description": "Path to a Python bpy script file to validate in mode='bpy_lint'." },
                     "asset_id": { "type": "string", "description": "Poly Haven texture ID (e.g. 'asphalt_02', 'cobblestone_pavement') for mode='pbr_fetch'." },
                     "search_query": { "type": "string", "description": "Keyword search for Poly Haven CC0 textures in mode='pbr_fetch'." },
                     "resolution": { "type": "string", "enum": ["1k", "2k", "4k"], "description": "PBR texture resolution for mode='pbr_fetch' (default '1k')." },
@@ -195,6 +197,33 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
                     "segment_id": { "type": "string", "description": "Segment id for 'remove_cut'." },
                     "input_image": { "type": "string", "description": "Frame/screenshot path for 'annotate_frame'." },
                     "annotations": { "type": "array", "items": { "type": "object" }, "description": "[{kind:'box'|'circle'|'arrow', x, y, x2_or_w, y2_or_h, color?, thickness?}]" }
+                },
+                "required": ["action"]
+            }
+        }));
+        tools.push(json!({
+            "name": "cockpit_colab",
+            "description": "Native adaptive Google Colab GPU runner (google-colab-cli; 0 GB local disk; strict 127.0.0.1 SSH tunnel; auto-stop idle watchdog): detects account eligibleGpus (Free T4 through Pro+ G4/H100), starts adaptive LLM (auto|small|medium|large|ultra), runs ephemeral 3D (Hunyuan3D-2/TRELLIS/TripoSG -> .glb) or Audio (Stable Audio Open/ACE-Step/AudioGen/Chatterbox/F5-TTS/Demucs -> .wav/.ogg), or force stops & verifies 0.00 CU/hr.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["status", "start_llm", "run_3d", "run_audio", "stop", "set_idle"] },
+                    "size": { "type": "string", "enum": ["auto", "small", "medium", "large", "ultra"], "description": "Adaptive LLM size: auto (adapts to eligibleGpus), small (T4 16GB 7B), medium (L4 24GB 14B), large (A100/H100 32B), ultra (G4 96GB GLM-5.3)." },
+                    "tier": { "type": "string", "enum": ["2.51", "3.05", "4.05"], "description": "GLM-5.3 quant tier when size='ultra' on G4 (default '2.51')." },
+                    "ctx": { "type": "integer", "description": "Context window override for start_llm." },
+                    "local_port": { "type": "integer", "description": "Loopback port (default 18100)." },
+                    "task": { "type": "string", "enum": ["sfx", "music", "tts", "stems"], "description": "Audio task for run_audio." },
+                    "model": { "type": "string", "description": "3D: hunyuan3d2|trellis|triposg; Audio: stable_audio_open|ace_step|audiogen|chatterbox|f5_tts|demucs." },
+                    "gpu": { "type": "string", "enum": ["auto", "t4", "l4", "a100", "h100", "g4"], "description": "Optional GPU override (default 'auto' adapts to account eligibleGpus)." },
+                    "input_path": { "type": "string", "description": "Input image (3D) or audio (stems/TTS ref)." },
+                    "prompt": { "type": "string", "description": "Prompt text for 3D or Audio generation." },
+                    "output_path": { "type": "string", "description": "Local output path (.glb/.wav/.ogg/.tar.gz)." },
+                    "duration_secs": { "type": "integer", "description": "Audio duration in seconds (1..180)." },
+                    "polish_roblox": { "type": "boolean", "description": "Run local Blender Roblox polish (<10k tris, Z=0) after 3D download (default true)." },
+                    "session_id": { "type": "string", "description": "Optional session ID for stop." },
+                    "force": { "type": "boolean", "description": "Force stop all sessions and verify 0.00 CU/hr." },
+                    "idle_timeout_mins": { "type": "integer", "description": "Auto-stop inactivity timeout in minutes (5..120, default 15)." },
+                    "working_dir": { "type": "string" }
                 },
                 "required": ["action"]
             }

@@ -32,11 +32,7 @@ pub(super) fn path_to_uri(path: &Path) -> String {
 
 /// Limpia una URI `file://` para mostrarla como ruta legible en resultados de búsqueda.
 pub(super) fn uri_to_display(uri: &str) -> String {
-    let trimmed = uri
-        .strip_prefix("file:///")
-        .or_else(|| uri.strip_prefix("file://"))
-        .unwrap_or(uri);
-    trimmed.replace("%20", " ")
+    crate::attachments::strip_file_uri(uri)
 }
 
 /// Escribe un mensaje JSON-RPC en `stdin` del servidor LSP usando el formato `Content-Length`.

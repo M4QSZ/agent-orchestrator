@@ -135,7 +135,7 @@ Usa este flujo siempre que el usuario quiera modelar, texturizar, animar, riggea
 ## 3. Reglas técnicas críticas (Blender 5.x & `.glb`/Roblox)
 - **Puente exclusivo:** respeta `host_limits.max_parallel_heavy_3d = 1` (máximo 1 subagente renderizando/editando Blender a la vez).
 - **Límites `.glb` Roblox:** `<=10,000` tris/mesh, `<=175` MeshParts, `<20 MB`, `<=2048` studs, pivote en `Z=0`, sin islas flotantes, sin normales invertidas ni caras non-manifold (`all_pass: true`).
-- **Blender 5.x:** usa sockets actuales de `Principled BSDF` (`Base Color`, `Roughness`, `Metallic`, `Specular IOR Level`, `Emission Color`, `Emission Strength`) y EEVEE Next.
+- **Blender 5.x:** usa sockets actuales de `Principled BSDF` (`Base Color`, `Roughness`, `Metallic`, `Specular IOR Level`, `Emission Color`, `Emission Strength`) y `scene.render.engine = 'BLENDER_EEVEE'` (en 5.0+ `'BLENDER_EEVEE_NEXT'` fue eliminado).
 "#;
 
 const ROBLOX_STUDIO_BODY: &str = r#"# Roblox Studio Pro (Explorer en Vivo + `cockpit_roblox_audit` $0 + `/verify-play`)
@@ -470,6 +470,32 @@ Usa este flujo cuando el usuario pregunte por noticias, lanzamientos, bugs nuevo
 3. **Separa hechos verificados de rumores:** cita fechas exactas, versiones y URLs reales; si algo cambió hace días, indícalo explícitamente.
 "#;
 
+const NANO_BANANA_BODY: &str = r#"# Nano Banana — Generación y Edición de Imágenes sin Navegador
+
+Usa este flujo siempre que el usuario pida generar, dibujar, diseñar o editar una imagen (ilustraciones, fotos, logos, portadas, mockups, fondos o edición sobre una foto adjunta).
+
+## 1. Regla de oro (CERO navegador innecesario)
+- **NO** abras el navegador (`chrome-devtools`/`playwright`) para entrar a Gemini web o AI Studio.
+- Llama directamente a la herramienta nativa **`cockpit_generate_image`** (100% Rust, sin Python ni navegador):
+  - `prompt`: descripción visual detallada (sujeto, composición, iluminación, estilo, paleta y texto exacto si lleva tipografía).
+  - `model` (opcional):
+    - `gemini-nano-banana-2.1` *(default)*: mejor equilibrio calidad/velocidad/texto/edición.
+    - `gemini-3.1-flash-lite-image`: ultrarrápido y económico para borradores o varias variantes.
+    - `gemini-3-pro-image`: diseños complejos con mucha tipografía o precisión de marca.
+  - `aspect_ratio` (opcional): `1:1`, `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`, `4:5`, `21:9`.
+  - `reference_image` (opcional): ruta local de una imagen adjunta por el usuario para editarla o mantener estilo/personaje.
+  - `out_path` (opcional): ruta destino `.png` (si se omite, guarda automáticamente en `generated_images/`).
+
+## 2. Mostrar y descargar en 1 clic
+- Incluye la ruta absoluta exacta del archivo guardado en tu respuesta final: Cockpit renderiza automáticamente la miniatura inline con botones **Abrir**, **Ver en panel** y **Descargar** (guarda directo en `Descargas`).
+- Si el usuario pide explícitamente guardar en `Descargas`, puedes pasar `out_path` apuntando a su carpeta `Downloads` o indicarle el botón **Descargar**.
+
+## 3. Si falta `GEMINI_API_KEY`
+- Si `cockpit_generate_image` reporta que falta `GEMINI_API_KEY`:
+  - Si estás corriendo en Antigravity (`agy`), usa el subagente nativo `image-generator` (tampoco requiere navegador) y devuelve la ruta exacta del archivo generado.
+  - Si no estás en AGY, indica al usuario que pegue su clave gratuita de Google AI Studio en **Ajustes → Voz en Vivo / Gemini API Key** (se comparte automáticamente con Nano Banana) sin abrir pestañas del navegador a menos que el usuario lo pida.
+"#;
+
 pub(super) fn builtin_skills() -> Vec<SkillInfo> {
     vec![
         SkillInfo {
@@ -634,6 +660,12 @@ pub(super) fn builtin_skills() -> Vec<SkillInfo> {
             path: PathBuf::new(),
             source: "Cockpit",
         },
+        SkillInfo {
+            name: "nano-banana".into(),
+            description: "Generación y edición nativa de imágenes con Nano Banana 2.1 (`cockpit_generate_image`) en 1 paso sin abrir navegador ni Python.".into(),
+            path: PathBuf::new(),
+            source: "Cockpit",
+        },
     ]
 }
 
@@ -672,6 +704,9 @@ pub(super) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
         "roblox-level-design" | "level-design" | "roblox-map" => Some("roblox-level-design"),
         "video-edit" | "video-keyframes" => Some("video-edit"),
         "evolve-lab" | "math-lab" | "music-lab" => Some("evolve-lab"),
+        "nano-banana" | "nanobanana" | "image-gen" | "generar-imagen" | "imagen" => {
+            Some("nano-banana")
+        }
         _ => None,
     }
 }
@@ -705,6 +740,7 @@ pub(super) fn builtin_skill_body(name: &str) -> Option<&'static str> {
         "roblox-level-design" => Some(ROBLOX_LEVEL_DESIGN_BODY),
         "video-edit" => Some(VIDEO_STUDIO_BODY),
         "evolve-lab" => Some(EVOLVE_LAB_BODY),
+        "nano-banana" => Some(NANO_BANANA_BODY),
         _ => None,
     }
 }
@@ -762,6 +798,26 @@ pub(super) fn auto_detect_builtin_skills(prompt: &str) -> Vec<&'static str> {
     }
     if has_word(&lower, "whatsapp") || has_word(&lower, "waba") || has_word(&lower, "whatsmeow") {
         push("whatsapp-studio");
+    }
+    if contains_any(
+        &lower,
+        &[
+            "nano banana",
+            "nanobanana",
+            "genera una imagen",
+            "generar una imagen",
+            "generar imagen",
+            "crea una imagen",
+            "crear una imagen",
+            "hazme una imagen",
+            "dibujame",
+            "dibújame",
+            "generate an image",
+            "generate image",
+            "create an image",
+        ],
+    ) {
+        push("nano-banana");
     }
     if contains_any(
         &lower,

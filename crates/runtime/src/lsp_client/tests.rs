@@ -17,13 +17,22 @@ fn detects_supported_languages_and_formats_locations() {
     assert_eq!(LspLanguage::from_path(Path::new("main.rs")), Some(LspLanguage::Rust));
     assert_eq!(LspLanguage::from_path(Path::new("notes.md")), None);
 
-    let loc = json!([{
-        "uri": "file:///C:/repo/scripts/player.luau",
-        "range": { "start": { "line": 41, "character": 4 } }
-    }]);
+    let loc = json!([
+        {
+            "uri": "file:///C:/repo/scripts/player.luau",
+            "range": { "start": { "line": 41, "character": 4 } }
+        },
+        {
+            "uri": "file:///Users/dev/my%20repo/player.luau",
+            "range": { "start": { "line": 9, "character": 0 } }
+        }
+    ]);
     assert_eq!(
         format_locations(&loc, 10),
-        vec!["C:/repo/scripts/player.luau:42:5".to_string()]
+        vec![
+            "C:/repo/scripts/player.luau:42:5".to_string(),
+            "/Users/dev/my repo/player.luau:10:1".to_string(),
+        ]
     );
 }
 

@@ -1,8 +1,8 @@
 //! Sandbox multiplataforma para comandos de hooks (`.cockpit/hooks.json`):
-//! - Windows: `CREATE_NO_WINDOW` (`0x0800_0000`) + Win32 Job Object (límites de RAM, procesos y kill-on-close).
-//!   Nota: en Windows NO aplica aislamiento de red ni filesystem a nivel de kernel (`allow_network` no aplica).
-//! - macOS: `sandbox-exec` (Seatbelt) restringiendo escritura al proyecto + `/tmp` y red opcional.
-//! - Linux: `bwrap` (Bubblewrap) con raíz solo-lectura, bind del proyecto y `--unshare-net` opcional.
+//! - Windows: `CREATE_NO_WINDOW` (`0x0800_0000`) + Win32 Job Object (límites de RAM, procesos y kill-on-close)
+//!   + blackhole determinista de proxy (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`) si `allow_network = false`.
+//! - macOS: `sandbox-exec` (Seatbelt) restringiendo escritura al proyecto + `/tmp` y red opcional + PGID kill.
+//! - Linux: `bwrap` (Bubblewrap) o `firejail` con raíz solo-lectura, bind del proyecto y `--unshare-net`/`--net=none` + PGID kill.
 //! - En todos los SO: purga variables de secretos (`*_API_KEY`, `*_TOKEN`, `AWS_*`) y aplica timeout estricto.
 
 use std::path::Path;
@@ -24,6 +24,14 @@ const SCRUBBED_ENV_KEYS: &[&str] = &[
     "NPM_TOKEN",
     "CARGO_REGISTRY_TOKEN",
     "COCKPIT_REMOTE_TOKEN",
+    "WHATSAPP_ACCESS_TOKEN",
+    "META_ACCESS_TOKEN",
+    "DEEPSEEK_API_KEY",
+    "XAI_API_KEY",
+    "MISTRAL_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "SLACK_TOKEN",
+    "DISCORD_TOKEN",
 ];
 
 /// Política de aislamiento para ejecutar un comando de hook.
@@ -80,15 +88,20 @@ pub fn sandbox_backend_name() -> &'static str {
     {
         if which_in_path("bwrap") {
             "linux-bwrap"
+        } else if which_in_path("firejail") {
+            "linux-firejail"
         } else {
             "unix-scrubbed-timeout"
         }
     }
 }
 
-/// Indica si el backend activo aplica aislamiento real de filesystem y red (macOS Seatbelt / Linux bwrap).
+/// Indica si el backend activo aplica aislamiento real de filesystem y red (macOS Seatbelt / Linux bwrap|firejail).
 pub fn sandbox_supports_fs_and_net_isolation() -> bool {
-    matches!(sandbox_backend_name(), "macos-seatbelt" | "linux-bwrap")
+    matches!(
+        sandbox_backend_name(),
+        "macos-seatbelt" | "linux-bwrap" | "linux-firejail"
+    )
 }
 
 /// Ejecuta un comando de shell bajo la política de sandbox del SO actual.
@@ -111,6 +124,16 @@ pub fn run_sandboxed_command(
         cmd.env_remove(key);
     }
     cmd.env("COCKPIT_SANDBOX", "1");
+    if !policy.allow_network
+        && !matches!(backend, "macos-seatbelt" | "linux-bwrap" | "linux-firejail")
+    {
+        // Egress blackhole determinista cuando no hay aislamiento de red a nivel de kernel
+        // (Windows o fallback Unix sin Seatbelt/bwrap/firejail).
+        cmd.env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("ALL_PROXY", "http://127.0.0.1:9")
+            .env("NO_PROXY", "127.0.0.1,localhost");
+    }
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -118,6 +141,11 @@ pub fn run_sandboxed_command(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
     }
 
     let mut child = cmd
@@ -135,6 +163,8 @@ pub fn run_sandboxed_command(
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
+                    #[cfg(unix)]
+                    kill_unix_process_group(child.id());
                     let _ = child.kill();
                     break;
                 }
@@ -212,9 +242,38 @@ fn build_sandboxed_command(
             c.args(["--", "/bin/sh", "-c", cmd_line]);
             return (c, "linux-bwrap");
         }
+        if which_in_path("firejail") {
+            let root_str = project_root.to_string_lossy().to_string();
+            let mut c = Command::new("firejail");
+            c.args([
+                "--quiet",
+                "--noprofile",
+                "--read-only=/",
+                &format!("--read-write={root_str}"),
+                "--read-write=/tmp",
+            ]);
+            if !policy.allow_network {
+                c.arg("--net=none");
+            }
+            c.args(["--", "/bin/sh", "-c", cmd_line]);
+            return (c, "linux-firejail");
+        }
         let mut c = Command::new("/bin/sh");
         c.args(["-c", cmd_line]);
         (c, "unix-scrubbed-timeout")
+    }
+}
+
+#[cfg(unix)]
+fn kill_unix_process_group(pid: u32) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGKILL: i32 = 9;
+    if pid > 0 && pid <= i32::MAX as u32 {
+        unsafe {
+            let _ = kill(-(pid as i32), SIGKILL);
+        }
     }
 }
 

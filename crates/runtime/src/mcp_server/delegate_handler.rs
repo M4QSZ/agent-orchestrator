@@ -2,6 +2,42 @@
 
 use super::*;
 
+pub(super) fn should_auto_isolate_worktree(
+    read_only: bool,
+    explicit_isolate: Option<bool>,
+    repo_root: Option<&std::path::Path>,
+    parent_run_id: Option<&str>,
+    active_sessions: &[crate::coordination::ActiveSession],
+) -> bool {
+    if read_only {
+        return false;
+    }
+    if let Some(explicit) = explicit_isolate {
+        return explicit;
+    }
+    let Some(root) = repo_root else {
+        return false;
+    };
+    let root_norm = root.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    active_sessions.iter().any(|s| {
+        if s.status != "running" {
+            return false;
+        }
+        if parent_run_id.is_some_and(|p| s.run_id == p) {
+            return false;
+        }
+        if s.parent_run.is_none() {
+            return false;
+        }
+        let s_dir = s
+            .working_dir
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        s_dir == root_norm || s_dir.starts_with(&format!("{root_norm}/"))
+    })
+}
+
 pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     let Some(task) = args.get("task").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
         return err_text("Missing `task`".into());
@@ -140,21 +176,39 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
         (true, false) => " Resume archivos, pruebas y bloqueos.",
         _ => "",
     };
-    let isolate_worktree = !read_only
-        && args
-            .get("isolate_worktree")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    let explicit_isolate = args.get("isolate_worktree").and_then(Value::as_bool);
+    let repo_root_opt = if !read_only {
+        crate::worktree::is_git_repo(&cwd)
+    } else {
+        None
+    };
+    let parent_run_env = std::env::var("COCKPIT_RUN_ID").ok();
+    let active_now = if !read_only && explicit_isolate.is_none() && repo_root_opt.is_some() {
+        crate::coordination::active_sessions()
+    } else {
+        Vec::new()
+    };
+    let isolate_worktree = should_auto_isolate_worktree(
+        read_only,
+        explicit_isolate,
+        repo_root_opt.as_deref(),
+        parent_run_env.as_deref(),
+        &active_now,
+    );
+    let auto_isolated = isolate_worktree && explicit_isolate.is_none();
     let mut active_worktree: Option<crate::worktree::WorktreeInfo> = None;
     let exec_cwd = if isolate_worktree {
-        if let Some(repo_root) = crate::worktree::is_git_repo(&cwd) {
+        if let Some(repo_root) = repo_root_opt {
             match crate::worktree::create_worktree(&repo_root, task) {
                 Ok(info) => {
                     let wt_path = info.worktree_path.clone();
                     active_worktree = Some(info);
                     wt_path
                 }
-                Err(e) => return err_text(format!("Cannot create isolated worktree: {e}")),
+                Err(e) if !auto_isolated => {
+                    return err_text(format!("Cannot create isolated worktree: {e}"));
+                }
+                Err(_) => cwd.clone(),
             }
         } else {
             cwd.clone()

@@ -50,8 +50,11 @@ pub fn plan_for_files(files: &[String]) -> RtsPlan {
             if fname.starts_with("test_") || fname.ends_with("_test.py") {
                 cmds.insert(format!("pytest -q {norm}"));
             } else {
-                cmds.insert(format!("python -m py_compile {norm}"));
+                let py = if cfg!(windows) { "python" } else { "python3" };
+                cmds.insert(format!("{py} -m py_compile {norm}"));
             }
+        } else if norm.ends_with(".ts") || norm.ends_with(".tsx") {
+            cmds.insert("npx --no-install tsc --noEmit".to_string());
         } else if norm.ends_with(".luau") || norm.ends_with(".lua") {
             lsp_targets.insert(norm);
         }
@@ -124,6 +127,7 @@ pub fn run_rts(root: &Path) -> Result<String, String> {
         }
         match cmd.output() {
             Ok(out) if out.status.success() => {
+                crate::cli_filter::record_compiler_outcome(root, "", true);
                 lines.push(format!("[OK] {cmd_str}"));
             }
             Ok(out) => {
@@ -133,6 +137,7 @@ pub fn run_rts(root: &Path) -> Result<String, String> {
                     String::from_utf8_lossy(&out.stdout).trim(),
                     String::from_utf8_lossy(&out.stderr).trim()
                 );
+                crate::cli_filter::record_compiler_outcome(root, &err, false);
                 let tail: String = err.trim().chars().rev().take(600).collect::<String>().chars().rev().collect();
                 lines.push(format!("[FAIL] {cmd_str}\n{tail}"));
             }
@@ -180,7 +185,12 @@ mod tests {
         assert!(plan.commands.contains(&"cargo test -p orchestrator-runtime --lib toon".to_string()));
         assert!(plan.commands.contains(&"cargo check -p orchestrator-ui".to_string()));
         assert!(plan.commands.contains(&"pytest -q herramientas/test_gen.py".to_string()));
-        assert!(plan.commands.contains(&"python -m py_compile herramientas/builder.py".to_string()));
+        let expected_py = if cfg!(windows) {
+            "python -m py_compile herramientas/builder.py"
+        } else {
+            "python3 -m py_compile herramientas/builder.py"
+        };
+        assert!(plan.commands.contains(&expected_py.to_string()));
         assert_eq!(plan.lsp_targets, vec!["scripts/combat.luau".to_string()]);
     }
 }

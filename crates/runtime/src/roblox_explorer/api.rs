@@ -10,13 +10,31 @@ use super::session::{shutdown, with_session};
 use super::types::{RobloxNodeInspect, RobloxTreeNode, StudioInstanceInfo};
 
 /// Lista todas las instancias abiertas de Roblox Studio conectadas a StudioMCP.
+/// Cuando `StudioMCP --stdio` acaba de arrancar en un proceso MCP nuevo, Studio tarda ~300–1200 ms
+/// en registrar su `studio_id`, así que reintenta brevemente si el proceso de Studio sí está corriendo.
 pub fn list_studios() -> Result<Vec<StudioInstanceInfo>, String> {
     if !crate::bridges::is_roblox_studio_running() {
         shutdown();
         return Ok(Vec::new());
     }
-    let text = with_session(|s| s.call_tool_text("list_roblox_studios", json!({})))?;
-    parse_studios_payload(&text)
+    let backoffs_ms = [0u64, 350, 650, 1000];
+    let mut last_err: Option<String> = None;
+    for delay in backoffs_ms {
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        match with_session(|s| s.call_tool_text("list_roblox_studios", json!({})))
+            .and_then(|text| parse_studios_payload(&text))
+        {
+            Ok(studios) if !studios.is_empty() => return Ok(studios),
+            Ok(_) => {}
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+    Ok(Vec::new())
 }
 
 /// Consulta el modo actual de Studio (`Edit`/`Play`) y los DataModels disponibles (`Edit`/`Client`/`Server`).

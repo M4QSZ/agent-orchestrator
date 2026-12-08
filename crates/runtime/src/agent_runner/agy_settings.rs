@@ -216,6 +216,7 @@ fn append_readonly_rules(
         "mcp(cockpit/cockpit_skills_sync)",
         "mcp(cockpit/cockpit_compiled_flow)",
         "mcp(cockpit/cockpit_media_studio)",
+        "mcp(cockpit/cockpit_generate_image)",
         "mcp(cockpit/cockpit_git_bisect)",
         "mcp(cockpit/cockpit_offload)",
         "mcp(cockpit/cockpit_delegate_agent)",

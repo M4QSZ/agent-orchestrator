@@ -1,14 +1,89 @@
-//! Verificación automática de turnos, estilo Markdown y caché de bloques copiables.
+//! Verificación automática de turnos (Stop-Gate + Anti-Reward-Hacking + Critic ciego),
+//! estilo Markdown y caché de bloques copiables.
 
 use super::*;
 
+fn detect_workspace_cargo_packages(cwd: &Path, files: &[String]) -> Vec<String> {
+    let mut pkgs = std::collections::BTreeSet::new();
+    for f in files {
+        let norm = f.replace('\\', "/");
+        if !norm.ends_with(".rs") {
+            continue;
+        }
+        let abs = if Path::new(f).is_absolute() {
+            PathBuf::from(f)
+        } else {
+            cwd.join(f)
+        };
+        let mut cur = abs.parent().map(Path::to_path_buf);
+        for _ in 0..8 {
+            let Some(dir) = cur.take() else { break };
+            let manifest = dir.join("Cargo.toml");
+            if manifest.is_file() {
+                if let Ok(raw) = std::fs::read_to_string(&manifest) {
+                    let mut in_pkg = false;
+                    for line in raw.lines() {
+                        let t = line.trim();
+                        if t.starts_with('[') {
+                            in_pkg = t == "[package]";
+                            continue;
+                        }
+                        if in_pkg
+                            && let Some(rest) = t.strip_prefix("name")
+                            && let Some((_, val)) = rest.split_once('=')
+                        {
+                            let clean = val.trim().trim_matches(['"', '\'']);
+                            if !clean.is_empty() {
+                                pkgs.insert(clean.to_string());
+                            }
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+            if dir == cwd {
+                break;
+            }
+            cur = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    pkgs.into_iter().collect()
+}
+
+pub(in crate::app) fn has_verifiable_code_files(files: &[String]) -> bool {
+    files.iter().any(|f| {
+        let l = f.to_ascii_lowercase();
+        l.ends_with(".rs")
+            || l.ends_with(".ts")
+            || l.ends_with(".tsx")
+            || l.ends_with(".py")
+            || l.ends_with(".json")
+    })
+}
+
 impl AgentCockpitApp {
-    /// Bar under a finished answer: copy the whole reply or specific apartados (prompts,
+    /// Manual trigger from turn menu ("Verificar compilación").
     pub(in crate::app) fn run_turn_verification(
         &mut self,
         turn_id: usize,
         cwd: PathBuf,
         files: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_turn_verification_with_gate(None, turn_id, cwd, files, false, cx);
+    }
+
+    /// Stop-Gate determinista post-turno: verifica JSON `$0`, compilación dirigida (`cargo check -p`,
+    /// `tsc --noEmit`, `py_compile`) y auditoría anti-reward-hacking (`git diff`). Si `auto_repair_on_fail`
+    /// está activo y falla con un error real de compilación/tests, encola máximo 1 turno de auto-reparación.
+    pub(in crate::app) fn run_turn_verification_with_gate(
+        &mut self,
+        thread_id: Option<ThreadId>,
+        turn_id: usize,
+        cwd: PathBuf,
+        files: Vec<String>,
+        auto_repair_on_fail: bool,
         cx: &mut Context<Self>,
     ) {
         if matches!(self.turn_checks.get(&turn_id), Some(TurnCheckState::Running)) {
@@ -18,16 +93,65 @@ impl AgentCockpitApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = cx
+            let (outcome, is_actionable_fail) = cx
                 .background_executor()
                 .spawn(async move {
+                    // 1. Validación instantánea `$0` de JSON modificados.
+                    for jf in files.iter().filter(|f| f.to_ascii_lowercase().ends_with(".json")) {
+                        let abs = if Path::new(jf).is_absolute() {
+                            PathBuf::from(jf)
+                        } else {
+                            cwd.join(jf)
+                        };
+                        if let Ok(raw) = std::fs::read_to_string(&abs)
+                            && let Err(e) = serde_json::from_str::<serde_json::Value>(&raw)
+                        {
+                            return (
+                                TurnCheckState::Failed(format!("JSON inválido en `{jf}`: {e}")),
+                                true,
+                            );
+                        }
+                    }
+
+                    // 2. Auditoría anti-reward-hacking (`$0` sobre `git diff`).
+                    let tampering = orchestrator_runtime::hooks::audit_diff_reward_hacking(&cwd);
+                    if !tampering.is_empty() {
+                        return (
+                            TurnCheckState::Failed(format!(
+                                "Anti-reward-hacking: posible debilitamiento de tests en el diff:\n- {}",
+                                tampering.join("\n- ")
+                            )),
+                            true,
+                        );
+                    }
+
                     let has_rs = files.iter().any(|f| f.ends_with(".rs"));
                     let has_ts = files.iter().any(|f| f.ends_with(".ts") || f.ends_with(".tsx"));
-                    let py_files: Vec<String> = files.iter().filter(|f| f.ends_with(".py")).cloned().collect();
+                    let py_files: Vec<String> = files
+                        .iter()
+                        .filter(|f| f.ends_with(".py"))
+                        .cloned()
+                        .collect();
+                    let has_json_only = !has_rs
+                        && !has_ts
+                        && py_files.is_empty()
+                        && files.iter().any(|f| f.to_ascii_lowercase().ends_with(".json"));
+                    if has_json_only {
+                        return (TurnCheckState::Passed, false);
+                    }
 
                     let (prog, args, hint, needs_heavy_lock): (&str, Vec<String>, &str, bool) =
                         if has_rs && cwd.join("Cargo.toml").is_file() {
-                            ("cargo", vec!["check".into(), "-q".into(), "-j".into(), "2".into()], "cargo check", true)
+                            let pkgs = detect_workspace_cargo_packages(&cwd, &files);
+                            let mut a = vec!["check".into()];
+                            if !pkgs.is_empty() && pkgs.len() <= 3 {
+                                for p in &pkgs {
+                                    a.push("-p".into());
+                                    a.push(p.clone());
+                                }
+                            }
+                            a.extend(["-q".into(), "-j".into(), "2".into()]);
+                            ("cargo", a, "cargo check", true)
                         } else if has_ts && cwd.join("tsconfig.json").is_file() {
                             (
                                 if cfg!(windows) { "npx.cmd" } else { "npx" },
@@ -40,8 +164,11 @@ impl AgentCockpitApp {
                             a.extend(py_files);
                             ("python", a, "python -m py_compile", false)
                         } else {
-                            return TurnCheckState::Failed(
-                                "No se detectó verificador (Cargo.toml, tsconfig.json o .py).".into(),
+                            return (
+                                TurnCheckState::Failed(
+                                    "No se detectó verificador (Cargo.toml, tsconfig.json o .py).".into(),
+                                ),
+                                false,
                             );
                         };
 
@@ -49,8 +176,11 @@ impl AgentCockpitApp {
                         match orchestrator_runtime::resource_guard::try_permit(&cwd) {
                             Some(p) => Some(p),
                             None => {
-                                return TurnCheckState::Failed(
-                                    "Otro proceso pesado activo (heavy-work.lock); reintenta en unos segundos.".into(),
+                                return (
+                                    TurnCheckState::Failed(
+                                        "Otro proceso pesado activo (heavy-work.lock); reintenta en unos segundos.".into(),
+                                    ),
+                                    false,
                                 );
                             }
                         }
@@ -75,24 +205,116 @@ impl AgentCockpitApp {
                             let ok = out.status.success();
                             orchestrator_runtime::cli_filter::record_compiler_outcome(&cwd, &combined, ok);
                             if ok {
-                                TurnCheckState::Passed
+                                (TurnCheckState::Passed, false)
                             } else {
                                 let filtered = orchestrator_runtime::cli_filter::filter_cli_output(
                                     Some(hint),
                                     &combined,
                                     Some(900),
                                 );
-                                TurnCheckState::Failed(filtered.text)
+                                (TurnCheckState::Failed(filtered.text), true)
                             }
                         }
-                        Err(e) => TurnCheckState::Failed(format!("No se pudo ejecutar `{prog}`: {e}")),
+                        Err(e) => (
+                            TurnCheckState::Failed(format!("No se pudo ejecutar `{prog}`: {e}")),
+                            false,
+                        ),
                     }
                 })
                 .await;
 
             let _ = this.update(cx, |app, cx| {
+                let fail_err_for_gate = if auto_repair_on_fail && is_actionable_fail {
+                    if let TurnCheckState::Failed(ref err) = outcome {
+                        Some(err.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 app.turn_checks.insert(turn_id, outcome);
+
+                if let (Some(tid), Some(err_txt)) = (thread_id, fail_err_for_gate) {
+                    let retries = app.turn_verify_auto_retries.get(&tid).copied().unwrap_or(0);
+                    let can_enqueue = retries < 1
+                        && app.threads.iter().find(|t| t.id == tid).is_some_and(|th| {
+                            !th.is_running()
+                                && th.queued_prompts.is_empty()
+                                && !th.queue_paused
+                                && th.permission_profile != PermissionProfile::SafeReadOnly
+                        });
+                    if can_enqueue {
+                        app.turn_verify_auto_retries.insert(tid, retries + 1);
+                        let repair_model = app
+                            .threads
+                            .iter()
+                            .find(|t| t.id == tid)
+                            .and_then(|th| {
+                                app.available_models()
+                                    .into_iter()
+                                    .find(|m| m.kind == th.last_kind && m.label == th.last_model_label)
+                            })
+                            .unwrap_or_else(|| app.current_model());
+                        if let Some(th) = app.threads.iter_mut().find(|t| t.id == tid) {
+                            th.queued_prompts.push(QueuedPrompt {
+                                text: format!(
+                                    "[Stop-Gate · Verificación automática falló]\n\
+                                     Corrige estos errores exactos sin debilitar ni silenciar tests y vuelve a verificar:\n\
+                                     ```text\n{err_txt}\n```"
+                                ),
+                                attachments: Vec::new(),
+                                model_kind: repair_model.kind,
+                                model_id: repair_model.id.to_string(),
+                                model_label: repair_model.label.to_string(),
+                                effort: th
+                                    .model_selection
+                                    .as_ref()
+                                    .and_then(|s| saved_effort(s.effort.as_deref())),
+                                routing_reason: Some("Stop-Gate · Auto-reparación (1/1)".into()),
+                            });
+                        }
+                        app.pop_and_run_next_queued(tid, cx);
+                        return;
+                    }
+                }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Critic ciego automático (contexto limpio) al finalizar misiones largas con diff pendiente.
+    pub(in crate::app) fn spawn_blind_critic_check(
+        &mut self,
+        thread_id: ThreadId,
+        cwd: PathBuf,
+        goal: String,
+        cx: &mut Context<Self>,
+    ) {
+        let proxy = self.vpn_proxy().map(str::to_string);
+        cx.spawn(async move |weak, cx| {
+            let review = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::retrace::run_retrace(&cwd, &goal, proxy.as_deref())
+                })
+                .await;
+            let _ = weak.update(cx, |app, cx| {
+                if let Ok(output) = review {
+                    let verdict = output.lines().last().map(str::trim).unwrap_or("");
+                    if verdict == "VERDICT: FAIL" {
+                        let summary = clip_chars(&output, 320);
+                        if let Some(th) = app.threads.iter_mut().find(|t| t.id == thread_id) {
+                            th.needs_attention =
+                                Some("Critic ciego detectó posible regresión".into());
+                        }
+                        app.command_result(
+                            format!("⚠ Critic ciego (RETRACE · FAIL):\n{summary}"),
+                            cx,
+                        );
+                    }
+                }
             });
         })
         .detach();

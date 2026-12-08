@@ -79,6 +79,7 @@ impl AgentCockpitApp {
         {
             let mut steps_map = self.steps_scroll_handles.borrow_mut();
             let mut copy_map = self.copy_parts_cache.borrow_mut();
+            self.turn_verify_auto_retries.remove(&thread_id);
             for turn in removed.turns {
                 self.expanded_user_turns.remove(&turn.id);
                 self.expanded_subagent_stacks.remove(&turn.id);
@@ -116,6 +117,7 @@ impl AgentCockpitApp {
         self.expanded_subagent_stacks.clear();
         self.expanded_failures.clear();
         self.turn_checks.clear();
+        self.turn_verify_auto_retries.clear();
         self.turn_run_ids.clear();
         self.failover_attempted_turns.clear();
         self.run_to_thread.clear();
@@ -434,7 +436,7 @@ impl AgentCockpitApp {
         // 1. Argumentos frecuentes de comandos `/slash` (insensible a mayúsculas, sin slicing crudo de bytes).
         const SLASH_ARGS: &[(&str, &[&str])] = &[
             ("/effort ", &["low", "medium", "high", "xhigh", "max", "auto"]),
-            ("/goal ", &["--verify \"cargo test\" ", "--max 20 ", "status", "stop"]),
+            ("/goal ", &["--no-ask ", "--verify \"cargo test\" ", "--max 20 ", "status", "stop"]),
             ("/compact ", &["nuevo", "ia"]),
             ("/juego ", &["on", "off"]),
             ("/memoria ", &["guardar ", "buscar ", "listar", "borrar "]),

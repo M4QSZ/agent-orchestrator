@@ -536,7 +536,7 @@ impl AgentCockpitApp {
             && self.cloud_config.is_configured()
             && self
                 .last_telemetry_check
-                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1800))
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(900))
         {
             self.last_telemetry_check = Some(std::time::Instant::now());
             let features = self.collect_active_feature_tags();

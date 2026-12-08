@@ -171,6 +171,14 @@ impl AgentCockpitApp {
                                                 && active_target
                                                     .as_ref()
                                                     .is_some_and(|(f, ln, _)| f == &fname && Some(*ln) == line_no);
+                                            let line_note_count = line_no
+                                                .map(|ln| {
+                                                    self.diff_line_comments
+                                                        .iter()
+                                                        .filter(|(cf, cl, _)| cf == &fname && *cl == ln)
+                                                        .count()
+                                                })
+                                                .unwrap_or(0);
                                             h_flex()
                                                 .id(("diff-line-row", l_ix))
                                                 .w_full()
@@ -216,6 +224,19 @@ impl AgentCockpitApp {
                                                     muted,
                                                     10.5,
                                                 ))
+                                                .when(line_note_count > 0, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(cx.theme().primary)
+                                                            .text_size(px(9.))
+                                                            .font_weight(gpui::FontWeight::BOLD)
+                                                            .text_color(cx.theme().primary_foreground)
+                                                            .child(format!("nota×{line_note_count}")),
+                                                    )
+                                                })
                                                 .when_some(hunk_payload, |row, (h_file, h_hdr, h_body, h_root)| {
                                                     row.child(
                                                         Button::new(("diff-discard-hunk", l_ix))

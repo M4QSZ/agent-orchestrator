@@ -82,11 +82,8 @@ pub(super) fn extract_media_paths_from_text(text: &str) -> Vec<String> {
                 '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | '{' | '}'
             )
     }) {
-        let cleaned = raw_tok
-            .trim()
-            .trim_start_matches("file:///")
-            .trim_start_matches("file://")
-            .trim_end_matches(['.', ':']);
+        let stripped = crate::attachments::strip_file_uri(raw_tok);
+        let cleaned = stripped.trim_end_matches(['.', ':']);
         if cleaned.is_empty() || cleaned.starts_with("http://") || cleaned.starts_with("https://") {
             continue;
         }

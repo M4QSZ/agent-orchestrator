@@ -122,19 +122,6 @@ impl AgentCockpitApp {
                             } else {
                                 String::new()
                             };
-                            let thought_live_tail = if is_active && has_thought {
-                                turn.thinking_text
-                                    .lines()
-                                    .rev()
-                                    .take(5)
-                                    .collect::<Vec<_>>()
-                                    .into_iter()
-                                    .rev()
-                                    .collect::<Vec<_>>()
-                                    .join("\n")
-                            } else {
-                                String::new()
-                            };
                             let fg = cx.theme().foreground;
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
                             let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
@@ -206,7 +193,7 @@ impl AgentCockpitApp {
                                 ))
                                 .when(
                                     has_exec_card
-                                        || (!is_active && show_thinking && has_thought)
+                                        || (show_thinking && has_thought)
                                         || (show_analyzed && analyzed_count > 0),
                                     |col| {
                                         col.child(self.render_feed_turn_live_sections(
@@ -299,22 +286,13 @@ impl AgentCockpitApp {
                                         && turn.status.is_active()
                                         && !has_activity_entries,
                                     |col| {
-                                        let live_thought_line = thought_live_tail
-                                            .lines()
-                                            .rev()
-                                            .map(str::trim)
-                                            .find(|l| !l.is_empty())
-                                            .map(|l| clip_chars(l, 110))
-                                            .unwrap_or_default();
                                         let status_heading = turn
                                             .status_reason
                                             .as_deref()
                                             .map(str::trim)
                                             .filter(|s| !s.is_empty())
                                             .map(|s| {
-                                                if !live_thought_line.is_empty()
-                                                    && s.starts_with("Pensando… ")
-                                                {
+                                                if s.starts_with("Pensando") {
                                                     "Pensando…".to_string()
                                                 } else {
                                                     clip_chars(s, 72)
@@ -322,33 +300,47 @@ impl AgentCockpitApp {
                                             })
                                             .unwrap_or_else(|| "Pensando…".to_string());
                                         col.child(
-                                            v_flex()
+                                            h_flex()
+                                                .id(("live-thinking-pill", turn.id))
                                                 .w_full()
-                                                .gap_1()
+                                                .items_center()
+                                                .gap_2()
                                                 .py_1()
+                                                .when(has_thought, |row| {
+                                                    row.cursor_pointer().on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            if let Some(th) = this
+                                                                .threads
+                                                                .iter_mut()
+                                                                .find(|t| t.id == thread_id)
+                                                                && let Some(tu) =
+                                                                    th.turns.get_mut(turn_ix)
+                                                            {
+                                                                tu.show_thinking = !tu.show_thinking;
+                                                            }
+                                                            cx.notify();
+                                                        },
+                                                    ))
+                                                })
+                                                // Bespoke concentric sonar ripple (never duplicates the AI brand logo)
+                                                .child(crate::usage_ring::thinking_ripple(turn.id, fg))
                                                 .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_2()
-                                                        // Bespoke concentric sonar ripple (never duplicates the AI brand logo)
-                                                        .child(crate::usage_ring::thinking_ripple(turn.id, fg))
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                                .text_color(fg)
-                                                                .child(status_heading),
-                                                        ),
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .child(status_heading),
                                                 )
-                                                .when(!live_thought_line.is_empty(), |v| {
-                                                    v.child(
+                                                .when(has_thought, |row| {
+                                                    row.child(
                                                         div()
-                                                            .w_full()
-                                                            .pl(px(24.))
-                                                            .truncate()
-                                                            .text_size(px(11.))
+                                                            .text_size(px(10.5))
                                                             .text_color(muted)
-                                                            .child(live_thought_line),
+                                                            .child(if show_thinking {
+                                                                "▾ Ocultar"
+                                                            } else {
+                                                                "▸ Ver pensamiento"
+                                                            }),
                                                     )
                                                 }),
                                         )
@@ -368,6 +360,7 @@ impl AgentCockpitApp {
                                                 .children(turn_imgs.into_iter().enumerate().map(|(ix, path)| {
                                                     let open_path = path.clone();
                                                     let panel_path = path.clone();
+                                                    let dl_path = path.clone();
                                                     let name = path
                                                         .file_name()
                                                         .map(|n| n.to_string_lossy().to_string())
@@ -406,6 +399,16 @@ impl AgentCockpitApp {
                                                                 .justify_between()
                                                                 .gap_1()
                                                                 .child(div().flex_1().min_w_0().truncate().text_size(px(10.)).text_color(muted).child(name))
+                                                                .child(
+                                                                    Button::new(("assistant-img-dl", turn.id * 100 + ix))
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .label("↓")
+                                                                        .tooltip("Descargar imagen a Descargas")
+                                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                                            this.download_image_to_downloads(&dl_path, cx);
+                                                                        })),
+                                                                )
                                                                 .child(
                                                                     Button::new(("assistant-img-panel", turn.id * 100 + ix))
                                                                         .xsmall()

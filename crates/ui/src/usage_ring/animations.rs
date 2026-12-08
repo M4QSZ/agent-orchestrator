@@ -2,11 +2,18 @@
 
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt as _, IntoElement, ParentElement, Styled, div, px, rgba};
+use gpui::{
+    Animation, AnimationExt as _, IntoElement, ParentElement, Styled, Transformation, div,
+    percentage, px, rgba, svg,
+};
 
 use super::tooltip::remaining_color;
 
 /// Arco orbital fino en rotación continua sobre una pista sutil (reemplaza spinners clásicos).
+///
+/// Usa un borde circular GPUI para la pista y un SVG cacheado en atlas rotado en GPU con
+/// `Transformation::rotate`, evitando teselado `lyon` y el pase MSAA full-screen de `paint_path`
+/// en cada frame (suave a 60–240 Hz en Windows/macOS/Linux).
 pub fn orbital_arc(
     id: impl Into<gpui::ElementId>,
     size: f32,
@@ -18,61 +25,33 @@ pub fn orbital_arc(
     } else {
         rgba(0x00000018)
     };
-    let stroke_w = (size * 0.135).clamp(1.4, 1.9);
+    let stroke_w = (size * 0.125).clamp(1.3, 1.8);
     div()
+        .relative()
         .flex_shrink_0()
         .size(px(size))
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(820))
-                .repeat_synced()
-                .with_max_fps(24.),
-            move |container, delta| {
-                let start_angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * delta;
-                let sweep = std::f32::consts::TAU * 0.34;
-                container.child(
-                    gpui::canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let half = size * 0.5;
-                            let radius = (half - stroke_w).max(1.5);
-                            let mut track_path = gpui::PathBuilder::stroke(px(stroke_w));
-                            for step in 0..=28 {
-                                let a = std::f32::consts::TAU * step as f32 / 28.;
-                                let pt = gpui::point(
-                                    bounds.origin.x + px(half + radius * a.cos()),
-                                    bounds.origin.y + px(half + radius * a.sin()),
-                                );
-                                if step == 0 {
-                                    track_path.move_to(pt);
-                                } else {
-                                    track_path.line_to(pt);
-                                }
-                            }
-                            if let Ok(built) = track_path.build() {
-                                window.paint_path(built, track);
-                            }
-                            let mut arc_path = gpui::PathBuilder::stroke(px(stroke_w));
-                            for step in 0..=16 {
-                                let a = start_angle + sweep * step as f32 / 16.;
-                                let pt = gpui::point(
-                                    bounds.origin.x + px(half + radius * a.cos()),
-                                    bounds.origin.y + px(half + radius * a.sin()),
-                                );
-                                if step == 0 {
-                                    arc_path.move_to(pt);
-                                } else {
-                                    arc_path.line_to(pt);
-                                }
-                            }
-                            if let Ok(built) = arc_path.build() {
-                                window.paint_path(built, color);
-                            }
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border(px(stroke_w))
+                .border_color(track),
+        )
+        .child(
+            div().absolute().inset_0().child(
+                svg()
+                    .size(px(size))
+                    .data(crate::assets::ORBITAL_ARC_SVG)
+                    .text_color(color)
+                    .with_animation(
+                        id,
+                        Animation::new(Duration::from_millis(820)).repeat_synced(),
+                        |arc, delta| {
+                            arc.with_transformation(Transformation::rotate(percentage(delta)))
                         },
-                    )
-                    .size_full(),
-                )
-            },
+                    ),
+            ),
         )
         .into_any_element()
 }
@@ -90,8 +69,7 @@ pub fn thinking_ripple(id_seed: usize, color: gpui::Hsla) -> gpui::AnyElement {
         .with_animation(
             ("think-rip", id_seed),
             Animation::new(Duration::from_millis(1800))
-                .repeat_synced()
-                .with_max_fps(14.),
+                .repeat_synced(),
             move |container, delta| {
                 let wave = 0.5 + 0.5 * (delta * std::f32::consts::TAU).sin();
                 container

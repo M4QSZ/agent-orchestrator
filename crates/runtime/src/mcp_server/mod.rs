@@ -11,6 +11,7 @@
 
 mod brain_tools;
 mod canva_tools;
+mod colab_tools;
 mod delegate_exec;
 mod delegate_handler;
 mod delegate_helpers;
@@ -67,6 +68,7 @@ use crate::router;
 use crate::skills;
 
 use self::canva_tools::*;
+use self::colab_tools::*;
 use self::delegate_exec::*;
 use self::delegate_handler::*;
 use self::delegate_helpers::*;

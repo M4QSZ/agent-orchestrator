@@ -66,6 +66,42 @@ fn probe_cli_version(bin: &str, arg: &str) -> bool {
     cmd.output().is_ok_and(|o| o.status.success())
 }
 
+/// Devuelve una ruta temporal de `selene.toml` con `std = "roblox"` y exclusiones de carpetas
+/// generadas/respaldos cuando el proyecto no tiene su propio `selene.toml` con `std` configurado.
+/// Evita que Selene parsee `.lua` como Lua 5.1 (fallando en operadores Luau como `+=`).
+pub fn ensure_default_selene_config(root: &Path) -> Option<std::path::PathBuf> {
+    let local_cfg = root.join("selene.toml");
+    if let Ok(content) = std::fs::read_to_string(&local_cfg) {
+        let has_std = content
+            .lines()
+            .map(str::trim)
+            .any(|l| !l.starts_with('#') && l.starts_with("std") && l.contains('='));
+        if has_std {
+            return None;
+        }
+    }
+    let tmp_cfg = std::env::temp_dir().join("cockpit-selene-roblox.toml");
+    let body = "std = \"roblox\"\n\
+exclude = [\n  \
+  \"artifacts/**\",\n  \
+  \"**/artifacts/**\",\n  \
+  \"backups/**\",\n  \
+  \"backup/**\",\n  \
+  \"respaldo*/**\",\n  \
+  \"**/respaldo*/**\",\n  \
+  \"Packages/**\",\n  \
+  \"DevPackages/**\",\n  \
+  \"node_modules/**\",\n  \
+  \"target/**\",\n  \
+  \".cockpit/**\"\n\
+]\n";
+    if std::fs::write(&tmp_cfg, body).is_ok() {
+        Some(tmp_cfg)
+    } else {
+        None
+    }
+}
+
 /// Inspecciona el toolchain Roblox (Rokit, Rojo, Selene, StyLua, Pesde, Wally, Lune, Blink, Zap)
 /// y librerías usadas (`ProfileStore`, `AnalyticsService`, `ParallelLuau`, `Jecs`, `Vide`/`React`).
 pub fn inspect_roblox_toolchain(root: &Path, run_checks: bool) -> RobloxToolchainReport {
@@ -152,7 +188,12 @@ pub fn inspect_roblox_toolchain(root: &Path, run_checks: bool) -> RobloxToolchai
     };
 
     let selene_output = if run_checks && installed.iter().any(|t| t == "selene") {
-        run_tool("selene", &["."])
+        if let Some(cfg) = ensure_default_selene_config(root) {
+            let cfg_s = cfg.to_string_lossy().into_owned();
+            run_tool("selene", &["--config", &cfg_s, "--display-style=quiet", "."])
+        } else {
+            run_tool("selene", &["--display-style=quiet", "."])
+        }
     } else {
         None
     };

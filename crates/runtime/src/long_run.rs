@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::workspace_state::atomic_write_bytes;
 
+#[path = "long_run_plan.rs"]
+mod plan;
+pub use plan::*;
+
 pub const DEFAULT_MAX_ITERATIONS: u32 = 12;
 pub const HARD_MAX_ITERATIONS: u32 = 40;
 /// Silencio total sin eventos (sin subagentes activos) antes de considerar un turno colgado.
@@ -40,6 +44,10 @@ pub fn strip_auto_recovery_prefix(prompt: &str) -> &str {
     cur
 }
 
+fn default_ask_clarifications() -> bool {
+    true
+}
+
 /// Estado persistido de una misión larga por hilo en `<working_dir>/.cockpit/runs/<thread_id>.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LongRunState {
@@ -55,6 +63,15 @@ pub struct LongRunState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     pub updated_at_utc: i64,
+    /// Etapa del flujo: `Planning` -> (`AwaitingAnswers` si hubo dudas) -> `Executing` -> `Completed`.
+    #[serde(default)]
+    pub stage: LongRunStage,
+    /// Plan Maestro concreto dividido en Partes -> Pasos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<GoalPlan>,
+    /// Si es `true` (por defecto), permite a Fase 0 pausar 1 sola vez si hay dudas reales.
+    #[serde(default = "default_ask_clarifications")]
+    pub ask_clarifications: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +80,7 @@ pub enum GoalCommand {
         goal: String,
         verify_cmd: Option<String>,
         max_iterations: u32,
+        ask_clarifications: bool,
     },
     Stop,
     Status,
@@ -118,7 +136,12 @@ pub fn move_run(from_dir: &Path, to_dir: &Path, thread_id: &str) -> Result<bool,
     };
     state.updated_at_utc = chrono::Utc::now().timestamp();
     save_run(to_dir, &state)?;
+    let _ = save_plan_markdown(to_dir, &state);
     let _ = std::fs::remove_file(&old_path);
+    let old_plan = plan_markdown_path(from_dir, thread_id);
+    if old_plan.is_file() {
+        let _ = std::fs::remove_file(&old_plan);
+    }
     Ok(true)
 }
 
@@ -137,10 +160,19 @@ pub fn parse_goal_args(raw: &str) -> GoalCommand {
 
     let mut verify_cmd: Option<String> = None;
     let mut max_iterations = DEFAULT_MAX_ITERATIONS;
+    let mut ask_clarifications = true;
     let mut rest = trimmed;
 
     loop {
         let s = rest.trim_start();
+        if let Some(after) = s
+            .strip_prefix("--no-ask")
+            .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+        {
+            ask_clarifications = false;
+            rest = after;
+            continue;
+        }
         if let Some(after) = s.strip_prefix("--max").filter(|r| r.starts_with(char::is_whitespace) || r.starts_with('=')) {
             let after = after.trim_start_matches(['=', ' ', '\t']);
             let (num_tok, tail) = after.split_once(char::is_whitespace).unwrap_or((after, ""));
@@ -183,6 +215,7 @@ pub fn parse_goal_args(raw: &str) -> GoalCommand {
             goal: goal.to_string(),
             verify_cmd,
             max_iterations,
+            ask_clarifications,
         }
     }
 }
@@ -405,6 +438,16 @@ mod tests {
                 goal: "migrar todo el motor".into(),
                 verify_cmd: Some("cargo test".into()),
                 max_iterations: 20,
+                ask_clarifications: true,
+            }
+        );
+        assert_eq!(
+            parse_goal_args(r#"--no-ask --max 15 correr overnight"#),
+            GoalCommand::Start {
+                goal: "correr overnight".into(),
+                verify_cmd: None,
+                max_iterations: 15,
+                ask_clarifications: false,
             }
         );
 
@@ -419,6 +462,9 @@ mod tests {
             consecutive_failures: 0,
             last_error: None,
             updated_at_utc: 100,
+            stage: LongRunStage::Planning,
+            plan: None,
+            ask_clarifications: true,
         };
         save_run(dir.path(), &state).unwrap();
         assert_eq!(load_run(dir.path(), "thread-abc"), Some(state));
@@ -466,5 +512,65 @@ mod tests {
         assert_eq!(strip_auto_recovery_prefix(&twice), original);
         assert_eq!(strip_auto_recovery_prefix(&mixed), original);
         assert_eq!(strip_auto_recovery_prefix(original), original);
+    }
+
+    #[test]
+    fn goal_plan_extracts_parts_steps_handoff_and_advances_in_order() {
+        let md = "\
+# Plan Maestro: Sistema de Pagos
+
+## Parte 1: Modelo y DB
+> Alcance: crates/core/src/billing.rs
+> Verificar: `cargo test -p orchestrator-core`
+- [ ] Crear tablas y structs
+- [ ] Agregar tests de serialización
+
+## Parte 2: Webhooks y API
+> Alcance: crates/runtime/src/webhooks.rs
+- [ ] Validar firma HMAC
+- [ ] Manejar reintentos idempotentes
+
+## Preguntas antes de arrancar
+1. ¿Usamos Stripe o MercadoPago?
+
+[NEED_CLARIFICATION]
+";
+        assert!(response_needs_clarification(md));
+        let mut plan = GoalPlan::extract_from_response("pagos", md, None).expect("goal plan");
+        assert_eq!(plan.parts.len(), 2);
+        assert_eq!(plan.parts[0].title, "Parte 1: Modelo y DB");
+        assert_eq!(plan.parts[0].scope.as_deref(), Some("crates/core/src/billing.rs"));
+        assert_eq!(
+            plan.parts[0].verify_cmd.as_deref(),
+            Some("cargo test -p orchestrator-core")
+        );
+        assert_eq!(plan.parts[0].steps.len(), 2);
+        assert_eq!(plan.parts[0].status, GoalPartStatus::InProgress);
+        assert_eq!(plan.parts[1].status, GoalPartStatus::Pending);
+
+        let tp = plan.to_task_plan();
+        assert_eq!(tp.tasks.len(), 2);
+        assert_eq!(tp.leaf_counts(), (0, 4));
+
+        // Advance Part 1 -> Part 2
+        let has_more = plan.advance_current_part(extract_part_handoff_summary(
+            "Listo.\nResumen parte: Tablas y tests verdes.\n[PART_DONE]",
+        ));
+        assert!(has_more);
+        assert_eq!(plan.parts[0].status, GoalPartStatus::Done);
+        assert_eq!(
+            plan.parts[0].handoff_summary.as_deref(),
+            Some("Tablas y tests verdes.")
+        );
+        assert_eq!(plan.current_part_ix, 1);
+        assert_eq!(plan.parts[1].status, GoalPartStatus::InProgress);
+        assert!(plan.has_unfinished_parts());
+
+        // Advance Part 2 -> Done
+        let has_more2 = plan.advance_current_part(Some("Webhooks verificados.".into()));
+        assert!(!has_more2);
+        assert!(!plan.has_unfinished_parts());
+        assert_eq!(plan.parts_counts(), (2, 2));
+        assert_eq!(plan.steps_counts(), (4, 4));
     }
 }

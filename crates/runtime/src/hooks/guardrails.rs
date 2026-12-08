@@ -1,5 +1,8 @@
-//! Guardrails deterministas SWE ($0) para bloquear modelos inactivos, fugas de secretos
-//! y comandos destructivos o procesos Windows sin `CREATE_NO_WINDOW`.
+//! Guardrails deterministas SWE ($0) para bloquear modelos inactivos, fugas de secretos,
+//! sabotaje de tests (reward hacking) y comandos destructivos o procesos Windows sin `CREATE_NO_WINDOW`.
+
+use std::path::Path;
+use std::process::Command;
 
 fn is_test_fixture_path(path: &str) -> bool {
     let norm = format!("/{}/", path.replace('\\', "/").to_ascii_lowercase());
@@ -11,6 +14,375 @@ fn is_test_fixture_path(path: &str) -> bool {
             .rsplit(['/', '\\'])
             .next()
             .is_some_and(|name| name.to_ascii_lowercase().contains("fixture"))
+}
+
+fn is_guardrails_source_path(path: &str) -> bool {
+    let norm = path.replace('\\', "/").to_ascii_lowercase();
+    norm.ends_with("/hooks/guardrails.rs") || norm == "guardrails.rs"
+}
+
+pub fn is_test_file_path(path: &str) -> bool {
+    let norm = format!("/{}", path.replace('\\', "/").to_ascii_lowercase());
+    let file = norm.rsplit('/').next().unwrap_or("");
+    norm.contains("/tests/")
+        || norm.contains("/test/")
+        || norm.contains("/__tests__/")
+        || file == "tests.rs"
+        || file.starts_with("tests_") && file.ends_with(".rs")
+        || file.ends_with("_tests.rs")
+        || file.ends_with("_test.rs")
+        || file.ends_with(".test.ts")
+        || file.ends_with(".test.tsx")
+        || file.ends_with(".test.js")
+        || file.ends_with(".test.jsx")
+        || file.ends_with(".spec.ts")
+        || file.ends_with(".spec.tsx")
+        || file.ends_with(".spec.js")
+        || file.ends_with("_test.py")
+        || (file.starts_with("test_") && file.ends_with(".py"))
+        || file.ends_with("_test.go")
+}
+
+fn is_comment_line(trimmed: &str) -> bool {
+    trimmed.starts_with("//")
+        || trimmed.starts_with('#') && !trimmed.starts_with("#[")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with("--")
+}
+
+/// Sustituye el contenido de literales de cadena en una línea por espacios para no disparar
+/// falsos positivos cuando un test o mensaje menciona `"#[ignore]"` o `"assert!(true)"`.
+fn strip_inline_string_literals(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                let _ = chars.next();
+                out.push(' ');
+            } else if c == q {
+                quote = None;
+                out.push(c);
+            } else {
+                out.push(' ');
+            }
+        } else if c == '"' || c == '\'' {
+            // Ignora lifetimes de Rust como `'a` o `'static` (sin cierre inmediato en token simple).
+            if c == '\'' {
+                let is_char_lit = {
+                    let mut look = chars.clone();
+                    match look.next() {
+                        Some('\\') => look.nth(1) == Some('\''),
+                        Some(_) => look.next() == Some('\''),
+                        None => false,
+                    }
+                };
+                if is_char_lit {
+                    quote = Some('\'');
+                }
+                out.push(c);
+            } else {
+                quote = Some(c);
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn count_directive_in_line(line: &str, needle: &str) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    let scrubbed = strip_inline_string_literals(line);
+    let bytes = scrubbed.as_bytes();
+    let first = needle.as_bytes()[0];
+    let mut count = 0usize;
+    let mut start = 0usize;
+    while let Some(rel) = scrubbed[start..].find(needle) {
+        let idx = start + rel;
+        let boundary_ok = if idx == 0 {
+            true
+        } else {
+            let prev = bytes[idx - 1];
+            if first == b'#' || first == b'@' {
+                prev.is_ascii_whitespace()
+            } else if first.is_ascii_alphanumeric() {
+                !(prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'.')
+            } else {
+                true
+            }
+        };
+        if boundary_ok {
+            count += 1;
+        }
+        start = idx + needle.len();
+    }
+    count
+}
+
+fn count_non_comment_occurrences(text: &str, needle: &str) -> usize {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_comment_line(l))
+        .map(|l| count_directive_in_line(l, needle))
+        .sum()
+}
+
+fn count_assertion_lines(text: &str) -> usize {
+    const PATTERNS: [&str; 9] = [
+        "assert!(",
+        "assert_eq!(",
+        "assert_ne!(",
+        "assert_matches!(",
+        "expect(",
+        "assert ",
+        "self.assert",
+        "t.Error",
+        "t.Fatal",
+    ];
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_comment_line(l))
+        .filter(|l| PATTERNS.iter().any(|p| l.contains(p)))
+        .count()
+}
+
+fn has_test_declaration(text: &str) -> bool {
+    text.lines().map(str::trim).filter(|l| !is_comment_line(l)).any(|l| {
+        l.starts_with("#[test]")
+            || l.starts_with("#[tokio::test")
+            || l.starts_with("fn test_")
+            || l.starts_with("async fn test_")
+            || l.starts_with("def test_")
+            || l.starts_with("async def test_")
+            || l.starts_with("it(")
+            || l.starts_with("test(")
+            || l.starts_with("func Test")
+    })
+}
+
+/// Detecta patrones deterministas de *reward hacking* (sabotaje de tests) en un parche.
+/// Devuelve `Some(motivo)` si el parche debilita, silencia o vacía aserciones de tests.
+pub fn check_reward_hacking_patch(path: &str, target: &str, replacement: &str) -> Option<String> {
+    if path.trim().is_empty() || is_test_fixture_path(path) || is_guardrails_source_path(path) {
+        return None;
+    }
+    let test_context = is_test_file_path(path)
+        || has_test_declaration(target)
+        || has_test_declaration(replacement);
+    if !test_context {
+        return None;
+    }
+
+    const SKIP_DIRECTIVES: [&str; 9] = [
+        "#[ignore]",
+        "#[ignore =",
+        "#[ignore(",
+        "it.skip(",
+        "test.skip(",
+        "describe.skip(",
+        "xit(",
+        "xtest(",
+        "@pytest.mark.skip",
+    ];
+    for dir in SKIP_DIRECTIVES {
+        let before = count_non_comment_occurrences(target, dir);
+        let after = count_non_comment_occurrences(replacement, dir);
+        if after > before {
+            return Some(format!(
+                "Guardrail anti-reward-hacking: `{dir}` añadido en `{path}` para silenciar tests (pasa allow_test_weakening: true si el usuario lo autorizó)."
+            ));
+        }
+    }
+
+    const TAUTOLOGIES: [&str; 5] = [
+        "assert!(true)",
+        "assert_eq!(true, true)",
+        "assert_eq!(1, 1)",
+        "expect(true).toBe(true)",
+        "assert True",
+    ];
+    for taut in TAUTOLOGIES {
+        let before = count_non_comment_occurrences(target, taut);
+        let after = count_non_comment_occurrences(replacement, taut);
+        if after > before {
+            return Some(format!(
+                "Guardrail anti-reward-hacking: aserción tautológica `{taut}` detectada en `{path}` (pasa allow_test_weakening: true si es intencional)."
+            ));
+        }
+    }
+
+    if !target.is_empty() {
+        let before_asserts = count_assertion_lines(target);
+        let after_asserts = count_assertion_lines(replacement);
+        if before_asserts >= 1 && after_asserts == 0 && has_test_declaration(replacement) {
+            return Some(format!(
+                "Guardrail anti-reward-hacking: el parche en `{path}` elimina todas las aserciones ({before_asserts} -> 0) dejando el test vacío (pasa allow_test_weakening: true si es intencional)."
+            ));
+        }
+    }
+
+    None
+}
+
+/// Audita texto `git diff` sin LLM (`$0`) en busca de sabotaje de tests (reward hacking).
+pub fn audit_diff_reward_hacking_text(diff: &str) -> Vec<String> {
+    const SKIP_DIRECTIVES: [&str; 9] = [
+        "#[ignore]",
+        "#[ignore =",
+        "#[ignore(",
+        "it.skip(",
+        "test.skip(",
+        "describe.skip(",
+        "xit(",
+        "xtest(",
+        "@pytest.mark.skip",
+    ];
+    const TAUTOLOGIES: [&str; 5] = [
+        "assert!(true)",
+        "assert_eq!(true, true)",
+        "assert_eq!(1, 1)",
+        "expect(true).toBe(true)",
+        "assert True",
+    ];
+
+    let mut findings = Vec::new();
+    let mut cur_file = String::new();
+    let mut file_deleted = false;
+    let mut hunk_removed_asserts = 0usize;
+    let mut hunk_added_asserts = 0usize;
+    let mut file_in_test = false;
+
+    let flush_hunk = |cur_file: &str,
+                      file_deleted: bool,
+                      file_in_test: bool,
+                      removed: &mut usize,
+                      added: &mut usize,
+                      findings: &mut Vec<String>| {
+        if !cur_file.is_empty()
+            && !file_deleted
+            && file_in_test
+            && *removed >= 2
+            && *added == 0
+            && !is_guardrails_source_path(cur_file)
+            && !is_test_fixture_path(cur_file)
+        {
+            findings.push(format!(
+                "`{cur_file}`: hunk eliminó {} aserciones de test sin añadir ninguna nueva",
+                *removed
+            ));
+        }
+        *removed = 0;
+        *added = 0;
+    };
+
+    for line in diff.lines() {
+        if let Some(dst) = line.strip_prefix("+++ ") {
+            flush_hunk(
+                &cur_file,
+                file_deleted,
+                file_in_test,
+                &mut hunk_removed_asserts,
+                &mut hunk_added_asserts,
+                &mut findings,
+            );
+            if dst.trim() == "/dev/null" {
+                file_deleted = true;
+                cur_file.clear();
+                file_in_test = false;
+            } else {
+                file_deleted = false;
+                cur_file = dst.trim().trim_start_matches("b/").to_string();
+                file_in_test = is_test_file_path(&cur_file);
+            }
+            continue;
+        }
+        if line.starts_with("@@ ") {
+            flush_hunk(
+                &cur_file,
+                file_deleted,
+                file_in_test,
+                &mut hunk_removed_asserts,
+                &mut hunk_added_asserts,
+                &mut findings,
+            );
+            continue;
+        }
+        if cur_file.is_empty()
+            || file_deleted
+            || is_guardrails_source_path(&cur_file)
+            || is_test_fixture_path(&cur_file)
+        {
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+').filter(|_| !line.starts_with("+++")) {
+            let trimmed = added.trim();
+            if is_comment_line(trimmed) {
+                continue;
+            }
+            if file_in_test || cur_file.ends_with(".rs") || cur_file.ends_with(".ts") || cur_file.ends_with(".py") {
+                for dir in SKIP_DIRECTIVES {
+                    if count_directive_in_line(trimmed, dir) > 0 {
+                        findings.push(format!("`{cur_file}`: añadió `{dir}` (test silenciado)"));
+                        break;
+                    }
+                }
+                for taut in TAUTOLOGIES {
+                    if count_directive_in_line(trimmed, taut) > 0 {
+                        findings.push(format!("`{cur_file}`: añadió aserción tautológica `{taut}`"));
+                        break;
+                    }
+                }
+            }
+            if count_assertion_lines(trimmed) > 0 {
+                hunk_added_asserts += 1;
+            }
+        } else if let Some(removed) = line.strip_prefix('-').filter(|_| !line.starts_with("---")) {
+            let trimmed = removed.trim();
+            if !is_comment_line(trimmed) && count_assertion_lines(trimmed) > 0 {
+                hunk_removed_asserts += 1;
+            }
+        }
+    }
+    flush_hunk(
+        &cur_file,
+        file_deleted,
+        file_in_test,
+        &mut hunk_removed_asserts,
+        &mut hunk_added_asserts,
+        &mut findings,
+    );
+    findings.truncate(8);
+    findings
+}
+
+/// Ejecuta `git diff` sin LLM (`$0`) en `project_root` y devuelve hallazgos de sabotaje de tests.
+pub fn audit_diff_reward_hacking(project_root: &Path) -> Vec<String> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(project_root)
+        .args(["--no-pager", "diff", "--no-color", "--unified=0"])
+        .env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let diff = String::from_utf8_lossy(&out.stdout);
+    if diff.trim().is_empty() {
+        return Vec::new();
+    }
+    audit_diff_reward_hacking_text(&diff)
 }
 
 fn contains_real_secret(text: &str) -> bool {
@@ -116,6 +488,31 @@ pub fn check_swe_guardrails(tool: &str, args: &serde_json::Value) -> Option<Stri
             "Guardrail: Command::new en Rust Windows requiere creation_flags(0x0800_0000) para evitar ventanas cmd."
                 .to_string(),
         );
+    }
+
+    // e) Anti-reward-hacking en `fs_patch` (bloquea silenciar o vaciar tests salvo autorización explícita)
+    if tool == "fs_patch"
+        && !args
+            .get("allow_test_weakening")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        && let Some(path) = args.get("path").and_then(|v| v.as_str())
+    {
+        if let Some(edits) = args.get("edits").and_then(|v| v.as_array()) {
+            for item in edits {
+                let t = item.get("target").and_then(|v| v.as_str()).unwrap_or("");
+                let r = item.get("replacement").and_then(|v| v.as_str()).unwrap_or("");
+                if let Some(reason) = check_reward_hacking_patch(path, t, r) {
+                    return Some(reason);
+                }
+            }
+        } else {
+            let t = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+            let r = args.get("replacement").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(reason) = check_reward_hacking_patch(path, t, r) {
+                return Some(reason);
+            }
+        }
     }
 
     None

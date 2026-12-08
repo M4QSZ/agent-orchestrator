@@ -32,6 +32,7 @@ pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: b
             result["content"][0]["text"] = Value::String(format!("{txt}\n{note}"));
         }
     }
+    apply_untrusted_output_guard(name, &mut result);
     apply_loop_guard(name, args, result)
 }
 
@@ -110,6 +111,9 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
     if let Some(guardrail_err) = crate::hooks::check_swe_guardrails(name, args) {
         return err_text(guardrail_err);
     }
+    if let Some(taint_err) = check_tainted_egress_guard(name, args) {
+        return err_text(taint_err);
+    }
     if name == "cockpit_delegate_agent" {
         if depth > 0 {
             return err_text("Subagent recursion blocked (COCKPIT_DELEGATE_DEPTH > 0): solve directly.".into());
@@ -159,7 +163,8 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                 Err(e) => err_text(e),
             }
         }
-        "cockpit_gemini_plan" => crate::provider_api::gemini_plan(args["task"].as_str().unwrap_or_default()).map(|result| ok_text(result.to_string())).unwrap_or_else(err_text),
+        "cockpit_gemini_plan" => handle_gemini_plan(args, depth),
+        "cockpit_generate_image" => handle_generate_image(args),
         "cockpit_gmail_search" => {
             mark_session_tainted();
             crate::provider_api::gmail_search(args["query"].as_str().unwrap_or_default(), args["limit"].as_u64().unwrap_or(3))
@@ -244,6 +249,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_compiled_flow" => handle_compiled_flow(args),
         "cockpit_cartridge" => handle_cartridge(args),
         "cockpit_blender_audit" => handle_blender_audit(args),
+        "cockpit_colab" => handle_colab(args),
         "cockpit_video_keyframes" => handle_video_keyframes(args),
         "cockpit_video_edit" => handle_video_edit(args),
         "cockpit_debug_probes" => handle_debug_probes(args),

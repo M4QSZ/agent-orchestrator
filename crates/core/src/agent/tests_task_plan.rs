@@ -275,3 +275,35 @@ fn antigravity_step_usage_accumulates_before_timeout_without_double_counting_res
     }
     assert_eq!((total_in, total_out), (20500, 550));
 }
+
+#[test]
+fn parses_markdown_parts_headings_into_nested_phases_and_part_summary() {
+    let md = "\
+# Plan Maestro: Pagos
+
+## Notas previas
+Sin casillas aquí, no debe crear parte vacía.
+
+## Parte 1: Base de datos
+- [x] Crear migración
+- [x] Agregar índices
+
+## Parte 2: API y Webhooks
+- [-] Implementar endpoint de checkout
+- [ ] Verificar firma de webhook
+";
+    let plan = TaskPlan::from_markdown_checklists(md).expect("plan");
+    assert_eq!(plan.title.as_deref(), Some("Plan Maestro: Pagos"));
+    assert_eq!(plan.tasks.len(), 2);
+    assert_eq!(plan.tasks[0].title, "Parte 1: Base de datos");
+    assert_eq!(plan.tasks[0].status, TaskStatus::Completed);
+    assert_eq!(plan.tasks[0].children.len(), 2);
+    assert_eq!(plan.tasks[1].title, "Parte 2: API y Webhooks");
+    assert_eq!(plan.tasks[1].status, TaskStatus::InProgress);
+    assert_eq!(plan.tasks[1].children.len(), 2);
+    assert_eq!(plan.leaf_counts(), (2, 4));
+    let summary = plan.prompt_context_summary(false).expect("summary");
+    assert!(summary.contains("PARTES:"));
+    assert!(summary.contains("[x] Parte 1: Base de datos (2/2)"));
+    assert!(summary.contains("[>] Parte 2: API y Webhooks (0/2)"));
+}

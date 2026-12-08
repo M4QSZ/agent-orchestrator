@@ -357,6 +357,7 @@ impl AgentCockpitApp {
                 } else {
                     this.active_modal = Some(ActiveModal::Usage);
                     this.refresh_all_accounts_telemetry(cx);
+                    this.refresh_colab_status_async(cx);
                 }
                 cx.notify();
             }))

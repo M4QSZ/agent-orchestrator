@@ -25,6 +25,7 @@ pub(crate) fn bridge_visual_meta(id: &str) -> BridgeVisual {
     match id {
         "google-workspace" => BridgeVisual { icon_key: "google", accent_hex: 0x4285F4, tag: "OAuth", mono: false },
         "google-cli" => BridgeVisual { icon_key: "google-cli", accent_hex: 0x34A853, tag: "Oficial", mono: false },
+        "colab" | "google-colab" => BridgeVisual { icon_key: "colab", accent_hex: 0xF9AB00, tag: "GPU", mono: false },
         "gmail-autoauth" => BridgeVisual { icon_key: "gmail", accent_hex: 0xEA4335, tag: "OAuth", mono: false },
         "excel" => BridgeVisual { icon_key: "excel", accent_hex: 0x1D6F42, tag: "Local", mono: false },
         "word" => BridgeVisual { icon_key: "word", accent_hex: 0x2B579A, tag: "Local", mono: false },
@@ -74,6 +75,7 @@ pub(crate) fn bridge_svg_bytes(icon_key: &'static str) -> &'static [u8] {
     match icon_key {
         "google" => include_bytes!("../assets/bridges/google.svg"),
         "google-cli" => include_bytes!("../assets/bridges/google-cli.svg"),
+        "colab" => include_bytes!("../assets/bridges/colab.svg"),
         "gmail" => include_bytes!("../assets/bridges/gmail.svg"),
         "excel" => include_bytes!("../assets/bridges/excel.svg"),
         "word" => include_bytes!("../assets/bridges/word.svg"),
@@ -318,5 +320,16 @@ mod tests {
             out.resize(out.len() + pad_bytes, 0);
         }
         std::fs::write(path, out).expect("write bridge contact sheet bmp");
+    }
+
+    #[test]
+    fn colab_brand_svg_rasterizes_cleanly_in_gpui() {
+        let renderer = gpui::SvgRenderer::new(Arc::new(gpui::AssetRegistry::default()));
+        let meta = bridge_visual_meta("colab");
+        assert_eq!(meta.icon_key, "colab");
+        let img = rasterize_color_bridge_svg(&renderer, meta.icon_key, 48)
+            .expect("colab svg should rasterize cleanly");
+        assert_eq!(img.size(0).width.0, 48);
+        assert_eq!(img.size(0).height.0, 48);
     }
 }

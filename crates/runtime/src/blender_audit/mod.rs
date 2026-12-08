@@ -4,6 +4,7 @@
 //! router orgánico vs. hard-surface, snippets MCP sin consumo extra de tokens, ejecución
 //! headless multiplataforma (Windows/Linux/macOS) y descarga de texturas PBR CC0.
 
+mod bpy_docs;
 mod pbr;
 mod planner;
 mod runner;
@@ -12,6 +13,11 @@ mod types;
 
 #[cfg(test)]
 mod tests;
+
+pub use bpy_docs::{
+    BpyDocEntry, BpyDocsResult, BpyLintIssue, BpyLintReport, format_bpy_lint_inline,
+    lint_bpy_5x_script, lookup_bpy_5x_docs,
+};
 
 pub use planner::{
     build_four_view_turnaround_prompt, colab_3d_playbook, plan_3d_asset, plan_3d_asset_in,

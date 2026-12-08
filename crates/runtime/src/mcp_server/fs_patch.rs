@@ -72,6 +72,8 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         }
     }
 
+    let verify_inline = args.get("verify").and_then(|v| v.as_bool()).unwrap_or(false);
+
     if let Some(edits_arr) = args.get("edits").and_then(|v| v.as_array()) {
         if edits_arr.is_empty() {
             return err_text("`edits` array is empty.".into());
@@ -142,8 +144,9 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         return match std::fs::write(path, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
-                crate::speculative_cache::invalidate_path(std::path::Path::new(path));
+                crate::speculative_cache::invalidate_path(&resolved);
                 record_mcp_file_touch(path, true);
+                let feedback = collect_post_edit_feedback(&resolved, &cur_lf, verify_inline);
                 if fuzzy_hunks == 0 && balance_warn.is_empty() {
                     let span = first_hunk_preview
                         .map(|(line, rep)| {
@@ -152,7 +155,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
                         })
                         .unwrap_or_default();
                     ok_text(format!(
-                        "OK `{path}` ({total_hunks} hunk, {total_replacements} rep{span}, balance ok)"
+                        "OK `{path}` ({total_hunks} hunk, {total_replacements} rep{span}, balance ok){feedback}"
                     ))
                 } else {
                     let ctx = first_hunk_preview
@@ -164,7 +167,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
                         String::new()
                     };
                     ok_text(format!(
-                        "Patched `{path}` ({total_hunks} hunk(s), {total_replacements} replacement(s){mode}).{balance_warn}\n{ctx}"
+                        "Patched `{path}` ({total_hunks} hunk(s), {total_replacements} replacement(s){mode}).{balance_warn}\n{ctx}{feedback}"
                     ))
                 }
             }
@@ -172,7 +175,6 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         };
     }
 
-    let verify_inline = args.get("verify").and_then(|v| v.as_bool()).unwrap_or(false);
     let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
     let replacement = args.get("replacement").and_then(|v| v.as_str()).unwrap_or("");
     let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -198,15 +200,12 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         return match std::fs::write(path, &res.updated_source) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
-                crate::speculative_cache::invalidate_path(std::path::Path::new(path));
+                crate::speculative_cache::invalidate_path(&resolved);
                 record_mcp_file_touch(path, true);
-                let check_note = if verify_inline {
-                    run_inline_post_edit_check(&resolved)
-                } else {
-                    String::new()
-                };
+                let updated_lf = res.updated_source.replace("\r\n", "\n");
+                let feedback = collect_post_edit_feedback(&resolved, &updated_lf, verify_inline);
                 ok_text(format!(
-                    "OK `{path}` (symbol `{sym}`, L{}-L{}, {} -> {} lines){check_note}",
+                    "OK `{path}` (symbol `{sym}`, L{}-L{}, {} -> {} lines){feedback}",
                     res.start_line, res.end_line, res.replaced_lines, res.new_lines
                 ))
             }
@@ -226,19 +225,15 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             Ok(v) => v,
             Err(e) => return err_text(e),
         };
-        let final_content = if had_crlf { next_lf.replace('\n', "\r\n") } else { next_lf };
+        let final_content = if had_crlf { next_lf.replace('\n', "\r\n") } else { next_lf.clone() };
         return match std::fs::write(path, final_content) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
-                crate::speculative_cache::invalidate_path(std::path::Path::new(path));
+                crate::speculative_cache::invalidate_path(&resolved);
                 record_mcp_file_touch(path, true);
-                let check_note = if verify_inline {
-                    run_inline_post_edit_check(&resolved)
-                } else {
-                    String::new()
-                };
+                let feedback = collect_post_edit_feedback(&resolved, &next_lf, verify_inline);
                 ok_text(format!(
-                    "OK `{path}` (hash-anchor `{start_anchor}`, L{first_line}){check_note}"
+                    "OK `{path}` (hash-anchor `{start_anchor}`, L{first_line}){feedback}"
                 ))
             }
             Err(e) => err_text(e.to_string()),
@@ -253,8 +248,11 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         return match std::fs::write(p, replacement) {
             Ok(()) => {
                 invalidate_read_dedup_for(path);
+                crate::speculative_cache::invalidate_path(&resolved);
                 record_mcp_file_touch(path, true);
-                ok_text(format!("Wrote `{path}` ({} bytes).", replacement.len()))
+                let rep_lf = replacement.replace("\r\n", "\n");
+                let feedback = collect_post_edit_feedback(&resolved, &rep_lf, verify_inline);
+                ok_text(format!("Wrote `{path}` ({} bytes).{feedback}", replacement.len()))
             }
             Err(e) => err_text(e.to_string()),
         };
@@ -297,32 +295,17 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
             invalidate_read_dedup_for(path);
             crate::speculative_cache::invalidate_path(&resolved);
             record_mcp_file_touch(path, true);
-            let check_note = if verify_inline {
-                run_inline_post_edit_check(&resolved)
-            } else {
-                String::new()
-            };
-            let cwd_fallback = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let hook_root = crate::hooks::detect_hook_root(Some(&resolved), &cwd_fallback);
-            let hook_note = crate::hooks::run_on_file_edit(&hook_root, &resolved)
-                .map(|n| format!("\n{n}"))
-                .unwrap_or_default();
-            let arch_note = crate::hooks::check_architecture_drift(&hook_root, &resolved, &next_lf)
-                .map(|n| format!("\n{n}"))
-                .unwrap_or_default();
-            let tdad_note = crate::code_intel::impacted_tests_hint(&hook_root, &resolved)
-                .map(|n| format!("\n{n}"))
-                .unwrap_or_default();
+            let feedback = collect_post_edit_feedback(&resolved, &next_lf, verify_inline);
             if !used_fuzzy && balance_warn.is_empty() {
                 let end_line = first_changed_line + replacement_lf.lines().count().saturating_sub(1);
                 ok_text(format!(
-                    "OK `{path}` ({applied_count} rep, L{first_changed_line}-L{end_line}, balance ok){check_note}{hook_note}{arch_note}{tdad_note}"
+                    "OK `{path}` ({applied_count} rep, L{first_changed_line}-L{end_line}, balance ok){feedback}"
                 ))
             } else {
                 let ctx = patch_context_window(&next_lf, first_changed_line, &replacement_lf);
                 let mode = if used_fuzzy { " (fuzzy whitespace)" } else { "" };
                 ok_text(format!(
-                    "Patched `{path}` ({applied_count} replacement(s){mode}).{balance_warn}\n{ctx}{check_note}{hook_note}{arch_note}{tdad_note}"
+                    "Patched `{path}` ({applied_count} replacement(s){mode}).{balance_warn}\n{ctx}{feedback}"
                 ))
             }
         }

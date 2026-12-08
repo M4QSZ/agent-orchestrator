@@ -167,10 +167,20 @@ pub(super) fn join_files_within(files: &[String], max_bytes: usize) -> String {
 }
 
 pub(super) fn append(out: &mut String, label: &str, value: &str, limit: usize) {
+    append_within(out, label, value, limit, CAPSULE_BYTES);
+}
+
+pub(super) fn append_within(
+    out: &mut String,
+    label: &str,
+    value: &str,
+    limit: usize,
+    max_total_bytes: usize,
+) {
     if value.trim().is_empty() {
         return;
     }
-    let available = CAPSULE_BYTES.saturating_sub(out.len() + label.len() + 3);
+    let available = max_total_bytes.saturating_sub(out.len() + label.len() + 3);
     if available < 32 {
         return;
     }

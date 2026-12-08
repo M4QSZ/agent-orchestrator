@@ -329,11 +329,16 @@ pub fn find_chrome_executable() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        for p in [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        ] {
-            let pb = PathBuf::from(p);
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            let apps = PathBuf::from(home).join("Applications");
+            candidates.push(apps.join("Google Chrome.app/Contents/MacOS/Google Chrome"));
+            candidates.push(apps.join("Chromium.app/Contents/MacOS/Chromium"));
+        }
+        for pb in candidates {
             if pb.is_file() {
                 return Some(pb);
             }
@@ -350,6 +355,12 @@ pub fn find_chrome_executable() -> Option<PathBuf> {
                         return Some(p);
                     }
                 }
+            }
+        }
+        for fallback in ["/snap/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium"] {
+            let p = PathBuf::from(fallback);
+            if p.is_file() {
+                return Some(p);
             }
         }
         None

@@ -381,12 +381,29 @@ pub(super) fn resolve_studio_and_datamodel(
     studio_id: Option<&str>,
     preferred_dm: Option<&str>,
 ) -> Result<(String, String), String> {
-    let studios = list_studios()?;
+    let explicit_id = studio_id.map(str::trim).filter(|s| !s.is_empty());
+    let studios = list_studios().unwrap_or_default();
     if studios.is_empty() {
+        // Si el caller ya conoce un `studio_id` válido (p. ej. de otro bridge MCP),
+        // intenta consultar `get_studio_state` directamente antes de rendirse.
+        if let Some(id) = explicit_id
+            && let Ok((focused, available)) = get_studio_state(id)
+        {
+            let dm = preferred_dm
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|want| available.iter().find(|a| a.eq_ignore_ascii_case(want)).cloned())
+                .unwrap_or(focused);
+            return Ok((id.to_string(), dm));
+        }
+        if crate::bridges::is_roblox_studio_running() {
+            return Err(
+                "Roblox Studio está abierto pero no respondió al bridge interno de StudioMCP (otro proceso StudioMCP puede tener el puerto/sesión exclusivo tras un restart). Usa `emit_luau_only: true` y ejecuta el snippet vía `roblox-studio::execute_luau`."
+                    .into(),
+            );
+        }
         return Err("Roblox Studio no está abierto o conectado a StudioMCP.".into());
     }
-    let chosen = studio_id
-        .filter(|s| !s.trim().is_empty())
+    let chosen = explicit_id
         .and_then(|id| studios.iter().find(|s| s.id == id))
         .unwrap_or(&studios[0]);
     let (focused, available) = get_studio_state(&chosen.id)

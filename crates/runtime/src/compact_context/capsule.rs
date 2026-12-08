@@ -1,7 +1,9 @@
 //! Construcción de cápsulas de contexto previo y heurística de rebase/compactación.
 
 use super::text::{Capsule, HistoryTurn, append, relativize_path, structural_micro_diff};
-use super::{CAPSULE_BYTES, HEADING, MAX_ACTIVE_CONTEXT_TOKENS, VERBATIM_BYTES};
+use super::{
+    CAPSULE_BYTES, CONTEXT_ROT_RATIO_PCT, HEADING, MAX_ACTIVE_CONTEXT_TOKENS, VERBATIM_BYTES,
+};
 
 /// Construye una cápsula compacta a partir de los turnos pendientes sin directorio de trabajo.
 pub fn build(turns: &[HistoryTurn<'_>], synced: usize, request: &str) -> Capsule {
@@ -200,10 +202,12 @@ pub enum RebaseReason {
     Requested,
 }
 
-/// Determina si conviene rebasar la sesión por proximidad a ventana o por caché frío.
+/// Determina si conviene rebasar la sesión por proximidad a ventana o por caché frío
+/// usando los umbrales globales heredados.
 pub fn rebase_reason(samples: [(u64, u64); 2], window: Option<u64>) -> Option<RebaseReason> {
     if let Some(window) = window.filter(|window| *window > 0) {
-        let threshold = (window.saturating_mul(88) / 100).min(MAX_ACTIVE_CONTEXT_TOKENS);
+        let threshold = (window.saturating_mul(CONTEXT_ROT_RATIO_PCT) / 100)
+            .min(MAX_ACTIVE_CONTEXT_TOKENS);
         if samples
             .iter()
             .all(|(fresh, cached)| fresh.saturating_add(*cached) >= threshold)
@@ -215,6 +219,36 @@ pub fn rebase_reason(samples: [(u64, u64); 2], window: Option<u64>) -> Option<Re
         .iter()
         .all(|(fresh, cached)| *fresh >= 12_000 && *fresh >= cached.div_ceil(3))
         && crate::router::break_even(samples, 0.1, CAPSULE_BYTES.div_ceil(3) as u64).is_some()
+    {
+        return Some(RebaseReason::ColdContext);
+    }
+    None
+}
+
+/// Determina si conviene rebasar la sesión calibrado por `CompactionProfile` (techo por familia,
+/// piso mínimo >=24K para open-weight y `cache_read_ratio` real del proveedor).
+pub fn rebase_reason_with_profile(
+    samples: [(u64, u64); 2],
+    window: Option<u64>,
+    profile: super::profile::CompactionProfile,
+) -> Option<RebaseReason> {
+    let threshold = profile.near_window_threshold(window);
+    if samples
+        .iter()
+        .all(|(fresh, cached)| fresh.saturating_add(*cached) >= threshold)
+    {
+        return Some(RebaseReason::NearWindow);
+    }
+    if samples.iter().all(|(fresh, cached)| {
+        fresh.saturating_add(*cached) >= profile.min_token_floor
+            && *fresh >= 12_000
+            && *fresh >= cached.div_ceil(3)
+    }) && crate::router::break_even(
+        samples,
+        profile.cache_read_ratio,
+        profile.handoff_bytes.div_ceil(3) as u64,
+    )
+    .is_some()
     {
         return Some(RebaseReason::ColdContext);
     }

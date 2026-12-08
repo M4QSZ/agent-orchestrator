@@ -429,6 +429,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(scope.iter().any(|arg| arg.contains("cockpit_use_skill.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("fs_search.approval_mode=\"approve\"")));
     assert!(!scope.iter().any(|arg| arg.contains("fs_patch.approval_mode=\"approve\"")));
+    assert!(!scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("COCKPIT_COORD_WRITE=\"0\"")));
     assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 37);
 
@@ -442,7 +443,9 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(write_scope.iter().any(|arg| arg.contains("pc_act.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("cockpit_settings.approval_mode=\"approve\"")));
     assert!(write_scope.iter().any(|arg| arg.contains("pc_run_command_queued.approval_mode=\"approve\"")));
-    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 64);
+    assert!(write_scope.iter().any(|arg| arg.contains("cockpit_generate_image.approval_mode=\"approve\"")));
+    assert!(write_scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
+    assert_eq!(write_scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 66);
 
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     let nested = codex_bridge_args(&spec, &mut servers());

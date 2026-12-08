@@ -8,6 +8,7 @@ struct SidebarDrawerView: View {
     @EnvironmentObject var store: CockpitStore
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
+    @State private var expandedFull = false
 
     private var filteredThreads: [ChatThread] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -50,6 +51,32 @@ struct SidebarDrawerView: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
                 Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        expandedFull.toggle()
+                    }
+                } label: {
+                    Image(systemName: expandedFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(CockpitTheme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(CockpitTheme.elevated)
+                        .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
+                        .clipShape(Circle())
+                }
+                if expandedFull {
+                    Button {
+                        store.showDrawer = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(CockpitTheme.muted)
+                            .frame(width: 34, height: 34)
+                            .background(CockpitTheme.elevated)
+                            .overlay(Circle().stroke(CockpitTheme.border, lineWidth: 1))
+                            .clipShape(Circle())
+                    }
+                }
                 Button {
                     if store.localAiMode {
                         store.startNewLocalChat()
@@ -161,9 +188,27 @@ struct SidebarDrawerView: View {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 16)
-        .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
+        .frame(width: expandedFull ? UIScreen.main.bounds.width : min(UIScreen.main.bounds.width * 0.76, 320))
         .frame(maxHeight: .infinity)
         .background(CockpitTheme.sidebarBg.ignoresSafeArea())
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: expandedFull)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    if dx > 42 && !expandedFull {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            expandedFull = true
+                        }
+                    } else if dx < -42 && expandedFull {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            expandedFull = false
+                        }
+                    } else if dx < -64 && !expandedFull {
+                        store.showDrawer = false
+                    }
+                }
+        )
     }
 
     @ViewBuilder

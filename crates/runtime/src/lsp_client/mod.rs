@@ -21,7 +21,7 @@ mod tests;
 
 pub use language::LspLanguage;
 pub use pool::{shutdown_all, status_report};
-pub use query::query;
+pub use query::{query, warm_diagnostics};
 
 /// Cierra las sesiones LSP al terminar el puente MCP.
 pub(crate) fn shutdown_all_sessions() {

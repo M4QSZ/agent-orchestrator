@@ -88,7 +88,9 @@ pub(in crate::app) fn restore_saved_workspace(
                         clean_internal_agent_noise(&tu.markdown_text).0
                     };
                     let md_src = if tu.is_user {
-                        tu.user_text.clone()
+                        attachments::split_attachment_summary(&tu.user_text)
+                            .map_or(tu.user_text.as_str(), |(msg, _)| msg)
+                            .to_owned()
                     } else {
                         cleaned_md.clone()
                     };

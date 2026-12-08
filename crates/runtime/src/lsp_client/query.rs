@@ -204,3 +204,58 @@ pub fn query(
         )),
     }
 }
+
+/// Consulta rápida de diagnósticos (`ERROR`/`WARN`) **solo si ya existe una sesión LSP tibia**
+/// para `(lenguaje, workspace_root)`. Nunca arranca servidores en frío ni bloquea el `fs_patch`.
+pub fn warm_diagnostics(workspace_root: &Path, file_path: &Path) -> Option<Vec<String>> {
+    let lang = LspLanguage::from_path(file_path)?;
+    let root_canon = workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_| workspace_root.to_path_buf());
+    let key = (lang, root_canon);
+
+    let (shared, uri) = {
+        let mut guard = pool().lock().ok()?;
+        let session = guard.sessions.get_mut(&key)?;
+        let uri = session.sync_file(file_path).ok()?;
+        (Arc::clone(&session.shared), uri)
+    };
+
+    for _ in 0..4 {
+        if let Ok(st) = shared.lock()
+            && st.diagnostics.contains_key(&uri)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(75));
+    }
+
+    let raw = shared
+        .lock()
+        .ok()?
+        .diagnostics
+        .get(&uri)
+        .cloned()
+        .unwrap_or_default();
+    let items: Vec<String> = raw
+        .iter()
+        .filter(|d| d.get("severity").and_then(|v| v.as_u64()).unwrap_or(1) <= 2)
+        .take(12)
+        .map(|d| {
+            let sev = match d.get("severity").and_then(|v| v.as_u64()).unwrap_or(1) {
+                1 => "ERROR",
+                _ => "WARN",
+            };
+            let l = d
+                .get("range")
+                .and_then(|r| r.get("start"))
+                .and_then(|s| s.get("line"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + 1;
+            let msg = d.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            format!("L{l} [{sev}] {msg}")
+        })
+        .collect();
+    (!items.is_empty()).then_some(items)
+}

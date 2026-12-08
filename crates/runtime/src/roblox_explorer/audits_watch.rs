@@ -853,6 +853,54 @@ pub fn format_watchlist_prompt_snippet(items: &[WatchItem]) -> String {
     lines.join("\n")
 }
 
+/// Captura BaseParts en vivo desde Roblox Studio (`$0`) para `view_scene`.
+pub fn run_live_scene_snapshot(
+    studio_id: Option<&str>,
+    datamodel: Option<&str>,
+    target_path: Option<&str>,
+    max_parts: usize,
+) -> Result<Vec<crate::roblox_loop::LayoutPart>, String> {
+    let (sid, dm) = resolve_studio_and_datamodel(studio_id, datamodel)?;
+    let code = crate::roblox_loop::build_scene_snapshot_luau(target_path, max_parts);
+    let raw = execute_live_luau_timeout(&sid, &dm, &code, Duration::from_secs(12))?;
+    let json_slice = extract_json_slice(&raw, true)
+        .ok_or_else(|| format!("Studio no devolvió JSON de escena: {}", raw.trim()))?;
+    serde_json::from_str::<Vec<crate::roblox_loop::LayoutPart>>(json_slice)
+        .map_err(|e| format!("JSON inválido en scene_snapshot: {e}"))
+}
+
+/// Extrae tokens de estilo UI en vivo desde `StarterGui`/`PlayerGui` en Roblox Studio (`$0`).
+pub fn run_live_ui_style(
+    studio_id: Option<&str>,
+    datamodel: Option<&str>,
+    target_path: Option<&str>,
+) -> Result<Value, String> {
+    let (sid, dm) = resolve_studio_and_datamodel(studio_id, datamodel)?;
+    let code = crate::roblox_loop::build_ui_style_extractor_luau(target_path);
+    let raw = execute_live_luau_timeout(&sid, &dm, &code, Duration::from_secs(10))?;
+    let json_slice = extract_json_slice(&raw, false)
+        .ok_or_else(|| format!("Studio no devolvió JSON de estilo UI: {}", raw.trim()))?;
+    serde_json::from_str::<Value>(json_slice)
+        .map_err(|e| format!("JSON inválido en ui_style: {e}"))
+}
+
+/// Captura la geometría de `StarterGui` en vivo (incluso en modo `Edit` sin lanzar Play) para `view_gui`.
+pub fn run_live_gui_snapshot(
+    studio_id: Option<&str>,
+    datamodel: Option<&str>,
+    target_path: Option<&str>,
+    viewport_w: u32,
+    viewport_h: u32,
+) -> Result<Vec<crate::roblox_loop::GuiRectNode>, String> {
+    let (sid, dm) = resolve_studio_and_datamodel(studio_id, datamodel)?;
+    let code = crate::roblox_loop::build_gui_snapshot_luau(target_path, viewport_w, viewport_h);
+    let raw = execute_live_luau_timeout(&sid, &dm, &code, Duration::from_secs(12))?;
+    let json_slice = extract_json_slice(&raw, true)
+        .ok_or_else(|| format!("Studio no devolvió JSON de GUI: {}", raw.trim()))?;
+    serde_json::from_str::<Vec<crate::roblox_loop::GuiRectNode>>(json_slice)
+        .map_err(|e| format!("JSON inválido en gui_snapshot: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

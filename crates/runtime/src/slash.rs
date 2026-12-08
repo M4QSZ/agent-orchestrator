@@ -46,6 +46,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("trust", "Workspace Trust para `.cockpit/hooks.json` y sandbox SO: /trust [on|off|status|list]"),
     ("terminal", "Abrir/cerrar consola PTY ligera del worktree"),
     ("preview", "Abrir/cerrar Live Preview desacoplable (0 MB WebView)"),
+    ("colab", "Google Colab GPU bajo demanda (LLM G4, 3D, Audio, auto-stop): /colab [help|status|start|run 3d|run audio|stop|idle <min>]"),
 ];
 
 pub fn parse(text: &str) -> Option<(&str, &str)> {
@@ -86,6 +87,7 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "confiar" | "sandbox" => "trust",
         "term" | "shell" | "consola" => "terminal",
         "vista" | "live-preview" => "preview",
+        "colab-gpu" | "gpu" => "colab",
         x => x,
     };
     COMMANDS
@@ -249,6 +251,9 @@ mod tests {
         assert_eq!(parse("/wa bandeja"), Some(("whatsapp", "bandeja")));
         assert_eq!(parse("/whatsapp"), Some(("whatsapp", "")));
         assert!(build_whatsapp_prompt("").contains("cockpit_whatsapp"));
+        assert_eq!(parse("/colab status"), Some(("colab", "status")));
+        assert_eq!(parse("/colab start llm-glm53 2.51"), Some(("colab", "start llm-glm53 2.51")));
+        assert_eq!(parse("/gpu stop"), Some(("colab", "stop")));
         assert_eq!(parse("/my-skill"), None);
         assert_eq!(parse("hola /help"), None);
         assert_eq!(parse("/home/user/code"), None);

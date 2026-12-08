@@ -8,6 +8,7 @@ mod auditor;
 mod deps_graph;
 mod detect;
 mod level_gen;
+mod spatial;
 mod toolchain;
 
 #[cfg(test)]
@@ -22,7 +23,17 @@ pub use deps_graph::{
 };
 pub use detect::{detect_rojo_projects, is_roblox_project, roblox_project_context_hint};
 pub use level_gen::generate_solvable_level;
-pub use toolchain::{RobloxToolchainReport, inspect_roblox_toolchain, run_lune_headless};
+pub use spatial::{
+    GuiPreviewReport, GuiRectNode, LayoutPart, LayoutRequest, LayoutResult, SceneGeometryReport,
+    UiStyleTokens, analyze_scene_geometry, build_gui_snapshot_luau, build_scene_snapshot_luau,
+    build_ui_style_extractor_luau, compute_layout, extract_ui_style_from_project,
+    extract_ui_tokens_from_source, render_view_gui_png, render_view_scene_png,
+    wrap_luau_change_history,
+};
+pub use toolchain::{
+    RobloxToolchainReport, ensure_default_selene_config, inspect_roblox_toolchain,
+    run_lune_headless,
+};
 
 /// Hallazgo individual reportado por el auditor estático de Luau.
 #[derive(Debug, Clone, Serialize, Deserialize)]

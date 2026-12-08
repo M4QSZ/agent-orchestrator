@@ -63,7 +63,7 @@ impl AgentCockpitApp {
                     cx,
                 ))
             })
-            .when(!is_active && show_thinking && has_thought, |col| {
+            .when(show_thinking && has_thought, |col| {
                 col.child(
                     v_flex()
                         .w_full()
@@ -94,6 +94,9 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
+                                .id(("think-scroll", turn.id))
+                                .max_h(px(260.))
+                                .overflow_y_scroll()
                                 .text_xs()
                                 .text_color(muted)
                                 .whitespace_normal()

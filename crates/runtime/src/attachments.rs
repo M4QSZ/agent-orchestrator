@@ -45,6 +45,68 @@ pub fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
+fn percent_decode_uri_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Convierte una URI `file://` (Windows, macOS o Linux) en ruta local válida,
+/// preservando el `/` inicial en Unix (`/Users/...`, `/home/...`) y quitándolo solo
+/// delante de letras de unidad Windows (`C:/...`).
+pub fn strip_file_uri(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let rest = match trimmed.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("file://") => &trimmed[7..],
+        _ => return trimmed.to_string(),
+    };
+    let rest = match rest.get(..10) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("localhost/") => format!("/{}", &rest[10..]),
+        _ => rest.to_string(),
+    };
+    let decoded = percent_decode_uri_path(&rest);
+    let b = decoded.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        return decoded[1..].to_string();
+    }
+    decoded
+}
+
+/// Construye una URI `file://` RFC 8089 válida en Windows (`file:///C:/...`), macOS y Linux (`file:///Users/...`).
+pub fn path_to_file_uri(path: &Path) -> String {
+    let norm = path.to_string_lossy().replace('\\', "/");
+    let clean = norm.strip_prefix("//?/").unwrap_or(&norm);
+    let prefix = if clean.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
+    let mut out = String::with_capacity(prefix.len() + clean.len() + 8);
+    out.push_str(prefix);
+    for b in clean.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// Stores clipboard images without losing screenshot detail.
 pub fn stage_image_bytes(raw: &[u8], hint_name: &str) -> Result<AttachmentItem, String> {
     stage_image_bytes_in(raw, hint_name, &attachments_dir())
@@ -452,5 +514,50 @@ mod tests {
         // Mutate line 3 on disk -> freshness check must detect drift.
         std::fs::write(&file, "line1\nline2\nline3_mod\nline4\n").unwrap();
         assert!(!verify_quote_freshness(&quote).unwrap());
+    }
+
+    #[test]
+    fn file_uri_conversion_preserves_unix_root_and_strips_windows_drive_slash() {
+        assert_eq!(
+            strip_file_uri("file:///Users/alice/my%20shot.png"),
+            "/Users/alice/my shot.png"
+        );
+        assert_eq!(
+            strip_file_uri("file:///home/dev/img.webp"),
+            "/home/dev/img.webp"
+        );
+        assert_eq!(
+            strip_file_uri("file://localhost/Users/alice/a.png"),
+            "/Users/alice/a.png"
+        );
+        assert_eq!(
+            strip_file_uri("file:///C:/Users/alice/my%20shot.png"),
+            "C:/Users/alice/my shot.png"
+        );
+        assert_eq!(
+            strip_file_uri("file:///C%3A/repo/src/lib.rs"),
+            "C:/repo/src/lib.rs"
+        );
+        assert_eq!(strip_file_uri("/Users/alice/plain.png"), "/Users/alice/plain.png");
+        // Multi-byte UTF-8 tokens crossing byte indices 7 and 10 must never panic.
+        assert_eq!(strip_file_uri("intentó"), "intentó");
+        assert_eq!(strip_file_uri("🎉🎉🎉"), "🎉🎉🎉");
+        assert_eq!(
+            strip_file_uri("file://123456789ó.png"),
+            "123456789ó.png"
+        );
+        assert_eq!(
+            strip_file_uri("FILE://LOCALHOST/C:/Users/alice/ni%C3%B1o.png"),
+            "C:/Users/alice/niño.png"
+        );
+
+        assert_eq!(
+            path_to_file_uri(Path::new("/Users/alice/my app/index.html")),
+            "file:///Users/alice/my%20app/index.html"
+        );
+        assert_eq!(
+            path_to_file_uri(Path::new("C:\\Users\\alice\\my app\\index.html")),
+            "file:///C:/Users/alice/my%20app/index.html"
+        );
     }
 }

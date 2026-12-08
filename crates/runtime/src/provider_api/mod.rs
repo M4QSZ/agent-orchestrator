@@ -21,8 +21,9 @@ mod tests;
 
 pub use decisions::{Decision, decide};
 pub use gemini::{
-    GEMINI_CHAT_DEFAULT_MODEL, GEMINI_CHAT_MODELS, GeminiChatMessage, GeminiChatResponse,
-    gemini_chat, gemini_plan,
+    GEMINI_CHAT_DEFAULT_MODEL, GEMINI_CHAT_MODELS, GEMINI_IMAGE_DEFAULT_MODEL,
+    GEMINI_IMAGE_MODELS, GeminiChatMessage, GeminiChatResponse, GeminiImageResponse, gemini_chat,
+    gemini_generate_image, gemini_plan, resolve_gemini_api_key_any,
 };
 pub use gmail::gmail_search;
 pub use local_ai::{
@@ -30,7 +31,7 @@ pub use local_ai::{
     is_loopback_http_url,
 };
 pub use universal::{
-    ExternalProviderConfig, UniversalChatMessage, UniversalChatResponse, UniversalProtocol,
-    builtin_provider_presets, load_custom_providers, universal_chat, upsert_custom_provider,
-    validate_provider_base_url,
+    DEFAULT_KEEP_RECENT_MESSAGES, ExternalProviderConfig, UniversalChatMessage,
+    UniversalChatResponse, UniversalProtocol, builtin_provider_presets, load_custom_providers,
+    mask_old_observations, universal_chat, upsert_custom_provider, validate_provider_base_url,
 };

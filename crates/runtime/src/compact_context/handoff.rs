@@ -1,8 +1,9 @@
 //! Handoffs estructurados de 5 líneas y handoff silencioso de alta continuidad para rebases.
 
 use super::HEADING;
+use super::profile::{CompactionProfile, ModelFamily};
 use super::text::{
-    Capsule, HistoryTurn, append, excerpt, is_transient_provider_error, join_files_within,
+    Capsule, HistoryTurn, append_within, excerpt, is_transient_provider_error, join_files_within,
     relativize_path, strip_attachment_noise, structural_micro_diff,
 };
 
@@ -67,6 +68,86 @@ pub fn build_rebase_handoff(
     request: &str,
     cwd: Option<&std::path::Path>,
 ) -> Capsule {
+    build_rebase_handoff_with_profile(
+        turns,
+        edited_files,
+        request,
+        cwd,
+        CompactionProfile::default(),
+        None,
+    )
+}
+
+struct HandoffFieldBudget {
+    goal: usize,
+    recent_count: usize,
+    recent: usize,
+    prev_done: usize,
+    done: usize,
+    error: usize,
+    max_files: usize,
+    files_bytes: usize,
+    max_constraints: usize,
+    constraint: usize,
+    max_diff: usize,
+}
+
+impl HandoffFieldBudget {
+    const fn for_profile(profile: CompactionProfile) -> Self {
+        match profile.family {
+            ModelFamily::FrontierOpenWeight => Self {
+                goal: 380,
+                recent_count: 3,
+                recent: 440,
+                prev_done: 640,
+                done: 1_050,
+                error: 420,
+                max_files: 10,
+                files_bytes: 520,
+                max_constraints: 4,
+                constraint: 320,
+                max_diff: 1_000,
+            },
+            ModelFamily::OpenWeightLocal => Self {
+                goal: 480,
+                recent_count: 3,
+                recent: 560,
+                prev_done: 840,
+                done: 1_350,
+                error: 520,
+                max_files: 12,
+                files_bytes: 680,
+                max_constraints: 5,
+                constraint: 380,
+                max_diff: 1_300,
+            },
+            ModelFamily::Claude | ModelFamily::GptCodex | ModelFamily::Gemini => Self {
+                goal: 260,
+                recent_count: 2,
+                recent: 320,
+                prev_done: 420,
+                done: 760,
+                error: 320,
+                max_files: 8,
+                files_bytes: 360,
+                max_constraints: 3,
+                constraint: 240,
+                max_diff: 800,
+            },
+        }
+    }
+}
+
+/// Handoff silencioso calibrado por `CompactionProfile` y con soporte de compactación reversible
+/// (referencia al snapshot completo en disco si se proporciona `transcript_path`).
+pub fn build_rebase_handoff_with_profile(
+    turns: &[HistoryTurn<'_>],
+    edited_files: &[&str],
+    request: &str,
+    cwd: Option<&std::path::Path>,
+    profile: CompactionProfile,
+    transcript_path: Option<&std::path::Path>,
+) -> Capsule {
     let original_bytes = turns.iter().fold(0usize, |sum, t| {
         sum.saturating_add(t.text.trim().len())
             .saturating_add(t.error.map_or(0, str::len))
@@ -75,6 +156,16 @@ pub fn build_rebase_handoff(
     if original_bytes == 0 {
         return Capsule::default();
     }
+
+    let budget = HandoffFieldBudget::for_profile(profile);
+    let transcript_line = transcript_path.map(|p| {
+        format!(
+            "TRANSCRIPT: {} (full pre-compaction log; read only if exact detail needed)\n",
+            p.to_string_lossy().replace('\\', "/")
+        )
+    });
+    let total_budget = profile.handoff_bytes.max(1_600);
+    let body_budget = total_budget.saturating_sub(transcript_line.as_ref().map_or(0, String::len));
 
     let mut out = String::from(HEADING);
 
@@ -90,14 +181,14 @@ pub fn build_rebase_handoff(
                 && Some(*ix) != first_user_ix
                 && !strip_attachment_noise(t.text).is_empty()
         })
-        .take(2)
+        .take(budget.recent_count)
         .collect();
 
     if let Some(ix) = first_user_ix {
-        append(&mut out, "GOAL", turns[ix].text, 260);
+        append_within(&mut out, "GOAL", turns[ix].text, budget.goal, body_budget);
     }
     for (_, turn) in recent_users.iter().rev() {
-        append(&mut out, "RECENT", turn.text, 320);
+        append_within(&mut out, "RECENT", turn.text, budget.recent, body_budget);
     }
 
     let completed_assistants: Vec<usize> = turns
@@ -110,16 +201,28 @@ pub fn build_rebase_handoff(
         .collect();
     let last_completed_assistant_ix = completed_assistants.first().copied();
     if let Some(&prev_ix) = completed_assistants.get(1) {
-        append(&mut out, "PREV_DONE", turns[prev_ix].text, 420);
+        append_within(
+            &mut out,
+            "PREV_DONE",
+            turns[prev_ix].text,
+            budget.prev_done,
+            body_budget,
+        );
     }
     if let Some(ix) = last_completed_assistant_ix {
-        append(&mut out, "DONE", turns[ix].text, 760);
+        append_within(&mut out, "DONE", turns[ix].text, budget.done, body_budget);
     } else if let Some(turn) = turns
         .iter()
         .rev()
         .find(|t| !t.user && !t.text.trim().is_empty())
     {
-        append(&mut out, "DONE", turn.text, 520);
+        append_within(
+            &mut out,
+            "DONE",
+            turn.text,
+            budget.done.min(640),
+            body_budget,
+        );
     }
 
     let err_start = last_completed_assistant_ix.map_or(0, |ix| ix + 1);
@@ -130,7 +233,7 @@ pub fn build_rebase_handoff(
         .map(str::trim)
         .find(|e| !e.is_empty() && !is_transient_provider_error(e))
     {
-        append(&mut out, "ERROR", err, 320);
+        append_within(&mut out, "ERROR", err, budget.error, body_budget);
     }
 
     let mut unique_rel: Vec<String> = Vec::new();
@@ -144,13 +247,16 @@ pub fn build_rebase_handoff(
         if !rel.is_empty() && !unique_rel.contains(&rel) {
             unique_rel.push(rel);
             raw_for_diff.push(f);
-            if unique_rel.len() >= 8 {
+            if unique_rel.len() >= budget.max_files {
                 break;
             }
         }
     }
     if !unique_rel.is_empty() {
-        let joined = join_files_within(&unique_rel, 360);
+        let avail_files = body_budget
+            .saturating_sub(out.len() + 8)
+            .min(budget.files_bytes);
+        let joined = join_files_within(&unique_rel, avail_files);
         if !joined.is_empty() {
             out.push_str("FILES: ");
             out.push_str(&joined);
@@ -203,18 +309,20 @@ pub fn build_rebase_handoff(
     scored_constraints.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     let mut picked_constraints: Vec<(usize, &str)> = scored_constraints
         .into_iter()
-        .take(3)
+        .take(budget.max_constraints)
         .map(|(_, ix, text)| (ix, text))
         .collect();
     picked_constraints.sort_by_key(|(ix, _)| *ix);
     for (_, text) in picked_constraints {
-        append(&mut out, "CONSTRAINT", text, 240);
+        append_within(&mut out, "CONSTRAINT", text, budget.constraint, body_budget);
     }
 
     if let Some(dir) = cwd
         && !raw_for_diff.is_empty()
     {
-        let diff_budget = super::CAPSULE_BYTES.saturating_sub(out.len() + 8).min(800);
+        let diff_budget = body_budget
+            .saturating_sub(out.len() + 8)
+            .min(budget.max_diff);
         let micro = structural_micro_diff(dir, &raw_for_diff, diff_budget);
         if !micro.is_empty() {
             out.push_str("DIFF:\n");
@@ -225,6 +333,8 @@ pub fn build_rebase_handoff(
 
     if out == HEADING {
         out.clear();
+    } else if let Some(line) = transcript_line {
+        out.push_str(&line);
     }
     Capsule {
         text: out,

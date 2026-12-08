@@ -125,7 +125,7 @@ impl AgentCockpitApp {
                     );
                 }
             }
-            "status" | "usage" => { self.active_modal = Some(ActiveModal::Usage); self.refresh_all_accounts_telemetry(cx); },
+            "status" | "usage" => { self.active_modal = Some(ActiveModal::Usage); self.refresh_all_accounts_telemetry(cx); self.refresh_colab_status_async(cx); },
             "model" => {
                 if args.is_empty() { self.active_modal = Some(ActiveModal::Models); }
                 else if let Some(ix) = self.available_models().iter().position(|m| m.id.eq_ignore_ascii_case(args) || m.label.eq_ignore_ascii_case(args)) {
@@ -245,8 +245,28 @@ impl AgentCockpitApp {
                         let msg = tid_opt
                             .and_then(|tid| long_run::load_run(&dir, &tid.to_string()))
                             .map(|st| {
+                                let stage_lbl = match st.stage {
+                                    long_run::LongRunStage::Planning => "Planificando",
+                                    long_run::LongRunStage::AwaitingAnswers => "Esperando respuestas",
+                                    long_run::LongRunStage::Executing => "Ejecutando",
+                                    long_run::LongRunStage::Completed => "Completado",
+                                };
+                                let plan_detail = st
+                                    .plan
+                                    .as_ref()
+                                    .filter(|p| !p.is_empty())
+                                    .map(|p| {
+                                        let (pd, pt) = p.parts_counts();
+                                        let (sd, st_cnt) = p.steps_counts();
+                                        format!(
+                                            "\nPlan Maestro ({pd}/{pt} partes · {sd}/{st_cnt} pasos):\n{}\nArchivo: {}",
+                                            p.render_compact_map(),
+                                            long_run::plan_markdown_path(&dir, &st.thread_id).display()
+                                        )
+                                    })
+                                    .unwrap_or_default();
                                 format!(
-                                    "Trabajo largo ({}): iteración {}/{}\nObjetivo: {}\nVerificación: {}",
+                                    "Trabajo largo ({} · {stage_lbl}): iteración {}/{}\nObjetivo: {}\nVerificación: {}{plan_detail}",
                                     if st.active { "ACTIVO" } else { "DETENIDO" },
                                     st.iteration,
                                     st.max_iterations,
@@ -255,7 +275,7 @@ impl AgentCockpitApp {
                                 )
                             })
                             .unwrap_or_else(|| {
-                                "Sin trabajo largo activo. Usa `/goal [--max N] [--verify \"cmd\"] <objetivo>` para arrancar o `/goal stop` para parar.".into()
+                                "Sin trabajo largo activo. Usa `/goal [--no-ask] [--max N] [--verify \"cmd\"] <objetivo>` para arrancar o `/goal stop` para parar.".into()
                             });
                         self.command_result(msg, cx);
                     }
@@ -263,6 +283,7 @@ impl AgentCockpitApp {
                         goal,
                         verify_cmd,
                         max_iterations,
+                        ask_clarifications,
                     } => {
                         let target_tid = if let Some(existing) = tid_opt {
                             existing
@@ -298,6 +319,9 @@ impl AgentCockpitApp {
                             consecutive_failures: 0,
                             last_error: None,
                             updated_at_utc: chrono::Utc::now().timestamp(),
+                            stage: long_run::LongRunStage::Planning,
+                            plan: None,
+                            ask_clarifications,
                         };
                         let _ = long_run::save_run(&dir, &state);
                         std::thread::spawn(move || {
@@ -309,7 +333,7 @@ impl AgentCockpitApp {
                                 "user_goal",
                             );
                         });
-                        let initial_prompt = long_run::build_initial_goal_prompt(&state);
+                        let initial_prompt = long_run::build_planning_prompt(&state);
                         let model = self.current_model();
                         let kind = model.kind;
                         self.dispatch_turn_in_thread(
@@ -320,7 +344,7 @@ impl AgentCockpitApp {
                             kind_slot(kind),
                             Vec::new(),
                             self.current_effort(),
-                            Some(format!("Trabajo largo · fase 1/{max_iterations}")),
+                            Some("Trabajo largo · planificando".into()),
                             cx,
                         );
                     }
@@ -714,6 +738,9 @@ impl AgentCockpitApp {
             }
             "publish" => {
                 self.open_git_publish_modal(window, cx);
+            }
+            "colab" => {
+                self.execute_colab_slash(args, cx);
             }
             "plan" | "review" | "init" => {
                 let instruction = match command {

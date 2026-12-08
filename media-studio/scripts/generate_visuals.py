@@ -249,18 +249,31 @@ def main() -> None:
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key or not has_py_pkg("google.genai"):
             raise RuntimeError("gemini_image requires GEMINI_API_KEY and `uv sync --extra ai` (google-genai). Or use --engine programmatic_card.")
+        import base64
         from google import genai  # type: ignore
         client = genai.Client(api_key=api_key)
         aspect = "9:16" if h > w else "16:9" if w > h else "1:1"
         for sc in scenes:
             idx = int(sc.get("index", 1))
             out_png = scenes_dir / f"scene_{idx:02d}.png"
-            resp = client.models.generate_images(
-                model="imagen-3.0-generate-002",
-                prompt=sc.get("prompt", ""),
-                config={"number_of_images": 1, "aspect_ratio": aspect},
-            )
-            img_bytes = resp.generated_images[0].image.image_bytes
+            prompt_txt = sc.get("prompt", "")
+            img_bytes = None
+            try:
+                inter = client.interactions.create(
+                    model="gemini-nano-banana-2.1",
+                    input=f"{prompt_txt} (aspect ratio {aspect})",
+                )
+                if getattr(inter, "output_image", None) and getattr(inter.output_image, "data", None):
+                    img_bytes = base64.b64decode(inter.output_image.data)
+            except Exception:
+                img_bytes = None
+            if img_bytes is None:
+                resp = client.models.generate_images(
+                    model="imagen-3.0-generate-002",
+                    prompt=prompt_txt,
+                    config={"number_of_images": 1, "aspect_ratio": aspect},
+                )
+                img_bytes = resp.generated_images[0].image.image_bytes
             out_png.write_bytes(img_bytes)
             generated.append(str(out_png.resolve()))
     else:

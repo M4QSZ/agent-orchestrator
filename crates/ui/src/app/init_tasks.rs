@@ -40,6 +40,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
             let mut last_quota_refresh = std::time::Instant::now();
             let mut last_models_refresh = std::time::Instant::now();
             let mut last_update_check = std::time::Instant::now();
+            let mut last_colab_watchdog = std::time::Instant::now();
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
                 .unwrap_or_else(std::time::Instant::now);
@@ -96,6 +97,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if probe_roblox {
                     last_roblox_probe = std::time::Instant::now();
                 }
+                let check_colab_idle = last_colab_watchdog.elapsed() >= std::time::Duration::from_secs(30);
+                if check_colab_idle {
+                    last_colab_watchdog = std::time::Instant::now();
+                }
                 let (
                     recent_delegated,
                     due_timers,
@@ -103,10 +108,16 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     active_procs,
                     busy_child_threads,
                     roblox_probe,
+                    colab_autostopped,
                 ) = cx
                     .background_executor()
                     .spawn(async move {
                         let now = chrono::Utc::now().timestamp();
+                        let colab_auto = if check_colab_idle {
+                            orchestrator_runtime::colab_runner::check_idle_and_autostop(now)
+                        } else {
+                            None
+                        };
                         let (due, active) = orchestrator_runtime::timers::poll_timers(now);
                         let busy_children = if has_running_threads {
                             orchestrator_runtime::resource_guard::active_threads_with_child_work()
@@ -114,7 +125,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             std::collections::HashSet::new()
                         };
                         if hidden_after {
-                            return (None, due, active, None, busy_children, None);
+                            return (None, due, active, None, busy_children, None, colab_auto);
                         }
                         let delegated =
                             orchestrator_runtime::coordination::recent_delegated_sessions(900);
@@ -131,7 +142,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             None
                         };
-                        (Some(delegated), due, active, Some(procs), busy_children, rbx)
+                        (Some(delegated), due, active, Some(procs), busy_children, rbx, colab_auto)
                     })
                     .await;
                 fast_tick = has_auto_resume
@@ -243,6 +254,17 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         {
                             this.explorer_refresh_fs(cx);
                         }
+                        let colab_changed = if let Some(snap) = colab_autostopped {
+                            this.colab_status = snap;
+                            this.custom_models = models::load_custom_models();
+                            this.colab_notice = Some(
+                                "Auto-stop ejecutado tras inactividad en Google Colab (0.00 CU/hr)."
+                                    .into(),
+                            );
+                            true
+                        } else {
+                            false
+                        };
                         let active_tid_str = this.active_thread.map(|id| id.to_string());
                         let active_has_timer = active_tid_str
                             .as_deref()
@@ -250,6 +272,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         if !hidden
                             && (delegated_changed
                                 || roblox_changed
+                                || colab_changed
                                 || timers_changed
                                 || procs_changed
                                 || active_has_timer

@@ -81,20 +81,23 @@ impl AgentCockpitApp {
         let step_scroll_top = step_scroll.clone();
         let step_scroll_bot = step_scroll.clone();
 
-        let mut step_num = 0usize;
-        let indexed_entries: Vec<(usize, Option<usize>, &String, &String)> = turn
-            .tools
-            .iter()
-            .enumerate()
-            .map(|(i, (k, v))| {
-                if k == STEER_TOOL_KEY {
-                    (i, None, k, v)
-                } else {
-                    step_num += 1;
-                    (i, Some(step_num), k, v)
-                }
-            })
-            .collect();
+        let indexed_entries: Vec<(usize, Option<usize>, &String, &String)> = if has_body {
+            let mut step_num = 0usize;
+            turn.tools
+                .iter()
+                .enumerate()
+                .map(|(i, (k, v))| {
+                    if k == STEER_TOOL_KEY {
+                        (i, None, k, v)
+                    } else {
+                        step_num += 1;
+                        (i, Some(step_num), k, v)
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let tools_text = if show_tools {
             let mut copy_num = 0usize;

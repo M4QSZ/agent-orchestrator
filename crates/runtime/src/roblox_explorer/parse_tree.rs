@@ -84,7 +84,9 @@ pub fn parse_state_text(state_text: &str) -> (String, Vec<String>) {
 
 /// Parsea el JSON de `list_roblox_studios` a una lista de `StudioInstanceInfo`.
 pub fn parse_studios_payload(raw: &str) -> Result<Vec<StudioInstanceInfo>, String> {
-    let slice = extract_json_slice(raw, false).unwrap_or(raw.trim());
+    let slice = extract_json_slice(raw, false)
+        .or_else(|| extract_json_slice(raw, true))
+        .unwrap_or(raw.trim());
     let doc: Value = serde_json::from_str(slice)
         .map_err(|e| format!("JSON inválido en list_roblox_studios: {e}"))?;
     let arr = doc
@@ -95,7 +97,12 @@ pub fn parse_studios_payload(raw: &str) -> Result<Vec<StudioInstanceInfo>, Strin
         .unwrap_or_default();
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
-        let Some(id) = item.get("id").and_then(Value::as_str).map(str::trim) else {
+        let Some(id) = item
+            .get("id")
+            .or_else(|| item.get("studio_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+        else {
             continue;
         };
         if id.is_empty() {

@@ -3,6 +3,26 @@
 use super::*;
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn download_image_to_downloads(
+        &mut self,
+        src: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        match save_image_to_downloads(src) {
+            Ok(dest) => {
+                let fname = dest
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| dest.display().to_string());
+                self.attach_notice = Some(format!("✓ Guardada en Descargas: {fname}"));
+            }
+            Err(e) => {
+                self.attach_notice = Some(format!("No se pudo descargar imagen: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::app) fn delete_thread_image(&mut self, target: &Path, cx: &mut Context<Self>) {
         let att_root = attachments::attachments_dir();
         if let Some(th) = self.active_thread_mut() {
@@ -208,6 +228,7 @@ impl AgentCockpitApp {
                     .when_some(selected_meta, |col, meta| {
                         let open_path = meta.path.clone();
                         let open_btn_path = meta.path.clone();
+                        let dl_btn_path = meta.path.clone();
                         let del_btn_path = meta.path.clone();
                         let jump_ix = meta.turn_index;
                         col.child(
@@ -301,6 +322,16 @@ impl AgentCockpitApp {
                                                         .tooltip("Desplazar el chat hasta el mensaje de esta imagen")
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.jump_to_turn(jump_ix, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("media-download-selected")
+                                                        .xsmall()
+                                                        .secondary()
+                                                        .label("↓ Descargar")
+                                                        .tooltip("Guardar copia en tu carpeta Descargas")
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.download_image_to_downloads(&dl_btn_path, cx);
                                                         })),
                                                 )
                                                 .child(

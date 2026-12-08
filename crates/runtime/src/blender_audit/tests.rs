@@ -180,3 +180,62 @@ fn hybrid_3d_router_and_four_view_prompt_classify_accurately() {
     assert!(pbr_snip.contains("studs_to_meters=True"));
     assert!(pbr_snip.contains("export_path=r'out/crate_roblox.glb'"));
 }
+
+#[test]
+fn bpy_5x_docs_returns_verified_api_and_live_inspector() {
+    let bsdf = lookup_bpy_5x_docs("Principled BSDF specular emission");
+    assert!(!bsdf.matches.is_empty());
+    assert_eq!(bsdf.matches[0].id, "principled_bsdf_5x");
+    assert!(bsdf.matches[0].blender_5x_api.contains("Specular IOR Level"));
+    assert!(bsdf.live_inspect_snippet.contains("bpy.app.version"));
+
+    let smooth = lookup_bpy_5x_docs("auto_smooth normals");
+    assert_eq!(smooth.matches[0].id, "auto_smooth_normals_5x");
+    assert!(smooth.matches[0].blender_5x_api.contains("shade_smooth_by_angle"));
+
+    let geo = lookup_bpy_5x_docs("geometry nodes interface socket");
+    assert_eq!(geo.matches[0].id, "geometry_nodes_interface_5x");
+    assert!(geo.matches[0].blender_5x_api.contains("interface.new_socket"));
+
+    let anim = lookup_bpy_5x_docs("slotted action fcurves channelbag");
+    assert_eq!(anim.matches[0].id, "slotted_actions_5x");
+}
+
+#[test]
+fn bpy_5x_preflight_linter_blocks_deprecated_apis_and_passes_clean_code() {
+    let broken = r#"
+import bpy
+scene = bpy.context.scene
+scene.render.engine = 'BLENDER_EEVEE_NEXT'
+bsdf.inputs['Specular'].default_value = 0.5
+mesh.use_auto_smooth = True
+action.fcurves.new(data_path='location', index=0)
+bpy.ops.object.join({'active_object': obj})
+bpy.ops.export_scene.gltf(filepath='a.glb', export_draco_mesh_compression_enable=True)
+"#;
+    let rep = lint_bpy_5x_script(broken);
+    assert!(!rep.passed);
+    assert!(rep.error_count >= 5, "Esperaba >=5 errores, obtuvo {}", rep.error_count);
+    assert_eq!(rep.warning_count, 1);
+    assert!(rep.issues.iter().any(|i| i.rule == "BPY5_SLOTTED_ACTIONS"));
+    assert!(rep.issues.iter().any(|i| i.rule == "BPY5_PRINCIPLED_SOCKET"));
+    assert!(rep.issues.iter().any(|i| i.rule == "BPY5_AUTO_SMOOTH_REMOVED"));
+    assert!(rep.issues.iter().any(|i| i.rule == "BPY5_EEVEE_ENGINE"));
+    assert!(rep.issues.iter().any(|i| i.rule == "BPY5_CONTEXT_OVERRIDE"));
+    assert!(rep.issues.iter().any(|i| i.rule == "ROBLOX_GLB_NO_DRACO"));
+
+    let inline = format_bpy_lint_inline(broken).unwrap();
+    assert!(inline.contains("Blender 5.x pre-flight lint"));
+
+    let clean = r#"
+import bpy, math
+bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+bsdf.inputs['Specular IOR Level'].default_value = 0.5
+bpy.ops.object.shade_smooth_by_angle(angle=math.radians(35))
+bag = action.layers[0].strips[0].channelbag(slot, ensure=True)
+fc = bag.fcurves.new(data_path='location', index=0)
+"#;
+    let clean_rep = lint_bpy_5x_script(clean);
+    assert!(clean_rep.passed, "Código 5.x limpio no debe fallar: {:?}", clean_rep.issues);
+    assert!(format_bpy_lint_inline(clean).is_none());
+}

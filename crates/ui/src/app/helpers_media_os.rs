@@ -38,6 +38,7 @@ pub(in crate::app) fn open_path_in_editor_at_line(path: &std::path::Path, line: 
 
 pub(in crate::app) fn run_hidden_python(script: &std::path::Path, cwd: &std::path::Path) {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
     if let Ok(appdata) = std::env::var("APPDATA") {
         let uv_py = PathBuf::from(&appdata).join("uv").join("python");
         if let Ok(entries) = std::fs::read_dir(&uv_py) {
@@ -49,7 +50,25 @@ pub(in crate::app) fn run_hidden_python(script: &std::path::Path, cwd: &std::pat
             }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    if let Some(home) = std::env::var_os("HOME") {
+        let xdg_data = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(home).join(".local").join("share"));
+        let uv_py = xdg_data.join("uv").join("python");
+        if let Ok(entries) = std::fs::read_dir(&uv_py) {
+            for e in entries.flatten() {
+                let p = e.path().join("bin").join("python3");
+                if p.is_file() {
+                    candidates.push(p);
+                }
+            }
+        }
+    }
     candidates.push(PathBuf::from(if cfg!(windows) { "python" } else { "python3" }));
+    if !cfg!(windows) {
+        candidates.push(PathBuf::from("python"));
+    }
     for py in candidates {
         let mut cmd = std::process::Command::new(&py);
         cmd.arg(script).current_dir(cwd);
@@ -74,10 +93,20 @@ pub(in crate::app) fn open_path_in_system(path: &std::path::Path) {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.display().to_string()])
+        // `rundll32 url.dll,FileProtocolHandler` evita errores de `cmd /C start` con rutas que
+        // contienen `&`, `%`, paréntesis o espacios.
+        let path_str = path.display().to_string();
+        let ok = std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &path_str])
             .creation_flags(0x0800_0000)
-            .spawn();
+            .spawn()
+            .is_ok();
+        if !ok {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(path)
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -89,12 +118,79 @@ pub(in crate::app) fn open_path_in_system(path: &std::path::Path) {
     }
 }
 
+/// Resuelve la carpeta de Descargas del usuario de forma multiplataforma (Windows/macOS/Linux).
+pub(in crate::app) fn user_downloads_dir() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let p = PathBuf::from(xdg);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(home) = std::env::var_os("HOME") {
+        let home_str = PathBuf::from(&home).to_string_lossy().into_owned();
+        let cfg_root = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(&home).join(".config"));
+        if let Ok(raw) = std::fs::read_to_string(cfg_root.join("user-dirs.dirs")) {
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if let Some(val) = trimmed.strip_prefix("XDG_DOWNLOAD_DIR=") {
+                    let unquoted = val.trim().trim_matches('"').trim_matches('\'');
+                    let expanded = unquoted.replace("$HOME", &home_str);
+                    if !expanded.is_empty() {
+                        return PathBuf::from(expanded);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        return PathBuf::from(home).join("Downloads");
+    }
+    std::env::temp_dir()
+}
+
+/// Guarda una copia de una imagen local en `~/Downloads` sin sobrescribir archivos existentes.
+pub(in crate::app) fn save_image_to_downloads(src: &std::path::Path) -> Result<PathBuf, String> {
+    let raw = src.to_string_lossy();
+    let cleaned = attachments::strip_file_uri(&raw);
+    let src_path = PathBuf::from(&cleaned);
+    if !src_path.is_file() {
+        return Err(format!("No se encontró la imagen en `{}`.", src_path.display()));
+    }
+    let downloads = user_downloads_dir();
+    std::fs::create_dir_all(&downloads)
+        .map_err(|e| format!("No se pudo crear la carpeta Descargas: {e}"))?;
+    let stem = src_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("imagen");
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("png");
+
+    let mut dest = downloads.join(format!("{stem}.{ext}"));
+    let mut counter = 2usize;
+    while dest.exists() {
+        dest = downloads.join(format!("{stem} ({counter}).{ext}"));
+        counter += 1;
+        if counter > 9999 {
+            break;
+        }
+    }
+    std::fs::copy(&src_path, &dest)
+        .map_err(|e| format!("Error al copiar a Descargas: {e}"))?;
+    Ok(dest)
+}
+
 pub(in crate::app) fn extract_image_paths_from_text(text: &str, out: &mut Vec<PathBuf>) {
     for raw in text.split(|c: char| matches!(c, ' ' | '\n' | '\r' | '\t' | '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')) {
-        let cleaned = raw
-            .trim()
-            .trim_start_matches("file:///")
-            .trim_end_matches('.');
+        let stripped = attachments::strip_file_uri(raw);
+        let cleaned = stripped.trim_end_matches('.');
         if cleaned.len() < 5 {
             continue;
         }

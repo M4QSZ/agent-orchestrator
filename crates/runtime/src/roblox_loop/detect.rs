@@ -15,10 +15,36 @@ pub(super) fn collect_luau_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf
             break;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        let low = name.to_ascii_lowercase();
         if matches!(
-            name.as_str(),
-            ".git" | "node_modules" | "Packages" | "DevPackages" | "target" | ".cockpit"
-        ) {
+            low.as_str(),
+            ".git"
+                | "node_modules"
+                | "packages"
+                | "devpackages"
+                | "target"
+                | ".cockpit"
+                | "artifacts"
+                | "artifact"
+                | "backups"
+                | "backup"
+                | "respaldos"
+                | "respaldo"
+                | "archive"
+                | "archives"
+                | "dist"
+                | "build"
+                | "out"
+                | "tmp"
+                | "temp"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+                | "canva_packs"
+        ) || low.starts_with("respaldo")
+            || low.starts_with("backup")
+            || low.starts_with("_backup")
+        {
             continue;
         }
         let path = entry.path();

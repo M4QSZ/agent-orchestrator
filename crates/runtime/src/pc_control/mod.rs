@@ -1,9 +1,9 @@
 //! Control de escritorio y visión de pantalla para que los agentes puedan observar
 //! e interactuar con el sistema operativo sin dependencias externas en tiempo de ejecución.
 //!
-//! En Windows utiliza Win32 nativo (`BitBlt`, `EnumWindows`, `SendInput`, UI Automation).
-//! En macOS y Linux ofrece lanzamiento de aplicaciones nativo (`open` / `xdg-open`)
-//! y respuestas controladas para funciones exclusivas de Win32.
+//! En Windows utiliza Win32 nativo (`BitBlt`, `EnumWindows`, `SendInput`, UI Automation COM).
+//! En macOS utiliza `screencapture`, CoreGraphics (`CGEvent`) y Accessibility (`System Events` JXA).
+//! En Linux utiliza `grim`/`scrot`, `wmctrl`/`xdotool`/`hyprctl`/`swaymsg`, `ydotool`/`wtype` y AT-SPI2.
 
 mod diff;
 mod hotkeys;
@@ -82,6 +82,23 @@ pub fn capture_screen_diff(
     #[cfg(not(target_os = "windows"))]
     {
         unix_desktop::capture_screen_diff(max_width, jpeg_quality, region)
+    }
+}
+
+pub(crate) fn try_uia_background_act(
+    window_query: Option<&str>,
+    target: &str,
+    control_type: Option<&str>,
+    action: &str,
+    text: Option<&str>,
+) -> Option<Result<String, String>> {
+    #[cfg(target_os = "windows")]
+    {
+        win_uia::try_uia_background_act(window_query, target, control_type, action, text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unix_desktop::try_background_act(window_query, target, control_type, action, text)
     }
 }
 

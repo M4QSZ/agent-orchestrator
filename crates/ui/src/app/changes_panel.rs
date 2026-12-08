@@ -100,6 +100,19 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_0p5()
                             .child(
+                                Button::new("changes-audit-2nd-btn")
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::Sparkles)
+                                    .loading(self.diff_review_running)
+                                    .disabled(self.diff_review_running)
+                                    .label("Auditar")
+                                    .tooltip("Auditar el diff con un 2º agente independiente (Read-Only + RADAR)")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.run_second_agent_diff_review(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("changes-publish-pr-btn")
                                     .xsmall()
                                     .outline()
@@ -194,6 +207,61 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
+            .when_some(
+                self.render_second_agent_review_card(is_dark, muted, border, cx),
+                |root, card| root.child(card),
+            )
+            .when(!self.diff_line_comments.is_empty(), |root| {
+                let n = self.diff_line_comments.len();
+                root.child(
+                    h_flex()
+                        .w_full()
+                        .px_2p5()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(border)
+                        .bg(card_bg)
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(10.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(format!("{n} nota(s) inline listas para revisión")),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("changes-sticky-clear-comments")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Limpiar")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.diff_line_comments.clear();
+                                            this.diff_comment_target = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("changes-sticky-send-review")
+                                        .xsmall()
+                                        .primary()
+                                        .label(format!("Enviar ({n})"))
+                                        .tooltip("Enviar todos los comentarios inline en 1 turno al agente")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.send_diff_review(window, cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .when(self.diff_multibuffer_mode, |root| {
                 let hunks = self.diff_multibuffer_hunks.clone();
                 let ws_mb = ws_root.clone();

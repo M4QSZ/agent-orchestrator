@@ -87,6 +87,7 @@ pub(super) fn codex_bridge_args(
                         "cockpit_debug_probes",
                         "cockpit_compiled_flow",
                         "cockpit_video_edit",
+                        "cockpit_colab",
                     ]);
                 }
                 for name in nested_tools {
@@ -182,6 +183,7 @@ pub(super) fn codex_bridge_args(
                     "cockpit_video_edit",
                     "cockpit_skills_sync",
                     "cockpit_media_studio",
+                    "cockpit_generate_image",
                     "cockpit_git_bisect",
                     "cockpit_save_skill",
                     "cockpit_sync_antigravity",
@@ -190,6 +192,7 @@ pub(super) fn codex_bridge_args(
                     "cockpit_remove_connection",
                     "cockpit_settings",
                     "cockpit_add_model",
+                    "cockpit_colab",
                 ]);
             }
             if spec.pc_control {

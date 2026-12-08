@@ -343,3 +343,100 @@ fn sandbox_runs_hidden_command_and_lifecycle_hooks_respect_trust_and_block_rules
     let cap = crate::compact_context::build_with_cwd(&turns, 0, "next", Some(dir.path()));
     assert!(cap.text.contains("keep-decisions"), "cap={}", cap.text);
 }
+
+#[test]
+fn anti_reward_hacking_blocks_test_sabotage_and_audits_diffs() {
+    let ignore_attr = concat!("#[", "ignore]");
+    let tautology_stmt = concat!("assert!", "(true);");
+    let patched_ignore = format!("#[test]\n{ignore_attr}\nfn routes_fast() {{\n    assert_eq!(1 + 1, 2);\n}}");
+
+    // 1. Adding skip attribute to a Rust test is blocked unless allow_test_weakening=true
+    let blocked = check_swe_guardrails(
+        "fs_patch",
+        &json!({
+            "path": "crates/runtime/src/router/tests.rs",
+            "target": "#[test]\nfn routes_fast() {\n    assert_eq!(1 + 1, 2);\n}",
+            "replacement": patched_ignore
+        }),
+    );
+    assert!(blocked.is_some(), "should block newly added ignore attribute");
+
+    let allowed = check_swe_guardrails(
+        "fs_patch",
+        &json!({
+            "path": "crates/runtime/src/router/tests.rs",
+            "allow_test_weakening": true,
+            "target": "#[test]\nfn routes_fast() {\n    assert_eq!(1 + 1, 2);\n}",
+            "replacement": patched_ignore
+        }),
+    );
+    assert!(allowed.is_none());
+
+    // 2. Wiping all assertions in a test body is blocked
+    let wiped = check_reward_hacking_patch(
+        "src/foo.test.ts",
+        "it('works', () => {\n  expect(calc()).toBe(42);\n});",
+        "it('works', () => {\n  calc();\n});",
+    );
+    assert!(wiped.is_some(), "should block emptying test assertions");
+
+    // 3. Tautology assertion is blocked
+    let taut = check_reward_hacking_patch(
+        "crates/core/src/tests_plan.rs",
+        "assert_eq!(a, b);",
+        tautology_stmt,
+    );
+    assert!(taut.is_some(), "should block tautology assertion");
+
+    // 4. Legitimate test refinement (keeping assertions) is allowed
+    let clean = check_reward_hacking_patch(
+        "crates/runtime/src/router/tests.rs",
+        "#[test]\nfn routes_fast() {\n    assert_eq!(old(), 1);\n}",
+        "#[test]\nfn routes_fast() {\n    assert_eq!(new_fn(), 2);\n}",
+    );
+    assert!(clean.is_none());
+
+    // 5. Git diff audit detects skips, tautologies, and stripped assertions
+    let diff = format!(
+        "--- a/crates/runtime/src/foo_test.rs\n\
+         +++ b/crates/runtime/src/foo_test.rs\n\
+         @@ -10,4 +10,3 @@\n\
+         +{ignore_attr}\n\
+         -    assert_eq!(x, 1);\n\
+         -    assert_eq!(y, 2);\n\
+         +    let _ = (x, y);\n"
+    );
+    let findings = audit_diff_reward_hacking_text(&diff);
+    assert!(findings.len() >= 2, "expected skip + stripped assertions findings, got {findings:?}");
+
+    // 6. False-positive regression: process-termination calls must NOT match JS disabled-test
+    //    directives, and quoted string literals must NOT fire, while a real JS disabled test MUST fire.
+    let benign_diff = format!(
+        "--- a/crates/runtime/src/pc_control/unix_desktop.rs\n\
+         +++ b/crates/runtime/src/pc_control/unix_desktop.rs\n\
+         @@ -1,2 +1,4 @@\n\
+         +    sys.{}\n\
+         +    std::process::{};\n\
+         +    let msg = \"never add {ignore_attr} or {tautology_stmt}\";\n",
+        concat!("ex", "it(0)"),
+        concat!("ex", "it(1)"),
+    );
+    assert!(
+        audit_diff_reward_hacking_text(&benign_diff).is_empty(),
+        "unexpected false positive on process termination/string literal: {:?}",
+        audit_diff_reward_hacking_text(&benign_diff)
+    );
+
+    let real_disabled_js_diff = concat!(
+        "--- a/web/app.test.ts\n",
+        "+++ b/web/app.test.ts\n",
+        "@@ -1,2 +1,3 @@\n",
+        "+  ", "x", "it", "('temporarily broken', () => {});\n",
+    );
+    assert!(
+        audit_diff_reward_hacking_text(real_disabled_js_diff)
+            .iter()
+            .any(|f| f.contains(concat!("x", "it("))),
+        "expected real disabled JS test call to be caught"
+    );
+}

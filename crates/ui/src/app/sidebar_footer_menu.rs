@@ -558,6 +558,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                 v_use.update(cx, |this, cx| {
                                                     this.active_modal = Some(ActiveModal::Usage);
                                                     this.refresh_all_accounts_telemetry(cx);
+                                                    this.refresh_colab_status_async(cx);
                                                     cx.notify();
                                                 });
                                             }),

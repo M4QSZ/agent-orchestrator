@@ -273,7 +273,10 @@ impl AgentCockpitApp {
                                     ),
                             )
                         })
-                        .when(!self.simple_mode, |row| row.child(self.render_usage_bubble(cx)))
+                        .when(!self.simple_mode, |row| {
+                            row.when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
+                                .child(self.render_usage_bubble(cx))
+                        })
                         .when(!self.simple_mode, |row| {
                             row.child(
                                 attach_header_panel_menu(

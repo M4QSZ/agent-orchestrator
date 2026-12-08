@@ -127,7 +127,72 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         "#,
     )
     .map_err(|e| format!("Error inicializando esquema SQLite FTS5: {e}"))?;
-    crate::memory_semantic::init_semantic_tables(conn)
+    crate::memory_semantic::init_semantic_tables(conn)?;
+    // Migraciones ACE/Graphiti (compatibles con bases SQLite existentes).
+    for ddl in [
+        "ALTER TABLE memories ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE memories ADD COLUMN strength REAL NOT NULL DEFAULT 1.0",
+        "ALTER TABLE memories ADD COLUMN superseded_by INTEGER",
+        "ALTER TABLE memories ADD COLUMN last_recalled_utc INTEGER NOT NULL DEFAULT 0",
+    ] {
+        let _ = conn.execute(ddl, []);
+    }
+    Ok(())
+}
+
+/// Factor acotado de decaimiento temporal y refuerzo por uso (`0.30` piso .. `1.50` techo),
+/// inspirado en *New Theory of Disuse* / Mem0 v3+.
+pub fn compute_decay_multiplier(
+    updated_at_utc: i64,
+    last_recalled_utc: i64,
+    hit_count: i64,
+    now_utc: i64,
+) -> f32 {
+    let freshest = updated_at_utc.max(last_recalled_utc);
+    let age_days = (now_utc.saturating_sub(freshest).max(0) as f32) / 86_400.0;
+    let recency = (1.0 / (1.0 + age_days / 30.0)).max(0.30);
+    let reinforcement = 1.0 + (hit_count.max(0) as f32).ln_1p() * 0.20;
+    (recency * reinforcement).clamp(0.30, 1.50)
+}
+
+/// Marca una memoria como obsoleta/reemplazada (`superseded_by`) sin borrarla físicamente:
+/// conserva trazabilidad histórica pero nunca vuelve a inyectarse en prompts.
+pub fn supersede_in(
+    db_path: &Path,
+    old_id: i64,
+    replaced_by_id: Option<i64>,
+) -> Result<bool, String> {
+    let conn = open_db(db_path)?;
+    let now = chrono::Utc::now().timestamp();
+    let marker = replaced_by_id.unwrap_or(0);
+    let n = conn
+        .execute(
+            "UPDATE memories SET superseded_by = ?1, updated_at_utc = ?2 WHERE id = ?3",
+            params![marker, now, old_id],
+        )
+        .map_err(|e| format!("Error marcando memoria #{old_id} como superseded: {e}"))?;
+    Ok(n > 0)
+}
+
+pub fn supersede(old_id: i64, replaced_by_id: Option<i64>) -> Result<bool, String> {
+    supersede_in(&default_db_path(), old_id, replaced_by_id)
+}
+
+/// Refuerza una memoria confirmada por evidencia/uso exitoso (`hit_count += 1`).
+pub fn reinforce_in(db_path: &Path, id: i64) -> Result<bool, String> {
+    let conn = open_db(db_path)?;
+    let now = chrono::Utc::now().timestamp();
+    let n = conn
+        .execute(
+            "UPDATE memories SET hit_count = hit_count + 1, last_recalled_utc = ?1, strength = MIN(1.5, strength + 0.1) WHERE id = ?2 AND superseded_by IS NULL",
+            params![now, id],
+        )
+        .map_err(|e| format!("Error reforzando memoria #{id}: {e}"))?;
+    Ok(n > 0)
+}
+
+pub fn reinforce(id: i64) -> Result<bool, String> {
+    reinforce_in(&default_db_path(), id)
 }
 
 fn build_fts_query(raw: &str) -> Option<String> {
@@ -163,10 +228,10 @@ pub fn remember_in(
     let now = chrono::Utc::now().timestamp();
     let conn = open_db(db_path)?;
 
-    // Deduplicación por (scope, title): actualiza si ya existe mismo título en ese ámbito.
+    // Deduplicación por (scope, title) activa: actualiza in-place y reactiva fuerza si ya existe.
     let existing: Option<i64> = conn
         .query_row(
-            "SELECT id FROM memories WHERE scope = ?1 AND lower(title) = lower(?2) LIMIT 1",
+            "SELECT id FROM memories WHERE scope = ?1 AND lower(title) = lower(?2) AND superseded_by IS NULL LIMIT 1",
             params![scope, title],
             |row| row.get(0),
         )
@@ -174,7 +239,7 @@ pub fn remember_in(
 
     let id = if let Some(eid) = existing {
         conn.execute(
-            "UPDATE memories SET category = ?1, content = ?2, tags = ?3, updated_at_utc = ?4 WHERE id = ?5",
+            "UPDATE memories SET category = ?1, content = ?2, tags = ?3, updated_at_utc = ?4, strength = MIN(1.5, strength + 0.15) WHERE id = ?5",
             params![category, content, tags.trim(), now, eid],
         )
         .map_err(|e| format!("Error actualizando memoria: {e}"))?;
@@ -232,19 +297,20 @@ pub fn recall_in(
         return list_memories_in(db_path, proj_scope.as_deref(), limit);
     };
 
+    let now_utc = chrono::Utc::now().timestamp();
     let mut out = Vec::new();
     let sql = if proj_scope.is_some() {
         "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc
          FROM memories_fts f
          JOIN memories m ON m.id = f.rowid
-         WHERE memories_fts MATCH ?1 AND (m.scope = 'global' OR m.scope = ?2)
+         WHERE memories_fts MATCH ?1 AND m.superseded_by IS NULL AND (m.scope = 'global' OR m.scope = ?2)
          ORDER BY bm25(memories_fts) ASC, m.updated_at_utc DESC
          LIMIT ?3"
     } else {
         "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc
          FROM memories_fts f
          JOIN memories m ON m.id = f.rowid
-         WHERE memories_fts MATCH ?1
+         WHERE memories_fts MATCH ?1 AND m.superseded_by IS NULL
          ORDER BY bm25(memories_fts) ASC, m.updated_at_utc DESC
          LIMIT ?2"
     };
@@ -263,25 +329,27 @@ pub fn recall_in(
         out.push(row);
     }
 
-    // Fusión híbrida RRF: complementa FTS5 BM25 con similitud coseno local (256 dims ES/EN).
+    // Fusión híbrida RRF + decay acotado (0.3×–1.5×) filtrando memorias `superseded`.
     let q_vec = crate::memory_semantic::embed_text(query);
     let mut by_id: std::collections::HashMap<i64, MemoryEntry> =
         out.iter().cloned().map(|m| (m.id, m)).collect();
+    let mut decay_by_id: std::collections::HashMap<i64, f32> = std::collections::HashMap::new();
     let bm25_ids: Vec<i64> = out.iter().map(|m| m.id).collect();
     let cand_sql = if proj_scope.is_some() {
-        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec
+        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec, m.hit_count, m.last_recalled_utc
          FROM memories m LEFT JOIN memory_vectors v ON v.memory_id = m.id
-         WHERE m.scope = 'global' OR m.scope = ?1
+         WHERE m.superseded_by IS NULL AND (m.scope = 'global' OR m.scope = ?1)
          ORDER BY m.updated_at_utc DESC LIMIT 200"
     } else {
-        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec
+        "SELECT m.id, m.scope, m.category, m.title, m.content, m.tags, m.updated_at_utc, v.vec, m.hit_count, m.last_recalled_utc
          FROM memories m LEFT JOIN memory_vectors v ON v.memory_id = m.id
+         WHERE m.superseded_by IS NULL
          ORDER BY m.updated_at_utc DESC LIMIT 200"
     };
     let mut sem_scored: Vec<(i64, f32)> = Vec::new();
     if let Ok(mut cstmt) = conn.prepare(cand_sql) {
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Option<Vec<u8>>)> {
-            Ok((map_memory_row(row)?, row.get(7)?))
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(MemoryEntry, Option<Vec<u8>>, i64, i64)> {
+            Ok((map_memory_row(row)?, row.get(7)?, row.get(8)?, row.get(9)?))
         };
         let iter = if let Some(ref ps) = proj_scope {
             cstmt.query_map(params![ps], map_row)
@@ -289,7 +357,14 @@ pub fn recall_in(
             cstmt.query_map([], map_row)
         };
         if let Ok(mapped) = iter {
-            for (entry, blob) in mapped.flatten() {
+            for (entry, blob, hit_count, last_recalled) in mapped.flatten() {
+                let decay = compute_decay_multiplier(
+                    entry.updated_at_utc,
+                    last_recalled,
+                    hit_count,
+                    now_utc,
+                );
+                decay_by_id.insert(entry.id, decay);
                 let ev = match blob {
                     Some(b) if !b.is_empty() => crate::memory_semantic::decode_vec(&b),
                     _ => crate::memory_semantic::embed_text(&format!(
@@ -299,22 +374,44 @@ pub fn recall_in(
                 };
                 let sim = crate::memory_semantic::cosine_similarity(&q_vec, &ev);
                 if sim >= 0.22 {
-                    sem_scored.push((entry.id, sim));
+                    sem_scored.push((entry.id, sim * decay));
                     by_id.entry(entry.id).or_insert(entry);
                 }
             }
         }
     }
-    if sem_scored.is_empty() {
-        return Ok(out);
+    let final_entries: Vec<MemoryEntry> = if sem_scored.is_empty() {
+        out.sort_by(|a, b| {
+            let da = decay_by_id.get(&a.id).copied().unwrap_or(1.0);
+            let db = decay_by_id.get(&b.id).copied().unwrap_or(1.0);
+            db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        out
+    } else {
+        sem_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let sem_ids: Vec<i64> = sem_scored.into_iter().map(|(id, _)| id).collect();
+        let fused_ids = crate::memory_semantic::rrf_fuse(&bm25_ids, &sem_ids, limit.clamp(1, 50));
+        let mut ranked: Vec<(f32, MemoryEntry)> = fused_ids
+            .into_iter()
+            .enumerate()
+            .filter_map(|(rank, id)| {
+                let entry = by_id.remove(&id)?;
+                let decay = decay_by_id.get(&id).copied().unwrap_or(1.0);
+                let score = (1.0 / (rank as f32 + 1.0)) * decay;
+                Some((score, entry))
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.into_iter().map(|(_, e)| e).collect()
+    };
+
+    for m in final_entries.iter().take(3) {
+        let _ = conn.execute(
+            "UPDATE memories SET hit_count = hit_count + 1, last_recalled_utc = ?1 WHERE id = ?2",
+            params![now_utc, m.id],
+        );
     }
-    sem_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let sem_ids: Vec<i64> = sem_scored.into_iter().map(|(id, _)| id).collect();
-    let fused_ids = crate::memory_semantic::rrf_fuse(&bm25_ids, &sem_ids, limit.clamp(1, 50));
-    Ok(fused_ids
-        .into_iter()
-        .filter_map(|id| by_id.remove(&id))
-        .collect())
+    Ok(final_entries)
 }
 
 pub fn search_code_semantic(
@@ -347,7 +444,7 @@ pub fn list_memories_in(
         let mut stmt = conn
             .prepare(
                 "SELECT id, scope, category, title, content, tags, updated_at_utc
-                 FROM memories WHERE scope = 'global' OR scope = ?1
+                 FROM memories WHERE superseded_by IS NULL AND (scope = 'global' OR scope = ?1)
                  ORDER BY updated_at_utc DESC LIMIT ?2",
             )
             .map_err(|e| e.to_string())?;
@@ -361,7 +458,8 @@ pub fn list_memories_in(
         let mut stmt = conn
             .prepare(
                 "SELECT id, scope, category, title, content, tags, updated_at_utc
-                 FROM memories ORDER BY updated_at_utc DESC LIMIT ?1",
+                 FROM memories WHERE superseded_by IS NULL
+                 ORDER BY updated_at_utc DESC LIMIT ?1",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -403,11 +501,12 @@ pub fn format_prompt_context(
     if items.is_empty() {
         return String::new();
     }
-    let mut out = String::from("[Cockpit Memory (SQLite FTS5)]\n");
+    let budget = max_chars.clamp(256, 4_500);
+    let mut out = String::from("[Cockpit Memory (SQLite FTS5 + ACE Decay)]\n");
     for m in items {
         let tag = if m.scope == "global" { "global" } else { "project" };
         let line = format!("- [{tag}/{}] {}: {}\n", m.category, m.title, m.content);
-        if out.len() + line.len() > max_chars.max(256) {
+        if out.len() + line.len() > budget {
             break;
         }
         out.push_str(&line);
@@ -618,6 +717,49 @@ mod tests {
         assert!(
             hits.iter().any(|m| m.id == entry.id),
             "expected conceptual hybrid match, got={hits:?}"
+        );
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn ace_decay_multiplier_and_supersession_prevent_stale_memory_injection() {
+        let now = chrono::Utc::now().timestamp();
+        let fresh = compute_decay_multiplier(now, now, 5, now);
+        let stale = compute_decay_multiplier(now - 365 * 86_400, 0, 0, now);
+        assert!(fresh >= 1.2 && fresh <= 1.5, "fresh={fresh}");
+        assert!((stale - 0.30).abs() < 0.05, "stale={stale}");
+
+        let tmp = std::env::temp_dir().join(format!(
+            "cockpit_ace_supersede_{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let old = remember_in(
+            &tmp,
+            "global",
+            "rule",
+            "Legacy Blender Engine",
+            "Usar BLENDER_EEVEE en Blender 3.6.",
+            "blender",
+        )
+        .unwrap();
+        let newer = remember_in(
+            &tmp,
+            "global",
+            "rule",
+            "Modern Blender Engine",
+            "Usar BLENDER_EEVEE_NEXT en Blender 5.x.",
+            "blender",
+        )
+        .unwrap();
+        assert!(supersede_in(&tmp, old.id, Some(newer.id)).unwrap());
+        assert!(reinforce_in(&tmp, newer.id).unwrap());
+
+        let hits = recall_in(&tmp, "Blender BLENDER_EEVEE", None, 10).unwrap();
+        assert!(hits.iter().any(|m| m.id == newer.id));
+        assert!(
+            !hits.iter().any(|m| m.id == old.id),
+            "La memoria superseded nunca debe volver a inyectarse"
         );
         let _ = std::fs::remove_file(&tmp);
     }

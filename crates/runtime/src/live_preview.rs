@@ -60,7 +60,7 @@ pub fn scan_local_preview_targets(project_root: &Path, extra_urls: &[String]) ->
     for rel in ["index.html", "web/index.html", "public/index.html", "dist/index.html"] {
         let candidate = project_root.join(rel);
         if candidate.is_file() {
-            let url = format!("file:///{}", candidate.to_string_lossy().replace('\\', "/"));
+            let url = crate::attachments::path_to_file_uri(&candidate);
             targets.push(PreviewTarget {
                 label: rel.to_string(),
                 url,

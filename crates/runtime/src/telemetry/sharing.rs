@@ -33,6 +33,7 @@ use super::types::TelemetryEvent;
 
 const PRIVACY_FILE: &str = "telemetry_privacy.json";
 const UPLOAD_INTERVAL_SECS: i64 = 24 * 3600;
+const CRASH_UPLOAD_INTERVAL_SECS: i64 = 15 * 60;
 const SCHEMA_VERSION: u8 = 2;
 
 /// Instantánea compacta de totales ya enviados por modelo para calcular solo el delta nuevo.
@@ -688,7 +689,13 @@ pub fn upload_if_due(features_used: &[String], force: bool) -> Result<TelemetryU
         });
     }
     let now = chrono::Utc::now().timestamp();
-    if !force && now.saturating_sub(priv_cfg.last_sent_at) < UPLOAD_INTERVAL_SECS {
+    let elapsed = now.saturating_sub(priv_cfg.last_sent_at);
+    let min_interval = if priv_cfg.share_crash_reports {
+        CRASH_UPLOAD_INTERVAL_SECS
+    } else {
+        UPLOAD_INTERVAL_SECS
+    };
+    if !force && elapsed < min_interval {
         return Ok(TelemetryUploadResult {
             crashes_sent: 0,
             usage_sent: false,
@@ -719,6 +726,17 @@ pub fn upload_if_due(features_used: &[String], force: bool) -> Result<TelemetryU
         });
     };
 
+    // Si todavía no pasan 24h desde el último envío y no hay crashes nuevos, omitimos el envío
+    // para que las métricas de uso sigan saliendo 1 vez/día mientras los crashes llegan en ~15 min.
+    if !force && elapsed < UPLOAD_INTERVAL_SECS && payload.cr.is_empty() {
+        return Ok(TelemetryUploadResult {
+            crashes_sent: 0,
+            usage_sent: false,
+            bytes_sent: 0,
+            skipped_empty: true,
+        });
+    }
+
     // Si solo crashes está activado y no hay crashes nuevos, o si ya enviamos antes y no hay
     // ningún delta de actividad en modo automático, evitamos gasto innecesario de red/BD.
     if !force && priv_cfg.last_sent_at > 0 && !payload.has_activity_delta() && !priv_cfg.share_usage_metrics {
@@ -745,6 +763,109 @@ pub fn upload_if_due(features_used: &[String], force: bool) -> Result<TelemetryU
         bytes_sent,
         skipped_empty: false,
     })
+}
+
+/// Solicitud sanitizada de reporte directo de bug desde el modal `Ctrl+Shift+E` -> `public.bug_reports`.
+#[derive(Debug, Clone, Default)]
+pub struct UserBugReportRequest {
+    pub reporter_note: String,
+    pub summary: String,
+    pub report_text: String,
+    pub crash_log: Option<String>,
+    pub engine: String,
+    pub model: String,
+    pub category: String,
+}
+
+fn clip_str(raw: &str, max_chars: usize) -> String {
+    raw.trim().chars().take(max_chars).collect()
+}
+
+/// Construye el JSON redactado de secretos listo para `POST /rest/v1/bug_reports`.
+pub fn build_bug_report_body(
+    req: &UserBugReportRequest,
+    install_id: &str,
+) -> Result<serde_json::Value, String> {
+    let note = clip_str(&diagnostics::redact_secrets(&req.reporter_note), 2_000);
+    let summary = clip_str(&diagnostics::redact_secrets(&req.summary), 240);
+    let report = clip_str(&diagnostics::redact_secrets(&req.report_text), 24_000);
+    let crash = req
+        .crash_log
+        .as_deref()
+        .map(|s| clip_str(&diagnostics::redact_secrets(s), 8_000))
+        .unwrap_or_default();
+    if note.is_empty() && report.is_empty() && crash.is_empty() {
+        return Err("Escribe una breve nota o selecciona un error antes de enviar.".into());
+    }
+    let effective_summary = if !summary.is_empty() {
+        summary
+    } else if !note.is_empty() {
+        clip_str(&note, 180)
+    } else {
+        "Reporte de error desde Cockpit".into()
+    };
+    let cat = safe_short_tag(&req.category, 32);
+    let category = if cat.is_empty() {
+        "user".to_string()
+    } else {
+        cat
+    };
+    Ok(serde_json::json!({
+        "install_hash": install_hash(install_id),
+        "app_version": env!("CARGO_PKG_VERSION").chars().take(24).collect::<String>(),
+        "os": compact_os_tag(),
+        "arch": compact_arch_tag(),
+        "engine": safe_short_tag(&req.engine, 32),
+        "model": safe_short_tag(&req.model, 80),
+        "category": category,
+        "reporter_note": note,
+        "summary": effective_summary,
+        "report_text": report,
+        "crash_log": crash,
+        "status": "open",
+    }))
+}
+
+/// Envía un reporte de bug redactado directamente a `public.bug_reports` en Supabase.
+/// Permite disparar notificaciones instantáneas mediante Database Webhook en Supabase.
+pub fn submit_bug_report(req: &UserBugReportRequest) -> Result<usize, String> {
+    let sb = cloud_session::load_supabase_config();
+    if !sb.is_configured() {
+        return Err(
+            "Supabase no está configurado en este equipo. Configúralo en Perfil › Sesión Cockpit o usa «Copiar compacto»."
+                .into(),
+        );
+    }
+    let priv_cfg = load_privacy_config();
+    let body_val = build_bug_report_body(req, &priv_cfg.install_id)?;
+    let body = serde_json::to_string(&body_val).map_err(|e| e.to_string())?;
+    let bytes = body.len();
+    let url = format!("{}/rest/v1/bug_reports", sb.normalized_url());
+    let headers = [
+        ("apikey", sb.publishable_key.as_str()),
+        ("Prefer", "return=minimal"),
+    ];
+    let http_req = HttpRequest {
+        method: "POST",
+        url: &url,
+        headers: &headers,
+        body: Some(body.as_bytes()),
+        content_type: Some("application/json"),
+        timeout_secs: 12,
+        connect_timeout_secs: 4,
+        max_bytes: 8 * 1024,
+        allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+        proxy: None,
+    };
+    let resp = http_send(&http_req)?;
+    if !(200..300).contains(&resp.status) {
+        return Err(format!(
+            "Supabase bug_reports HTTP {}: {} (verifica haber aplicado la migración 20261207000001_user_bug_reports.sql)",
+            resp.status,
+            resp.text_lossy()
+        ));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -906,5 +1027,27 @@ mod tests {
         assert_eq!(third.mt[0].3, 400);
         assert_eq!(third.mt[0].4, 800);
         assert_eq!(third.mt[0].5, 1);
+    }
+
+    #[test]
+    fn bug_report_body_redacts_secrets_and_rejects_empty() {
+        let empty = UserBugReportRequest::default();
+        assert!(build_bug_report_body(&empty, "install-abc12345").is_err());
+
+        let req = UserBugReportRequest {
+            reporter_note: "Falló con clave sk-proj-supersecretkey123456789012".into(),
+            summary: "Error de imagen".into(),
+            report_text: "Authorization: Bearer my-secret-token-value-9999".into(),
+            crash_log: Some("PANIC at main.rs".into()),
+            engine: "AGY".into(),
+            model: "Gemini 4 Neon".into(),
+            category: "agent".into(),
+        };
+        let body = build_bug_report_body(&req, "install-abc12345").unwrap();
+        let json = body.to_string();
+        assert_eq!(body["status"], "open");
+        assert_eq!(body["engine"], "AGY");
+        assert!(!json.contains("supersecretkey"));
+        assert!(!json.contains("my-secret-token-value"));
     }
 }

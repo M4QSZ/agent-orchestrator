@@ -58,6 +58,11 @@ fn compaction_keeps_constraints_evidence_and_full_new_request() {
 
 #[test]
 fn hot_cache_is_preserved_except_near_the_context_limit() {
+    assert_eq!(rebase_reason([(1_000, 45_000); 2], Some(100_000)), None);
+    assert_eq!(
+        rebase_reason([(1_100, 60_000); 2], Some(100_000)),
+        Some(RebaseReason::NearWindow)
+    );
     assert_eq!(
         rebase_reason([(1_100, 88_000); 2], Some(100_000)),
         Some(RebaseReason::NearWindow)
@@ -270,5 +275,144 @@ fn rebase_handoff_relativizes_paths_drops_stale_errors_and_avoids_duplicate_next
     assert!(
         cap.combine("aplica los cambios".into())
             .ends_with("aplica los cambios")
+    );
+}
+
+#[test]
+fn compaction_profile_resolves_families_thresholds_and_min_floor() {
+    use orchestrator_core::AgentKind;
+
+    let claude = CompactionProfile::for_model(AgentKind::ClaudeCode, "claude-opus-5-5", "Opus 5.5");
+    assert_eq!(claude.family, ModelFamily::Claude);
+    assert_eq!(claude.near_window_threshold(Some(200_000)), 56_000);
+    assert!((claude.cache_read_ratio - 0.10).abs() < f64::EPSILON);
+
+    let claude_via_agy = CompactionProfile::for_model(
+        AgentKind::Antigravity,
+        "claude-sonnet-5-5",
+        "Claude Sonnet 5.5",
+    );
+    assert_eq!(claude_via_agy.family, ModelFamily::Claude);
+
+    let codex = CompactionProfile::for_model(AgentKind::CodexCli, "gpt-6.2-sol", "GPT-6.2 Sol");
+    assert_eq!(codex.family, ModelFamily::GptCodex);
+    assert_eq!(codex.near_window_threshold(Some(256_000)), 72_000);
+
+    let gemini =
+        CompactionProfile::for_model(AgentKind::Antigravity, "gemini-4-neon", "Gemini 4 Neon");
+    assert_eq!(gemini.family, ModelFamily::Gemini);
+    assert_eq!(gemini.near_window_threshold(Some(1_000_000)), 112_000);
+    assert!((gemini.cache_read_ratio - 0.05).abs() < f64::EPSILON);
+
+    let deepseek = CompactionProfile::for_model(
+        AgentKind::OpenCode,
+        "opencode/deepseek-v4.1-flash-free",
+        "DeepSeek V4.1 Flash",
+    );
+    assert_eq!(deepseek.family, ModelFamily::FrontierOpenWeight);
+    assert_eq!(deepseek.near_window_threshold(Some(128_000)), 40_000);
+    assert!(deepseek.rich_handoff);
+
+    let qwen = CompactionProfile::for_model(
+        AgentKind::OpenCode,
+        "ollama/qwen3-coder-32b",
+        "Qwen 3 Coder",
+    );
+    assert_eq!(qwen.family, ModelFamily::OpenWeightLocal);
+    // 50% de 32K sería 16K, pero el piso >=24K evita el colapso de Qwen en 16K (arXiv:2611.05306).
+    assert_eq!(qwen.near_window_threshold(Some(32_000)), 24_000);
+    assert_eq!(qwen.near_window_threshold(Some(128_000)), 36_000);
+    assert!(qwen.handoff_bytes > claude.handoff_bytes);
+}
+
+#[test]
+fn profile_rebase_respects_family_caps_and_cache_ratios() {
+    let claude = CompactionProfile::for_family(ModelFamily::Claude);
+    let gemini = CompactionProfile::for_family(ModelFamily::Gemini);
+    let qwen = CompactionProfile::for_family(ModelFamily::OpenWeightLocal);
+
+    // 58K totales: dispara NearWindow en Claude (cap 56K), pero preserva caché caliente en Gemini (cap 112K).
+    assert_eq!(
+        rebase_reason_with_profile([(2_000, 56_000); 2], Some(200_000), claude),
+        Some(RebaseReason::NearWindow)
+    );
+    assert_eq!(
+        rebase_reason_with_profile([(2_000, 56_000); 2], Some(1_000_000), gemini),
+        None
+    );
+    assert_eq!(
+        rebase_reason_with_profile([(2_000, 112_000); 2], Some(1_000_000), gemini),
+        Some(RebaseReason::NearWindow)
+    );
+    // Qwen nunca compacta por debajo del piso de 24K.
+    assert_eq!(
+        rebase_reason_with_profile([(15_000, 5_000); 2], Some(32_000), qwen),
+        None
+    );
+    assert_eq!(
+        rebase_reason_with_profile([(14_000, 22_000); 2], Some(128_000), qwen),
+        Some(RebaseReason::NearWindow)
+    );
+}
+
+#[test]
+fn open_weight_handoff_is_richer_and_reversible_snapshot_is_referenced() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let long_reply = "Detalle técnico clave sobre el refactor del router y locks WAL. ".repeat(40);
+    let prev_reply = "Implementación previa de métricas de caché y validaciones. ".repeat(30);
+    let history = [
+        user("Objetivo inicial: migrar compactación a perfiles por familia"),
+        user("Nunca rompas compatibilidad con Windows sin ventana cmd"),
+        user("Siempre guarda snapshot antes de compactar"),
+        HistoryTurn {
+            user: false,
+            text: &prev_reply,
+            error: None,
+            edited_file: Some("crates/runtime/src/compact_context/profile.rs"),
+        },
+        user("Revisa también handoff para Qwen"),
+        user("Añade tests unitarios completos"),
+        HistoryTurn {
+            user: false,
+            text: &long_reply,
+            error: None,
+            edited_file: Some("crates/runtime/src/compact_context/handoff.rs"),
+        },
+    ];
+
+    let snap = write_pre_compact_snapshot_in(tmp.path(), "42", "Compaction PR", None, &history)
+        .expect("snapshot written");
+    let snap_content = std::fs::read_to_string(&snap).expect("read snapshot");
+    assert!(snap_content.contains("Cockpit Pre-Compaction Transcript"));
+    assert!(snap_content.contains("Nunca rompas compatibilidad"));
+    assert!(snap_content.contains(long_reply.trim()));
+
+    let claude = CompactionProfile::for_family(ModelFamily::Claude);
+    let qwen = CompactionProfile::for_family(ModelFamily::OpenWeightLocal);
+
+    let cap_claude = build_rebase_handoff_with_profile(
+        &history,
+        &["crates/runtime/src/compact_context/handoff.rs"],
+        "continúa",
+        None,
+        claude,
+        Some(&snap),
+    );
+    let cap_qwen = build_rebase_handoff_with_profile(
+        &history,
+        &["crates/runtime/src/compact_context/handoff.rs"],
+        "continúa",
+        None,
+        qwen,
+        Some(&snap),
+    );
+
+    assert!(cap_claude.text.contains("TRANSCRIPT: "));
+    assert!(cap_qwen.text.contains("TRANSCRIPT: "));
+    assert!(
+        cap_qwen.text.len() > cap_claude.text.len(),
+        "open-weight handoff should preserve richer context ({} vs {})",
+        cap_qwen.text.len(),
+        cap_claude.text.len()
     );
 }

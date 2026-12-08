@@ -257,7 +257,7 @@ pub fn open_for_drag(pptx_path: &Path, open_browser: bool) -> Result<OpenForDrag
         {
             // Linux: intenta resaltar el archivo exacto vía freedesktop FileManager1 (Nautilus/Dolphin/Thunar),
             // y cae limpiamente a `xdg-open <carpeta>` si DBus no está disponible.
-            let file_uri = format!("file://{}", clean_path.replace(' ', "%20"));
+            let file_uri = crate::attachments::path_to_file_uri(&abs);
             let dbus_ok = Command::new("dbus-send")
                 .args([
                     "--session",

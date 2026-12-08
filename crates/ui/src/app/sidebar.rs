@@ -206,6 +206,65 @@ impl AgentCockpitApp {
                         let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
                         let has_pinned = !pinned_threads.is_empty();
                         let show_projects = !self.simple_mode;
+                        let err_col = gpui::rgb_to_hsla(pal.err);
+                        let warn_col = gpui::rgb_to_hsla(pal.warn);
+                        let ok_col = gpui::rgb_to_hsla(pal.ok);
+                        let primary_col = cx.theme().primary;
+                        let fg_col = cx.theme().foreground;
+                        let has_pending_approval = !self.pending_approvals.is_empty();
+
+                        // Attention Inbox: surface threads needing action first (Error > Needs you > Working/Queued)
+                        let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
+                        for th in &self.threads {
+                            let is_cur = self.active_thread == Some(th.id);
+                            let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
+                            let is_err = last_ai.is_some_and(|t| {
+                                t.status == AgentStatus::Error || t.error_text.is_some()
+                            });
+                            let running = th.is_running();
+                            let queued = th.queued_prompts.len();
+                            if is_err {
+                                attention_items.push((
+                                    0,
+                                    th.id,
+                                    th.title.clone(),
+                                    crate::i18n::tr(lang, "Error", "Error").into(),
+                                    err_col,
+                                ));
+                            } else if let Some(ref attn) = th.needs_attention {
+                                let tag = if attn.to_ascii_lowercase().contains("permis")
+                                    || attn.to_ascii_lowercase().contains("aprob")
+                                {
+                                    crate::i18n::tr(lang, "Need you", "Permiso").into()
+                                } else {
+                                    crate::i18n::tr(lang, "Done", "Listo").into()
+                                };
+                                let dot = if tag == "Listo" || tag == "Done" { ok_col } else { warn_col };
+                                attention_items.push((1, th.id, th.title.clone(), tag, dot));
+                            } else if running && (!is_cur || self.threads.len() > 1) {
+                                attention_items.push((
+                                    2,
+                                    th.id,
+                                    th.title.clone(),
+                                    crate::i18n::tr(lang, "Working", "En curso").into(),
+                                    primary_col,
+                                ));
+                            } else if queued > 0 {
+                                attention_items.push((
+                                    3,
+                                    th.id,
+                                    th.title.clone(),
+                                    format!("{} {}", queued, crate::i18n::tr(lang, "queued", "cola")),
+                                    warn_col,
+                                ));
+                            }
+                        }
+                        attention_items.sort_by_key(|x| x.0);
+                        let attention_total = attention_items.len() + usize::from(has_pending_approval);
+                        let show_attention = attention_total > 0;
+                        let pill_bg = pal.pill_bg;
+                        let pill_border = pal.hairline;
+
                         div()
                             .id("threads-scroll-list")
                             .flex_1()
@@ -216,6 +275,144 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .gap(px(10.))
+                                    // Section 0: Attention Inbox (auto-surfaces Error / Need you / Working / Done)
+                                    .when(show_attention, |col| {
+                                        col.child(
+                                            v_flex()
+                                                .gap(px(2.))
+                                                .p(px(5.))
+                                                .rounded(px(9.))
+                                                .bg(pill_bg)
+                                                .border_1()
+                                                .border_color(pill_border)
+                                                .child(
+                                                    h_flex()
+                                                        .px_1p5()
+                                                        .pb(px(1.))
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(10.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(section_label_col)
+                                                                .child(format!(
+                                                                    "{} ({attention_total})",
+                                                                    crate::i18n::tr(lang, "Attention", "Atención")
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("sidebar-open-triage")
+                                                                .xsmall()
+                                                                .ghost()
+                                                                .label(crate::i18n::tr(lang, "All", "Ver"))
+                                                                .tooltip(crate::i18n::tr(
+                                                                    lang,
+                                                                    "Open Triage Inbox",
+                                                                    "Abrir Bandeja Triage",
+                                                                ))
+                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.active_modal = Some(ActiveModal::TriageInbox);
+                                                                    cx.notify();
+                                                                })),
+                                                        ),
+                                                )
+                                                .when(has_pending_approval, |box_v| {
+                                                    let n_appr = self.pending_approvals.len();
+                                                    box_v.child(
+                                                        h_flex()
+                                                            .id("attn-pending-approval-row")
+                                                            .h(px(26.))
+                                                            .px_1p5()
+                                                            .rounded_md()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .gap_1p5()
+                                                            .cursor_pointer()
+                                                            .hover(move |s| s.bg(row_hover_bg))
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                this.active_modal = None;
+                                                                cx.notify();
+                                                            }))
+                                                            .child(
+                                                                h_flex()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .items_center()
+                                                                    .gap_1p5()
+                                                                    .child(div().size(px(6.5)).rounded_full().flex_shrink_0().bg(warn_col))
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .truncate()
+                                                                            .text_size(px(11.5))
+                                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                                            .text_color(fg_col)
+                                                                            .child(format!(
+                                                                                "{} ({n_appr})",
+                                                                                crate::i18n::tr(
+                                                                                    lang,
+                                                                                    "Pending approval",
+                                                                                    "Aprobación pendiente"
+                                                                                )
+                                                                            )),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .text_size(px(9.5))
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(warn_col)
+                                                                    .child(crate::i18n::tr(lang, "Need you", "Permiso")),
+                                                            ),
+                                                    )
+                                                })
+                                                .children(attention_items.into_iter().take(5).enumerate().map(
+                                                    |(a_ix, (_prio, tid, title, tag, dot_col))| {
+                                                        h_flex()
+                                                            .id(("attn-inbox-row", a_ix))
+                                                            .h(px(26.))
+                                                            .px_1p5()
+                                                            .rounded_md()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .gap_1p5()
+                                                            .cursor_pointer()
+                                                            .hover(move |s| s.bg(row_hover_bg))
+                                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                                this.switch_to_thread(tid, window, cx);
+                                                            }))
+                                                            .child(
+                                                                h_flex()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .items_center()
+                                                                    .gap_1p5()
+                                                                    .child(div().size(px(6.5)).rounded_full().flex_shrink_0().bg(dot_col))
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .truncate()
+                                                                            .text_size(px(11.5))
+                                                                            .text_color(fg_col)
+                                                                            .child(title),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .text_size(px(9.5))
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_color(dot_col)
+                                                                    .child(tag),
+                                                            )
+                                                    },
+                                                )),
+                                        )
+                                    })
                                     // Section 1: Fijados (sencillo)
                                     .when(has_pinned, |col| {
                                         col.child(

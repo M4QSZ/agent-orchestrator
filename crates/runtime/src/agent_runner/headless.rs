@@ -527,6 +527,9 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
             );
         }
     }
+    for (k, v) in crate::colab_runner::active_llm_env_for_model(spec.kind, spec.model.as_deref()) {
+        cmd.env(k, v);
+    }
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }

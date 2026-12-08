@@ -204,12 +204,8 @@ impl Remote {
                 .find_map(|kv| kv.strip_prefix("path="))
                 .map(percent_decode_simple)
                 .unwrap_or_default();
-            let clean_path = raw_path
-                .trim()
-                .strip_prefix("file:///")
-                .or_else(|| raw_path.trim().strip_prefix("file://"))
-                .unwrap_or(raw_path.trim());
-            let pb = std::path::PathBuf::from(clean_path);
+            let clean_path = crate::attachments::strip_file_uri(&raw_path);
+            let pb = std::path::PathBuf::from(&clean_path);
             if pb.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
                 return Some(reply(StatusCode::FORBIDDEN, json!({"error":"ruta no permitida"})));
             }
@@ -226,17 +222,45 @@ impl Remote {
                 "bmp" => "image/bmp",
                 _ => return Some(reply(StatusCode::FORBIDDEN, json!({"error":"solo imágenes permitidas"}))),
             };
+            let download_mode = query
+                .split('&')
+                .any(|kv| kv == "download=1" || kv == "download=true");
             let Ok(canon) = std::fs::canonicalize(&pb) else {
                 return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
             };
-            let in_allowed_root = [app_data_dir(), std::env::temp_dir()]
+            let mut allowed_roots = vec![app_data_dir(), std::env::temp_dir()];
+            if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes) {
+                for key in ["projects", "threads"] {
+                    if let Some(arr) = snap_val.get(key).and_then(Value::as_array) {
+                        for item in arr {
+                            if let Some(pp) = item
+                                .get("path")
+                                .or_else(|| item.get("project_path"))
+                                .and_then(Value::as_str)
+                            {
+                                allowed_roots.push(std::path::PathBuf::from(pp));
+                            }
+                        }
+                    }
+                }
+            }
+            let in_allowed_root = allowed_roots
                 .into_iter()
                 .filter_map(|root| std::fs::canonicalize(root).ok())
                 .any(|root| canon.starts_with(&root));
             let referenced_in_chat = !clean_path.is_empty()
                 && std::str::from_utf8(&snapshot_bytes).is_ok_and(|snap| {
                     let normalized = clean_path.replace('\\', "/");
-                    snap.contains(clean_path) || snap.contains(&normalized)
+                    let json_escaped = clean_path.replace('\\', "\\\\");
+                    let canon_str = canon.to_string_lossy();
+                    let canon_norm = canon_str.replace('\\', "/");
+                    let canon_esc = canon_str.replace('\\', "\\\\");
+                    snap.contains(clean_path.as_str())
+                        || snap.contains(&normalized)
+                        || snap.contains(&json_escaped)
+                        || snap.contains(canon_str.as_ref())
+                        || snap.contains(&canon_norm)
+                        || snap.contains(&canon_esc)
                 });
             if !in_allowed_root && !referenced_in_chat {
                 return Some(reply(
@@ -247,18 +271,30 @@ impl Remote {
             let Ok(meta) = std::fs::metadata(&canon) else {
                 return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
             };
-            if !meta.is_file() || meta.len() > 10 * 1024 * 1024 {
-                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande"})));
+            if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
+                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande (máx 25 MB)"})));
             }
             let Ok(bytes) = std::fs::read(&canon) else {
                 return Some(reply(StatusCode::NOT_FOUND, json!({"error":"no se pudo leer"})));
             };
+            let mut builder = Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", mime)
+                .header("cache-control", "private, max-age=300")
+                .header("x-content-type-options", "nosniff");
+            if download_mode {
+                let fname = canon
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("imagen.png")
+                    .replace('"', "");
+                builder = builder.header(
+                    "content-disposition",
+                    format!("attachment; filename=\"{fname}\""),
+                );
+            }
             return Some(
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", mime)
-                    .header("cache-control", "private, max-age=300")
-                    .header("x-content-type-options", "nosniff")
+                builder
                     .body(Full::new(Bytes::from(bytes)))
                     .expect("static headers"),
             );

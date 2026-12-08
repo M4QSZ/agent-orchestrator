@@ -23,7 +23,8 @@ pub use audits_watch::{
     WatchReadResult, build_perf_memory_check_luau, build_ui_audit_luau, build_watchlist_read_luau,
     build_watchlist_write_luau, format_perf_report, format_ui_audit_report,
     format_watchlist_prompt_snippet, parse_perf_output, parse_ui_audit_output,
-    parse_watchlist_read_output, refresh_watchlist_batch, run_live_perf_check, run_live_ui_audit,
+    parse_watchlist_read_output, refresh_watchlist_batch, run_live_gui_snapshot,
+    run_live_perf_check, run_live_scene_snapshot, run_live_ui_audit, run_live_ui_style,
     write_watchlist_item,
 };
 pub use direct_edit::{

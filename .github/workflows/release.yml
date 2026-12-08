@@ -29,6 +29,8 @@ jobs:
           COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
           COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
           COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
+          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
+          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --release -p orchestrator-ui
 
       - name: Package Cockpit portable zip (Windows)
@@ -85,6 +87,8 @@ jobs:
           COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
           COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
           COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
+          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
+          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --release -p orchestrator-ui
 
       - name: Package Cockpit tarball (Linux)
@@ -128,6 +132,8 @@ jobs:
           COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
           COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
           COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
+          COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
+          COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
         run: cargo build --release -p orchestrator-ui
 
       - name: Package Cockpit app, DMG, and tarball (macOS)
