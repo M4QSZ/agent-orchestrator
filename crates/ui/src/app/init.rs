@@ -443,6 +443,8 @@ impl AgentCockpitApp {
             native_browser_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             native_browser_poll_task: None,
             native_browser_initial_url: native_browser::DEFAULT_HOME_URL.to_string(),
+            #[cfg(target_os = "linux")]
+            cdp_pending_navigation: None,
             browser_url_input,
             _browser_url_sub,
             browser_type_input,
@@ -627,6 +629,7 @@ impl AgentCockpitApp {
             profile_name_input,
             profile_email_input,
             profile_notice: None,
+            profile_section: ProfileSection::Identity,
             license_state,
             license_key_input,
             license_busy: false,

@@ -18,6 +18,49 @@ use orchestrator_runtime::cdp_browser::{
 use orchestrator_runtime::live_preview::{PreviewKind, PreviewTarget};
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn chat_markdown_view(
+        state: &Entity<TextViewState>,
+        cx: &Context<Self>,
+    ) -> TextView {
+        let open = Self::chat_link_opener(cx);
+        TextView::new(state).on_link_click(move |url, event, window, cx| {
+            let activate = match event {
+                gpui::ClickEvent::Mouse(click) => {
+                    matches!(click.up.button, gpui::MouseButton::Left | gpui::MouseButton::Middle)
+                }
+                gpui::ClickEvent::Keyboard(_) => true,
+                gpui::ClickEvent::Touch(click) => !click.long_press,
+            };
+            if activate {
+                open(url, window, cx);
+            }
+        })
+    }
+
+    pub(in crate::app) fn chat_link_opener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&str, &mut Window, &mut gpui::App) + Clone + Send + Sync + 'static {
+        let view = cx.weak_entity();
+        move |target, window, cx| {
+            let _ = view.update(cx, |this, cx| this.open_chat_link(target, window, cx));
+        }
+    }
+
+    fn open_chat_link(
+        &mut self,
+        target: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(url) = url::Url::parse(target)
+            && matches!(url.scheme(), "http" | "https")
+        {
+            self.open_url_in_native_browser(url.into(), window, cx);
+        } else {
+            cx.open_url(target);
+        }
+    }
+
     pub(in crate::app) fn open_preview_panel(&mut self, cx: &mut Context<Self>) {
         if self.right_panel_open && self.right_panel_preview_open {
             self.close_preview_panel(cx);
@@ -38,7 +81,10 @@ impl AgentCockpitApp {
         }
         self.refresh_preview_targets(cx);
         match self.preview_tab {
-            PreviewTab::NativeBrowser => self.start_native_browser_poll(cx),
+            PreviewTab::NativeBrowser => {
+                self.native_browser.retry_initial_tab();
+                self.start_native_browser_poll(cx);
+            }
             PreviewTab::ChromeCdp => self.refresh_cdp_pages(cfg!(target_os = "linux"), cx),
             PreviewTab::LocalApps => {}
         }
@@ -72,25 +118,66 @@ impl AgentCockpitApp {
             && self.sidebar_drag_preview.is_none()
     }
 
-    pub(in crate::app) fn sync_native_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn sync_native_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !NativeBrowserHost::is_supported() {
             return;
         }
         let visible = self.native_browser_should_be_visible();
         let bounds = self.native_browser_bounds.lock().ok().and_then(|g| *g);
-        let initial_url = self.native_browser_initial_url.clone();
-        let sync = self.native_browser.sync(window, bounds, visible, &initial_url);
-        if let Some(err) = sync.error {
-            self.preview_notice = Some(err);
-        }
+        let sync = self
+            .native_browser
+            .sync(bounds, visible, &self.native_browser_initial_url);
         if let Some(next_url) = sync.active_url_changed {
-            let url_input = self.browser_url_input.clone();
-            url_input.update(cx, |input, cx| {
-                if !input.focus_handle(cx).is_focused(window) {
-                    input.set_value(next_url, window, cx);
-                }
-            });
+            self.update_native_browser_address(next_url, window, cx);
         }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(tab) = sync.tab_to_build {
+            let weak = cx.weak_entity();
+            window
+                .spawn(cx, async move |cx| {
+                    let Some(completed) = tab.build(cx) else {
+                        return;
+                    };
+                    let _ = cx.update(|window, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            let result = this
+                                .native_browser
+                                .finish_tab_build(completed, &this.native_browser_initial_url);
+                            if this.right_panel_open
+                                && this.right_panel_preview_open
+                                && this.preview_tab == PreviewTab::NativeBrowser
+                            {
+                                match result {
+                                    Ok(url) => {
+                                        this.preview_notice = None;
+                                        this.update_native_browser_address(url, window, cx);
+                                    }
+                                    Err(error) => this.preview_notice = Some(error),
+                                }
+                                cx.notify();
+                            }
+                        });
+                    });
+                })
+                .detach();
+        }
+    }
+
+    fn update_native_browser_address(
+        &self,
+        url: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser_url_input.update(cx, |input, cx| {
+            if !input.focus_handle(cx).is_focused(window) {
+                input.set_value(url, window, cx);
+            }
+        });
     }
 
     fn start_native_browser_poll(&mut self, cx: &mut Context<Self>) {
@@ -161,7 +248,7 @@ impl AgentCockpitApp {
                 && sess.is_alive()
             {
                 sess.send(CdpCommand::Navigate(normalized));
-            } else {
+            } else if self.cdp_pending_navigation.replace(normalized).is_none() {
                 self.refresh_cdp_pages(true, cx);
             }
             cx.notify();
@@ -171,6 +258,7 @@ impl AgentCockpitApp {
         {
             self.preview_tab = PreviewTab::NativeBrowser;
             self.stop_cdp_session();
+            self.native_browser.retry_initial_tab();
             self.native_browser_initial_url = normalized.clone();
             self.browser_url_input.update(cx, |input, cx| {
                 input.set_value(normalized.clone(), window, cx);
@@ -266,8 +354,24 @@ impl AgentCockpitApp {
                         if needs_connect && let Some(p) = first {
                             this.connect_cdp_page(p, cx);
                         }
+                        #[cfg(target_os = "linux")]
+                        if let Some(url) = this.cdp_pending_navigation.take()
+                            && this.right_panel_open
+                            && this.right_panel_preview_open
+                            && this.preview_tab == PreviewTab::ChromeCdp
+                        {
+                            if let Some(ref session) = this.cdp_session {
+                                session.send(CdpCommand::Navigate(url));
+                            } else if this.preview_notice.is_none() {
+                                this.preview_notice = Some("No hay una pestaña del navegador conectada.".into());
+                            }
+                        }
                     }
                     Err(e) => {
+                        #[cfg(target_os = "linux")]
+                        {
+                            this.cdp_pending_navigation = None;
+                        }
                         this.cdp_pages.clear();
                         this.preview_notice = Some(e);
                     }
@@ -621,6 +725,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.preview_tab = PreviewTab::NativeBrowser;
                                             this.stop_cdp_session();
+                                            this.native_browser.retry_initial_tab();
                                             this.start_native_browser_poll(cx);
                                             cx.notify();
                                         })),
@@ -867,28 +972,9 @@ impl AgentCockpitApp {
                             .ghost()
                             .icon(LucideIconName::Plus)
                             .tooltip("Nueva pestaña")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let b = this
-                                    .native_browser_bounds
-                                    .lock()
-                                    .ok()
-                                    .and_then(|g| *g)
-                                    .unwrap_or((400.0, 140.0, 480.0, 520.0));
-                                let vis = this.native_browser_should_be_visible();
-                                match this
-                                    .native_browser
-                                    .open_new_tab(window, DEFAULT_HOME_URL, b, vis)
-                                {
-                                    Ok(()) => {
-                                        this.preview_notice = None;
-                                        this.browser_url_input.update(cx, |input, cx| {
-                                            input.set_value(DEFAULT_HOME_URL, window, cx);
-                                        });
-                                    }
-                                    Err(e) => {
-                                        this.preview_notice = Some(e);
-                                    }
-                                }
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.native_browser
+                                    .queue_new_tab(DEFAULT_HOME_URL.to_owned());
                                 cx.notify();
                             })),
                     ),

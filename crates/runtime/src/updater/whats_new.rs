@@ -26,6 +26,33 @@ pub struct ReleaseNotesEntry {
     pub items: &'static [ReleaseHighlight],
 }
 
+const V0_2_8_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Transparencia",
+        badge_en: "Glass UI",
+        title_es: "Transparencias en 4 capas reales (fondo, sidebar, cards y modales)",
+        title_en: "4-layer translucent surfaces (background, sidebar, cards & modals)",
+        detail_es: "Modo Glass refinado con contraste limpio en composer, tablas Markdown, popovers, vista previa y navegador interno.",
+        detail_en: "Refined Glass mode with crisp contrast across composer, Markdown tables, popovers, preview panel, and built-in browser.",
+    },
+    ReleaseHighlight {
+        badge_es: "Chat",
+        badge_en: "Chat",
+        title_es: "Línea del tiempo flotante en el borde derecho sin cortar el chat",
+        title_en: "Floating right-edge chat timeline without clipping messages",
+        detail_es: "Navega entre turnos largos desde el borde derecho sin desplazar el feed ni cortar el degradado superior/inferior.",
+        detail_en: "Jump across long conversations from the right edge without shifting the message feed or clipping fade masks.",
+    },
+    ReleaseHighlight {
+        badge_es: "Perfil",
+        badge_en: "Profile",
+        title_es: "Nuevo modal de Perfil moderno en 5 secciones",
+        title_en: "Redesigned modern 5-section Profile modal",
+        detail_es: "Rail lateral fijo con avatar/plan y vistas separadas para Perfil, Sesión y Equipos, Cuentas IA, Plan y Licencia, y Privacidad y App.",
+        detail_en: "Fixed left rail with avatar/plan summary and dedicated sections for Profile, Session & Devices, AI Accounts, Plan & License, and Privacy & App.",
+    },
+];
+
 const V0_2_7_ITEMS: &[ReleaseHighlight] = &[
     ReleaseHighlight {
         badge_es: "Navegador",
@@ -108,6 +135,13 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 ];
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
+    ReleaseNotesEntry {
+        version: "0.2.8",
+        date: "2026-12-09",
+        headline_es: "Transparencias 4 capas, línea del tiempo en borde derecho y Perfil moderno en 5 secciones",
+        headline_en: "4-layer Glass UI, right-edge chat timeline & 5-section Profile modal",
+        items: V0_2_8_ITEMS,
+    },
     ReleaseNotesEntry {
         version: "0.2.7",
         date: "2026-12-09",

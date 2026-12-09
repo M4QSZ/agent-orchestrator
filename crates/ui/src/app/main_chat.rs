@@ -230,7 +230,11 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Main Chat Feed + Hero + Floating Composer + Full-Height Timeline
     // =========================================================================
-    pub(in crate::app) fn render_main_chat(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_main_chat(
+        &self,
+        chat_area_width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let active = self.active_thread_ref();
         let split_peer = self
             .split_thread
@@ -246,7 +250,14 @@ impl AgentCockpitApp {
             })
         };
 
+        let (rail_width, gutter) = if chat_area_width < 520. {
+            (28., 12.)
+        } else {
+            (36., 16.)
+        };
+
         h_flex()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -255,9 +266,6 @@ impl AgentCockpitApp {
             })
             .items_stretch()
             .when(split_peer.is_some(), |row| row.pt(px(34.)))
-            .when_some(show_timeline, |row, thread| {
-                row.child(self.render_chat_timeline(thread, cx))
-            })
             .when_some(split_peer, |row, peer| {
                 row.child(self.render_split_companion_pane(peer, cx))
             })
@@ -289,12 +297,18 @@ impl AgentCockpitApp {
                     })
                     .child({
                         let bg_solid = cx.theme().background;
+                        let pal = crate::theme::current_palette();
                         let bottom_clearance = self.bottom_dock_clearance_px(cx);
+                        let bottom_fade_max = if pal.glass && !pal.high_contrast {
+                            0.55 * bg_solid.alpha
+                        } else {
+                            0.94 * bg_solid.alpha
+                        };
                         let bottom_fade = gpui::linear_gradient(
                             180.,
                             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
                             gpui::linear_color_stop(
-                                gpui::Hsla { alpha: 0.94 * bg_solid.alpha, ..bg_solid },
+                                gpui::Hsla { alpha: bottom_fade_max, ..bg_solid },
                                 1.0,
                             ),
                         );
@@ -307,7 +321,7 @@ impl AgentCockpitApp {
                             .min_h_0()
                             .overflow_hidden()
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                self.render_messages_feed(thread, cx).into_any_element()
+                                self.render_messages_feed(thread, gutter, cx).into_any_element()
                             } else {
                                 div()
                                     .id("chat-welcome-scroll")
@@ -372,6 +386,9 @@ impl AgentCockpitApp {
                             )
                     }),
             )
+            .when_some(show_timeline, |row, thread| {
+                row.child(self.render_chat_timeline(thread, rail_width, cx))
+            })
             .into_any_element()
     }
 

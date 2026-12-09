@@ -3,7 +3,12 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_messages_feed(&self, thread: &ChatThread, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_messages_feed(
+        &self,
+        thread: &ChatThread,
+        gutter: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let thread_id = thread.id;
         let view = cx.entity().clone();
 
@@ -16,7 +21,7 @@ impl AgentCockpitApp {
         .min_w_0()
         .flex_1()
         .min_h_0()
-        .px_4()
+        .px(px(gutter))
         .pt(px(46.))
         .pb_5()
         .overflow_x_hidden()
@@ -92,6 +97,7 @@ impl AgentCockpitApp {
                             let show_analyzed = turn.show_analyzed;
                             let show_diffs = turn.show_diffs;
                             let show_raw = turn.show_raw;
+                            let open_table_link = Self::chat_link_opener(cx);
                             let has_ansi = !turn.ansi_lines.is_empty();
                             let is_active = turn.status.is_active();
                             let dir_differs = turn.working_dir != thread.working_dir;
@@ -123,6 +129,7 @@ impl AgentCockpitApp {
                                 String::new()
                             };
                             let fg = cx.theme().foreground;
+                            let palette = crate::theme::current_palette();
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
                             let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
                             let has_exec_card = resolved_plan.is_some() || has_activity_entries;
@@ -238,14 +245,18 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .overflow_x_hidden()
                                             .child(
-                                                TextView::new(&turn.markdown_state)
+                                                Self::chat_markdown_view(&turn.markdown_state, cx)
                                                     .w_full()
                                                     .min_w_0()
                                                     .overflow_x_hidden()
                                                     .style(Self::markdown_view_style(is_dark))
                                                     .markdown_block_parser(crate::markdown_table::parse_cockpit_table)
-                                                    .markdown_block_renderer("cockpit-table", |node, _, cx| {
-                                                        crate::markdown_table::render_cockpit_table(node, cx)
+                                                    .markdown_block_renderer("cockpit-table", move |node, _, cx| {
+                                                        crate::markdown_table::render_cockpit_table(
+                                                            node,
+                                                            cx,
+                                                            open_table_link.clone(),
+                                                        )
                                                     })
                                                     .selectable(true)
                                                     .stream_fade(is_active && turn.markdown_text.len() < 12_000)
@@ -303,9 +314,17 @@ impl AgentCockpitApp {
                                             h_flex()
                                                 .id(("live-thinking-pill", turn.id))
                                                 .w_full()
+                                                .min_w_0()
+                                                .flex_wrap()
                                                 .items_center()
-                                                .gap_2()
-                                                .py_1()
+                                                .gap_x_2()
+                                                .gap_y_1()
+                                                .px_2()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .border_1()
+                                                .border_color(palette.hairline)
+                                                .bg(palette.glass_card_bg())
                                                 .when(has_thought, |row| {
                                                     row.cursor_pointer().on_click(cx.listener(
                                                         move |this, _, _, cx| {
@@ -323,9 +342,15 @@ impl AgentCockpitApp {
                                                     ))
                                                 })
                                                 // Bespoke concentric sonar ripple (never duplicates the AI brand logo)
-                                                .child(crate::usage_ring::thinking_ripple(turn.id, fg))
+                                                .child(
+                                                    div().flex_shrink_0().child(
+                                                        crate::usage_ring::thinking_ripple(turn.id, fg),
+                                                    ),
+                                                )
                                                 .child(
                                                     div()
+                                                        .min_w_0()
+                                                        .whitespace_normal()
                                                         .text_xs()
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(fg)
@@ -334,6 +359,7 @@ impl AgentCockpitApp {
                                                 .when(has_thought, |row| {
                                                     row.child(
                                                         div()
+                                                            .flex_shrink_0()
                                                             .text_size(px(10.5))
                                                             .text_color(muted)
                                                             .child(if show_thinking {

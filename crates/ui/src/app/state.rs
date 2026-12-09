@@ -44,6 +44,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) native_browser_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
     pub(in crate::app) native_browser_poll_task: Option<Task<()>>,
     pub(in crate::app) native_browser_initial_url: String,
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) cdp_pending_navigation: Option<String>,
     pub(in crate::app) browser_url_input: Entity<InputState>,
     pub(in crate::app) _browser_url_sub: gpui::Subscription,
     pub(in crate::app) browser_type_input: Entity<InputState>,
@@ -234,6 +236,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) profile_name_input: Entity<InputState>,
     pub(in crate::app) profile_email_input: Entity<InputState>,
     pub(in crate::app) profile_notice: Option<String>,
+    pub(in crate::app) profile_section: ProfileSection,
     // Hybrid Ed25519 License Key (`ckpt2`) & Managed Voice/Credits entitlements
     pub(in crate::app) license_state: orchestrator_runtime::license::StoredLicense,
     pub(in crate::app) license_key_input: Entity<InputState>,

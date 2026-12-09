@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement as _,
-    ParentElement as _, Styled as _, StyledText, UnderlineStyle, div,
-    prelude::FluentBuilder as _, hsla, px, rems, rgb,
+    AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    InteractiveText, IntoElement as _, ParentElement as _, Styled as _, StyledText, UnderlineStyle,
+    Window, div, hsla, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, h_flex,
@@ -23,6 +23,7 @@ enum SpanKind {
 struct RichCell {
     text: String,
     spans: Vec<(Range<usize>, SpanKind)>,
+    links: Vec<(Range<usize>, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +74,11 @@ fn collect_inline_cell(node: &markdown_ast::Node, out: &mut RichCell, inherited:
             }
         }
         markdown_ast::Node::Link(l) => {
+            let start = out.text.len();
             for ch in &l.children {
                 collect_inline_cell(ch, out, Some(SpanKind::Link));
             }
+            out.links.push((start..out.text.len(), l.url.clone()));
         }
         markdown_ast::Node::Delete(d) => {
             for ch in &d.children {
@@ -99,24 +102,23 @@ fn parse_cell(node: &markdown_ast::Node) -> RichCell {
     let mut cell = RichCell {
         text: String::new(),
         spans: Vec::new(),
+        links: Vec::new(),
     };
     collect_inline_cell(node, &mut cell, None);
-    // Trim leading/trailing whitespace cleanly while preserving span offsets when no leading trim.
     let leading = cell.text.len() - cell.text.trim_start().len();
     let trimmed = cell.text.trim().to_string();
-    let max_len = trimmed.len();
-    if leading > 0 {
-        for (r, _) in &mut cell.spans {
-            r.start = r.start.saturating_sub(leading).min(max_len);
-            r.end = r.end.saturating_sub(leading).min(max_len);
-        }
-    } else {
-        for (r, _) in &mut cell.spans {
-            r.start = r.start.min(max_len);
-            r.end = r.end.min(max_len);
-        }
+    let ranges = cell
+        .spans
+        .iter_mut()
+        .map(|(range, _)| range)
+        .chain(cell.links.iter_mut().map(|(range, _)| range));
+    for range in ranges {
+        range.start = range.start.saturating_sub(leading).min(trimmed.len());
+        range.end = range.end.saturating_sub(leading).min(trimmed.len());
     }
     cell.spans.retain(|(r, _)| r.end > r.start);
+    cell.links
+        .retain(|(range, url)| !range.is_empty() && !url.is_empty());
     cell.text = trimmed;
     cell
 }
@@ -179,6 +181,13 @@ fn normalize_non_overlapping_highlights(
     out
 }
 
+fn has_reference_link(node: &markdown_ast::Node) -> bool {
+    matches!(node, markdown_ast::Node::LinkReference(_))
+        || node
+            .children()
+            .is_some_and(|children| children.iter().any(has_reference_link))
+}
+
 /// Custom `TextView` block parser that intercepts GFM Markdown tables (`Node::Table`) so Cockpit
 /// renders responsive, wrap-safe tables that never clip headers or right-hand prose.
 pub fn parse_cockpit_table(
@@ -188,7 +197,8 @@ pub fn parse_cockpit_table(
     let markdown_ast::Node::Table(table) = node else {
         return None;
     };
-    if table.children.is_empty() {
+    // TextView has access to the document's reference definitions.
+    if table.children.is_empty() || has_reference_link(node) {
         return None;
     }
 
@@ -323,6 +333,7 @@ fn compute_column_tracks(hdr_chars: &[usize], max_chars: &[usize]) -> Vec<ColTra
 
 fn render_cell_div(
     cell: Option<&RichCell>,
+    cell_index: usize,
     track: ColTrack,
     align: CellAlign,
     is_header: bool,
@@ -331,13 +342,16 @@ fn render_cell_div(
     border_col: gpui::Hsla,
     text_col: gpui::Hsla,
     link_col: gpui::Hsla,
+    open_link: &(impl Fn(&str, &mut Window, &mut App) + Clone + 'static),
 ) -> gpui::Div {
     let empty = RichCell {
         text: String::new(),
         spans: Vec::new(),
+        links: Vec::new(),
     };
     let cell = cell.unwrap_or(&empty);
-    let highlights = normalize_non_overlapping_highlights(&cell.spans, is_dark, is_header, link_col);
+    let highlights =
+        normalize_non_overlapping_highlights(&cell.spans, is_dark, is_header, link_col);
     let styled = if highlights.is_empty() {
         StyledText::new(cell.text.clone())
     } else {
@@ -369,12 +383,25 @@ fn render_cell_div(
         }
     };
 
-    d.child(styled)
+    if cell.links.is_empty() {
+        d.child(styled)
+    } else {
+        let (ranges, urls): (Vec<_>, Vec<_>) = cell.links.iter().cloned().unzip();
+        let open_link = open_link.clone();
+        d.child(
+            InteractiveText::new(("table-links", cell_index), styled)
+                .on_click(ranges, move |index, window, cx| open_link(&urls[index], window, cx)),
+        )
+    }
 }
 
 /// Renders a parsed `cockpit-table` node as a crisp, rounded, full-width GPUI table with
 /// proportional wrap-safe columns, alternating zebra rows, and a 1-click Copy Markdown button.
-pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
+pub fn render_cockpit_table(
+    node: &MarkdownNode,
+    cx: &mut App,
+    open_link: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
     let Some(data) = node.data::<CockpitTableData>() else {
         return div().into_any_element();
     };
@@ -418,6 +445,7 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
             let align = data.aligns.get(ix).copied().unwrap_or(CellAlign::Left);
             render_cell_div(
                 data.headers.get(ix),
+                ix,
                 tracks[ix],
                 align,
                 true,
@@ -426,6 +454,7 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
                 inner_border,
                 head_fg,
                 link_fg,
+                &open_link,
             )
         }));
 
@@ -438,13 +467,12 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
             .items_stretch()
             .when(is_last, |r| r.rounded_bl(px(9.)).rounded_br(px(9.)))
             .when(is_odd, |r| r.bg(zebra_bg))
-            .when(!is_last, |r| {
-                r.border_b_1().border_color(inner_border)
-            })
+            .when(!is_last, |r| r.border_b_1().border_color(inner_border))
             .children((0..col_count).map(|ix| {
                 let align = data.aligns.get(ix).copied().unwrap_or(CellAlign::Left);
                 render_cell_div(
                     row.get(ix),
+                    (r_ix + 1) * col_count + ix,
                     tracks[ix],
                     align,
                     false,
@@ -453,6 +481,7 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
                     inner_border,
                     body_fg,
                     link_fg,
+                    &open_link,
                 )
             }))
     });
@@ -467,6 +496,7 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
         .gap_1()
         .child(
             v_flex()
+                .id(copy_key.clone())
                 .w_full()
                 .min_w_0()
                 .rounded(px(10.))
@@ -493,4 +523,40 @@ pub fn render_cockpit_table(node: &MarkdownNode, cx: &mut App) -> AnyElement {
             ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use markdown_ast::{Link, Node, TableCell, Text};
+
+    #[test]
+    fn table_links_keep_their_targets_and_byte_ranges_after_trimming() {
+        let text = |value: &str| {
+            Node::Text(Text {
+                value: value.into(),
+                position: None,
+            })
+        };
+        let node = Node::TableCell(TableCell {
+            children: vec![
+                text("  "),
+                Node::Link(Link {
+                    children: vec![text("Aquí")],
+                    url: "https://example.com/?a=1&b=2".into(),
+                    title: None,
+                    position: None,
+                }),
+                text("  "),
+            ],
+            position: None,
+        });
+
+        let cell = parse_cell(&node);
+        assert_eq!(cell.text, "Aquí");
+        assert_eq!(
+            cell.links,
+            vec![(0..cell.text.len(), "https://example.com/?a=1&b=2".into())]
+        );
+    }
 }

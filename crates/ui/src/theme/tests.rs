@@ -191,10 +191,18 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
     assert_eq!(glass_surface_alphas(false, 70), (1.0, 1.0));
     let (bg_a, sb_a) = glass_surface_alphas(true, 82);
     assert!((bg_a - 0.82).abs() < 0.001);
-    assert!((sb_a - 0.70).abs() < 0.001);
+    assert!((sb_a - 0.68).abs() < 0.001);
     assert!(sb_a < bg_a);
 
-    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 75);
+    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 82);
     assert!(active.glass);
-    assert_eq!(active.glass_opacity_pct, 75);
+    assert_eq!(active.glass_opacity_pct, 82);
+    let card_a = active.glass_card_bg().alpha;
+    let comp_a = active.glass_composer_bg().alpha;
+    let pop_a = active.glass_surface(active.popover, 0.90).alpha;
+    assert!(card_a < comp_a && comp_a < pop_a, "expected card({card_a}) < composer({comp_a}) < popover({pop_a})");
+
+    let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 82);
+    assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);
+    assert!((opaque.glass_composer_bg().alpha - 1.0).abs() < 0.001);
 }

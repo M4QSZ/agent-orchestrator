@@ -48,13 +48,14 @@ impl AgentCockpitApp {
                             } else {
                                 pal.border
                             };
-                            let bubble_bg: gpui::Hsla = if pal.preset == crate::theme::ThemePreset::CockpitGraphite {
+                            let bubble_bg_opaque: gpui::Hsla = if pal.preset == crate::theme::ThemePreset::CockpitGraphite {
                                 crate::hex_hsla(if steer_status.is_some() { 0x202028 } else { 0x1c1c22 }, 1.0)
                             } else if steer_status.is_some() {
                                 cx.theme().accent
                             } else {
                                 cx.theme().secondary
                             };
+                            let bubble_bg = pal.glass_user_bubble(bubble_bg_opaque, steer_status.is_some());
                             let uturn_id = turn.id;
                             let is_user_hovered = self.hovered_user_turn == Some(uturn_id);
                             v_flex()
@@ -294,7 +295,7 @@ impl AgentCockpitApp {
                                                                 .min_w_0()
                                                                 .overflow_x_hidden()
                                                                 .child(
-                                                                    TextView::new(&turn.markdown_state)
+                                                                    Self::chat_markdown_view(&turn.markdown_state, cx)
                                                                         .w_full()
                                                                         .min_w_0()
                                                                         .overflow_x_hidden()

@@ -30,7 +30,7 @@ impl AgentCockpitApp {
             ActiveModal::CommandPalette => (LucideIconName::Search, "Paleta de comandos", px(620.), true),
             ActiveModal::Onboarding => (LucideIconName::Sparkles, "Asistente inicial", px(820.), false),
             ActiveModal::Appearance => (LucideIconName::SlidersHorizontal, "Apariencia y paletas (18 temas)", px(900.), false),
-            ActiveModal::Profile => (LucideIconName::LogIn, "Tu perfil, sesión y privacidad", px(760.), false),
+            ActiveModal::Profile => (LucideIconName::User, "Tu perfil y cuenta", px(820.), false),
             ActiveModal::GitPublish => (LucideIconName::FileText, "Git Publish · Commit, Push y PR", px(820.), false),
             ActiveModal::TriageInbox => (LucideIconName::List, "Bandeja Triage (Chats activos)", px(760.), true),
             ActiveModal::Presets => (LucideIconName::Sparkles, "Presets 1-clic (Pro y Modo Simple)", px(720.), true),
@@ -162,7 +162,16 @@ impl AgentCockpitApp {
                                     ),
                             ),
                     )
-                    .child(
+                    .child(if modal == ActiveModal::Profile {
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.render_profile_modal(cx))
+                            .into_any_element()
+                    } else {
                         div()
                             .id("modal-scroll-body")
                             .flex_1()
@@ -201,9 +210,7 @@ impl AgentCockpitApp {
                                 ActiveModal::Appearance => {
                                     self.render_appearance_modal(cx).into_any_element()
                                 }
-                                ActiveModal::Profile => {
-                                    self.render_profile_modal(cx).into_any_element()
-                                }
+                                ActiveModal::Profile => unreachable!(),
                                 ActiveModal::GitPublish => {
                                     self.render_git_publish_modal(cx).into_any_element()
                                 }
@@ -225,8 +232,9 @@ impl AgentCockpitApp {
                                 ActiveModal::WhatsNew => {
                                     self.render_whats_new_modal(cx).into_any_element()
                                 }
-                            }),
-                    ),
+                            })
+                            .into_any_element()
+                    }),
             )
     }
 

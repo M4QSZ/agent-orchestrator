@@ -20,10 +20,11 @@ impl AgentCockpitApp {
         let recording = self.voice_recorder.is_some();
 
         let pal = floating_palette(is_dark);
+        let active_palette = crate::theme::current_palette();
         let muted = cx.theme().muted_foreground;
         let hairline = pal.hairline;
         let divider_border = pal.hairline;
-        let card_bg = pal.card_bg;
+        let card_bg = active_palette.glass_composer_bg();
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {

@@ -3,16 +3,21 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_chat_timeline(&self, thread: &ChatThread, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_chat_timeline(
+        &self,
+        thread: &ChatThread,
+        rail_width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
         let primary_rgb = pal.primary;
         let with_alpha = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
         let spine_col = pal.hairline;
-        let tick_idle = with_alpha(pal.fg, if is_dark { 0.30 } else { 0.26 });
-        let tick_landmark = with_alpha(pal.fg, if is_dark { 0.52 } else { 0.44 });
-        let tick_modified = with_alpha(primary_rgb, if is_dark { 0.72 } else { 0.68 });
-        let tick_error = with_alpha(pal.err, if is_dark { 0.88 } else { 0.84 });
+        let tick_idle = with_alpha(pal.fg, if is_dark { 0.22 } else { 0.20 });
+        let tick_landmark = with_alpha(pal.fg, if is_dark { 0.42 } else { 0.36 });
+        let tick_modified = with_alpha(pal.fg, if is_dark { 0.56 } else { 0.48 });
+        let tick_error = with_alpha(pal.err, if is_dark { 0.80 } else { 0.78 });
         let hover_row_bg = pal.row_hover;
         let active_mono = primary_rgb;
         let active_halo = with_alpha(primary_rgb, 0.16);
@@ -221,23 +226,38 @@ impl AgentCockpitApp {
             )
         };
 
+        let tick_inset = 6.0_f32;
+        let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
+        let capsule_bg = if self.timeline_hovered {
+            pal.glass_card_bg()
+        } else {
+            rgba(0x00000000)
+        };
+        let capsule_border = if self.timeline_hovered {
+            pal.hairline
+        } else {
+            rgba(0x00000000)
+        };
         v_flex()
             .id("chat-timeline-rail")
-            .w(px(36.))
-            .h_full()
-            .flex_shrink_0()
+            .absolute()
+            .right(px(6.))
+            .top(px(54.))
+            .bottom(px(148.))
+            .w(px(rail_width))
             .min_h_0()
-            .bg(rgba(0x00000000))
-            .items_start()
+            .items_end()
             .justify_center()
-            .pt(px(44.))
-            .pb_5()
             .child(
                 v_flex()
                     .id("chat-timeline-hover-zone")
                     .w_full()
-                    .h(px(276.))
-                    .items_start()
+                    .py_2()
+                    .rounded_full()
+                    .bg(capsule_bg)
+                    .border_1()
+                    .border_color(capsule_border)
+                    .items_end()
                     .justify_center()
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         let changed = this.timeline_hovered != *hovered
@@ -276,7 +296,7 @@ impl AgentCockpitApp {
                             7.5
                         };
                         let base_tick_h: f32 = if is_act || is_slot_running { 2.5 } else { 2.0 };
-                        let target_bar_w: f32 = base_w + prox * 11.5;
+                        let target_bar_w = (base_w + prox * 11.5).min(max_tick_width);
                         let row_op: f32 = if is_act || is_slot_running {
                             1.0
                         } else if slot.is_hidden && slot.kind == SlotKind::Normal {
@@ -313,7 +333,7 @@ impl AgentCockpitApp {
                                 ("chat-timeline-tick", slot_key),
                                 gpui::SpringAnimation::new(wave_spring).to(target_bar_w),
                                 move |bar, raw_w| {
-                                    let w = raw_w.max(0.0);
+                                    let w = raw_w.clamp(0.0, max_tick_width);
                                     let bloom = ((w - base_w) / 8.5).clamp(0.0, 1.0);
                                     let h = base_tick_h + bloom * 1.25;
                                     bar.w(px(w)).h(px(h))
@@ -328,8 +348,8 @@ impl AgentCockpitApp {
                             .overflow_hidden()
                             .flex()
                             .items_center()
-                            .justify_start()
-                            .pl(px(10.))
+                            .justify_end()
+                            .pr(px(tick_inset))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {

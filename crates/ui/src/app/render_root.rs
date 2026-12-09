@@ -38,24 +38,29 @@ impl Render for AgentCockpitApp {
             .then(|| self.render_custom_traffic_lights(window, cx));
         let vp_w = window.viewport_size().width.as_f32().max(480.0);
         let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
         let sidebar_w = self.sidebar_width.clamp(196., (vp_w * 0.30).clamp(196., 360.));
-        let max_right_panel_w = (vp_w - if self.sidebar_open { sidebar_w } else { 0.0 } - 280.)
+        let workspace_w = vp_w - if self.sidebar_open { sidebar_w + 1. } else { 0. };
+        let min_right_panel_w = (workspace_w - 280.).clamp(200., 260.);
+        let max_right_panel_w = (workspace_w - 280.)
             .min(vp_w * 0.78)
-            .max(320.);
-        let right_panel_w = self.right_panel_width.clamp(260., max_right_panel_w);
+            .max(min_right_panel_w);
+        let right_panel_w = self.right_panel_width.clamp(min_right_panel_w, max_right_panel_w);
 
         let bg_solid = cx.theme().background;
+        let top_fade_max = if pal.glass && !pal.high_contrast {
+            0.55 * bg_solid.alpha
+        } else {
+            0.90 * bg_solid.alpha
+        };
         let top_fade = gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.90 * bg_solid.alpha, ..bg_solid }, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: top_fade_max, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
         );
-        let chat_area_w = (vp_w
-            - if self.sidebar_open { sidebar_w } else { 0.0 }
-            - if self.right_panel_open { right_panel_w } else { 0.0 })
-            .max(320.0);
+        let chat_area_w = workspace_w - if self.right_panel_open { right_panel_w } else { 0. };
         let right_workspace = v_flex()
             .relative()
             .size_full()
@@ -73,7 +78,7 @@ impl Render for AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.render_main_chat(cx)),
+                            .child(self.render_main_chat(chat_area_w, cx)),
                     )
                     .child(
                         div()
@@ -117,7 +122,7 @@ impl Render for AgentCockpitApp {
                     )
                     .into_any_element()
             } else {
-                self.render_main_chat(cx).into_any_element()
+                self.render_main_chat(chat_area_w, cx).into_any_element()
             })
             // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
             .child(
@@ -191,7 +196,8 @@ impl Render for AgentCockpitApp {
                             div()
                                 .w(px(1.))
                                 .h_full()
-                                .bg(splitter_hairline),
+                                .bg(if pal.high_contrast { pal.border } else { pal.hairline })
+                                .when(eff_glass && !pal.high_contrast, |line| line.opacity(0.45)),
                         )
                         .child(
                             div()
@@ -214,7 +220,6 @@ impl Render for AgentCockpitApp {
                 .into_any_element()
         };
 
-        let win_w = window.bounds().size.width.as_f32().max(640.);
         let drag_overlay = if let Some(preview_x) = self.sidebar_drag_preview {
             let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
             let pal = floating_palette(is_dark);
@@ -290,13 +295,10 @@ impl Render for AgentCockpitApp {
             )
         } else if let Some(preview_x) = self.right_panel_drag_preview {
             let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
-            let max_rp_w = (win_w - if self.sidebar_open { sidebar_w } else { 0.0 } - 280.)
-                .min(win_w * 0.78)
-                .max(320.);
-            let min_x = (win_w - max_rp_w).max(260.);
-            let max_x = (win_w - 260.).max(min_x);
+            let min_x = vp_w - max_right_panel_w;
+            let max_x = vp_w - min_right_panel_w;
             let clamped_x = preview_x.clamp(min_x, max_x);
-            let next_w = (win_w - clamped_x).clamp(260., max_rp_w);
+            let next_w = vp_w - clamped_x;
             let pal = floating_palette(is_dark);
             let fg = cx.theme().foreground;
             Some(
@@ -308,7 +310,7 @@ impl Render for AgentCockpitApp {
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
-                            this.right_panel_width = (win_w - x).clamp(260., max_rp_w);
+                            this.right_panel_width = (vp_w - x).clamp(min_right_panel_w, max_right_panel_w);
                             cx.notify();
                         }
                     }))
@@ -320,7 +322,7 @@ impl Render for AgentCockpitApp {
                         let x = ev.position.x.as_f32();
                         if ev.pressed_button != Some(MouseButton::Left) {
                             if let Some(prev) = this.right_panel_drag_preview.take() {
-                                this.right_panel_width = (win_w - prev).clamp(260., max_rp_w);
+                                this.right_panel_width = (vp_w - prev).clamp(min_right_panel_w, max_right_panel_w);
                             }
                             cx.notify();
                             return;
@@ -331,14 +333,14 @@ impl Render for AgentCockpitApp {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseUpEvent, _, cx| {
-                        let w = (win_w - ev.position.x.as_f32()).clamp(260., max_rp_w);
+                        let w = (vp_w - ev.position.x.as_f32()).clamp(min_right_panel_w, max_right_panel_w);
                         this.right_panel_width = w;
                         this.right_panel_drag_preview = None;
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         if let Some(x) = this.right_panel_drag_preview.take() {
-                            this.right_panel_width = (win_w - x).clamp(260., max_rp_w);
+                            this.right_panel_width = (vp_w - x).clamp(min_right_panel_w, max_right_panel_w);
                             cx.notify();
                         }
                     }))

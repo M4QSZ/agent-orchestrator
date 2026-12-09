@@ -579,7 +579,7 @@ impl AgentCockpitApp {
             .rounded_xl()
             .border_1()
             .border_color(pal.border)
-            .bg(cx.theme().sidebar)
+            .bg(pal.glass_card_bg())
             .child(
                 h_flex()
                     .id(("turn-plan-hdr", turn_id))

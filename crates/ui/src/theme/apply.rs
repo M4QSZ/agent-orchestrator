@@ -19,14 +19,13 @@ pub(crate) fn clamp_glass_opacity_pct(raw: u8) -> u8 {
 
 /// Calcula los alphas `(fondo_principal, sidebar)` para modo opaco o vidrio (blur nativo).
 ///
-/// Las tarjetas, bloques de código, diffs, inputs y modales se mantienen en `alpha = 1.0`
-/// para no perder contraste sobre ventanas claras detrás de Cockpit.
+/// Las superficies flotantes calculan su propia opacidad para conservar el contraste.
 pub(crate) fn glass_surface_alphas(glass: bool, opacity_pct: u8) -> (f32, f32) {
     if !glass {
         return (1.0, 1.0);
     }
     let bg_a = (clamp_glass_opacity_pct(opacity_pct) as f32 / 100.0).clamp(0.65, 0.95);
-    let sidebar_a = (bg_a - 0.12).clamp(0.50, 0.90);
+    let sidebar_a = (bg_a - 0.14).clamp(0.48, 0.88);
     (bg_a, sidebar_a)
 }
 
@@ -94,9 +93,7 @@ pub(crate) struct ActivePalette {
     pub(crate) is_dark: bool,
     pub(crate) monochrome: bool,
     pub(crate) high_contrast: bool,
-    #[allow(dead_code)]
     pub(crate) glass: bool,
-    #[allow(dead_code)]
     pub(crate) glass_opacity_pct: u8,
     pub(crate) card: Rgba,
     pub(crate) popover: Rgba,
@@ -121,6 +118,69 @@ pub(crate) struct ActivePalette {
 }
 
 impl ActivePalette {
+    #[inline]
+    fn glass_t(&self) -> f32 {
+        ((f32::from(self.glass_opacity_pct) / 100.0) - 0.65).clamp(0.0, 0.30) / 0.30
+    }
+
+    #[inline]
+    fn lift_rgba(color: Rgba, _is_dark: bool, amount: f32) -> Rgba {
+        let k = amount.clamp(0.0, 1.0);
+        Rgba::new(
+            color.red + (1.0 - color.red) * k,
+            color.green + (1.0 - color.green) * k,
+            color.blue + (1.0 - color.blue) * k,
+            color.alpha,
+        )
+    }
+
+    /// Capa 3: Popovers y menús flotantes sobre texto (alta legibilidad, 0.90–0.96).
+    pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let t = self.glass_t();
+            Rgba {
+                alpha: (min_alpha + (0.96 - min_alpha).max(0.0) * t).clamp(0.0, 1.0),
+                ..color
+            }
+        } else {
+            color
+        }
+    }
+
+    /// Capa 1: Tarjetas integradas en el feed (Lista de tareas, pasos, pensamiento).
+    /// Tono ligeramente elevado y translúcido (0.36–0.56) para integrarse con el blur nativo.
+    pub(crate) fn glass_card_bg(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.08 } else { 0.25 });
+            let alpha = 0.36 + 0.20 * self.glass_t();
+            Rgba { alpha, ..lifted }
+        } else {
+            self.card
+        }
+    }
+
+    /// Capa 2: Composer flotante (vidrio escarchado medio, 0.54–0.74).
+    pub(crate) fn glass_composer_bg(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.22 });
+            let alpha = 0.54 + 0.20 * self.glass_t();
+            Rgba { alpha, ..lifted }
+        } else {
+            self.card
+        }
+    }
+
+    /// Capa 1b: Burbuja de mensaje del usuario en modo glass.
+    pub(crate) fn glass_user_bubble(&self, opaque: gpui::Hsla, is_steer: bool) -> gpui::Hsla {
+        if self.glass && !self.high_contrast {
+            let base_a = if is_steer { 0.52 } else { 0.44 };
+            let alpha = (base_a + 0.18 * self.glass_t()).clamp(0.38, 0.72);
+            gpui::Hsla { alpha, ..opaque }
+        } else {
+            opaque
+        }
+    }
+
     pub(crate) fn from_preset(preset: ThemePreset, monochrome_accent: bool) -> Self {
         Self::from_preset_opts(preset, monochrome_accent, false)
     }

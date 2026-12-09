@@ -27,6 +27,8 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let has_plan = resolved_plan.is_some();
+        let palette = crate::theme::current_palette();
+        let surface = palette.glass_card_bg();
 
         v_flex()
             .w_full()
@@ -67,12 +69,13 @@ impl AgentCockpitApp {
                 col.child(
                     v_flex()
                         .w_full()
+                        .min_w_0()
                         .p_2p5()
                         .gap_1()
                         .rounded_md()
                         .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
+                        .border_color(palette.border)
+                        .bg(surface)
                         .child(
                             h_flex()
                                 .justify_between()
@@ -96,11 +99,13 @@ impl AgentCockpitApp {
                             div()
                                 .id(("think-scroll", turn.id))
                                 .max_h(px(260.))
+                                .min_w_0()
                                 .overflow_y_scroll()
+                                .overflow_x_hidden()
                                 .text_xs()
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(turn.thinking_text.clone()),
+                                .child(soft_wrap_long_tokens(&turn.thinking_text)),
                         ),
                 )
             })
@@ -108,12 +113,13 @@ impl AgentCockpitApp {
                 col.child(
                     v_flex()
                         .w_full()
+                        .min_w_0()
                         .p_2()
                         .gap_1()
                         .rounded_md()
                         .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
+                        .border_color(palette.border)
+                        .bg(surface)
                         .child(
                             h_flex()
                                 .justify_between()
@@ -135,10 +141,11 @@ impl AgentCockpitApp {
                         )
                         .children(turn.analyzed_files.iter().map(|p| {
                             div()
+                                .min_w_0()
                                 .text_size(px(11.))
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(format!("• {p}"))
+                                .child(soft_wrap_long_tokens(&format!("• {p}")))
                         })),
                 )
             })

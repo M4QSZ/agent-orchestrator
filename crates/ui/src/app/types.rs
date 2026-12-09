@@ -30,6 +30,16 @@ pub(in crate::app) enum ActiveModal {
     WhatsNew,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::app) enum ProfileSection {
+    #[default]
+    Identity,
+    SessionDevices,
+    AiAccounts,
+    PlanLicense,
+    PrivacyApp,
+}
+
 #[derive(Debug, Clone)]
 pub(in crate::app) struct BugReportEntry {
     #[allow(dead_code)]

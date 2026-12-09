@@ -325,8 +325,8 @@ impl AgentCockpitApp {
                                         make_wrapped_tooltip(
                                             crate::i18n::tr(
                                                 lang,
-                                                "Native blurred glass backdrop (Windows Acrylic / macOS Vibrancy) on sidebar and chat while keeping code, diffs, and modals 100% opaque. Auto-paused in Game Mode.",
-                                                "Transparencia nativa con blur (Acrylic en Windows / Vibrancy en macOS) en barra lateral y chat, manteniendo código, diffs y modales 100% opacos. Se pausa en Modo Juego.",
+                                                "Native blur on the sidebar and chat, with subtle translucency in the composer, menus, and response activity. Pauses in Game Mode.",
+                                                "Desenfoque nativo en la barra lateral y el chat, con transparencia suave en el cuadro de texto, los menús y la actividad de la respuesta. Se pausa en Modo Juego.",
                                             )
                                             .into(),
                                             w,
@@ -459,8 +459,8 @@ impl AgentCockpitApp {
                                         .text_color(fg)
                                         .child(crate::i18n::tr(
                                             lang,
-                                            "Glass opacity (code, diffs & modals stay solid)",
-                                            "Opacidad del vidrio (código, diffs y modales quedan sólidos)",
+                                            "Glass opacity",
+                                            "Opacidad del vidrio",
                                         )),
                                 )
                                 .when(glass_paused_by_game, |v| {

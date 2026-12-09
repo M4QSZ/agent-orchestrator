@@ -161,15 +161,17 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
+            .min_w_0()
             .when(has_body, |card| {
                 card.rounded_xl()
                     .border_1()
                     .border_color(pal.border)
-                    .bg(cx.theme().sidebar)
+                    .bg(pal.glass_card_bg())
             })
             .child(
                 h_flex()
                     .w_full()
+                    .min_w_0()
                     .px(if has_body { px(12.) } else { px(10.) })
                     .py(if has_body { px(8.) } else { px(5.5) })
                     .when(has_body, |h| h.rounded_tl(px(11.)).rounded_tr(px(11.)))
@@ -179,12 +181,14 @@ impl AgentCockpitApp {
                     })
                     .items_center()
                     .justify_between()
+                    .flex_wrap()
                     .gap_2()
                     .hover(move |s| s.bg(header_hover))
                     .child(
                         h_flex()
                             .id(("live-activity-hdr", turn.id))
                             .flex_1()
+                            .flex_basis(px(120.))
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
@@ -318,7 +322,7 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     }))
                                     .when(is_active && !meta_summary.is_empty(), |r| {
-                                        r.child(meta_summary)
+                                        r.child(div().max_w(px(105.)).truncate().child(meta_summary))
                                     })
                                     .child(
                                         Icon::new(if show_tools {

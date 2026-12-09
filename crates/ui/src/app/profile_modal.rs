@@ -193,152 +193,203 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_profile_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
+        let is_dark = pal.is_dark;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let (display, subtitle, initial, avatar_path) = self.resolved_user_identity();
         let has_avatar = avatar_path.is_some();
+        let section = self.profile_section;
+        let cloud_active = self.cloud_session.is_some();
+        let connected_ai_count = self
+            .account_telemetry
+            .iter()
+            .flatten()
+            .filter(|t| t.logged_in)
+            .count();
+        let tier = self.license_state.effective_tier();
+        let plan_name = (tier != orchestrator_runtime::license::LicenseTier::Free)
+            .then(|| tier.display_name());
 
-        let engines = [
-            (AgentKind::ClaudeCode, "Claude"),
-            (AgentKind::CodexCli, "ChatGPT / Codex"),
-            (AgentKind::Antigravity, "Google / Antigravity"),
-            (AgentKind::OpenCode, "OpenCode / Copilot"),
+        let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 5] = [
+            (ProfileSection::Identity, LucideIconName::User, "Perfil", None),
+            (
+                ProfileSection::SessionDevices,
+                LucideIconName::Monitor,
+                "Sesión y Equipos",
+                cloud_active.then(|| "ON".to_string()),
+            ),
+            (
+                ProfileSection::AiAccounts,
+                LucideIconName::Bot,
+                "Cuentas IA",
+                (connected_ai_count > 0).then(|| format!("{connected_ai_count}/4")),
+            ),
+            (
+                ProfileSection::PlanLicense,
+                LucideIconName::Zap,
+                "Plan y Licencia",
+                plan_name.map(str::to_string),
+            ),
+            (ProfileSection::PrivacyApp, LucideIconName::ShieldCheck, "Privacidad y App", None),
         ];
 
-        v_flex()
-            .w_full()
-            .gap_4()
-            .child(
-                // Cabecera con avatar circular grande + botones foto.
-                h_flex()
+        let (sec_title, sec_desc) = match section {
+            ProfileSection::Identity => (
+                "Perfil",
+                "Tu nombre, correo y avatar visibles en la barra lateral y dispositivos emparejados.",
+            ),
+            ProfileSection::SessionDevices => (
+                "Sesión y Equipos",
+                "Conecta tu PC y teléfono con el mismo correo por Wi-Fi o 4G sin escanear QR.",
+            ),
+            ProfileSection::AiAccounts => (
+                "Cuentas de IA",
+                "Estado de las sesiones locales detectadas en este equipo.",
+            ),
+            ProfileSection::PlanLicense => (
+                "Plan y Licencia",
+                "Activa o sincroniza tu licencia de Cockpit y revisa tus beneficios activos.",
+            ),
+            ProfileSection::PrivacyApp => (
+                "Privacidad y Aplicación",
+                "Control de telemetría transparente y actualizaciones automáticas de Cockpit.",
+            ),
+        };
+
+        let section_body: gpui::AnyElement = match section {
+            ProfileSection::Identity => {
+                let avatar_lg = avatar_path.clone();
+                let initial_lg = initial.clone();
+                v_flex()
                     .w_full()
-                    .p_3p5()
-                    .rounded(px(12.))
-                    .bg(cx.theme().secondary)
-                    .border_1()
-                    .border_color(pal.border)
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
+                    .gap_5()
+                    // Avatar row — clean horizontal strip, no heavy nested box
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .w_full()
+                            .pb_4()
+                            .border_b_1()
+                            .border_color(pal.hairline)
                             .items_center()
-                            .gap_3p5()
+                            .justify_between()
+                            .gap_4()
                             .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .size(px(64.))
-                                    .rounded_full()
-                                    .overflow_hidden()
-                                    .bg(pal.pill_active_bg)
-                                    .border_1()
-                                    .border_color(pal.row_active_border)
-                                    .flex()
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
                                     .items_center()
-                                    .justify_center()
-                                    .when_some(avatar_path, |box_d, img_path| {
-                                        box_d.child(
-                                            gpui::img(img_path)
-                                                .id(("profile-avatar-lg", self.avatar_revision as usize))
-                                                .size(px(64.))
-                                                .rounded_full()
-                                                .object_fit(gpui::ObjectFit::Cover),
-                                        )
-                                    })
-                                    .when(!has_avatar, |box_d| {
-                                        box_d.child(
-                                            div()
-                                                .text_xl()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(fg)
-                                                .child(initial),
+                                    .gap_3p5()
+                                    .child(render_user_avatar_circle(
+                                        "profile-avatar-lg",
+                                        self.avatar_revision as usize,
+                                        60.,
+                                        avatar_lg,
+                                        initial_lg,
+                                        fg,
+                                    ))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(display.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(subtitle.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                                    .child("PNG, JPG o WEBP · recorte 1:1 automático"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("profile-pick-avatar")
+                                            .small()
+                                            .outline()
+                                            .icon(LucideIconName::Image)
+                                            .label(if has_avatar { "Cambiar foto" } else { "Elegir foto" })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.pick_profile_avatar(cx);
+                                            })),
+                                    )
+                                    .when(has_avatar, |row| {
+                                        row.child(
+                                            Button::new("profile-remove-avatar")
+                                                .small()
+                                                .ghost()
+                                                .label("Quitar")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let _ = user_profile::remove_avatar_image(
+                                                        &mut this.user_profile,
+                                                    );
+                                                    this.avatar_revision =
+                                                        this.avatar_revision.wrapping_add(1);
+                                                    this.profile_notice =
+                                                        Some("Foto eliminada.".into());
+                                                    cx.notify();
+                                                })),
                                         )
                                     }),
+                            ),
+                    )
+                    // 2-column inputs
+                    .child(
+                        div()
+                            .w_full()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_3p5()
+                            .child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child("Nombre visible"),
+                                    )
+                                    .child(Input::new(&self.profile_name_input)),
                             )
                             .child(
                                 v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
+                                    .gap_1p5()
                                     .child(
                                         div()
-                                            .truncate()
-                                            .text_base()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(display),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
                                             .text_xs()
-                                            .text_color(muted)
-                                            .child(subtitle),
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child("Correo o cuenta (opcional)"),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(gpui::Hsla { alpha: 0.78, ..muted })
-                                            .child("Visible abajo a la izquierda y en tus dispositivos emparejados."),
-                                    ),
+                                    .child(Input::new(&self.profile_email_input)),
                             ),
                     )
+                    // Footer save action
                     .child(
                         h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("profile-pick-avatar")
-                                    .small()
-                                    .primary()
-                                    .icon(LucideIconName::Image)
-                                    .label(if has_avatar { "Cambiar foto" } else { "Elegir foto" })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.pick_profile_avatar(cx);
-                                    })),
-                            )
-                            .when(has_avatar, |row| {
-                                row.child(
-                                    Button::new("profile-remove-avatar")
-                                        .small()
-                                        .ghost()
-                                        .label("Quitar")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let _ = user_profile::remove_avatar_image(&mut this.user_profile);
-                                            this.avatar_revision = this.avatar_revision.wrapping_add(1);
-                                            this.profile_notice = Some("Foto eliminada.".into());
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                // Formulario nombre + cuenta.
-                v_flex()
-                    .w_full()
-                    .gap_2p5()
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child("Nombre visible"))
-                            .child(Input::new(&self.profile_name_input)),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child("Correo o cuenta (opcional)"))
-                            .child(Input::new(&self.profile_email_input)),
-                    )
-                    .child(
-                        h_flex()
+                            .w_full()
+                            .pt_2()
                             .items_center()
                             .justify_between()
-                            .gap_2()
-                            .pt_1()
+                            .gap_3()
                             .child(
                                 div()
                                     .flex_1()
@@ -356,39 +407,120 @@ impl AgentCockpitApp {
                                         this.save_user_profile_from_inputs(cx);
                                     })),
                             ),
-                    ),
-            )
-            .child(self.render_update_settings(cx))
-            .child(self.render_license_card(cx))
-            .child(self.render_cloud_session_card(false, cx))
-            .child(self.render_privacy_transparency_card(false, cx))
-            .child(
-                // Resumen limpio de sesiones conectadas.
+                    )
+                    .into_any_element()
+            }
+            ProfileSection::SessionDevices => v_flex()
+                .w_full()
+                .gap_3()
+                .child(self.render_cloud_session_card(false, cx))
+                .into_any_element(),
+            ProfileSection::AiAccounts => {
+                let engines = [
+                    (AgentKind::ClaudeCode, "Claude"),
+                    (AgentKind::CodexCli, "ChatGPT / Codex"),
+                    (AgentKind::Antigravity, "Google / Antigravity"),
+                    (AgentKind::OpenCode, "OpenCode / Copilot"),
+                ];
                 v_flex()
                     .w_full()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(12.))
-                    .bg(cx.theme().secondary)
-                    .border_1()
-                    .border_color(pal.border)
+                    .gap_3p5()
+                    .child(
+                        div()
+                            .w_full()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_2p5()
+                            .children(engines.into_iter().map(|(kind, label)| {
+                                let tel = self.account_telemetry[kind_slot(kind)].as_ref();
+                                let logged = tel.is_some_and(|t| t.logged_in);
+                                let detail = tel
+                                    .and_then(|t| t.email.clone().or_else(|| t.plan_label.clone()))
+                                    .unwrap_or_else(|| {
+                                        if logged {
+                                            "Conectada".into()
+                                        } else {
+                                            "Sin sesión".into()
+                                        }
+                                    });
+                                let accent = kind_accent(kind, is_dark);
+                                h_flex()
+                                    .p_3()
+                                    .rounded(px(11.))
+                                    .bg(modal_surface_bg(is_dark))
+                                    .border_1()
+                                    .border_color(if logged {
+                                        pal.row_active_border
+                                    } else {
+                                        pal.hairline
+                                    })
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2p5()
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                div()
+                                                    .size(px(30.))
+                                                    .rounded(px(8.))
+                                                    .bg(pal.pill_bg)
+                                                    .border_1()
+                                                    .border_color(pal.hairline)
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(crate::usage_ring::provider_mark(
+                                                        kind, accent, 15.,
+                                                    )),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .truncate()
+                                                            .child(label),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .text_color(muted)
+                                                            .truncate()
+                                                            .child(detail),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(menu_pill_badge(
+                                        if logged { "Activa" } else { "Off" },
+                                        logged,
+                                        true,
+                                        is_dark,
+                                        fg,
+                                        muted,
+                                    ))
+                            })),
+                    )
                     .child(
                         h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child("Sesiones activas en este equipo"),
-                            )
+                            .w_full()
+                            .justify_end()
+                            .pt_1()
                             .child(
                                 Button::new("profile-open-accounts")
-                                    .xsmall()
-                                    .ghost()
+                                    .small()
+                                    .primary()
                                     .icon(LucideIconName::LogIn)
-                                    .label("Gestionar sesiones")
+                                    .label("Gestionar sesiones y cuotas")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Accounts);
                                         this.refresh_all_accounts_telemetry(cx);
@@ -396,42 +528,234 @@ impl AgentCockpitApp {
                                     })),
                             ),
                     )
+                    .into_any_element()
+            }
+            ProfileSection::PlanLicense => v_flex()
+                .w_full()
+                .gap_3()
+                .child(self.render_license_card(cx))
+                .into_any_element(),
+            ProfileSection::PrivacyApp => v_flex()
+                .w_full()
+                .gap_3p5()
+                .child(self.render_privacy_transparency_card(false, cx))
+                .child(self.render_update_settings(cx))
+                .into_any_element(),
+        };
+
+        h_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            // Left navigation rail
+            .child(
+                v_flex()
+                    .w(px(212.))
+                    .flex_shrink_0()
+                    .h_full()
+                    .bg(modal_surface_bg(is_dark))
+                    .border_r_1()
+                    .border_color(pal.hairline)
+                    .p_3()
+                    .justify_between()
                     .child(
-                        div()
+                        v_flex()
                             .w_full()
-                            .grid()
-                            .grid_cols(2)
-                            .gap_2()
-                            .children(engines.into_iter().map(|(kind, label)| {
-                                let tel = self.account_telemetry[kind_slot(kind)].as_ref();
-                                let logged = tel.is_some_and(|t| t.logged_in);
-                                let detail = tel
-                                    .and_then(|t| t.email.clone().or_else(|| t.plan_label.clone()))
-                                    .unwrap_or_else(|| if logged { "Conectada".into() } else { "Sin sesión".into() });
+                            .gap_3()
+                            // Mini identity summary
+                            .child(
                                 h_flex()
-                                    .px_2p5()
-                                    .py_1p5()
-                                    .rounded(px(8.))
+                                    .w_full()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded(px(10.))
                                     .bg(pal.pill_bg)
+                                    .border_1()
+                                    .border_color(pal.hairline)
                                     .items_center()
-                                    .justify_between()
-                                    .gap_2()
+                                    .gap_2p5()
+                                    .child(render_user_avatar_circle(
+                                        "profile-avatar-rail",
+                                        self.avatar_revision as usize,
+                                        34.,
+                                        avatar_path,
+                                        initial,
+                                        fg,
+                                    ))
                                     .child(
                                         v_flex()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).truncate().child(label))
-                                            .child(div().text_size(px(10.)).text_color(muted).truncate().child(detail)),
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(display),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(status_dot(if cloud_active {
+                                                        pal.ok
+                                                    } else {
+                                                        pal.fg
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_size(px(10.))
+                                                            .text_color(muted)
+                                                            .child(if let Some(p) = plan_name {
+                                                                p.to_string()
+                                                            } else if cloud_active {
+                                                                "Sesión activa".into()
+                                                            } else {
+                                                                "Modo local".into()
+                                                            }),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            // Navigation tabs
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .children(nav_items.into_iter().enumerate().map(
+                                        |(ix, (tab, icon, label, badge))| {
+                                            let active = tab == section;
+                                            let row_hover = pal.row_hover;
+                                            h_flex()
+                                                .id(("profile-nav-tab", ix))
+                                                .w_full()
+                                                .px_2p5()
+                                                .py(px(7.5))
+                                                .rounded(px(8.))
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .when(active, |r| {
+                                                    r.bg(pal.row_active)
+                                                        .border_1()
+                                                        .border_color(pal.row_active_border)
+                                                })
+                                                .when(!active, |r| {
+                                                    r.border_1()
+                                                        .border_color(rgba(0x00000000))
+                                                        .hover(move |s| s.bg(row_hover))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.profile_section = tab;
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .child(
+                                                            Icon::new(icon)
+                                                                .size(px(13.5))
+                                                                .text_color(if active {
+                                                                    fg
+                                                                } else {
+                                                                    muted
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .font_weight(if active {
+                                                                    gpui::FontWeight::SEMIBOLD
+                                                                } else {
+                                                                    gpui::FontWeight::MEDIUM
+                                                                })
+                                                                .text_color(if active {
+                                                                    fg
+                                                                } else {
+                                                                    muted
+                                                                })
+                                                                .child(label),
+                                                        ),
+                                                )
+                                                .when_some(badge, |r, b| {
+                                                    r.child(
+                                                        div()
+                                                            .px_1p5()
+                                                            .py(px(1.))
+                                                            .rounded_full()
+                                                            .bg(pal.pill_bg)
+                                                            .text_size(px(9.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(if tab == ProfileSection::SessionDevices || tab == ProfileSection::PlanLicense {
+                                                                gpui::rgb_to_hsla(pal.ok)
+                                                            } else {
+                                                                muted
+                                                            })
+                                                            .child(b),
+                                                    )
+                                                })
+                                        },
+                                    )),
+                            ),
+                    )
+                    // Subtle app version footer
+                    .child(
+                        div()
+                            .px_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(pal.hairline)
+                            .text_size(px(10.))
+                            .text_color(gpui::Hsla { alpha: 0.65, ..muted })
+                            .child(format!("Cockpit v{}", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
+            // Right detail pane
+            .child(
+                div()
+                    .id("profile-section-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .overflow_x_hidden()
+                    .px_6()
+                    .py_5()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_4()
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .pb_3()
+                                    .border_b_1()
+                                    .border_color(pal.hairline)
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(sec_title),
                                     )
-                                    .child(menu_pill_badge(
-                                        if logged { "ON" } else { "OFF" },
-                                        logged,
-                                        true,
-                                        pal.is_dark,
-                                        fg,
-                                        muted,
-                                    ))
-                            })),
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(muted)
+                                            .child(sec_desc),
+                                    ),
+                            )
+                            .child(section_body),
                     ),
             )
     }
