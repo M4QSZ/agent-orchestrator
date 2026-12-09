@@ -58,6 +58,8 @@ test("resolveShowcaseMedia returns real desktop and mobile capture paths with sa
   assert.equal(phone.mobile, "/images/mobile-cockpit-graphite.png");
   assert.match(PLATFORMS.macos.artifact, /\.dmg$/);
   assert.match(PLATFORMS.windows.command, /install\.ps1/);
+  assert.equal(PLATFORMS.ios.artifact, "Cockpit-iOS.ipa");
+  assert.match(PLATFORMS.ios.releaseUrl, /Cockpit-iOS\.ipa$/);
 });
 
 test("extractTimelineNodes extracts user prompt markers and Explorer pill stays hidden outside Roblox", () => {

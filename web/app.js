@@ -19,6 +19,7 @@ const I18N = {
     title: "Cockpit | Native AI workspace",
     skip: "Skip to content",
     nav: "Main navigation",
+    menu: "Menu",
     language: "Language",
     showcase: "Showcase",
     studios: "Studios",
@@ -75,49 +76,70 @@ const I18N = {
     plansTitle: "Local is free. Cloud is optional.",
     plansIntro: "Bring your own accounts and API keys. Add managed 4G relay or Live Voice minutes when you need them.",
     downloadBtn: (name) => `Download for ${name}`,
+    iosOpenGuide: "Step-by-step iOS guide",
+    iosCloseGuide: "Hide iOS guide",
     iosTitle: "Cockpit on iPhone and iPad",
-    iosIntro: "Install the native app for free or connect over Wi-Fi from Safari.",
-    iosSafariTitle: "Use Safari over Wi-Fi",
+    iosIntro: "We build and publish Cockpit-iOS.ipa automatically on every release. Install it for free in 2 minutes or connect instantly from Safari.",
+    iosRecBadge: "Recommended · Native .ipa",
+    iosCardNativeTitle: "Sideloadly (Windows / Mac)",
+    iosCardNativeDesc: "Free Apple Account, USB install in 2 min, QR scanner, E2EE LAN/4G & Live Voice.",
+    iosWirelessBadge: "No PC to refresh",
+    iosCardSideStoreTitle: "SideStore / AltStore",
+    iosCardSideStoreDesc: "Import Cockpit-iOS.ipa directly from Files on iPhone and refresh over Wi-Fi.",
+    iosInstantBadge: "30 sec · Zero install",
+    iosCardSafariTitle: "Safari Web App (PWA)",
+    iosCardSafariDesc: "Open your PC’s Wi-Fi or 4G Relay URL in Safari and Add to Home Screen.",
+    iosNativeTitle: "1. Install Cockpit-iOS.ipa with Sideloadly (Windows or Mac)",
+    iosNative: "Requirements: iPhone or iPad (iOS 16+), a Windows PC or Mac, a USB cable, and any free Apple Account (no $99 Developer account needed).",
+    iosIpa: "Download Cockpit-iOS.ipa",
+    iosReleaseLink: "All releases",
+    iosIpaLookup: "Cockpit-iOS.ipa is built automatically by GitHub Actions on every release.",
+    iosIpaReady: (tag) => `Ready to download: Cockpit-iOS.ipa (${tag} · built automatically on GitHub Actions).`,
+    iosIpaReadyPrev: (ipaTag, latestTag) => `Ready to download: Cockpit-iOS.ipa (${ipaTag}) while ${latestTag} finishes building for iOS.`,
+    iosIpaBuilding: (tag) => `Cockpit-iOS.ipa for ${tag} is currently building on GitHub Actions and will attach automatically in a few minutes.`,
+    iosSideloadly: "Download Sideloadly",
+    iosStep1Head: "Download both files:",
+    iosSideloadSetup: "Download Cockpit-iOS.ipa above and install Sideloadly. On Windows, install the web versions of iTunes and iCloud linked on Sideloadly’s page (not the Microsoft Store versions).",
+    iosStep2Head: "Install to your device:",
+    iosSideloadConnect: "Connect and unlock your iPhone or iPad via USB and tap Trust. Open Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your free Apple Account, and click Start.",
+    iosStep3Head: "Trust & enable Developer Mode (first time only):",
+    iosSideloadTrust: "On iPhone/iPad, open Settings → General → VPN & Device Management and trust your Apple Account. Then open Settings → Privacy & Security → Developer Mode, turn it on, and restart.",
+    iosStep4Head: "Pair with Cockpit Desktop:",
+    iosNativePair: "Open Cockpit on your computer → Devices → This device → Generate QR. Open Cockpit on iPhone/iPad and scan the QR on the same Wi-Fi (or enable 4G Relay for remote access).",
+    iosRenew: "7-day renewal tip: Free Apple signatures expire every 7 days. Enable automatic Wi-Fi refresh in Sideloadly so it renews automatically whenever your PC and iPhone share Wi-Fi, or use SideStore below to refresh directly on your phone.",
+    iosSideStoreTitle: "Install with SideStore or AltStore (no PC needed to refresh)",
+    iosSideStoreIntro: "Already use SideStore or AltStore on your iPhone (for example with LiveContainer or other sideloaded apps)? You can install Cockpit directly from the phone:",
+    iosSideStore1: "Download Cockpit-iOS.ipa directly in Safari on your iPhone/iPad (it saves to the Files app).",
+    iosSideStore2: "Open SideStore (or AltStore), go to My Apps, tap the + button, and select Cockpit-iOS.ipa.",
+    iosSideStore3: "Wait for signing to finish, open Cockpit, and scan the QR code from Devices → This device on your computer.",
+    iosSafariTitle: "Use Safari without installing an .ipa (Wi-Fi or 4G)",
     iosStepNetwork: "Connect your iPhone or iPad and the computer to the same network. Keep the computer awake with Cockpit running.",
     iosStepDesktop: "On the computer, open Devices → This device. Generate a QR code if prompted, then expand Advanced network to find the Wi-Fi address.",
     iosStepAddress: "Open your computer’s Wi-Fi address in Safari, for example",
     iosStepHome: "For a Home Screen icon, tap Share → Add to Home Screen. Turn on Open as Web App if shown, tap Add, then open Cockpit from the new icon.",
     iosStepPair: "Enter the 8-digit code shown on the computer and tap Pair. If the code has expired (120 seconds), generate a new one.",
-    iosRelayTitle: "Away from home",
-    iosRelay: "In Devices → This device, select Enable 4G on the computer. Use the managed relay with Cockpit Cloud/Pro or configure your own Cloudflare Worker in Advanced network. Once it’s ready, copy the full HTTPS link, open it in Safari, and pair with a new code.",
-    iosNativeTitle: "Install the native app",
-    iosNative: "You need iOS or iPadOS 16 or later, a Windows PC or Mac, a USB cable, and your free Apple Account. Cockpit is installed directly on your device using Sideloadly.",
-    iosIpa: "Download Cockpit for iOS (.ipa)",
-    iosReleaseLink: "Check available downloads",
-    iosIpaLookup: "Look for Cockpit-iOS.ipa in the downloads. The Xcode and Safari guides below also work without this file.",
-    iosIpaPending: "The latest release does not have an iOS download yet. You can install with Xcode on a Mac or connect using Safari today.",
-    iosSideloadly: "Download Sideloadly",
-    iosSideloadSetup: "On Windows, install the iTunes and iCloud versions linked on its download page. Download Cockpit-iOS.ipa to the same computer.",
-    iosSideloadConnect: "Plug in and unlock your iPhone or iPad. Tap Trust if asked. In Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your Apple Account, and click Start.",
-    iosSideloadTrust: "On your iPhone or iPad, open Settings → Privacy & Security → Developer Mode. Turn it on, restart, and confirm. If asked to trust the developer, go to Settings → General → VPN & Device Management and trust the account you used.",
-    iosNativePair: "Open Cockpit on the computer you want to control. Go to Devices → This device → Generate QR. Open Cockpit on your iPhone or iPad and scan that QR while both devices are on the same Wi-Fi.",
-    iosRenew: "Your free signature lasts 7 days. Enable automatic refresh in Sideloadly and let the computer see your device over USB or Wi-Fi sync before it expires. You can also run the installation again using the same account.",
-    iosXcodeTitle: "Install with Xcode on a Mac",
+    iosRelay: "Away from home: in Devices → This device, select Enable 4G on the computer (managed relay with Cockpit Cloud/Pro or your own Cloudflare Worker), open the HTTPS link in Safari, and pair with a new code.",
+    iosXcodeTitle: "Build from source with Xcode on a Mac",
     iosXcodeDownload: "Download the Cockpit source",
     iosXcodeSetup: "Unzip it. On your Mac, install Xcode and Homebrew. Run these commands in Terminal from the extracted folder.",
     iosXcodeSign: "In Xcode, add your Apple Account under Settings → Accounts. Select the CockpitMobile target, open Signing & Capabilities, enable Automatically manage signing, and select your Personal Team. If Xcode says the bundle identifier is already taken, choose a unique one.",
     iosXcodeRun: "Connect your device, select it in Xcode, enable Developer Mode when prompted, and click Run (▶). To renew the app after 7 days, run it on the device again from Xcode.",
     iosAppleLink: "Apple’s Safari guide",
     iosAppleUrl: "https://support.apple.com/guide/iphone/iphea86e5236/ios",
-    iosArtifact: "iPhone and iPad",
     fallbackStatus: "Showing fallback Windows capture.",
     platformNotes: {
       windows: "Windows 10/11 (x64) · Native Rust + GPUI (DirectX) · Portable ZIP or 1-command PowerShell installer.",
       macos: "macOS Apple Silicon (ARM64) · Native Rust + GPUI (Metal) · Draggable .dmg with ad-hoc signature + CLI.",
       linux: "Linux x86_64 (Wayland / X11) · Native Rust + GPUI (Vulkan) · Tarball or 1-command installer.",
       android: "Android 8.0+ · Native Kotlin companion with AES-256-GCM LAN/4G sync & Live Voice.",
-      ios: "Install the native app using a free Apple Account or connect right away from Safari.",
+      ios: "iOS 16+ · Native SwiftUI Cockpit-iOS.ipa (free sideload via Sideloadly/SideStore) or instant Safari PWA.",
     },
   },
   es: {
     title: "Cockpit | Espacio nativo multi-IA",
     skip: "Ir al contenido",
     nav: "Navegación principal",
+    menu: "Menú",
     language: "Idioma",
     showcase: "Vista real",
     studios: "Estudios",
@@ -174,43 +196,63 @@ const I18N = {
     plansTitle: "Local es gratis. La nube es opcional.",
     plansIntro: "Usa tus propias cuentas y API keys. Añade relay 4G gestionado o minutos de Voz en Vivo solo cuando los necesites.",
     downloadBtn: (name) => `Descargar para ${name}`,
+    iosOpenGuide: "Guía paso a paso para iOS",
+    iosCloseGuide: "Ocultar guía iOS",
     iosTitle: "Cockpit en iPhone y iPad",
-    iosIntro: "Instala la app nativa gratis o conéctate por Wi-Fi desde Safari.",
-    iosSafariTitle: "Usar Safari por Wi-Fi",
+    iosIntro: "Compilamos y publicamos Cockpit-iOS.ipa automáticamente en cada release. Instálalo gratis en 2 minutos o conéctate al instante desde Safari.",
+    iosRecBadge: "Recomendado · .ipa nativo",
+    iosCardNativeTitle: "Sideloadly (Windows / Mac)",
+    iosCardNativeDesc: "Apple ID gratis, instalación por USB en 2 min, escáner QR, E2EE LAN/4G y Voz en vivo.",
+    iosWirelessBadge: "Sin PC al renovar",
+    iosCardSideStoreTitle: "SideStore / AltStore",
+    iosCardSideStoreDesc: "Importa Cockpit-iOS.ipa directo desde Archivos en tu iPhone y renueva por Wi-Fi.",
+    iosInstantBadge: "30 seg · Sin instalar",
+    iosCardSafariTitle: "App web en Safari (PWA)",
+    iosCardSafariDesc: "Abre la dirección Wi-Fi o Relay 4G de tu PC en Safari y añade el icono a inicio.",
+    iosNativeTitle: "1. Instalar Cockpit-iOS.ipa con Sideloadly (Windows o Mac)",
+    iosNative: "Requisitos: iPhone o iPad (iOS 16+), un PC Windows o Mac, cable USB y cualquier cuenta de Apple gratuita (no hace falta cuenta Developer de $99).",
+    iosIpa: "Descargar Cockpit-iOS.ipa",
+    iosReleaseLink: "Ver todos los releases",
+    iosIpaLookup: "Cockpit-iOS.ipa se compila automáticamente en GitHub Actions en cada release.",
+    iosIpaReady: (tag) => `Listo para descargar: Cockpit-iOS.ipa (${tag} · compilado automáticamente en GitHub Actions).`,
+    iosIpaReadyPrev: (ipaTag, latestTag) => `Listo para descargar: Cockpit-iOS.ipa (${ipaTag}) mientras ${latestTag} termina de compilar para iOS.`,
+    iosIpaBuilding: (tag) => `Cockpit-iOS.ipa para ${tag} está compilando en GitHub Actions y se adjuntará automáticamente en unos minutos.`,
+    iosSideloadly: "Descargar Sideloadly",
+    iosStep1Head: "Descarga ambos archivos:",
+    iosSideloadSetup: "Descarga Cockpit-iOS.ipa arriba e instala Sideloadly. En Windows, instala las versiones web de iTunes e iCloud enlazadas en la página de Sideloadly (no las de Microsoft Store).",
+    iosStep2Head: "Instala en tu dispositivo:",
+    iosSideloadConnect: "Conecta y desbloquea el iPhone o iPad por USB y pulsa Confiar. Abre Sideloadly, elige tu dispositivo, arrastra Cockpit-iOS.ipa, escribe tu cuenta de Apple gratis y pulsa Start.",
+    iosStep3Head: "Confía y activa Modo de desarrollador (solo la 1ª vez):",
+    iosSideloadTrust: "En tu iPhone/iPad ve a Ajustes → General → VPN y gestión de dispositivos y confía en tu cuenta de Apple. Luego ve a Ajustes → Privacidad y seguridad → Modo de desarrollador, actívalo y reinicia.",
+    iosStep4Head: "Empareja con Cockpit de escritorio:",
+    iosNativePair: "En Cockpit de tu ordenador ve a Equipos → Este equipo → Generar QR. Abre Cockpit en tu iPhone/iPad y escanea el QR en la misma Wi-Fi (o activa Relay 4G para usarlo fuera de casa).",
+    iosRenew: "Renovación cada 7 días: la firma gratuita de Apple dura 7 días. Activa Wi-Fi Refresh en Sideloadly para que se renueve automáticamente al compartir Wi-Fi con tu PC, o usa SideStore abajo para renovar directo en el iPhone.",
+    iosSideStoreTitle: "Instalar con SideStore o AltStore (sin PC al renovar)",
+    iosSideStoreIntro: "¿Ya usas SideStore o AltStore en tu iPhone (por ejemplo con LiveContainer u otras apps sideloaded)? Puedes instalar Cockpit directo desde el teléfono:",
+    iosSideStore1: "Descarga Cockpit-iOS.ipa directo en Safari en tu iPhone/iPad (se guarda en la app Archivos).",
+    iosSideStore2: "Abre SideStore (o AltStore), entra en My Apps, pulsa el botón + y elige Cockpit-iOS.ipa.",
+    iosSideStore3: "Espera a que termine de firmar, abre Cockpit y escanea el QR desde Equipos → Este equipo en tu ordenador.",
+    iosSafariTitle: "Usar Safari sin instalar .ipa (Wi-Fi o 4G)",
     iosStepNetwork: "Conecta el iPhone o iPad y el ordenador a la misma red. Mantén el ordenador encendido, sin suspender y con Cockpit abierto.",
     iosStepDesktop: "En el ordenador, abre Equipos → Este equipo. Si aparece el botón Generar QR, púlsalo. Abre Red avanzada para ver la dirección Wi-Fi.",
     iosStepAddress: "Abre en Safari la dirección Wi-Fi de tu ordenador, por ejemplo",
     iosStepHome: "Para añadir un icono, toca Compartir → Añadir a pantalla de inicio. Activa Abrir como app web si aparece, toca Añadir y abre Cockpit desde el icono.",
     iosStepPair: "Escribe el código de 8 dígitos que muestra el ordenador y toca Emparejar. Si el código caducó (120 segundos), genera uno nuevo.",
-    iosRelayTitle: "Fuera de casa",
-    iosRelay: "En Equipos → Este equipo, pulsa Activar 4G en el ordenador. Usa el relay administrado con Cockpit Cloud/Pro o configura tu propio Cloudflare Worker en Red avanzada. Cuando esté listo, pulsa Copiar enlace, ábrelo en Safari y empareja con un código nuevo.",
-    iosNativeTitle: "Instalar la app nativa",
-    iosNative: "Necesitas iOS o iPadOS 16 o posterior, un PC con Windows o un Mac, un cable USB y tu cuenta de Apple gratuita. Sideloadly instala Cockpit directamente en tu dispositivo.",
-    iosIpa: "Descargar Cockpit para iOS (.ipa)",
-    iosReleaseLink: "Consultar las descargas disponibles",
-    iosIpaLookup: "Busca Cockpit-iOS.ipa en las descargas. Las guías de Xcode y Safari de abajo funcionan sin este archivo.",
-    iosIpaPending: "La última versión todavía no tiene un archivo de instalación para iOS. Ya puedes instalar con Xcode en un Mac o conectarte desde Safari.",
-    iosSideloadly: "Descarga Sideloadly",
-    iosSideloadSetup: "En Windows, instala las versiones de iTunes y iCloud que enlaza su página de descargas. Descarga Cockpit-iOS.ipa en el mismo ordenador.",
-    iosSideloadConnect: "Conecta y desbloquea el iPhone o iPad. Toca Confiar si aparece la pregunta. En Sideloadly, selecciona tu dispositivo, arrastra Cockpit-iOS.ipa, escribe tu cuenta de Apple y pulsa Start.",
-    iosSideloadTrust: "En el iPhone o iPad, abre Ajustes → Privacidad y seguridad → Modo de desarrollador. Actívalo, reinicia y confirma. Si el dispositivo pide confiar en el desarrollador, ve a Ajustes → General → VPN y gestión de dispositivos y pulsa Confiar en la cuenta que usaste.",
-    iosNativePair: "Abre Cockpit en el ordenador que quieras controlar. Entra en Equipos → Este equipo → Generar QR. Abre Cockpit en tu iPhone o iPad y escanea el QR con ambos dispositivos en la misma Wi-Fi.",
-    iosRenew: "La firma gratuita dura 7 días. Activa la renovación automática en Sideloadly y conecta el dispositivo al ordenador por USB o mediante sincronización por Wi-Fi antes de que venza. También puedes repetir la instalación con la misma cuenta.",
-    iosXcodeTitle: "Instalar con Xcode en un Mac",
+    iosRelay: "Fuera de casa: en Equipos → Este equipo pulsa Activar 4G en el ordenador (relay administrado con Cockpit Cloud/Pro o tu propio Cloudflare Worker), abre el enlace HTTPS en Safari y empareja con un código nuevo.",
+    iosXcodeTitle: "Compilar desde el código con Xcode en un Mac",
     iosXcodeDownload: "Descarga el código de Cockpit",
     iosXcodeSetup: "Descomprime el archivo. En el Mac, instala Xcode y Homebrew. Abre Terminal desde la carpeta descomprimida y ejecuta estos comandos.",
     iosXcodeSign: "En Xcode, añade tu cuenta de Apple en Settings → Accounts. Selecciona el target CockpitMobile, abre Signing & Capabilities, activa Automatically manage signing y selecciona tu Personal Team. Si el identificador del paquete ya está ocupado, elige uno propio.",
     iosXcodeRun: "Conecta tu dispositivo, selecciónalo en Xcode, activa Modo de desarrollador si te lo pide y pulsa Run (▶). Para renovar la app pasados 7 días, vuelve a ejecutarla en el dispositivo desde Xcode.",
     iosAppleLink: "Guía de Safari de Apple",
     iosAppleUrl: "https://support.apple.com/es-mx/guide/iphone/iphea86e5236/ios",
-    iosArtifact: "iPhone y iPad",
     fallbackStatus: "Mostrando captura base de Windows.",
     platformNotes: {
       windows: "Windows 10/11 (x64) · Nativo Rust + GPUI (DirectX) · ZIP portable o instalador PowerShell en 1 comando.",
       macos: "macOS Apple Silicon (ARM64) · Nativo Rust + GPUI (Metal) · .dmg arrastrable con firma ad-hoc + CLI.",
       linux: "Linux x86_64 (Wayland / X11) · Nativo Rust + GPUI (Vulkan) · Tarball o instalador en 1 comando.",
       android: "Android 8.0+ · App nativa Kotlin con sincronización E2EE AES-256-GCM por LAN/4G y Voz en vivo.",
-      ios: "Instala la app nativa con una cuenta de Apple gratuita o conéctate al momento desde Safari.",
+      ios: "iOS 16+ · App nativa SwiftUI Cockpit-iOS.ipa (gratis con Sideloadly/SideStore) o PWA en Safari.",
     },
   },
 };
@@ -237,6 +279,12 @@ const state = {
   videoFormat: "16x9",
   platformId: detectPlatformFromUA(navigator.userAgent),
   iosGuideOpen: false,
+  iosIpa: {
+    status: "lookup",
+    url: PLATFORMS.ios.releaseUrl,
+    tag: null,
+    latestTag: null,
+  },
   themes: FALLBACK_THEMES,
 };
 
@@ -268,7 +316,9 @@ function applyI18n() {
     btn.setAttribute("aria-pressed", String(btn.dataset.lang === state.lang));
   });
   renderDownloadPanel();
+  renderIosReleaseStatus();
   renderVideoFormat();
+  syncNavbarLayout(true);
   window.dispatchEvent(new CustomEvent("cockpit:lang", { detail: state.lang }));
 }
 
@@ -423,18 +473,12 @@ function renderPlatformTabs() {
       btn.type = "button";
       btn.dataset.platformId = pl.id;
       btn.textContent = pl.name;
-      if (pl.id === "ios") btn.setAttribute("aria-controls", "ios");
       btn.addEventListener("click", () => {
         state.platformId = pl.id;
-        state.iosGuideOpen = pl.id === "ios";
-        if (!state.iosGuideOpen && getIosGuideTarget()) {
-          history.replaceState(history.state, "", "#descargar");
-        }
-        renderDownloadPanel();
-        if (state.iosGuideOpen) {
-          const guide = document.getElementById("ios");
-          guide?.focus({ preventScroll: true });
-          guide?.scrollIntoView();
+        if (pl.id !== "ios") {
+          setIosGuideOpen(false);
+        } else {
+          renderDownloadPanel();
         }
       });
       return btn;
@@ -442,26 +486,40 @@ function renderPlatformTabs() {
   );
 }
 
+function setIosGuideOpen(open, { scroll = false } = {}) {
+  state.iosGuideOpen = Boolean(open) && state.platformId === "ios";
+  if (!state.iosGuideOpen && getIosGuideTarget()) {
+    history.replaceState(history.state, "", "#descargar");
+  }
+  renderDownloadPanel();
+  if (state.iosGuideOpen && scroll) {
+    const guide = document.getElementById("ios");
+    guide?.focus({ preventScroll: true });
+    guide?.scrollIntoView();
+  }
+}
+
 function renderDownloadPanel() {
   const pl = PLATFORMS[state.platformId] || PLATFORMS.windows;
   const isIos = pl.id === "ios";
+  const isMobile = isIos || pl.id === "android";
   const artifactEl = document.getElementById("artifact");
   const noteEl = document.getElementById("platform-note");
   const cmdEl = document.getElementById("install-command");
   const copyBtn = document.getElementById("copy-command");
   const macExtra = document.getElementById("mac-extra");
   const linkEl = document.getElementById("artifact-link");
+  const iosToggle = document.getElementById("ios-guide-toggle");
   const installBlock = document.getElementById("install-block");
   const iosGuide = document.getElementById("ios");
   const appleGuideLink = document.getElementById("ios-apple-link");
 
+  if (!isIos && state.iosGuideOpen) state.iosGuideOpen = false;
+
   document.querySelectorAll("[data-platform-id]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.platformId === pl.id));
-    if (btn.dataset.platformId === "ios") {
-      btn.setAttribute("aria-expanded", String(state.iosGuideOpen));
-    }
   });
-  if (artifactEl) artifactEl.textContent = isIos ? t("iosArtifact") : `${pl.name} · ${pl.artifact}`;
+  if (artifactEl) artifactEl.textContent = `${pl.name} · ${pl.artifact}`;
   if (noteEl) {
     const notes = t("platformNotes");
     noteEl.textContent = (notes && notes[pl.id]) || "";
@@ -469,28 +527,66 @@ function renderDownloadPanel() {
   if (cmdEl) cmdEl.textContent = pl.command;
   if (copyBtn) copyBtn.textContent = t("copy");
   if (macExtra) macExtra.hidden = pl.id !== "macos";
-  if (installBlock) installBlock.hidden = isIos;
+  if (installBlock) installBlock.hidden = isMobile;
   if (linkEl) {
-    linkEl.hidden = isIos;
-    linkEl.href = pl.releaseUrl;
-    linkEl.textContent = t("downloadBtn")(pl.name);
+    linkEl.hidden = false;
+    linkEl.href = isIos ? state.iosIpa.url : pl.releaseUrl;
+    linkEl.textContent = isIos ? t("iosIpa") : t("downloadBtn")(pl.name);
+  }
+  if (iosToggle) {
+    iosToggle.hidden = !isIos;
+    iosToggle.setAttribute("aria-expanded", String(state.iosGuideOpen));
+    iosToggle.textContent = state.iosGuideOpen ? t("iosCloseGuide") : t("iosOpenGuide");
   }
   if (iosGuide) iosGuide.hidden = !state.iosGuideOpen;
   if (appleGuideLink) appleGuideLink.href = t("iosAppleUrl");
 }
 
 function getIosGuideTarget() {
-  const target = document.getElementById(window.location.hash.slice(1));
+  const id = window.location.hash.slice(1);
+  if (!id) return null;
+  const target = document.getElementById(id);
   return target?.closest("#ios") ? target : null;
 }
 
 function openIosGuideFromHash() {
   const target = getIosGuideTarget();
-  if (!target || state.iosGuideOpen) return;
-  state.platformId = "ios";
-  state.iosGuideOpen = true;
-  renderDownloadPanel();
+  if (!target) return;
+  if (!state.iosGuideOpen) {
+    state.platformId = "ios";
+    state.iosGuideOpen = true;
+    renderDownloadPanel();
+  }
+  if (target instanceof HTMLDetailsElement) target.open = true;
   target.scrollIntoView();
+}
+
+function renderIosReleaseStatus() {
+  const download = document.getElementById("ios-ipa");
+  const status = document.getElementById("ios-ipa-status");
+  if (!download || !status) return;
+
+  download.hidden = false;
+  download.href = state.iosIpa.url;
+
+  if (state.iosIpa.status === "ready") {
+    status.dataset.state = "ready";
+    status.textContent =
+      state.iosIpa.latestTag && state.iosIpa.latestTag !== state.iosIpa.tag
+        ? t("iosIpaReadyPrev")(state.iosIpa.tag, state.iosIpa.latestTag)
+        : t("iosIpaReady")(state.iosIpa.tag);
+  } else if (state.iosIpa.status === "building") {
+    status.dataset.state = "building";
+    status.textContent = t("iosIpaBuilding")(state.iosIpa.latestTag || "latest");
+  } else {
+    status.dataset.state = "lookup";
+    status.textContent = t("iosIpaLookup");
+  }
+
+  if (state.platformId === "ios") {
+    const linkEl = document.getElementById("artifact-link");
+    if (linkEl) linkEl.href = state.iosIpa.url;
+  }
 }
 
 async function loadRealThemeTokens() {
@@ -507,31 +603,116 @@ async function loadRealThemeTokens() {
 }
 
 async function loadIosRelease() {
-  const download = document.getElementById("ios-ipa");
-  const releases = document.getElementById("ios-release-link");
-  const status = document.getElementById("ios-ipa-status");
-  if (!download || !releases || !status) return;
-
   try {
-    const response = await fetch("https://api.github.com/repos/M4QSZ/agent-orchestrator/releases/latest");
+    const response = await fetch("https://api.github.com/repos/M4QSZ/agent-orchestrator/releases?per_page=8");
     if (!response.ok) return;
-    const release = await response.json();
-    if (!Array.isArray(release.assets)) return;
-    const available = release.assets.some((asset) => asset.name === "Cockpit-iOS.ipa" && asset.state === "uploaded");
-    download.hidden = !available;
-    releases.hidden = available;
-    status.hidden = available;
-    if (!available) {
-      status.dataset.i18n = "iosIpaPending";
-      status.textContent = t("iosIpaPending");
+    const releases = await response.json();
+    if (!Array.isArray(releases) || releases.length === 0) return;
+
+    const latestTag = releases[0]?.tag_name || null;
+    for (const rel of releases) {
+      if (!Array.isArray(rel?.assets)) continue;
+      const ipa = rel.assets.find((asset) => asset.name === "Cockpit-iOS.ipa" && asset.state === "uploaded");
+      if (ipa?.browser_download_url) {
+        state.iosIpa = {
+          status: "ready",
+          url: ipa.browser_download_url,
+          tag: rel.tag_name,
+          latestTag,
+        };
+        renderIosReleaseStatus();
+        return;
+      }
     }
+
+    state.iosIpa = {
+      status: "building",
+      url: releases[0]?.html_url || "https://github.com/M4QSZ/agent-orchestrator/releases/latest",
+      tag: null,
+      latestTag,
+    };
+    renderIosReleaseStatus();
   } catch {
-    // The releases link remains usable if GitHub's API is unavailable.
+    // Keep the direct latest/download/Cockpit-iOS.ipa URL usable if GitHub's API is unavailable.
   }
+}
+
+let lastNavbarWidth = 0;
+
+function isPopoverOpen(el) {
+  try {
+    return el.matches(":popover-open");
+  } catch {
+    return el.classList.contains(":popover-open");
+  }
+}
+
+function syncNavbarLayout(force = false) {
+  const header = document.getElementById("site-header");
+  const inner = header?.querySelector(".topbar-inner");
+  const menu = document.getElementById("site-menu");
+  const menuBtn = header?.querySelector(".menu-button");
+  if (!header || !inner || !menu) return;
+
+  const width = inner.clientWidth;
+  const wasWide = header.classList.contains("is-wide");
+  if (!force && !wasWide && width <= lastNavbarWidth) {
+    lastNavbarWidth = width;
+    return;
+  }
+  lastNavbarWidth = width;
+
+  const wasOpen = !wasWide && menu.hasAttribute("popover") && isPopoverOpen(menu);
+  header.classList.add("is-measuring", "is-wide");
+  menu.removeAttribute("popover");
+  const fitsWide = inner.scrollWidth <= inner.clientWidth + 1;
+
+  if (!fitsWide) {
+    header.classList.remove("is-wide");
+    menu.setAttribute("popover", "auto");
+    if (wasOpen && typeof menu.showPopover === "function") {
+      try { menu.showPopover(); } catch {}
+    }
+  } else if (menuBtn) {
+    menuBtn.setAttribute("aria-expanded", "false");
+  }
+
+  requestAnimationFrame(() => header.classList.remove("is-measuring"));
+}
+
+function setupResponsiveNavbar() {
+  if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+    import("https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js").catch(() => {});
+  }
+  const header = document.getElementById("site-header");
+  const menu = document.getElementById("site-menu");
+  const menuBtn = header?.querySelector(".menu-button");
+  if (!header || !menu) return;
+
+  menu.addEventListener("toggle", (event) => {
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", String(event.newState === "open"));
+  });
+
+  menu.querySelectorAll("a[href^='#']").forEach((link) => {
+    link.addEventListener("click", () => {
+      if (menu.hasAttribute("popover") && isPopoverOpen(menu) && typeof menu.hidePopover === "function") {
+        menu.hidePopover();
+      }
+    });
+  });
+
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => syncNavbarLayout(false));
+    ro.observe(header);
+    ro.observe(menu);
+  }
+  window.addEventListener("resize", () => syncNavbarLayout(false));
+  syncNavbarLayout(true);
 }
 
 function init() {
   void loadIosRelease();
+  setupResponsiveNavbar();
 
   document.querySelectorAll("[data-lang]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -584,6 +765,22 @@ function init() {
       } catch {}
     });
   }
+
+  document.getElementById("ios-guide-toggle")?.addEventListener("click", () => {
+    setIosGuideOpen(!state.iosGuideOpen, { scroll: !state.iosGuideOpen });
+  });
+
+  document.getElementById("ios-guide-close")?.addEventListener("click", () => {
+    setIosGuideOpen(false);
+    document.getElementById("ios-guide-toggle")?.focus();
+  });
+
+  document.querySelectorAll('.ios-methods-grid a[href^="#"]').forEach((link) => {
+    link.addEventListener("click", () => {
+      const target = document.getElementById(link.getAttribute("href").slice(1));
+      if (target instanceof HTMLDetailsElement) target.open = true;
+    });
+  });
 
   renderThemeSelectors();
   renderPlatformTabs();

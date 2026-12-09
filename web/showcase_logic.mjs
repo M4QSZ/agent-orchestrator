@@ -208,8 +208,7 @@ export const PLATFORMS = {
   linux: release("linux", "Linux", "Cockpit-linux-x86_64.tar.gz", unixInstall),
   android: release("android", "Android", "Cockpit-android-debug.apk", "cd android && ./gradlew assembleDebug"),
   ios: {
-    id: "ios", name: "iOS", artifact: "CockpitMobile.xcodeproj + Mobile Web PWA",
-    command: "cd ios && xcodegen generate", releaseUrl: `${repository}/tree/main/ios`,
+    ...release("ios", "iOS", "Cockpit-iOS.ipa", "cd ios && xcodegen generate"),
   },
 };
 

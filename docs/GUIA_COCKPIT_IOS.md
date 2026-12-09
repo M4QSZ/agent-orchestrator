@@ -1,8 +1,29 @@
 # Usar Cockpit en iPhone o iPad
 
-Puedes usar Cockpit en iPhone o iPad desde **Safari** y añadir un icono a la pantalla de inicio. En ese modo, el ordenador debe estar encendido y con Cockpit abierto. También hay una **app nativa** para iOS y iPadOS 16 o posterior que puedes compilar e instalar desde un Mac con Xcode. [Instrucciones de compilación](../ios/README.md).
+Cockpit compila y publica automáticamente la **app nativa `Cockpit-iOS.ipa`** en [GitHub Releases](https://github.com/M4QSZ/agent-orchestrator/releases) (iOS / iPadOS 16+), con escáner QR, cifrado E2EE LAN/4G, Keychain y Voz en Vivo. También puedes conectarte al instante desde **Safari** sin instalar nada o compilar con Xcode en Mac ([instrucciones de compilación](../ios/README.md)).
 
-## Opción A: conexión por la misma Wi‑Fi
+## Opción 1 (Recomendada): instalar `Cockpit-iOS.ipa` gratis (Windows o Mac)
+
+No necesitas cuenta Apple Developer de pago: sirve cualquier Apple ID gratuito.
+
+### Con Sideloadly (Windows o Mac, 2 minutos)
+1. Descarga **`Cockpit-iOS.ipa`** desde el último [Release de GitHub](https://github.com/M4QSZ/agent-orchestrator/releases/latest) e instala [Sideloadly](https://sideloadly.io/). *(En Windows, instala también las versiones web de iTunes e iCloud enlazadas en la página de Sideloadly, no las de Microsoft Store).*
+2. Conecta y desbloquea tu iPhone/iPad por USB y pulsa **Confiar**.
+3. En Sideloadly, elige tu dispositivo, arrastra `Cockpit-iOS.ipa`, escribe tu Apple ID gratuito y pulsa **Start**.
+4. **Solo la primera vez en tu iPhone/iPad:**
+   - Abre **Ajustes → General → VPN y gestión de dispositivos** y pulsa **Confiar** en tu cuenta de Apple.
+   - Abre **Ajustes → Privacidad y seguridad → Modo de desarrollador**, actívalo y reinicia.
+5. Abre Cockpit en tu ordenador (**EQUIPOS → Este equipo → Generar QR**), abre Cockpit en tu iPhone/iPad y escanea el QR en la misma Wi-Fi.
+
+> **Renovación cada 7 días:** activa **Wi-Fi Refresh** en Sideloadly para que renueve automáticamente al compartir Wi-Fi con tu PC.
+
+### Con SideStore o AltStore (renovar sin PC)
+Si ya usas SideStore o AltStore en tu iPhone:
+1. Descarga `Cockpit-iOS.ipa` directamente en Safari (se guarda en **Archivos**).
+2. Abre SideStore / AltStore → **My Apps** → **`+`** → selecciona `Cockpit-iOS.ipa`.
+3. Abre Cockpit y escanea el QR de tu PC.
+
+## Opción 2: conexión por Safari en la misma Wi‑Fi (sin instalar `.ipa`)
 
 Necesitas el iPhone y el PC/Mac con Cockpit conectados a la misma red Wi‑Fi.
 
