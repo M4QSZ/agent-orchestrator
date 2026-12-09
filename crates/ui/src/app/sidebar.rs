@@ -203,6 +203,106 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child({
+                        let bot_name = self.assistant_bot.display_name().to_string();
+                        let bot_emoji = self.assistant_bot.display_emoji().to_string();
+                        let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
+                        let bot_accent = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
+                        let bot_active = self
+                            .active_thread_ref()
+                            .is_some_and(|t| t.is_assistant_bot);
+                        let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
+                        h_flex()
+                            .px_2()
+                            .pb_1p5()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .id("sidebar-personal-bot-btn")
+                                    .group(bot_grp.clone())
+                                    .relative()
+                                    .flex_1()
+                                    .h(px(34.))
+                                    .px_2()
+                                    .rounded(px(8.))
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .when(bot_active, |d| d.bg(pal.row_active))
+                                    .when(!bot_active, |d| d.hover(move |s| s.bg(row_hover_bg)))
+                                    .tooltip({
+                                        let tip = if bot_tagline.is_empty() {
+                                            format!("{bot_name} · Asistente personal editable")
+                                        } else {
+                                            format!("{bot_name} · {bot_tagline}")
+                                        };
+                                        move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_or_create_personal_bot_chat(window, cx);
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .size(px(22.))
+                                                    .rounded_full()
+                                                    .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 }))
+                                                    .border_1()
+                                                    .border_color(bot_accent.opacity(0.65))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(11.))
+                                                    .text_color(bot_accent)
+                                                    .child(bot_emoji),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(bot_name),
+                                                    )
+                                                    .when(!bot_tagline.is_empty(), |col| {
+                                                        col.child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_size(px(9.5))
+                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                                                .child(bot_tagline),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("sidebar-edit-personal-bot")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::Pencil)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Customize personal bot",
+                                                "Personalizar asistente (nombre y personaje)",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.open_assistant_bot_modal(window, cx);
+                                            })),
+                                    ),
+                            )
+                    })
+                    .child({
                         let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
                         let has_pinned = !pinned_threads.is_empty();
                         let show_projects = !self.simple_mode;
@@ -421,17 +521,49 @@ impl AgentCockpitApp {
                                                 })),
                                         )
                                     })
-                                    // Section 2: Proyectos (sencillo, + solo para agregar carpeta)
+                                    // Section 2: Proyectos organizados por secciones editables (estilo ChatGPT / Slack)
                                     .when(show_projects, |col| {
+                                        let mut assigned_paths: HashSet<String> = HashSet::new();
+                                        let mut section_blocks: Vec<(usize, Vec<(usize, PathBuf)>)> = Vec::new();
+                                        for (s_ix, sec) in self.project_sections.iter().enumerate() {
+                                            let mut matched = Vec::new();
+                                            for (f_ix, folder) in project_folders.iter().enumerate() {
+                                                let key = folder.display().to_string();
+                                                if sec.projects.iter().any(|p| p == &key) {
+                                                    assigned_paths.insert(key);
+                                                    matched.push((f_ix, folder.clone()));
+                                                }
+                                            }
+                                            section_blocks.push((s_ix, matched));
+                                        }
+                                        let unassigned_folders: Vec<(usize, PathBuf)> = project_folders
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(_, folder)| !assigned_paths.contains(&folder.display().to_string()))
+                                            .map(|(f_ix, folder)| (f_ix, folder.clone()))
+                                            .collect();
+                                        let total_sections = self.project_sections.len();
+
                                         col.child(
                                             v_flex()
                                                 .gap(px(2.))
                                                 .child(
                                                     h_flex()
+                                                        .id("projects-section-header-drop")
                                                         .px_2()
                                                         .pb(px(1.))
+                                                        .rounded(px(6.))
                                                         .items_center()
                                                         .justify_between()
+                                                        .drag_over::<DraggedProjectFolder>(|style, _, _, cx| {
+                                                            style
+                                                                .bg(cx.theme().primary.opacity(0.16))
+                                                                .border_1()
+                                                                .border_color(cx.theme().primary)
+                                                        })
+                                                        .on_drop(cx.listener(|this, dragged: &DraggedProjectFolder, _, cx| {
+                                                            this.assign_project_to_section(&dragged.path, None, cx);
+                                                        }))
                                                         .child(
                                                             div()
                                                                 .text_size(px(10.5))
@@ -440,23 +572,88 @@ impl AgentCockpitApp {
                                                                 .child(crate::i18n::tr(lang, "Projects", "Proyectos")),
                                                         )
                                                         .child(
-                                                            Button::new("projects-add-inline")
-                                                                .xsmall()
-                                                                .ghost()
-                                                                .icon(LucideIconName::Plus)
-                                                                .tooltip(crate::i18n::tr(lang, "Add project folder", "Agregar carpeta de proyecto"))
-                                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                                    this.add_project_folder_dialog(window, cx);
-                                                                })),
+                                                            h_flex()
+                                                                .items_center()
+                                                                .gap(px(1.))
+                                                                .child(
+                                                                    Button::new("projects-add-section")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::FolderPlus)
+                                                                        .tooltip(crate::i18n::tr(
+                                                                            lang,
+                                                                            "New project section",
+                                                                            "Nueva sección de proyectos",
+                                                                        ))
+                                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                                            this.start_new_section(window, cx);
+                                                                        })),
+                                                                )
+                                                                .child(
+                                                                    Button::new("projects-add-inline")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .icon(LucideIconName::Plus)
+                                                                        .tooltip(crate::i18n::tr(lang, "Add project folder", "Agregar carpeta de proyecto"))
+                                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                                            this.add_project_folder_dialog(window, cx);
+                                                                        })),
+                                                                ),
                                                         ),
                                                 )
-                                                .children(project_folders.into_iter().enumerate().map(|(f_ix, folder)| {
+                                                .when(self.adding_section, |box_v| {
+                                                    box_v.child(
+                                                        h_flex()
+                                                            .px_1()
+                                                            .py(px(2.))
+                                                            .gap_1()
+                                                            .items_center()
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .child(Input::new(&self.new_section_input).xsmall()),
+                                                            )
+                                                            .child(
+                                                                Button::new("new-section-save")
+                                                                    .xsmall()
+                                                                    .ghost()
+                                                                    .icon(LucideIconName::Check)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.commit_new_section(cx);
+                                                                    })),
+                                                            )
+                                                            .child(
+                                                                Button::new("new-section-cancel")
+                                                                    .xsmall()
+                                                                    .ghost()
+                                                                    .icon(LucideIconName::Close)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.cancel_new_section(cx);
+                                                                    })),
+                                                            ),
+                                                    )
+                                                })
+                                                .children(section_blocks.into_iter().map(|(s_ix, sec_folders)| {
+                                                    self.render_sidebar_project_section(
+                                                        s_ix,
+                                                        total_sections,
+                                                        &self.project_sections[s_ix],
+                                                        sec_folders,
+                                                        can_close_project,
+                                                        is_dark,
+                                                        row_hover_bg,
+                                                        muted,
+                                                        cx,
+                                                    )
+                                                }))
+                                                .children(unassigned_folders.into_iter().map(|(f_ix, folder)| {
                                                     self.render_sidebar_project_folder(f_ix, folder, can_close_project, is_dark, row_hover_bg, muted, cx)
                                                 })),
                                         )
                                     })
-                                    // Section 3: Recientes (sencillo)
-                                    .when(!recent_threads.is_empty(), |col| {
+                                    // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
+                                    .when(!recent_threads.is_empty() || !self.threads.is_empty(), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let show_all_rec = self.show_all_recents;
@@ -472,19 +669,35 @@ impl AgentCockpitApp {
                                         };
                                         col.child(
                                             v_flex()
+                                                .id("recents-drop-zone")
                                                 .gap(px(1.5))
+                                                .rounded(px(8.))
+                                                .drag_over::<DraggedThread>(|style, _, _, cx| {
+                                                    style
+                                                        .bg(cx.theme().primary.opacity(0.14))
+                                                        .border_1()
+                                                        .border_color(cx.theme().primary)
+                                                })
+                                                .on_drop(cx.listener(|this, dragged: &DraggedThread, _, cx| {
+                                                    this.move_thread_to_dir(dragged.thread_id, general_chat_dir(), cx);
+                                                }))
                                                 .child(
-                                                    div()
+                                                    h_flex()
                                                         .px_2()
                                                         .pb(px(2.))
-                                                        .text_size(px(10.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(section_label_col)
-                                                        .child(if self.simple_mode {
-                                                            crate::i18n::tr(lang, "My conversations", "Mis conversaciones")
-                                                        } else {
-                                                            crate::i18n::tr(lang, "Recent", "Recientes")
-                                                        }),
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(10.5))
+                                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                                .text_color(section_label_col)
+                                                                .child(if self.simple_mode {
+                                                                    crate::i18n::tr(lang, "My conversations", "Mis conversaciones")
+                                                                } else {
+                                                                    crate::i18n::tr(lang, "Recent · Drop here to detach", "Recientes · Suelta aquí para sacar de proyecto")
+                                                                }),
+                                                        ),
                                                 )
                                                 .children(
                                                     recent_threads

@@ -46,6 +46,7 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         auto_resume_prompt: None,
         usage: SavedUsageTotals::default(),
         pinned: false,
+        is_assistant_bot: false,
         pinned_rules: Vec::new(),
         worktree: None,
         action_plan: None,

@@ -27,6 +27,7 @@ pub(in crate::app) enum ActiveModal {
     BlindCompare,
     LiveVoice,
     Projects,
+    AssistantBot,
     WhatsNew,
 }
 
@@ -245,4 +246,18 @@ pub(in crate::app) enum AttachmentSource {
     Path(PathBuf),
     ClipboardImage(Vec<u8>),
     ClipboardText(String),
+}
+
+/// Payload de arrastre de un hilo de chat en la barra lateral para moverlo entre proyectos.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct DraggedThread {
+    pub(in crate::app) thread_id: ThreadId,
+    pub(in crate::app) title: String,
+}
+
+/// Payload de arrastre de una carpeta de proyecto para asignarla a una sección.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct DraggedProjectFolder {
+    pub(in crate::app) path: PathBuf,
+    pub(in crate::app) name: String,
 }

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Animation, AnimationExt as _, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    Anchor, Animation, AnimationExt as _, AppContext as _, ClipboardEntry, ColorExt as _, Context,
+    Entity, ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
     Styled, StyledImage as _, Task, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
@@ -41,8 +41,9 @@ use orchestrator_runtime::{
     skills::{self, SkillInfo},
     voice::{self, VoiceRecorder},
     workspace_state::{
-        self, SavedAttachment, SavedMarathonState, SavedModelSelection, SavedModifiedFile,
-        SavedQueuedPrompt, SavedThread, SavedTurn, SavedUsageTotals, SavedWorkspaceState,
+        self, ProjectSection, SavedAttachment, SavedMarathonState, SavedModelSelection,
+        SavedModifiedFile, SavedQueuedPrompt, SavedThread, SavedTurn, SavedUsageTotals,
+        SavedWorkspaceState,
     },
 };
 
@@ -64,6 +65,7 @@ mod account_switcher;
 mod accounts_actions;
 mod activity_rows;
 mod approvals_ui;
+mod assistant_bot_modal;
 mod attachments_diff;
 mod autocomplete;
 mod bridges_actions;

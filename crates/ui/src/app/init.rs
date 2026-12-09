@@ -166,6 +166,31 @@ impl AgentCockpitApp {
             },
         );
         let rename_thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del chat…"));
+        let rename_section_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre de la sección…"));
+        let new_section_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nueva sección (ej. Clientes, Personal)…"));
+        let assistant_bot = orchestrator_runtime::assistant_bot::load_personal_bot();
+        let bot_name_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("Nombre del bot (ej. Dot, Nova)…");
+            s.set_value(&assistant_bot.name, window, cx);
+            s
+        });
+        let bot_emoji_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("Icono o emoji (ej. ●, ✦, 🤖)…");
+            s.set_value(&assistant_bot.avatar_emoji, window, cx);
+            s
+        });
+        let bot_tagline_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("Rol o descripción corta…");
+            s.set_value(&assistant_bot.role_tagline, window, cx);
+            s
+        });
+        let bot_persona_input = cx.new(|cx| {
+            let mut s = TextareaState::new(window, cx)
+                .auto_grow(4, 10)
+                .placeholder("Describe el personaje, tono, estilo y reglas de tu asistente personal…");
+            s.set_value(&assistant_bot.persona_prompt, window, cx);
+            s
+        });
         let profile_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tu nombre visible (ej. Alex)…"));
         let profile_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("Correo o cuenta para reconocerte en otros equipos…"));
         let license_state = orchestrator_runtime::license::load_license();
@@ -208,6 +233,24 @@ impl AgentCockpitApp {
             |this, _, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.commit_rename_thread(cx);
+                }
+            },
+        );
+        let _rename_section_sub = cx.subscribe_in(
+            &rename_section_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_rename_section(cx);
+                }
+            },
+        );
+        let _new_section_sub = cx.subscribe_in(
+            &new_section_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.commit_new_section(cx);
                 }
             },
         );
@@ -322,6 +365,7 @@ impl AgentCockpitApp {
         let RestoredWorkspace {
             working_dir,
             open_projects,
+            project_sections,
             collapsed_folders,
             new_chat_draft,
             selected_model_ix,
@@ -464,6 +508,7 @@ impl AgentCockpitApp {
             selected_change_file: None,
             chat_timeline_open: true,
             open_projects,
+            project_sections,
             collapsed_folders,
             new_chat_draft,
             new_chat_attachments: Vec::new(),
@@ -771,6 +816,18 @@ impl AgentCockpitApp {
             pending_steer_attachments: HashMap::new(),
             rename_thread_input,
             _rename_thread_sub,
+            renaming_section: None,
+            rename_section_input,
+            _rename_section_sub,
+            adding_section: false,
+            new_section_input,
+            _new_section_sub,
+            assistant_bot,
+            bot_name_input,
+            bot_emoji_input,
+            bot_tagline_input,
+            bot_persona_input,
+            bot_notice: None,
             roblox_explorer,
             colab_status: orchestrator_runtime::colab_runner::cached_status_snapshot(),
             colab_busy: false,

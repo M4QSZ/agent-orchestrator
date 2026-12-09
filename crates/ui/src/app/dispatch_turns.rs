@@ -305,6 +305,11 @@ impl AgentCockpitApp {
         } else {
             None
         };
+        let bot_persona_opt = if native_resume.is_none() && self.threads[t_ix].is_assistant_bot {
+            self.assistant_bot.build_system_block()
+        } else {
+            None
+        };
         // Coordination & delegation are always available on every local model
         let coordinating = true;
         let coord_ctx_opt = if native_resume.is_none()
@@ -553,6 +558,9 @@ impl AgentCockpitApp {
                         }
                         if let Some(preset_instr) = preset_instr_opt {
                             cli_base.push_str(&format!("\n\n[Active Preset]\n{preset_instr}"));
+                        }
+                        if let Some(bot_persona) = bot_persona_opt {
+                            cli_base.push_str(&format!("\n\n{bot_persona}"));
                         }
                     }
                     if let Some(coord_ctx) = coord_ctx_opt {
