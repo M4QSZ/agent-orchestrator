@@ -1,14 +1,17 @@
-//! Panel derecho Live Preview + **Navegador Embebido CDP (0 airspace, 0 MB Chromium extra)**.
+//! Panel derecho **Navegador Interno Nativo** + Live Preview + Chrome CDP.
 //!
-//! Dos pestañas en el mismo panel desacoplable:
-//! 1. **Navegador CDP:** conecta a Chrome Trabajo (`127.0.0.1:9223`, sesiones reales Google/Canva/GitHub)
-//!    o Chrome remoto (`:9222`), transmite frames JPEG vía `Page.startScreencast` en un canvas GPUI
-//!    (sin airspace sobre popovers) y reenvía navegación, clicks, scroll y texto en tiempo real.
-//! 2. **Local / Ventanas:** servidores localhost, HTML estáticos y ventanas nativas con 1-clic Desacoplar.
+//! Tres pestañas en el panel derecho:
+//! 1. **Navegador (nativo):** WebView2 (Windows) / WKWebView (macOS) real embebido dentro del panel
+//!    con 60 fps, teclado/video/audio nativos, perfil persistente, múltiples pestañas y DevTools.
+//!    En **Linux** usa Chromium `--headless=new` + CDP en segundo plano (módulo aislado solo-Linux,
+//!    `0` bytes en Windows/macOS y sin ventana externa).
+//! 2. **Local / Apps:** servidores localhost, HTML estáticos y ventanas nativas (abrir aquí o fuera).
+//! 3. **Chrome CDP:** conexión opcional a Chrome Trabajo (`:9223`) / remoto (`:9222`) vía screencast.
 
 use std::sync::Arc;
 
 use super::*;
+use crate::app::native_browser::{DEFAULT_HOME_URL, NativeBrowserHost, normalize_omnibox_input};
 use orchestrator_runtime::cdp_browser::{
     CdpCommand, CdpPageInfo, CdpScreencastSession, map_canvas_to_viewport,
 };
@@ -27,10 +30,19 @@ impl AgentCockpitApp {
         self.right_panel_terminal_open = false;
         self.right_panel_preview_open = true;
         self.right_panel_open = true;
-        self.refresh_preview_targets(cx);
-        if self.preview_browser_tab {
-            self.refresh_cdp_pages(false, cx);
+        if self.right_panel_width < 460.0 {
+            self.right_panel_width = 520.0;
         }
+        if !NativeBrowserHost::is_supported() && self.preview_tab == PreviewTab::NativeBrowser {
+            self.preview_tab = PreviewTab::ChromeCdp;
+        }
+        self.refresh_preview_targets(cx);
+        match self.preview_tab {
+            PreviewTab::NativeBrowser => self.start_native_browser_poll(cx),
+            PreviewTab::ChromeCdp => self.refresh_cdp_pages(cfg!(target_os = "linux"), cx),
+            PreviewTab::LocalApps => {}
+        }
+        cx.notify();
     }
 
     pub(in crate::app) fn close_preview_panel(&mut self, cx: &mut Context<Self>) {
@@ -38,8 +50,166 @@ impl AgentCockpitApp {
         self.right_panel_open = false;
         self.preview_snapshot_path = None;
         self.preview_notice = None;
+        self.native_browser.hide_all();
+        self.native_browser_poll_task = None;
         self.stop_cdp_session();
         cx.notify();
+    }
+
+    pub(in crate::app) fn native_browser_should_be_visible(&self) -> bool {
+        NativeBrowserHost::is_supported()
+            && self.right_panel_open
+            && self.right_panel_preview_open
+            && self.preview_tab == PreviewTab::NativeBrowser
+            && self.subagent_view.is_none()
+            && !self.right_panel_changes_open
+            && !self.right_panel_media_open
+            && !self.right_panel_roblox_open
+            && !self.right_panel_terminal_open
+            && self.active_modal.is_none()
+            && !self.right_panel_menu_open
+            && self.right_panel_drag_preview.is_none()
+            && self.sidebar_drag_preview.is_none()
+    }
+
+    pub(in crate::app) fn sync_native_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !NativeBrowserHost::is_supported() {
+            return;
+        }
+        let visible = self.native_browser_should_be_visible();
+        let bounds = self.native_browser_bounds.lock().ok().and_then(|g| *g);
+        let initial_url = self.native_browser_initial_url.clone();
+        let sync = self.native_browser.sync(window, bounds, visible, &initial_url);
+        if let Some(err) = sync.error {
+            self.preview_notice = Some(err);
+        }
+        if let Some(next_url) = sync.active_url_changed {
+            let url_input = self.browser_url_input.clone();
+            url_input.update(cx, |input, cx| {
+                if !input.focus_handle(cx).is_focused(window) {
+                    input.set_value(next_url, window, cx);
+                }
+            });
+        }
+    }
+
+    fn start_native_browser_poll(&mut self, cx: &mut Context<Self>) {
+        if !NativeBrowserHost::is_supported() || self.native_browser_poll_task.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(400))
+                    .await;
+                let keep_going = weak
+                    .update(cx, |this, cx| {
+                        if !this.right_panel_open
+                            || !this.right_panel_preview_open
+                            || this.preview_tab != PreviewTab::NativeBrowser
+                        {
+                            this.native_browser_poll_task = None;
+                            return false;
+                        }
+                        if this.native_browser.has_pending_updates() {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self.native_browser_poll_task = Some(task);
+    }
+
+    pub(in crate::app) fn open_url_in_native_browser(
+        &mut self,
+        raw_url: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let normalized = match normalize_omnibox_input(&raw_url) {
+            Ok(u) => u,
+            Err(e) => {
+                self.preview_notice = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        self.preview_notice = None;
+        self.subagent_view = None;
+        self.right_panel_changes_open = false;
+        self.right_panel_media_open = false;
+        self.right_panel_roblox_open = false;
+        self.right_panel_terminal_open = false;
+        self.right_panel_preview_open = true;
+        self.right_panel_open = true;
+        if self.right_panel_width < 460.0 {
+            self.right_panel_width = 520.0;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.preview_tab = PreviewTab::ChromeCdp;
+            self.native_browser_initial_url = normalized.clone();
+            self.browser_url_input.update(cx, |input, cx| {
+                input.set_value(normalized.clone(), window, cx);
+            });
+            if let Some(ref sess) = self.cdp_session
+                && sess.is_alive()
+            {
+                sess.send(CdpCommand::Navigate(normalized));
+            } else {
+                self.refresh_cdp_pages(true, cx);
+            }
+            cx.notify();
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.preview_tab = PreviewTab::NativeBrowser;
+            self.stop_cdp_session();
+            self.native_browser_initial_url = normalized.clone();
+            self.browser_url_input.update(cx, |input, cx| {
+                input.set_value(normalized.clone(), window, cx);
+            });
+            if self.native_browser.has_tabs() {
+                if let Err(e) = self.native_browser.navigate_active(&normalized) {
+                    self.preview_notice = Some(e);
+                }
+            }
+            self.start_native_browser_poll(cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn browser_navigate_from_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.browser_url_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        match self.preview_tab {
+            PreviewTab::NativeBrowser => {
+                self.open_url_in_native_browser(raw, window, cx);
+            }
+            PreviewTab::ChromeCdp => {
+                self.cdp_navigate_from_input(cx);
+            }
+            PreviewTab::LocalApps => {
+                if NativeBrowserHost::is_supported() {
+                    self.open_url_in_native_browser(raw, window, cx);
+                } else {
+                    self.preview_tab = PreviewTab::ChromeCdp;
+                    self.cdp_navigate_from_input(cx);
+                }
+            }
+        }
     }
 
     pub(in crate::app) fn stop_cdp_session(&mut self) {
@@ -54,15 +224,31 @@ impl AgentCockpitApp {
     pub(in crate::app) fn refresh_cdp_pages(&mut self, auto_launch: bool, cx: &mut Context<Self>) {
         self.preview_busy = true;
         self.preview_notice = None;
+        #[cfg(target_os = "linux")]
+        let initial_url = self.native_browser_initial_url.clone();
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    if auto_launch {
-                        orchestrator_runtime::cdp_browser::ensure_work_chrome_pages()
-                    } else {
-                        orchestrator_runtime::cdp_browser::list_cdp_pages()
+                    #[cfg(target_os = "linux")]
+                    {
+                        if auto_launch {
+                            orchestrator_runtime::linux_headless_browser::ensure_linux_embedded_pages(
+                                &initial_url,
+                            )
+                        } else {
+                            orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
+                                .or_else(|_| orchestrator_runtime::cdp_browser::list_cdp_pages())
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        if auto_launch {
+                            orchestrator_runtime::cdp_browser::ensure_work_chrome_pages()
+                        } else {
+                            orchestrator_runtime::cdp_browser::list_cdp_pages()
+                        }
                     }
                 })
                 .await;
@@ -83,6 +269,85 @@ impl AgentCockpitApp {
                     }
                     Err(e) => {
                         this.cdp_pages.clear();
+                        this.preview_notice = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_open_new_tab(&mut self, cx: &mut Context<Self>) {
+        self.preview_busy = true;
+        self.preview_notice = None;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let page =
+                        orchestrator_runtime::linux_headless_browser::open_linux_embedded_tab(
+                            DEFAULT_HOME_URL,
+                        )?;
+                    let pages =
+                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
+                            .unwrap_or_else(|_| vec![page.clone()]);
+                    Ok::<(CdpPageInfo, Vec<CdpPageInfo>), String>((page, pages))
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.preview_busy = false;
+                match res {
+                    Ok((page, pages)) => {
+                        this.cdp_pages = pages;
+                        this.connect_cdp_page(page, cx);
+                    }
+                    Err(e) => {
+                        this.preview_notice = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_close_tab(&mut self, page_id: String, cx: &mut Context<Self>) {
+        self.preview_busy = true;
+        self.preview_notice = None;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::linux_headless_browser::close_linux_embedded_tab(&page_id)?;
+                    let pages =
+                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
+                            .unwrap_or_default();
+                    Ok::<(String, Vec<CdpPageInfo>), String>((page_id, pages))
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.preview_busy = false;
+                match res {
+                    Ok((closed_id, pages)) => {
+                        let was_active = this
+                            .cdp_session
+                            .as_ref()
+                            .is_some_and(|s| s.page().id == closed_id);
+                        this.cdp_pages = pages;
+                        if was_active {
+                            if let Some(next_page) = this.cdp_pages.first().cloned() {
+                                this.connect_cdp_page(next_page, cx);
+                            } else {
+                                this.stop_cdp_session();
+                            }
+                        }
+                    }
+                    Err(e) => {
                         this.preview_notice = Some(e);
                     }
                 }
@@ -120,7 +385,7 @@ impl AgentCockpitApp {
                     .update(cx, |this, cx| {
                         if !this.right_panel_open
                             || !this.right_panel_preview_open
-                            || !this.preview_browser_tab
+                            || this.preview_tab != PreviewTab::ChromeCdp
                         {
                             this.stop_cdp_session();
                             return false;
@@ -320,7 +585,8 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let browser_tab = self.preview_browser_tab;
+        let tab = self.preview_tab;
+        let native_ok = NativeBrowserHost::is_supported();
 
         v_flex()
             .size_full()
@@ -340,25 +606,63 @@ impl AgentCockpitApp {
                         h_flex()
                             .items_center()
                             .gap_1()
-                            .child(
-                                Button::new("preview-tab-browser")
-                                    .xsmall()
-                                    .map(|b| if browser_tab { b.primary() } else { b.ghost() })
-                                    .label("Navegador CDP")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.preview_browser_tab = true;
-                                        this.refresh_cdp_pages(false, cx);
-                                    })),
-                            )
+                            .when(native_ok, |row| {
+                                row.child(
+                                    Button::new("preview-tab-native")
+                                        .xsmall()
+                                        .map(|b| {
+                                            if tab == PreviewTab::NativeBrowser {
+                                                b.primary()
+                                            } else {
+                                                b.ghost()
+                                            }
+                                        })
+                                        .label("Navegador")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.preview_tab = PreviewTab::NativeBrowser;
+                                            this.stop_cdp_session();
+                                            this.start_native_browser_poll(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("preview-tab-local")
                                     .xsmall()
-                                    .map(|b| if !browser_tab { b.primary() } else { b.ghost() })
+                                    .map(|b| {
+                                        if tab == PreviewTab::LocalApps {
+                                            b.primary()
+                                        } else {
+                                            b.ghost()
+                                        }
+                                    })
                                     .label("Local / Apps")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.preview_browser_tab = false;
+                                        this.preview_tab = PreviewTab::LocalApps;
+                                        this.native_browser.hide_all();
                                         this.stop_cdp_session();
                                         this.refresh_preview_targets(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("preview-tab-cdp")
+                                    .xsmall()
+                                    .map(|b| {
+                                        if tab == PreviewTab::ChromeCdp {
+                                            b.primary()
+                                        } else {
+                                            b.ghost()
+                                        }
+                                    })
+                                    .label(if cfg!(target_os = "linux") {
+                                        "Navegador"
+                                    } else {
+                                        "Chrome CDP"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.preview_tab = PreviewTab::ChromeCdp;
+                                        this.native_browser.hide_all();
+                                        this.refresh_cdp_pages(cfg!(target_os = "linux"), cx);
                                     })),
                             ),
                     )
@@ -366,25 +670,33 @@ impl AgentCockpitApp {
                         h_flex()
                             .items_center()
                             .gap_1()
-                            .child(
-                                Button::new("preview-refresh-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .label(if self.preview_busy { "…" } else { "Refrescar" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.preview_browser_tab {
-                                            this.refresh_cdp_pages(false, cx);
-                                        } else {
-                                            this.refresh_preview_targets(cx);
-                                        }
-                                    })),
-                            )
+                            .when(tab != PreviewTab::NativeBrowser, |row| {
+                                row.child(
+                                    Button::new("preview-refresh-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(if self.preview_busy { "…" } else { "Refrescar" })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            match this.preview_tab {
+                                                PreviewTab::ChromeCdp => {
+                                                    this.refresh_cdp_pages(false, cx);
+                                                }
+                                                PreviewTab::LocalApps => {
+                                                    this.refresh_preview_targets(cx);
+                                                }
+                                                PreviewTab::NativeBrowser => {
+                                                    this.native_browser.reload();
+                                                }
+                                            }
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("preview-close-btn")
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar preview y liberar recursos")
+                                    .tooltip("Cerrar navegador interno")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_preview_panel(cx);
                                     })),
@@ -401,13 +713,347 @@ impl AgentCockpitApp {
                         .child(note),
                 )
             })
-            .child(if browser_tab {
-                self.render_cdp_browser_body(pal.border, pal.hairline, fg, muted, cx)
-                    .into_any_element()
-            } else {
-                self.render_local_preview_body(pal.border, pal.hairline, fg, muted, cx)
+            .child(match tab {
+                PreviewTab::NativeBrowser => self
+                    .render_native_browser_body(pal.border, pal.hairline, fg, muted, cx)
+                    .into_any_element(),
+                PreviewTab::LocalApps => self
+                    .render_local_preview_body(pal.border, pal.hairline, fg, muted, cx)
+                    .into_any_element(),
+                PreviewTab::ChromeCdp => self
+                    .render_cdp_browser_body(pal.border, pal.hairline, fg, muted, cx)
+                    .into_any_element(),
+            })
+    }
+
+    fn render_native_browser_body(
+        &self,
+        border: gpui::Rgba,
+        hairline: gpui::Rgba,
+        fg: gpui::Hsla,
+        muted: gpui::Hsla,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tabs = self.native_browser.tab_summaries();
+        let can_close_tab = tabs.len() > 1;
+        let bounds_ref = Arc::clone(&self.native_browser_bounds);
+        let weak_view = cx.entity().downgrade();
+        let is_visible_now = self.native_browser_should_be_visible();
+        let active_url = self
+            .native_browser
+            .active_url()
+            .unwrap_or_else(|| self.native_browser_initial_url.clone());
+
+        let tab_pills: Vec<gpui::AnyElement> = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(ix, t)| {
+                let short: String = t.title.chars().take(18).collect();
+                let is_active = t.active;
+                h_flex()
+                    .items_center()
+                    .gap_0p5()
+                    .px_2()
+                    .py(px(3.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if is_active { border } else { hairline })
+                    .bg(if is_active {
+                        cx.theme().secondary
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .child(
+                        div()
+                            .id(("nb-tab-pick", t.id as usize))
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .font_weight(if is_active {
+                                gpui::FontWeight::MEDIUM
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if is_active { fg } else { muted })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let b = this.native_browser_bounds.lock().ok().and_then(|g| *g);
+                                let vis = this.native_browser_should_be_visible();
+                                this.native_browser.select_tab(ix, b, vis);
+                                if let Some(u) = this.native_browser.active_url() {
+                                    this.browser_url_input.update(cx, |input, cx| {
+                                        input.set_value(u, window, cx);
+                                    });
+                                }
+                                cx.notify();
+                            }))
+                            .child(short),
+                    )
+                    .when(can_close_tab, |row| {
+                        row.child(
+                            div()
+                                .id(("nb-tab-close", t.id as usize))
+                                .pl_1()
+                                .cursor_pointer()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .hover(|s| s.text_color(fg))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let b = this.native_browser_bounds.lock().ok().and_then(|g| *g);
+                                    let vis = this.native_browser_should_be_visible();
+                                    this.native_browser.close_tab(ix, b, vis);
+                                    if let Some(u) = this.native_browser.active_url() {
+                                        this.browser_url_input.update(cx, |input, cx| {
+                                            input.set_value(u, window, cx);
+                                        });
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        )
+                    })
                     .into_any_element()
             })
+            .collect();
+
+        let mut quick_chips: Vec<(String, String, bool)> = self
+            .preview_targets
+            .iter()
+            .filter(|t| matches!(t.kind, PreviewKind::LocalServer | PreviewKind::StaticHtml))
+            .take(3)
+            .map(|t| (t.label.clone(), t.url.clone(), true))
+            .collect();
+        for (label, url) in [
+            ("Google", "https://www.google.com"),
+            ("GitHub", "https://github.com"),
+            ("YouTube", "https://www.youtube.com"),
+            ("Canva", "https://www.canva.com"),
+        ] {
+            quick_chips.push((label.into(), url.into(), false));
+        }
+
+        let quick_buttons: Vec<gpui::AnyElement> = quick_chips
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (label, url, is_local))| {
+                Button::new(("nb-quick-chip", ix))
+                    .xsmall()
+                    .map(|b| if is_local { b.outline() } else { b.ghost() })
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_url_in_native_browser(url.clone(), window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let ext_url = active_url.clone();
+
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .p_2()
+            .gap_1p5()
+            .child(
+                // Barra de pestañas del navegador interno + botón nueva pestaña (+)
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .flex_wrap()
+                    .children(tab_pills)
+                    .child(
+                        Button::new("nb-new-tab-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::Plus)
+                            .tooltip("Nueva pestaña")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let b = this
+                                    .native_browser_bounds
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| *g)
+                                    .unwrap_or((400.0, 140.0, 480.0, 520.0));
+                                let vis = this.native_browser_should_be_visible();
+                                match this
+                                    .native_browser
+                                    .open_new_tab(window, DEFAULT_HOME_URL, b, vis)
+                                {
+                                    Ok(()) => {
+                                        this.preview_notice = None;
+                                        this.browser_url_input.update(cx, |input, cx| {
+                                            input.set_value(DEFAULT_HOME_URL, window, cx);
+                                        });
+                                    }
+                                    Err(e) => {
+                                        this.preview_notice = Some(e);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                // Barra de navegación real (← → ↻ Omnibox Ir DevTools Externo)
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("nb-back-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::ChevronLeft)
+                            .tooltip("Atrás")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.native_browser.go_back();
+                            })),
+                    )
+                    .child(
+                        Button::new("nb-fwd-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::ChevronRight)
+                            .tooltip("Adelante")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.native_browser.go_forward();
+                            })),
+                    )
+                    .child(
+                        Button::new("nb-reload-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::RefreshCw)
+                            .tooltip("Recargar página")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.native_browser.reload();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.browser_url_input).xsmall()),
+                    )
+                    .child(
+                        Button::new("nb-go-btn")
+                            .xsmall()
+                            .outline()
+                            .label("Ir")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.browser_navigate_from_input(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("nb-devtools-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::Wrench)
+                            .tooltip("Inspeccionar (DevTools)")
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.native_browser.toggle_devtools();
+                            })),
+                    )
+                    .child(
+                        Button::new("nb-open-external-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::ExternalLink)
+                            .tooltip("Abrir esta URL fuera en tu navegador externo")
+                            .on_click(cx.listener(move |_, _, _, _| {
+                                let _ = orchestrator_runtime::live_preview::detach_preview_url(
+                                    &ext_url,
+                                );
+                            })),
+                    ),
+            )
+            .child(
+                // Accesos rápidos (servidores localhost detectados + favoritos web)
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .flex_wrap()
+                    .children(quick_buttons),
+            )
+            .child(
+                // Contenedor nativo del WebView embebido (WebView2 en Windows / WKWebView en macOS)
+                div()
+                    .id("native-browser-viewport")
+                    .relative()
+                    .flex_1()
+                    .min_h(px(240.))
+                    .w_full()
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(border)
+                    .bg(cx.theme().background)
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .p_4()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(if is_visible_now {
+                                        "Cargando navegador interno…"
+                                    } else {
+                                        "Navegador interno en pausa"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(muted)
+                                    .child(if is_visible_now {
+                                        "WebView nativo con perfil persistente dentro de Cockpit."
+                                    } else {
+                                        "Se muestra de nuevo al cerrar el menú o modal."
+                                    }),
+                            ),
+                    )
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _cx| {
+                                let next = (
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.origin.y),
+                                    f32::from(bounds.size.width),
+                                    f32::from(bounds.size.height),
+                                );
+                                let changed = if let Ok(mut g) = bounds_ref.lock() {
+                                    let diff = g.is_none_or(|p| {
+                                        (p.0 - next.0).abs() > 0.5
+                                            || (p.1 - next.1).abs() > 0.5
+                                            || (p.2 - next.2).abs() > 0.5
+                                            || (p.3 - next.3).abs() > 0.5
+                                    });
+                                    if diff {
+                                        *g = Some(next);
+                                    }
+                                    diff
+                                } else {
+                                    false
+                                };
+                                if changed {
+                                    let weak = weak_view.clone();
+                                    window.on_next_frame(move |_, cx| {
+                                        let _ = weak.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                            },
+                            |_, _, _, _| (),
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
     }
 
     fn render_cdp_browser_body(
@@ -420,15 +1066,26 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let snap = self.cdp_session.as_ref().map(|s| s.snapshot());
         let active_id = self.cdp_session.as_ref().map(|s| s.page().id.clone());
-        let status_label = snap
-            .as_ref()
-            .map(|s| s.status.clone())
-            .unwrap_or_else(|| "Chrome Trabajo (:9223) · 0 airspace · auth real".into());
+        let status_label = snap.as_ref().map(|s| s.status.clone()).unwrap_or_else(|| {
+            if cfg!(target_os = "linux") {
+                "Navegador interno (Chromium headless :9224 · sin ventana externa)".into()
+            } else {
+                "Chrome Trabajo (:9223) · 0 airspace · auth real".into()
+            }
+        });
         let current_url = snap
             .as_ref()
             .map(|s| s.current_url.clone())
             .unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let detach_url_linux = if current_url.is_empty() {
+            self.native_browser_initial_url.clone()
+        } else {
+            current_url.clone()
+        };
         let bounds_ref = Arc::clone(&self.cdp_canvas_bounds);
+        #[cfg(target_os = "linux")]
+        let can_close_linux_tab = self.cdp_pages.len() > 1;
 
         let page_pills: Vec<gpui::AnyElement> = self
             .cdp_pages
@@ -439,14 +1096,46 @@ impl AgentCockpitApp {
                 let is_cur = active_id.as_deref() == Some(page.id.as_str());
                 let page_cl = page.clone();
                 let title: String = page.title.chars().take(22).collect();
-                Button::new(("cdp-tab-btn", ix))
-                    .xsmall()
-                    .map(|b| if is_cur { b.primary() } else { b.outline() })
-                    .label(title)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.connect_cdp_page(page_cl.clone(), cx);
-                    }))
-                    .into_any_element()
+                #[cfg(target_os = "linux")]
+                {
+                    let close_id = page.id.clone();
+                    h_flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(
+                            Button::new(("cdp-tab-btn", ix))
+                                .xsmall()
+                                .map(|b| if is_cur { b.primary() } else { b.outline() })
+                                .label(title)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.connect_cdp_page(page_cl.clone(), cx);
+                                })),
+                        )
+                        .when(can_close_linux_tab, |row| {
+                            row.child(
+                                Button::new(("cdp-tab-close", ix))
+                                    .xsmall()
+                                    .ghost()
+                                    .label("×")
+                                    .tooltip("Cerrar pestaña")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.linux_close_tab(close_id.clone(), cx);
+                                    })),
+                            )
+                        })
+                        .into_any_element()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    Button::new(("cdp-tab-btn", ix))
+                        .xsmall()
+                        .map(|b| if is_cur { b.primary() } else { b.outline() })
+                        .label(title)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.connect_cdp_page(page_cl.clone(), cx);
+                        }))
+                        .into_any_element()
+                }
             })
             .collect();
 
@@ -541,10 +1230,16 @@ impl AgentCockpitApp {
                                     .primary()
                                     .label(if self.cdp_session.is_some() {
                                         "Reconectar"
+                                    } else if cfg!(target_os = "linux") {
+                                        "Iniciar navegador"
                                     } else {
                                         "Abrir Chrome"
                                     })
-                                    .tooltip("Abre o conecta Chrome Trabajo (:9223) con tus sesiones reales Google/Canva/GitHub")
+                                    .tooltip(if cfg!(target_os = "linux") {
+                                        "Inicia Chromium en segundo plano (--headless=new) dentro de este panel sin abrir ventana externa"
+                                    } else {
+                                        "Abre o conecta Chrome Trabajo (:9223) con tus sesiones reales Google/Canva/GitHub"
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_cdp_pages(true, cx);
                                     })),
@@ -564,23 +1259,52 @@ impl AgentCockpitApp {
                                 Button::new("cdp-detach")
                                     .xsmall()
                                     .ghost()
-                                    .label("Desacoplar")
-                                    .tooltip("Enfocar ventana Chrome real y cerrar screencast")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let _ = orchestrator_runtime::live_preview::focus_desktop_window("Chrome");
-                                        this.close_preview_panel(cx);
+                                    .label(if cfg!(target_os = "linux") {
+                                        "Externo"
+                                    } else {
+                                        "Desacoplar"
+                                    })
+                                    .tooltip(if cfg!(target_os = "linux") {
+                                        "Abrir esta URL fuera en tu navegador del sistema"
+                                    } else {
+                                        "Enfocar ventana Chrome real y cerrar screencast"
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        #[cfg(target_os = "linux")]
+                                        {
+                                            let _ = orchestrator_runtime::live_preview::detach_preview_url(
+                                                &detach_url_linux,
+                                            );
+                                            this.close_preview_panel(cx);
+                                        }
+                                        #[cfg(not(target_os = "linux"))]
+                                        {
+                                            let _ = orchestrator_runtime::live_preview::focus_desktop_window("Chrome");
+                                            this.close_preview_panel(cx);
+                                        }
                                     })),
                             ),
                     ),
             )
-            .when(!page_pills.is_empty(), |col| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(page_pills),
-                )
+            .when(!page_pills.is_empty() || cfg!(target_os = "linux"), |col| {
+                let row = h_flex()
+                    .w_full()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(page_pills);
+                #[cfg(target_os = "linux")]
+                let row = row.child(
+                    Button::new("cdp-linux-new-tab")
+                        .xsmall()
+                        .ghost()
+                        .icon(LucideIconName::Plus)
+                        .tooltip("Nueva pestaña (headless)")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.linux_open_new_tab(cx);
+                        })),
+                );
+                col.child(row)
             })
             .child(
                 // Viewport interactivo CDP (0 airspace: pintado como textura GPUI + reenvío click/scroll)
@@ -627,13 +1351,21 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child("Navegador Embebido CDP (Chrome Trabajo)"),
+                                    .child(if cfg!(target_os = "linux") {
+                                        "Navegador interno de Cockpit (Linux)"
+                                    } else {
+                                        "Navegador Embebido CDP (Chrome Trabajo)"
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(muted)
-                                    .child("Pulsa «Abrir Chrome» para ver y controlar tu Chrome Trabajo (:9223) aquí dentro con sesiones reales de Google, Canva y GitHub, sin airspace y compatible con Playwright/DevTools MCP."),
+                                    .child(if cfg!(target_os = "linux") {
+                                        "Ejecuta Chromium en segundo plano (--headless=new) dentro de este panel con perfil persistente y sin abrir ventana externa. Pulsa «Iniciar navegador» si aún no conectó."
+                                    } else {
+                                        "Pulsa «Abrir Chrome» para ver y controlar tu Chrome Trabajo (:9223) aquí dentro con sesiones reales de Google, Canva y GitHub, sin airspace y compatible con Playwright/DevTools MCP."
+                                    }),
                             )
                             .into_any_element()
                     })
@@ -840,6 +1572,8 @@ impl AgentCockpitApp {
         let url_capture = target.url.clone();
         let kind = target.kind;
 
+        let inline_browser_ok = NativeBrowserHost::is_supported() || cfg!(target_os = "linux");
+
         h_flex()
             .w_full()
             .px_2p5()
@@ -879,6 +1613,19 @@ impl AgentCockpitApp {
                 h_flex()
                     .flex_shrink_0()
                     .gap_1()
+                    .when(kind != PreviewKind::DesktopWindow && inline_browser_ok, |r| {
+                        let open_url = url_capture.clone();
+                        r.child(
+                            Button::new(("prev-open-inside-btn", ix))
+                                .xsmall()
+                                .primary()
+                                .label("Abrir aquí")
+                                .tooltip("Abrir dentro del navegador interno de Cockpit")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_url_in_native_browser(open_url.clone(), window, cx);
+                                })),
+                        )
+                    })
                     .when(kind == PreviewKind::DesktopWindow, |r| {
                         r.child(
                             Button::new(("prev-cap-btn", ix))
@@ -893,9 +1640,19 @@ impl AgentCockpitApp {
                     .child(
                         Button::new(("prev-detach-btn", ix))
                             .xsmall()
-                            .primary()
-                            .label("Desacoplar")
-                            .tooltip("Abrir en su propia ventana (0 peso en Cockpit)")
+                            .map(|b| {
+                                if kind != PreviewKind::DesktopWindow && inline_browser_ok {
+                                    b.ghost()
+                                } else {
+                                    b.primary()
+                                }
+                            })
+                            .label(if kind == PreviewKind::DesktopWindow {
+                                "Enfocar"
+                            } else {
+                                "Externo"
+                            })
+                            .tooltip("Abrir fuera en su propia ventana")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let res = if kind == PreviewKind::DesktopWindow {
                                     orchestrator_runtime::live_preview::focus_desktop_window(

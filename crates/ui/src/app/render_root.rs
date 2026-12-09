@@ -5,12 +5,27 @@ use super::*;
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
+        let eff_glass = self.effective_glass_active();
+        let eff_glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
+        if self.applied_window_glass != Some((eff_glass, eff_glass_pct)) {
+            self.applied_window_glass = Some((eff_glass, eff_glass_pct));
+            crate::theme::apply_theme_preset_full(
+                self.theme_preset,
+                self.theme_monochrome_accent,
+                self.theme_high_contrast,
+                eff_glass,
+                eff_glass_pct,
+                Some(window),
+                cx,
+            );
+        }
         if self.rendered_thread != self.active_thread {
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
         } else {
             self.sync_chat_list_state();
         }
+        self.sync_native_browser(window, cx);
         let is_fullscreen = window.is_fullscreen();
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
@@ -34,7 +49,7 @@ impl Render for AgentCockpitApp {
         let bg_solid = cx.theme().background;
         let top_fade = gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.90, ..bg_solid }, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.90 * bg_solid.alpha, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
         );
         let chat_area_w = (vp_w

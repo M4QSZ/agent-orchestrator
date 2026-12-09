@@ -75,14 +75,43 @@ const I18N = {
     plansTitle: "Local is free. Cloud is optional.",
     plansIntro: "Bring your own accounts and API keys. Add managed 4G relay or Live Voice minutes when you need them.",
     downloadBtn: (name) => `Download for ${name}`,
-    sourceBtn: (name) => `Open ${name} guide`,
+    iosTitle: "Cockpit on iPhone and iPad",
+    iosIntro: "Install the native app for free or connect over Wi-Fi from Safari.",
+    iosSafariTitle: "Use Safari over Wi-Fi",
+    iosStepNetwork: "Connect your iPhone or iPad and the computer to the same network. Keep the computer awake with Cockpit running.",
+    iosStepDesktop: "On the computer, open Devices → This device. Generate a QR code if prompted, then expand Advanced network to find the Wi-Fi address.",
+    iosStepAddress: "Open your computer’s Wi-Fi address in Safari, for example",
+    iosStepHome: "For a Home Screen icon, tap Share → Add to Home Screen. Turn on Open as Web App if shown, tap Add, then open Cockpit from the new icon.",
+    iosStepPair: "Enter the 8-digit code shown on the computer and tap Pair. If the code has expired (120 seconds), generate a new one.",
+    iosRelayTitle: "Away from home",
+    iosRelay: "In Devices → This device, select Enable 4G on the computer. Use the managed relay with Cockpit Cloud/Pro or configure your own Cloudflare Worker in Advanced network. Once it’s ready, copy the full HTTPS link, open it in Safari, and pair with a new code.",
+    iosNativeTitle: "Install the native app",
+    iosNative: "You need iOS or iPadOS 16 or later, a Windows PC or Mac, a USB cable, and your free Apple Account. Cockpit is installed directly on your device using Sideloadly.",
+    iosIpa: "Download Cockpit for iOS (.ipa)",
+    iosReleaseLink: "Check available downloads",
+    iosIpaLookup: "Look for Cockpit-iOS.ipa in the downloads. The Xcode and Safari guides below also work without this file.",
+    iosIpaPending: "The latest release does not have an iOS download yet. You can install with Xcode on a Mac or connect using Safari today.",
+    iosSideloadly: "Download Sideloadly",
+    iosSideloadSetup: "On Windows, install the iTunes and iCloud versions linked on its download page. Download Cockpit-iOS.ipa to the same computer.",
+    iosSideloadConnect: "Plug in and unlock your iPhone or iPad. Tap Trust if asked. In Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your Apple Account, and click Start.",
+    iosSideloadTrust: "On your iPhone or iPad, open Settings → Privacy & Security → Developer Mode. Turn it on, restart, and confirm. If asked to trust the developer, go to Settings → General → VPN & Device Management and trust the account you used.",
+    iosNativePair: "Open Cockpit on the computer you want to control. Go to Devices → This device → Generate QR. Open Cockpit on your iPhone or iPad and scan that QR while both devices are on the same Wi-Fi.",
+    iosRenew: "Your free signature lasts 7 days. Enable automatic refresh in Sideloadly and let the computer see your device over USB or Wi-Fi sync before it expires. You can also run the installation again using the same account.",
+    iosXcodeTitle: "Install with Xcode on a Mac",
+    iosXcodeDownload: "Download the Cockpit source",
+    iosXcodeSetup: "Unzip it. On your Mac, install Xcode and Homebrew. Run these commands in Terminal from the extracted folder.",
+    iosXcodeSign: "In Xcode, add your Apple Account under Settings → Accounts. Select the CockpitMobile target, open Signing & Capabilities, enable Automatically manage signing, and select your Personal Team. If Xcode says the bundle identifier is already taken, choose a unique one.",
+    iosXcodeRun: "Connect your device, select it in Xcode, enable Developer Mode when prompted, and click Run (▶). To renew the app after 7 days, run it on the device again from Xcode.",
+    iosAppleLink: "Apple’s Safari guide",
+    iosAppleUrl: "https://support.apple.com/guide/iphone/iphea86e5236/ios",
+    iosArtifact: "iPhone and iPad",
     fallbackStatus: "Showing fallback Windows capture.",
     platformNotes: {
       windows: "Windows 10/11 (x64) · Native Rust + GPUI (DirectX) · Portable ZIP or 1-command PowerShell installer.",
       macos: "macOS Apple Silicon (ARM64) · Native Rust + GPUI (Metal) · Draggable .dmg with ad-hoc signature + CLI.",
       linux: "Linux x86_64 (Wayland / X11) · Native Rust + GPUI (Vulkan) · Tarball or 1-command installer.",
       android: "Android 8.0+ · Native Kotlin companion with AES-256-GCM LAN/4G sync & Live Voice.",
-      ios: "iOS 16+ · Native SwiftUI + CryptoKit project, plus zero-install Mobile Web PWA over LAN or 4G.",
+      ios: "Install the native app using a free Apple Account or connect right away from Safari.",
     },
   },
   es: {
@@ -145,14 +174,43 @@ const I18N = {
     plansTitle: "Local es gratis. La nube es opcional.",
     plansIntro: "Usa tus propias cuentas y API keys. Añade relay 4G gestionado o minutos de Voz en Vivo solo cuando los necesites.",
     downloadBtn: (name) => `Descargar para ${name}`,
-    sourceBtn: (name) => `Ver guía para ${name}`,
+    iosTitle: "Cockpit en iPhone y iPad",
+    iosIntro: "Instala la app nativa gratis o conéctate por Wi-Fi desde Safari.",
+    iosSafariTitle: "Usar Safari por Wi-Fi",
+    iosStepNetwork: "Conecta el iPhone o iPad y el ordenador a la misma red. Mantén el ordenador encendido, sin suspender y con Cockpit abierto.",
+    iosStepDesktop: "En el ordenador, abre Equipos → Este equipo. Si aparece el botón Generar QR, púlsalo. Abre Red avanzada para ver la dirección Wi-Fi.",
+    iosStepAddress: "Abre en Safari la dirección Wi-Fi de tu ordenador, por ejemplo",
+    iosStepHome: "Para añadir un icono, toca Compartir → Añadir a pantalla de inicio. Activa Abrir como app web si aparece, toca Añadir y abre Cockpit desde el icono.",
+    iosStepPair: "Escribe el código de 8 dígitos que muestra el ordenador y toca Emparejar. Si el código caducó (120 segundos), genera uno nuevo.",
+    iosRelayTitle: "Fuera de casa",
+    iosRelay: "En Equipos → Este equipo, pulsa Activar 4G en el ordenador. Usa el relay administrado con Cockpit Cloud/Pro o configura tu propio Cloudflare Worker en Red avanzada. Cuando esté listo, pulsa Copiar enlace, ábrelo en Safari y empareja con un código nuevo.",
+    iosNativeTitle: "Instalar la app nativa",
+    iosNative: "Necesitas iOS o iPadOS 16 o posterior, un PC con Windows o un Mac, un cable USB y tu cuenta de Apple gratuita. Sideloadly instala Cockpit directamente en tu dispositivo.",
+    iosIpa: "Descargar Cockpit para iOS (.ipa)",
+    iosReleaseLink: "Consultar las descargas disponibles",
+    iosIpaLookup: "Busca Cockpit-iOS.ipa en las descargas. Las guías de Xcode y Safari de abajo funcionan sin este archivo.",
+    iosIpaPending: "La última versión todavía no tiene un archivo de instalación para iOS. Ya puedes instalar con Xcode en un Mac o conectarte desde Safari.",
+    iosSideloadly: "Descarga Sideloadly",
+    iosSideloadSetup: "En Windows, instala las versiones de iTunes y iCloud que enlaza su página de descargas. Descarga Cockpit-iOS.ipa en el mismo ordenador.",
+    iosSideloadConnect: "Conecta y desbloquea el iPhone o iPad. Toca Confiar si aparece la pregunta. En Sideloadly, selecciona tu dispositivo, arrastra Cockpit-iOS.ipa, escribe tu cuenta de Apple y pulsa Start.",
+    iosSideloadTrust: "En el iPhone o iPad, abre Ajustes → Privacidad y seguridad → Modo de desarrollador. Actívalo, reinicia y confirma. Si el dispositivo pide confiar en el desarrollador, ve a Ajustes → General → VPN y gestión de dispositivos y pulsa Confiar en la cuenta que usaste.",
+    iosNativePair: "Abre Cockpit en el ordenador que quieras controlar. Entra en Equipos → Este equipo → Generar QR. Abre Cockpit en tu iPhone o iPad y escanea el QR con ambos dispositivos en la misma Wi-Fi.",
+    iosRenew: "La firma gratuita dura 7 días. Activa la renovación automática en Sideloadly y conecta el dispositivo al ordenador por USB o mediante sincronización por Wi-Fi antes de que venza. También puedes repetir la instalación con la misma cuenta.",
+    iosXcodeTitle: "Instalar con Xcode en un Mac",
+    iosXcodeDownload: "Descarga el código de Cockpit",
+    iosXcodeSetup: "Descomprime el archivo. En el Mac, instala Xcode y Homebrew. Abre Terminal desde la carpeta descomprimida y ejecuta estos comandos.",
+    iosXcodeSign: "En Xcode, añade tu cuenta de Apple en Settings → Accounts. Selecciona el target CockpitMobile, abre Signing & Capabilities, activa Automatically manage signing y selecciona tu Personal Team. Si el identificador del paquete ya está ocupado, elige uno propio.",
+    iosXcodeRun: "Conecta tu dispositivo, selecciónalo en Xcode, activa Modo de desarrollador si te lo pide y pulsa Run (▶). Para renovar la app pasados 7 días, vuelve a ejecutarla en el dispositivo desde Xcode.",
+    iosAppleLink: "Guía de Safari de Apple",
+    iosAppleUrl: "https://support.apple.com/es-mx/guide/iphone/iphea86e5236/ios",
+    iosArtifact: "iPhone y iPad",
     fallbackStatus: "Mostrando captura base de Windows.",
     platformNotes: {
       windows: "Windows 10/11 (x64) · Nativo Rust + GPUI (DirectX) · ZIP portable o instalador PowerShell en 1 comando.",
       macos: "macOS Apple Silicon (ARM64) · Nativo Rust + GPUI (Metal) · .dmg arrastrable con firma ad-hoc + CLI.",
       linux: "Linux x86_64 (Wayland / X11) · Nativo Rust + GPUI (Vulkan) · Tarball o instalador en 1 comando.",
       android: "Android 8.0+ · App nativa Kotlin con sincronización E2EE AES-256-GCM por LAN/4G y Voz en vivo.",
-      ios: "iOS 16+ · Proyecto nativo SwiftUI + CryptoKit más PWA móvil sin instalación por LAN o 4G.",
+      ios: "Instala la app nativa con una cuenta de Apple gratuita o conéctate al momento desde Safari.",
     },
   },
 };
@@ -178,6 +236,7 @@ const state = {
   themeId: SHOWCASE_THEMES[0],
   videoFormat: "16x9",
   platformId: detectPlatformFromUA(navigator.userAgent),
+  iosGuideOpen: false,
   themes: FALLBACK_THEMES,
 };
 
@@ -364,10 +423,19 @@ function renderPlatformTabs() {
       btn.type = "button";
       btn.dataset.platformId = pl.id;
       btn.textContent = pl.name;
-      btn.setAttribute("aria-pressed", String(pl.id === state.platformId));
+      if (pl.id === "ios") btn.setAttribute("aria-controls", "ios");
       btn.addEventListener("click", () => {
         state.platformId = pl.id;
+        state.iosGuideOpen = pl.id === "ios";
+        if (!state.iosGuideOpen && getIosGuideTarget()) {
+          history.replaceState(history.state, "", "#descargar");
+        }
         renderDownloadPanel();
+        if (state.iosGuideOpen) {
+          const guide = document.getElementById("ios");
+          guide?.focus({ preventScroll: true });
+          guide?.scrollIntoView();
+        }
       });
       return btn;
     }),
@@ -376,17 +444,24 @@ function renderPlatformTabs() {
 
 function renderDownloadPanel() {
   const pl = PLATFORMS[state.platformId] || PLATFORMS.windows;
+  const isIos = pl.id === "ios";
   const artifactEl = document.getElementById("artifact");
   const noteEl = document.getElementById("platform-note");
   const cmdEl = document.getElementById("install-command");
   const copyBtn = document.getElementById("copy-command");
   const macExtra = document.getElementById("mac-extra");
   const linkEl = document.getElementById("artifact-link");
+  const installBlock = document.getElementById("install-block");
+  const iosGuide = document.getElementById("ios");
+  const appleGuideLink = document.getElementById("ios-apple-link");
 
   document.querySelectorAll("[data-platform-id]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.platformId === pl.id));
+    if (btn.dataset.platformId === "ios") {
+      btn.setAttribute("aria-expanded", String(state.iosGuideOpen));
+    }
   });
-  if (artifactEl) artifactEl.textContent = `${pl.name} · ${pl.artifact}`;
+  if (artifactEl) artifactEl.textContent = isIos ? t("iosArtifact") : `${pl.name} · ${pl.artifact}`;
   if (noteEl) {
     const notes = t("platformNotes");
     noteEl.textContent = (notes && notes[pl.id]) || "";
@@ -394,11 +469,28 @@ function renderDownloadPanel() {
   if (cmdEl) cmdEl.textContent = pl.command;
   if (copyBtn) copyBtn.textContent = t("copy");
   if (macExtra) macExtra.hidden = pl.id !== "macos";
+  if (installBlock) installBlock.hidden = isIos;
   if (linkEl) {
+    linkEl.hidden = isIos;
     linkEl.href = pl.releaseUrl;
-    const isSourceOnly = pl.id === "ios";
-    linkEl.textContent = isSourceOnly ? t("sourceBtn")(pl.name) : t("downloadBtn")(pl.name);
+    linkEl.textContent = t("downloadBtn")(pl.name);
   }
+  if (iosGuide) iosGuide.hidden = !state.iosGuideOpen;
+  if (appleGuideLink) appleGuideLink.href = t("iosAppleUrl");
+}
+
+function getIosGuideTarget() {
+  const target = document.getElementById(window.location.hash.slice(1));
+  return target?.closest("#ios") ? target : null;
+}
+
+function openIosGuideFromHash() {
+  const target = getIosGuideTarget();
+  if (!target || state.iosGuideOpen) return;
+  state.platformId = "ios";
+  state.iosGuideOpen = true;
+  renderDownloadPanel();
+  target.scrollIntoView();
 }
 
 async function loadRealThemeTokens() {
@@ -414,7 +506,33 @@ async function loadRealThemeTokens() {
   } catch {}
 }
 
+async function loadIosRelease() {
+  const download = document.getElementById("ios-ipa");
+  const releases = document.getElementById("ios-release-link");
+  const status = document.getElementById("ios-ipa-status");
+  if (!download || !releases || !status) return;
+
+  try {
+    const response = await fetch("https://api.github.com/repos/M4QSZ/agent-orchestrator/releases/latest");
+    if (!response.ok) return;
+    const release = await response.json();
+    if (!Array.isArray(release.assets)) return;
+    const available = release.assets.some((asset) => asset.name === "Cockpit-iOS.ipa" && asset.state === "uploaded");
+    download.hidden = !available;
+    releases.hidden = available;
+    status.hidden = available;
+    if (!available) {
+      status.dataset.i18n = "iosIpaPending";
+      status.textContent = t("iosIpaPending");
+    }
+  } catch {
+    // The releases link remains usable if GitHub's API is unavailable.
+  }
+}
+
 function init() {
+  void loadIosRelease();
+
   document.querySelectorAll("[data-lang]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.lang === "es" ? "es" : "en";
@@ -470,6 +588,8 @@ function init() {
   renderThemeSelectors();
   renderPlatformTabs();
   applyI18n();
+  openIosGuideFromHash();
+  window.addEventListener("hashchange", openIosGuideFromHash);
   renderCaptureStage();
   renderVideoFormat();
   loadRealThemeTokens();

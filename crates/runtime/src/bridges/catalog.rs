@@ -398,6 +398,20 @@ pub const CATALOG: &[Bridge] = &[
 
     // --- Media y Ciencia ---
     Bridge {
+        id: "scarlet",
+        name: "Scarlet (Video IA)",
+        category: "Media y Ciencia",
+        description: "Editor de video open-source con IA: corta muletillas/silencios, timeline conversacional, Whisper word-level, subtítulos y export MP4/YouTube.",
+        note: "Usa el servidor MCP oficial `scarlet-engine mcp` incluido en Scarlet Desktop (abre Scarlet para editar el proyecto activo, o configura URL|TOKEN para motor remoto).",
+        command: "scarlet-engine",
+        args: &["mcp"],
+        input: Input::OptionalEnv {
+            var: "SCARLET_SERVER",
+            label: "Opcional: URL o URL|TOKEN para motor Scarlet remoto/Docker (vacío = app Scarlet local)",
+        },
+        need: Need::ScarletMcp,
+    },
+    Bridge {
         id: "davinci-resolve-mcp",
         name: "DaVinci Resolve",
         category: "Media y Ciencia",

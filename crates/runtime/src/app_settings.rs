@@ -148,6 +148,10 @@ pub struct AppSettingsSnapshot {
     pub theme_monochrome_accent: bool,
     #[serde(default)]
     pub theme_high_contrast: bool,
+    #[serde(default)]
+    pub theme_glass: bool,
+    #[serde(default = "default_glass_opacity_pct")]
+    pub theme_glass_opacity_pct: u8,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
     #[serde(default = "default_profile")]
@@ -182,6 +186,18 @@ fn default_effort() -> String {
     "auto".into()
 }
 
+pub fn default_glass_opacity_pct() -> u8 {
+    82
+}
+
+pub fn clamp_glass_opacity_pct(raw: u8) -> u8 {
+    if raw == 0 {
+        default_glass_opacity_pct()
+    } else {
+        raw.clamp(65, 95)
+    }
+}
+
 impl Default for AppSettingsSnapshot {
     fn default() -> Self {
         Self {
@@ -201,6 +217,8 @@ impl Default for AppSettingsSnapshot {
             theme_preset: default_theme(),
             theme_monochrome_accent: false,
             theme_high_contrast: false,
+            theme_glass: false,
+            theme_glass_opacity_pct: default_glass_opacity_pct(),
             ui_language: default_ui_language(),
             permission_profile: default_profile(),
             effort: default_effort(),
@@ -247,6 +265,10 @@ pub struct AppSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_high_contrast: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_glass: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_glass_opacity_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_profile: Option<String>,
@@ -280,6 +302,8 @@ impl AppSettingsPatch {
             && self.theme_preset.is_none()
             && self.theme_monochrome_accent.is_none()
             && self.theme_high_contrast.is_none()
+            && self.theme_glass.is_none()
+            && self.theme_glass_opacity_pct.is_none()
             && self.ui_language.is_none()
             && self.permission_profile.is_none()
             && self.effort.is_none()
@@ -338,6 +362,12 @@ impl AppSettingsPatch {
         }
         if let Some(v) = self.theme_high_contrast {
             snap.theme_high_contrast = v;
+        }
+        if let Some(v) = self.theme_glass {
+            snap.theme_glass = v;
+        }
+        if let Some(v) = self.theme_glass_opacity_pct {
+            snap.theme_glass_opacity_pct = clamp_glass_opacity_pct(v);
         }
         if let Some(ref v) = self.ui_language {
             snap.ui_language = v.clone();
@@ -402,6 +432,8 @@ pub fn load_snapshot() -> AppSettingsSnapshot {
             },
             theme_monochrome_accent: ws.theme_monochrome_accent,
             theme_high_contrast: ws.theme_high_contrast,
+            theme_glass: ws.theme_glass,
+            theme_glass_opacity_pct: clamp_glass_opacity_pct(ws.theme_glass_opacity_pct),
             ui_language: if ws.ui_language.trim().is_empty() {
                 default_ui_language()
             } else {
@@ -490,6 +522,11 @@ pub fn format_settings_summary(snap: &AppSettingsSnapshot, enabled_bridges: &[St
     map.insert("theme_preset", snap.theme_preset.clone().into());
     map.insert("theme_monochrome_accent", snap.theme_monochrome_accent.into());
     map.insert("theme_high_contrast", snap.theme_high_contrast.into());
+    map.insert("theme_glass", snap.theme_glass.into());
+    map.insert(
+        "theme_glass_opacity_pct",
+        clamp_glass_opacity_pct(snap.theme_glass_opacity_pct).into(),
+    );
     map.insert("ui_language", snap.ui_language.clone().into());
     map.insert("permission_profile", snap.permission_profile.clone().into());
     map.insert("effort", snap.effort.clone().into());

@@ -231,6 +231,10 @@ pub struct SavedWorkspaceState {
     #[serde(default)]
     pub theme_high_contrast: bool,
     #[serde(default)]
+    pub theme_glass: bool,
+    #[serde(default)]
+    pub theme_glass_opacity_pct: u8,
+    #[serde(default)]
     pub ui_language: String,
     #[serde(default)]
     pub threads: Vec<SavedThread>,

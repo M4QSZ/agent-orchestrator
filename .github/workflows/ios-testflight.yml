@@ -1,0 +1,123 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign and upload to App Store Connect
+        type: boolean
+        default: false
+      build_number:
+        description: New build number for this app version (required for upload)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+
+jobs:
+  archive:
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Verify iPhone and iPad archive without signing
+        if: ${{ !inputs.upload }}
+        run: |
+          xcodebuild archive \
+            -project CockpitMobile.xcodeproj -scheme CockpitMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" CODE_SIGNING_ALLOWED=NO
+
+      - name: Sign archive for App Store Connect
+        if: ${{ inputs.upload }}
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          if [[ ! "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}(\.[0-9]{1,2}){0,2}$ ]]; then
+            echo '::error::Enter a new iOS build number, for example 3.'
+            exit 1
+          fi
+          : "${DISTRIBUTION_P12:?Missing IOS_DISTRIBUTION_P12_BASE64}"
+          : "${DISTRIBUTION_PASSWORD:?Missing IOS_DISTRIBUTION_P12_PASSWORD}"
+          : "${PROVISIONING_PROFILE:?Missing IOS_PROVISIONING_PROFILE_BASE64}"
+
+          umask 077
+          signing_dir="$RUNNER_TEMP/cockpit-signing"
+          mkdir -p "$signing_dir"
+          keychain="$signing_dir/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "$DISTRIBUTION_P12" | base64 --decode > "$signing_dir/distribution.p12"
+          printf '%s' "$PROVISIONING_PROFILE" | base64 --decode > "$signing_dir/app.mobileprovision"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$signing_dir/distribution.p12" -k "$keychain" \
+            -P "$DISTRIBUTION_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+
+          profile="$signing_dir/profile.plist"
+          security cms -D -i "$signing_dir/app.mobileprovision" > "$profile"
+          profile_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile")"
+          team_id="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile")"
+          app_id="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$profile")"
+          bundle_id="${app_id#*.}"
+          profiles_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles_dir"
+          cp "$signing_dir/app.mobileprovision" "$profiles_dir/$profile_uuid.mobileprovision"
+
+          xcodebuild archive \
+            -project CockpitMobile.xcodeproj -scheme CockpitMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" \
+            "PRODUCT_BUNDLE_IDENTIFIER=$bundle_id" "DEVELOPMENT_TEAM=$team_id" \
+            "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" CODE_SIGN_STYLE=Manual \
+            'CODE_SIGN_IDENTITY=Apple Distribution' "PROVISIONING_PROFILE_SPECIFIER=$profile_uuid"
+
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string upload "$options"
+          plutil -insert signingStyle -string manual "$options"
+          plutil -insert teamID -string "$team_id" "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+          /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' \
+            -c "Add :provisioningProfiles:$bundle_id string $profile_uuid" "$options"
+
+      - name: Upload build to App Store Connect
+        if: ${{ inputs.upload }}
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          : "${KEY_ID:?Missing APP_STORE_CONNECT_KEY_ID}"
+          : "${ISSUER_ID:?Missing APP_STORE_CONNECT_ISSUER_ID}"
+          : "${PRIVATE_KEY:?Missing APP_STORE_CONNECT_PRIVATE_KEY}"
+          umask 077
+          key_file="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$PRIVATE_KEY" > "$key_file"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" \
+            -exportPath "$RUNNER_TEMP/Cockpit-export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key_file" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"

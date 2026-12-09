@@ -333,15 +333,21 @@ impl AgentCockpitApp {
             theme_preset,
             theme_monochrome_accent,
             theme_high_contrast,
+            theme_glass,
+            theme_glass_opacity_pct,
             ui_language,
             restored_threads,
             restored_active_thread,
             next_turn_uid,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
-        crate::theme::apply_theme_preset(
+        let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
+        let initial_eff_glass = theme_glass && !initial_game_mode;
+        crate::theme::apply_theme_preset_full(
             theme_preset,
             theme_monochrome_accent,
             theme_high_contrast,
+            initial_eff_glass,
+            theme_glass_opacity_pct,
             Some(window),
             cx,
         );
@@ -378,13 +384,13 @@ impl AgentCockpitApp {
                 }
             },
         );
-        let browser_url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://... o buscar en Chrome Trabajo"));
+        let browser_url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://... o buscar en la web"));
         let _browser_url_sub = cx.subscribe_in(
             &browser_url_input,
             window,
-            |this, _, event: &InputEvent, _window, cx| {
+            |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.cdp_navigate_from_input(cx);
+                    this.browser_navigate_from_input(window, cx);
                 }
             },
         );
@@ -427,7 +433,16 @@ impl AgentCockpitApp {
             preview_selected_label: None,
             preview_busy: false,
             preview_notice: None,
-            preview_browser_tab: true,
+            preview_tab: if native_browser::NativeBrowserHost::is_supported() {
+                PreviewTab::NativeBrowser
+            } else {
+                PreviewTab::ChromeCdp
+            },
+            right_panel_menu_open: false,
+            native_browser: native_browser::NativeBrowserHost::default(),
+            native_browser_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            native_browser_poll_task: None,
+            native_browser_initial_url: native_browser::DEFAULT_HOME_URL.to_string(),
             browser_url_input,
             _browser_url_sub,
             browser_type_input,
@@ -469,6 +484,9 @@ impl AgentCockpitApp {
             theme_preset,
             theme_monochrome_accent,
             theme_high_contrast,
+            theme_glass,
+            theme_glass_opacity_pct,
+            applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),
             ui_language,
             onboarding_notice: None,
             onboarding_connecting: None,

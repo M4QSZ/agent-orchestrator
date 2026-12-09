@@ -107,6 +107,16 @@ h2 { font-size: clamp(2.1rem, 4.2vw, 3.8rem); font-weight: 590; letter-spacing: 
 pre { margin: 0; padding: 1rem; background: #101012; border: 1px solid var(--page-border); border-top: 0; color: #ffceb3; border-radius: 0 0 .5rem .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
 .download-box .actions { margin-top: 1.3rem; }
+.ios-guide h3:first-child { margin-top: 0; }
+.ios-guide ol { margin: .8rem 0 0; padding-inline-start: 1.5rem; }
+.ios-guide li { padding-inline-start: .25rem; }
+.ios-guide li + li { margin-top: .65rem; }
+.ios-guide li::marker { color: var(--page-accent); }
+.ios-guide p, .ios-guide ol { max-width: 72ch; }
+.ios-options { margin-bottom: 1rem; }
+.ios-guide :is(h3[id], details) { scroll-margin-top: 5rem; }
+.ios-guide details { margin-top: 1rem; }
+.ios-guide summary { cursor: pointer; color: var(--page-accent); }
 .plan-card.featured { border-color: #ab7560; background: linear-gradient(180deg, #302522, #19191c 45%); }
 .checkout-panel { overflow-wrap: anywhere; }
 footer { border-top: 1px solid var(--page-border); justify-content: space-between; padding-block: 1.8rem; }

@@ -220,6 +220,14 @@ impl AgentCockpitApp {
                 self.theme_high_contrast = v;
                 theme_dirty = true;
             }
+            if let Some(v) = patch.theme_glass {
+                self.theme_glass = v;
+                theme_dirty = true;
+            }
+            if let Some(v) = patch.theme_glass_opacity_pct {
+                self.theme_glass_opacity_pct = crate::theme::clamp_glass_opacity_pct(v);
+                theme_dirty = true;
+            }
             if let Some(ref lang_code) = patch.ui_language {
                 self.ui_language = crate::i18n::UiLanguage::from_code(lang_code);
             }
@@ -288,10 +296,15 @@ impl AgentCockpitApp {
             }
         }
         if theme_dirty {
-            crate::theme::apply_theme_preset(
+            let eff_glass = self.effective_glass_active();
+            let eff_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
+            self.applied_window_glass = None;
+            crate::theme::apply_theme_preset_full(
                 self.theme_preset,
                 self.theme_monochrome_accent,
                 self.theme_high_contrast,
+                eff_glass,
+                eff_pct,
                 None,
                 cx,
             );
@@ -451,6 +464,8 @@ impl AgentCockpitApp {
                     "id": self.theme_preset.id(),
                     "monochrome_accent": self.theme_monochrome_accent,
                     "high_contrast": self.theme_high_contrast,
+                    "glass": self.theme_glass,
+                    "glass_opacity_pct": self.theme_glass_opacity_pct,
                 },
                 "user_profile": {
                     "display_name": prof_name,

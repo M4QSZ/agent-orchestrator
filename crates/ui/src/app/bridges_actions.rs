@@ -158,6 +158,22 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    pub(in crate::app) fn launch_scarlet_action(&mut self, cx: &mut Context<Self>) {
+        self.bridge_notice = Some("Comprobando / abriendo Scarlet (Video IA)…".into());
+        cx.notify();
+        let task = cx.background_spawn(async move { bridges::launch_scarlet_app() });
+        cx.spawn(async move |weak_self, cx| {
+            let res = task.await;
+            let _ = weak_self.update(cx, |this, cx| {
+                this.bridge_notice = Some(match res {
+                    Ok(m) | Err(m) => m,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::app) fn toggle_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_busy {
             return;

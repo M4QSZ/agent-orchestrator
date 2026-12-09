@@ -47,7 +47,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("whatsapp", "WhatsApp Business Cloud API + Coexistence + bandeja local SQLite FTS5 + notas de voz + Flows + guardias de seguridad"),
     ("trust", "Workspace Trust para `.cockpit/hooks.json` y sandbox SO: /trust [on|off|status|list]"),
     ("terminal", "Abrir/cerrar consola PTY ligera del worktree"),
-    ("preview", "Abrir/cerrar Live Preview desacoplable (0 MB WebView)"),
+    ("preview", "Abrir/cerrar navegador interno nativo (y Live Preview): /navegador [url]"),
     ("colab", "Google Colab GPU bajo demanda (LLM G4, 3D, Audio, auto-stop): /colab [help|status|start|run 3d|run audio|stop|idle <min>]"),
 ];
 
@@ -90,7 +90,7 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "wa" | "wsp" | "whatsapp-studio" => "whatsapp",
         "confiar" | "sandbox" => "trust",
         "term" | "shell" | "consola" => "terminal",
-        "vista" | "live-preview" => "preview",
+        "vista" | "live-preview" | "navegador" | "browser" | "web" => "preview",
         "colab-gpu" | "gpu" => "colab",
         x => x,
     };

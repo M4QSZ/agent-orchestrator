@@ -2,8 +2,33 @@
 
 use std::sync::{LazyLock, RwLock};
 
-use gpui::{Hsla, Rgba, hsla, px, rgb, rgba};
+use gpui::{Hsla, Rgba, WindowBackgroundAppearance, hsla, px, rgb, rgba};
 use gpui_kit::component::{Theme, ThemeMode};
+
+/// Opacidad por defecto (%) del modo vidrio/transparencia (0.82 = 82%).
+pub(crate) const DEFAULT_GLASS_OPACITY_PCT: u8 = 82;
+
+/// Normaliza el porcentaje de opacidad de vidrio al rango legible `65..=95` (`0` -> defecto `82`).
+pub(crate) fn clamp_glass_opacity_pct(raw: u8) -> u8 {
+    if raw == 0 {
+        DEFAULT_GLASS_OPACITY_PCT
+    } else {
+        raw.clamp(65, 95)
+    }
+}
+
+/// Calcula los alphas `(fondo_principal, sidebar)` para modo opaco o vidrio (blur nativo).
+///
+/// Las tarjetas, bloques de código, diffs, inputs y modales se mantienen en `alpha = 1.0`
+/// para no perder contraste sobre ventanas claras detrás de Cockpit.
+pub(crate) fn glass_surface_alphas(glass: bool, opacity_pct: u8) -> (f32, f32) {
+    if !glass {
+        return (1.0, 1.0);
+    }
+    let bg_a = (clamp_glass_opacity_pct(opacity_pct) as f32 / 100.0).clamp(0.65, 0.95);
+    let sidebar_a = (bg_a - 0.12).clamp(0.50, 0.90);
+    (bg_a, sidebar_a)
+}
 
 use super::presets::ThemePreset;
 #[cfg(test)]
@@ -69,6 +94,10 @@ pub(crate) struct ActivePalette {
     pub(crate) is_dark: bool,
     pub(crate) monochrome: bool,
     pub(crate) high_contrast: bool,
+    #[allow(dead_code)]
+    pub(crate) glass: bool,
+    #[allow(dead_code)]
+    pub(crate) glass_opacity_pct: u8,
     pub(crate) card: Rgba,
     pub(crate) popover: Rgba,
     pub(crate) border: Rgba,
@@ -101,6 +130,17 @@ impl ActivePalette {
         monochrome_accent: bool,
         high_contrast: bool,
     ) -> Self {
+        Self::from_preset_full(preset, monochrome_accent, high_contrast, false, DEFAULT_GLASS_OPACITY_PCT)
+    }
+
+    pub(crate) fn from_preset_full(
+        preset: ThemePreset,
+        monochrome_accent: bool,
+        high_contrast: bool,
+        glass: bool,
+        glass_opacity_pct: u8,
+    ) -> Self {
+        let glass_opacity_pct = clamp_glass_opacity_pct(glass_opacity_pct);
         let base = preset.spec();
         if preset == ThemePreset::CockpitGraphite && !monochrome_accent && !high_contrast {
             return Self {
@@ -108,6 +148,8 @@ impl ActivePalette {
                 is_dark: true,
                 monochrome: false,
                 high_contrast: false,
+                glass,
+                glass_opacity_pct,
                 card: rgb(0x141418),
                 popover: rgb(0x16181c),
                 border: rgba(0xffffff1c),
@@ -168,6 +210,8 @@ impl ActivePalette {
             is_dark: s.is_dark,
             monochrome: monochrome_accent,
             high_contrast,
+            glass,
+            glass_opacity_pct,
             card: rgb(floating_card_hex),
             popover: rgb(popover_hex),
             border,
@@ -233,6 +277,7 @@ fn store_current_palette(pal: ActivePalette) {
 }
 
 /// Aplica cualquier [`ThemePreset`] (con acento monocromo y modo alto contraste) sobre `gpui-kit::Theme`.
+#[cfg(test)]
 pub(crate) fn apply_theme_preset(
     preset: ThemePreset,
     monochrome_accent: bool,
@@ -240,18 +285,54 @@ pub(crate) fn apply_theme_preset(
     window: Option<&mut gpui::Window>,
     cx: &mut gpui::App,
 ) {
+    apply_theme_preset_full(
+        preset,
+        monochrome_accent,
+        high_contrast,
+        false,
+        DEFAULT_GLASS_OPACITY_PCT,
+        window,
+        cx,
+    );
+}
+
+/// Aplica cualquier [`ThemePreset`] con opciones completas: monocromo, alto contraste y vidrio/blur nativo.
+pub(crate) fn apply_theme_preset_full(
+    preset: ThemePreset,
+    monochrome_accent: bool,
+    high_contrast: bool,
+    glass: bool,
+    glass_opacity_pct: u8,
+    mut window: Option<&mut gpui::Window>,
+    cx: &mut gpui::App,
+) {
+    let glass_opacity_pct = clamp_glass_opacity_pct(glass_opacity_pct);
+    let (bg_alpha, sidebar_alpha) = glass_surface_alphas(glass, glass_opacity_pct);
     let base = preset.spec();
     let mode = if base.is_dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
+    if let Some(w) = window.as_deref_mut() {
+        w.set_background_appearance(if glass {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+    }
     Theme::change(mode, window, cx);
-    let pal = ActivePalette::from_preset_opts(preset, monochrome_accent, high_contrast);
+    let pal = ActivePalette::from_preset_full(
+        preset,
+        monochrome_accent,
+        high_contrast,
+        glass,
+        glass_opacity_pct,
+    );
     store_current_palette(pal);
 
     if preset == ThemePreset::CockpitGraphite && !monochrome_accent && !high_contrast {
-        apply_codex_dark_theme_exact(cx);
+        apply_codex_dark_theme_exact(cx, bg_alpha, sidebar_alpha);
         return;
     }
 
@@ -319,11 +400,11 @@ pub(crate) fn apply_theme_preset(
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
         theme.radius = px(10.);
-        theme.colors.background = hex(s.bg);
+        theme.colors.background = hex_hsla(s.bg, bg_alpha);
         theme.colors.foreground = hex(s.fg);
-        theme.colors.title_bar = hex(s.bg);
-        theme.colors.title_bar_border = hex(if high_contrast { s.border } else { s.bg });
-        theme.colors.sidebar = hex(s.sidebar);
+        theme.colors.title_bar = hex_hsla(s.bg, bg_alpha);
+        theme.colors.title_bar_border = hex_hsla(if high_contrast { s.border } else { s.bg }, bg_alpha);
+        theme.colors.sidebar = hex_hsla(s.sidebar, sidebar_alpha);
         theme.colors.sidebar_foreground = hex(sidebar_fg);
         theme.colors.sidebar_border = hex(s.sidebar_border);
         theme.colors.sidebar_accent = hex(s.sidebar_accent);
@@ -346,7 +427,7 @@ pub(crate) fn apply_theme_preset(
         theme.colors.ring = hex(eff_primary);
         theme.colors.caret = hex(eff_primary);
         theme.colors.drag_border = hex(eff_primary);
-        theme.colors.list = hex(s.bg);
+        theme.colors.list = hex_hsla(s.bg, bg_alpha);
         theme.colors.list_hover = hex(s.sidebar_accent);
         theme.colors.list_active = hex(sec_hover);
         theme.colors.list_active_border = hex(if high_contrast { eff_primary } else { s.border });
@@ -397,18 +478,18 @@ pub(crate) fn apply_theme_preset(
 /// Preserva bit a bit la paleta original **Cockpit Graphite (Base)**.
 pub(crate) fn apply_codex_dark_theme(cx: &mut gpui::App) {
     store_current_palette(ActivePalette::from_preset(ThemePreset::CockpitGraphite, false));
-    apply_codex_dark_theme_exact(cx);
+    apply_codex_dark_theme_exact(cx, 1.0, 1.0);
 }
 
-fn apply_codex_dark_theme_exact(cx: &mut gpui::App) {
+fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha: f32) {
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
         theme.radius = px(10.);
-        theme.colors.background = hex(0x18181c);
+        theme.colors.background = hex_hsla(0x18181c, bg_alpha);
         theme.colors.foreground = hex(0xececf1);
-        theme.colors.title_bar = hex(0x18181c);
-        theme.colors.title_bar_border = hex(0x18181c);
-        theme.colors.sidebar = hex(0x121215);
+        theme.colors.title_bar = hex_hsla(0x18181c, bg_alpha);
+        theme.colors.title_bar_border = hex_hsla(0x18181c, bg_alpha);
+        theme.colors.sidebar = hex_hsla(0x121215, sidebar_alpha);
         theme.colors.sidebar_foreground = hex(0xdcdce4);
         theme.colors.sidebar_border = hex(0x25252d);
         theme.colors.sidebar_accent = hex(0x222229);
@@ -426,7 +507,7 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App) {
         theme.tokens.popover = hex(0x16181c).into();
         theme.colors.border = hex(0x2b2b34);
         theme.colors.input = hex(0x2b2b33);
-        theme.colors.list = hex(0x18181b);
+        theme.colors.list = hex_hsla(0x18181b, bg_alpha);
         theme.colors.list_hover = hex(0x222228);
         theme.colors.list_active = hex(0x282830);
         theme.colors.button = hex(0x202026);

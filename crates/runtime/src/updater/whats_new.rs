@@ -26,6 +26,33 @@ pub struct ReleaseNotesEntry {
     pub items: &'static [ReleaseHighlight],
 }
 
+const V0_2_7_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Navegador",
+        badge_en: "Browser",
+        title_es: "Navegador interno real en el panel derecho (Win/Mac nativo + Linux headless)",
+        title_en: "Built-in right-panel browser (native Win/Mac + isolated Linux headless)",
+        detail_es: "WebView2 en Windows y WKWebView en macOS (`0 MB` extra, 60 fps, pestañas, omnibox, perfil persistente y DevTools) + Chromium `--headless=new` aislado en Linux. Ábrelo en el menú superior derecho → Navegador interno, el ícono de monitor o con `/navegador`.",
+        detail_en: "WebView2 on Windows and WKWebView on macOS (0 MB extra, 60 fps, tabs, omnibox, persistent profile & DevTools) plus isolated `--headless=new` Chromium on Linux. Open via top-right panel menu → Navegador interno, monitor icon, or `/navegador`.",
+    },
+    ReleaseHighlight {
+        badge_es: "Transparencia",
+        badge_en: "Glass UI",
+        title_es: "Modo Glass / transparencias de ventana con opacidad ajustable (65%–95%)",
+        title_en: "Glass / translucent window mode with adjustable opacity (65%–95%)",
+        detail_es: "Activa el efecto translúcido en Ajustes → Apariencia / Temas con control de opacidad independiente para fondo y barra lateral; se pausa automáticamente en Modo Juego.",
+        detail_en: "Enable translucent surfaces in Settings → Appearance / Themes with adjustable opacity for background and sidebar; pauses automatically in Game Mode.",
+    },
+    ReleaseHighlight {
+        badge_es: "Puentes MCP",
+        badge_en: "MCP Bridges",
+        title_es: "Nuevo puente Scarlet MCP + empaquetado iOS (.ipa / TestFlight)",
+        title_en: "New Scarlet MCP bridge + iOS packaging (.ipa / TestFlight)",
+        detail_es: "Integración del puente Scarlet en el catálogo de Puentes MCP y pipeline de compilación `.ipa` / TestFlight para Cockpit en iPhone y iPad.",
+        detail_en: "Added Scarlet bridge in MCP Bridges catalog plus automated `.ipa` / TestFlight packaging for Cockpit on iPhone and iPad.",
+    },
+];
+
 const V0_2_6_ITEMS: &[ReleaseHighlight] = &[
     ReleaseHighlight {
         badge_es: "Rendimiento",
@@ -81,6 +108,13 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 ];
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
+    ReleaseNotesEntry {
+        version: "0.2.7",
+        date: "2026-12-09",
+        headline_es: "Navegador interno nativo, Modo Glass (transparencias), puente Scarlet e iOS .ipa",
+        headline_en: "Native built-in browser, Glass translucent UI, Scarlet MCP bridge & iOS .ipa",
+        items: V0_2_7_ITEMS,
+    },
     ReleaseNotesEntry {
         version: "0.2.6",
         date: "2026-12-09",

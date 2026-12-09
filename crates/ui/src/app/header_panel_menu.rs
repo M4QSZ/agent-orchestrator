@@ -141,6 +141,16 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .gap(px(2.))
                                         .child(menu_section_header("PANELES Y VISTAS", pm))
                                         .child(panel_row(
+                                            "rp-menu-preview",
+                                            LucideIconName::Monitor,
+                                            "Navegador interno".into(),
+                                            Some(if preview_active { "ON".into() } else { "Web".into() }),
+                                            preview_active,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v15.update(cx, |this, cx| this.open_preview_panel(cx));
+                                            }),
+                                        ))
+                                        .child(panel_row(
                                             "rp-menu-diff",
                                             LucideIconName::FileText,
                                             "Revisión de código (Diff)".into(),
@@ -158,16 +168,6 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             terminal_active,
                                             std::rc::Rc::new(move |_, cx| {
                                                 v14.update(cx, |this, cx| this.open_terminal_panel(cx));
-                                            }),
-                                        ))
-                                        .child(panel_row(
-                                            "rp-menu-preview",
-                                            LucideIconName::Eye,
-                                            "Live Preview (Desacoplable)".into(),
-                                            Some("0 MB".into()),
-                                            preview_active,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v15.update(cx, |this, cx| this.open_preview_panel(cx));
                                             }),
                                         ))
                                         .child(panel_row(

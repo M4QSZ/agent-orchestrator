@@ -250,7 +250,9 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(cx.theme().background)
+            .when(cx.theme().background.alpha >= 0.999, |d| {
+                d.bg(cx.theme().background)
+            })
             .items_stretch()
             .when(split_peer.is_some(), |row| row.pt(px(34.)))
             .when_some(show_timeline, |row, thread| {
@@ -291,7 +293,10 @@ impl AgentCockpitApp {
                         let bottom_fade = gpui::linear_gradient(
                             180.,
                             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
-                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.94, ..bg_solid }, 1.0),
+                            gpui::linear_color_stop(
+                                gpui::Hsla { alpha: 0.94 * bg_solid.alpha, ..bg_solid },
+                                1.0,
+                            ),
                         );
                         div()
                             .relative()

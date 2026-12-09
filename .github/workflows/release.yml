@@ -1,4 +1,4 @@
-name: Build & Release Multi-OS (Windows, Linux, macOS)
+name: Build & Release Multi-OS
 
 on:
   push:
@@ -215,8 +215,8 @@ jobs:
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
 
-  verify-ios:
-    runs-on: macos-latest
+  build-ios:
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -227,16 +227,45 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Build iOS Simulator target (unsigned check)
+      - name: Archive for iPhone and iPad
         working-directory: ios
         run: |
-          xcodebuild \
+          xcodebuild archive \
             -project CockpitMobile.xcodeproj \
             -scheme CockpitMobile \
             -configuration Release \
-            -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package iOS IPA for personal signing
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/Cockpit.xcarchive/Products/Applications/Cockpit.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+
+          stage=$(mktemp -d)
+          mkdir -p "$stage/Payload" dist
+          ditto "$app" "$stage/Payload/Cockpit.app"
+          ditto -c -k --keepParent "$stage/Payload" dist/Cockpit-iOS.ipa
+          unzip -tq dist/Cockpit-iOS.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cockpit-iOS
+          path: dist/Cockpit-iOS.ipa
+          if-no-files-found: error
+
+      - name: Attach iOS IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Cockpit-iOS.ipa
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   build-android:
     runs-on: ubuntu-latest

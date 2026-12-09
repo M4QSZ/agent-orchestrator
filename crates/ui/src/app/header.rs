@@ -277,19 +277,31 @@ impl AgentCockpitApp {
                             row.when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
                                 .child(self.render_usage_bubble(cx))
                         })
-                        .when(!self.simple_mode, |row| {
-                            row.child(
-                                attach_header_panel_menu(
+                        .child({
+                            let view_for_open = view.clone();
+                            attach_header_panel_menu(
                                 style_menu_popover(
                                     Popover::new("header-right-panels-popover")
-                                        .anchor(Anchor::TopRight),
+                                        .anchor(Anchor::TopRight)
+                                        .on_open_change(move |open, _, cx| {
+                                            let is_open = *open;
+                                            let _ = view_for_open.update(cx, |this, cx| {
+                                                if this.right_panel_menu_open != is_open {
+                                                    this.right_panel_menu_open = is_open;
+                                                    if is_open {
+                                                        this.native_browser.hide_all();
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }),
                                     is_dark,
                                 )
                                     .trigger(
                                         Button::new("header-right-panels-btn")
                                             .xsmall()
                                             .ghost()
-                                            .tooltip("Paneles y vistas (Diff, Explorador de archivos, Línea temporal, Subagentes, Cuenta, Worktree)")
+                                            .tooltip("Panel derecho (Navegador interno, Diff, Terminal, Explorador, Cuenta)")
                                             .child(
                                                 div()
                                                     .relative()
@@ -348,8 +360,7 @@ impl AgentCockpitApp {
                                         wt_drawer_open,
                                         is_fullscreen,
                                     },
-                                ),
-                            )
+                                )
                         }),
                 );
 

@@ -178,3 +178,23 @@ fn monochrome_mode_adapts_to_each_theme_and_desaturates_accents() {
     assert_ne!(m_tokyo.primary, m_graphite.primary);
     assert_ne!(m_gruvbox.ok, m_tokyo.ok);
 }
+
+#[test]
+fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
+    use super::apply::{DEFAULT_GLASS_OPACITY_PCT, clamp_glass_opacity_pct, glass_surface_alphas};
+
+    assert_eq!(clamp_glass_opacity_pct(0), DEFAULT_GLASS_OPACITY_PCT);
+    assert_eq!(clamp_glass_opacity_pct(10), 65);
+    assert_eq!(clamp_glass_opacity_pct(100), 95);
+    assert_eq!(clamp_glass_opacity_pct(75), 75);
+
+    assert_eq!(glass_surface_alphas(false, 70), (1.0, 1.0));
+    let (bg_a, sb_a) = glass_surface_alphas(true, 82);
+    assert!((bg_a - 0.82).abs() < 0.001);
+    assert!((sb_a - 0.70).abs() < 0.001);
+    assert!(sb_a < bg_a);
+
+    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 75);
+    assert!(active.glass);
+    assert_eq!(active.glass_opacity_pct, 75);
+}

@@ -738,6 +738,24 @@ impl AgentCockpitApp {
                                                         })),
                                                 )
                                             })
+                                            .when(b.id == "scarlet", |r| {
+                                                let scarlet_label = if bridges::find_scarlet_app_exe().is_some()
+                                                    || bridges::find_scarlet_mcp_exe().is_some()
+                                                {
+                                                    "Abrir Scarlet"
+                                                } else {
+                                                    "Descargar"
+                                                };
+                                                r.child(
+                                                    Button::new(("m-bridge-scarlet-open", ix))
+                                                        .xsmall()
+                                                        .outline()
+                                                        .label(scarlet_label)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.launch_scarlet_action(cx);
+                                                        })),
+                                                )
+                                            })
                                             .when(configurable, |r| {
                                                 r.child(
                                                     Button::new(("m-bridge-set", ix))

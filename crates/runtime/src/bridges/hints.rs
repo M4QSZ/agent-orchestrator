@@ -2,7 +2,7 @@
 
 use super::tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, detect_chrome_attach_mode, is_blender_mcp_live,
-    is_roblox_studio_running,
+    is_roblox_studio_running, is_scarlet_running,
 };
 use super::types::State;
 
@@ -30,6 +30,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     let bld = state.get("blender").is_some_and(|s| s.enabled);
     let uni = state.get("unity-mcp").is_some_and(|s| s.enabled);
     let gdt = state.get("godot-mcp").is_some_and(|s| s.enabled);
+    let scr = state.get("scarlet").is_some_and(|s| s.enabled);
     let browser = state.get("chrome-devtools").is_some_and(|s| s.enabled)
         || state.get("playwright").is_some_and(|s| s.enabled);
     let office_active: Vec<&str> = [
@@ -52,7 +53,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     .map(|(_, label)| label)
     .collect();
 
-    if !rbx && !bld && !uni && !gdt && !browser && office_active.is_empty() && !pc_control {
+    if !rbx && !bld && !uni && !gdt && !scr && !browser && office_active.is_empty() && !pc_control {
         return None;
     }
     let mut parts = vec![
@@ -104,6 +105,16 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     }
     if gdt {
         parts.push("Godot: `godot-mcp` for live `.tscn`/nodes/GDScript".into());
+    }
+    if scr {
+        let scr_tag = if !cfg!(test) && is_scarlet_running() {
+            "LIVE"
+        } else {
+            "OFFLINE (open Scarlet desktop app)"
+        };
+        parts.push(format!(
+            "Scarlet[{scr_tag}]: `scarlet` official MCP (`project_list`/`project_select`/dialogue cuts/transcript/captions/styles/export) for interactive AI video editing"
+        ));
     }
     parts.push("Math/Music: `cockpit_evolve` (`novelty_radar`/`lean_verify`/`math_solve`/`sat_solve`/`music_render`/`midi_humanize`/`music_analyze`/`music_master`/`stem_separate`/`audio_to_midi`/`audio_preview`/`visual_feedback`/`faust_dsp`/`music_score`/`map_elites`/`playbook`)".into());
     parts.push("Canva Studio ($0, Win/Mac/Linux + 2026 Canva MCP live-edit): `cockpit_canva_studio` (`presets`/`extract_style`/`compose_pack`[20 archetypes+`fill_photos`]/`import_pptx`[preserves photos/logos]/`polish_pack`[auto-WCAG/safe-zone/align + `before_after`]/`remove_bg`/`vectorize_svg`[<=5 Canva colors]/`before_after`/`audit`/`verify_parity`/`contact_sheet`/`resize_pack`/`rebrand`/`svg_pack`/`fetch_photo`/`sales_kit`/`stage_ephemeral_url`/`open_for_drag`) + official `canva` MCP (`search-designs`/`start-editing-transaction`/`perform-editing-operations`/`commit-editing-transaction` + `edit_design_url`)".into());
@@ -303,6 +314,10 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "oscuro",
         "claro",
         "monocromo",
+        "transparen",
+        "vidrio",
+        "glass",
+        "blur",
         "permiso",
         "solo lectura",
         "acceso completo",
@@ -319,6 +334,7 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "blender",
         "unity",
         "godot",
+        "scarlet",
         "figma",
         "canva",
         "notion",

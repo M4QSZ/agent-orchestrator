@@ -260,6 +260,8 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         "theme_preset",
         "theme_monochrome_accent",
         "theme_high_contrast",
+        "theme_glass",
+        "theme_glass_opacity",
         "ui_language",
         "permission_profile",
         "effort",
@@ -328,6 +330,17 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             bool_field!("isolate_next_chat_worktree", isolate_next_chat_worktree);
             bool_field!("theme_monochrome_accent", theme_monochrome_accent);
             bool_field!("theme_high_contrast", theme_high_contrast);
+            bool_field!("theme_glass", theme_glass);
+            if let Some(raw_op) = args.get("theme_glass_opacity").and_then(Value::as_f64) {
+                let pct = if raw_op <= 1.0 {
+                    (raw_op * 100.0).round()
+                } else {
+                    raw_op.round()
+                }
+                .clamp(65.0, 95.0) as u8;
+                patch.theme_glass_opacity_pct = Some(pct);
+                applied.push(format!("theme_glass_opacity={pct}%"));
+            }
 
             if let Some(raw_theme) = args.get("theme_preset").and_then(Value::as_str) {
                 if let Some(id) = app_settings::resolve_theme_id(raw_theme) {

@@ -1,0 +1,571 @@
+//! Navegador interno nativo embebido dentro del panel derecho de Cockpit.
+//!
+//! - **Windows:** WebView2 (Edge Chromium del sistema, `0 MB` extra en el binario, 60 fps reales).
+//! - **macOS:** WKWebView nativo del sistema (`0 MB` extra).
+//! - **Linux:** módulo aislado `orchestrator_runtime::linux_headless_browser` (`--headless=new` + CDP
+//!   en segundo plano sin ventana externa y sin exigir `webkit2gtk`; `0` bytes en Windows/macOS).
+//!
+//! Comparte un único `WebContext` persistente en `<datos_cockpit>/browser-profile` para conservar
+//! sesiones, cookies y `localStorage` entre reinicios, soporta múltiples pestañas, omnibox con
+//! búsqueda web/URL/localhost, DevTools y ocultado automático ante modales/popovers para evitar
+//! *airspace*.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use gpui::Window;
+
+/// URL inicial por defecto al abrir el navegador interno sin destino específico.
+pub const DEFAULT_HOME_URL: &str = "https://www.google.com";
+
+/// Resumen ligero de una pestaña para pintar la barra de pestañas en GPUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeTabSummary {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    pub active: bool,
+}
+
+/// Resultado de sincronizar bounds, visibilidad y metadatos del WebView en cada frame.
+#[derive(Debug, Default)]
+pub struct NativeBrowserSyncResult {
+    pub active_url_changed: Option<String>,
+    pub metadata_dirty: bool,
+    pub error: Option<String>,
+}
+
+/// Normaliza la entrada del usuario en la barra de direcciones (URL, `localhost`, dominio o búsqueda).
+pub fn normalize_omnibox_input(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Escribe una URL o búsqueda.".into());
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("La dirección contiene caracteres de control inválidos.".into());
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.starts_with("http://")
+        || low.starts_with("https://")
+        || low.starts_with("file://")
+        || low.starts_with("about:")
+    {
+        return Ok(trimmed.to_string());
+    }
+    if low.starts_with("localhost")
+        || low.starts_with("127.0.0.1")
+        || low.starts_with("[::1]")
+        || low.starts_with("0.0.0.0")
+    {
+        return Ok(format!("http://{trimmed}"));
+    }
+    let looks_like_host = !trimmed.contains(char::is_whitespace)
+        && trimmed.contains('.')
+        && !trimmed.starts_with('.')
+        && !trimmed.ends_with('.');
+    if looks_like_host {
+        return Ok(format!("https://{trimmed}"));
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect();
+    Ok(format!("https://www.google.com/search?q={encoded}"))
+}
+
+/// Directorio persistente del perfil del navegador interno (cookies, logins y caché).
+pub fn browser_profile_dir() -> PathBuf {
+    let base = orchestrator_runtime::workspace_state::workspace_state_path()
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("browser-profile");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn compact_title_from_url(url: &str) -> String {
+    if let Ok(parsed) = url::Url::parse(url)
+        && let Some(host) = parsed.host_str()
+    {
+        let clean = host.strip_prefix("www.").unwrap_or(host);
+        if let Some(port) = parsed.port() {
+            return format!("{clean}:{port}");
+        }
+        return clean.to_string();
+    }
+    url.chars().take(24).collect()
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod imp {
+    use super::*;
+    use wry::dpi::{LogicalPosition, LogicalSize};
+    use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
+
+    #[derive(Default)]
+    struct SharedTabMeta {
+        url: String,
+        title: String,
+        pending_new_tabs: Vec<String>,
+        dirty: bool,
+    }
+
+    struct NativeBrowserTab {
+        id: u64,
+        webview: WebView,
+        meta: Arc<Mutex<SharedTabMeta>>,
+        last_bounds: Option<(i32, i32, i32, i32)>,
+        visible: bool,
+    }
+
+    pub struct NativeBrowserHost {
+        web_context: Option<WebContext>,
+        tabs: Vec<NativeBrowserTab>,
+        active_tab: usize,
+        next_tab_id: u64,
+        last_reported_url: String,
+    }
+
+    impl Default for NativeBrowserHost {
+        fn default() -> Self {
+            Self {
+                web_context: None,
+                tabs: Vec::new(),
+                active_tab: 0,
+                next_tab_id: 1,
+                last_reported_url: String::new(),
+            }
+        }
+    }
+
+    fn to_wry_rect(bounds: (f32, f32, f32, f32)) -> (Rect, (i32, i32, i32, i32)) {
+        let x = bounds.0.round() as i32;
+        let y = bounds.1.round() as i32;
+        let w = (bounds.2.round() as i32).max(1);
+        let h = (bounds.3.round() as i32).max(1);
+        let rect = Rect {
+            position: LogicalPosition::new(x as f64, y as f64).into(),
+            size: LogicalSize::new(w as f64, h as f64).into(),
+        };
+        (rect, (x, y, w, h))
+    }
+
+    impl NativeBrowserHost {
+        pub fn is_supported() -> bool {
+            true
+        }
+
+        pub fn has_tabs(&self) -> bool {
+            !self.tabs.is_empty()
+        }
+
+        pub fn tab_summaries(&self) -> Vec<NativeTabSummary> {
+            self.tabs
+                .iter()
+                .enumerate()
+                .map(|(ix, tab)| {
+                    let (url, title) = tab
+                        .meta
+                        .lock()
+                        .map(|m| (m.url.clone(), m.title.clone()))
+                        .unwrap_or_default();
+                    let display_title = if title.trim().is_empty() {
+                        compact_title_from_url(&url)
+                    } else {
+                        title
+                    };
+                    NativeTabSummary {
+                        id: tab.id,
+                        title: display_title,
+                        url,
+                        active: ix == self.active_tab,
+                    }
+                })
+                .collect()
+        }
+
+        pub fn active_url(&self) -> Option<String> {
+            let tab = self.tabs.get(self.active_tab)?;
+            if let Ok(live) = tab.webview.url()
+                && !live.is_empty()
+            {
+                return Some(live);
+            }
+            tab.meta.lock().ok().map(|m| m.url.clone())
+        }
+
+        pub fn open_new_tab(
+            &mut self,
+            window: &Window,
+            url: &str,
+            bounds: (f32, f32, f32, f32),
+            visible: bool,
+        ) -> Result<(), String> {
+            let normalized = normalize_omnibox_input(url).unwrap_or_else(|_| DEFAULT_HOME_URL.into());
+            let (rect, key) = to_wry_rect(bounds);
+
+            // Ocultar pestañas previas antes de activar la nueva.
+            for tab in &mut self.tabs {
+                if tab.visible {
+                    let _ = tab.webview.set_visible(false);
+                    tab.visible = false;
+                }
+            }
+
+            let meta = Arc::new(Mutex::new(SharedTabMeta {
+                url: normalized.clone(),
+                title: compact_title_from_url(&normalized),
+                pending_new_tabs: Vec::new(),
+                dirty: true,
+            }));
+
+            let nav_meta = Arc::clone(&meta);
+            let title_meta = Arc::clone(&meta);
+            let newwin_meta = Arc::clone(&meta);
+
+            if self.web_context.is_none() {
+                self.web_context = Some(WebContext::new(Some(browser_profile_dir())));
+            }
+            let ctx = self.web_context.as_mut().expect("web_context initialized");
+
+            let webview = WebViewBuilder::new_with_web_context(ctx)
+                .with_url(&normalized)
+                .with_bounds(rect)
+                .with_visible(visible)
+                .with_devtools(true)
+                .with_navigation_handler(move |next_url| {
+                    if let Ok(mut g) = nav_meta.lock()
+                        && g.url != next_url
+                    {
+                        g.url = next_url;
+                        g.dirty = true;
+                    }
+                    true
+                })
+                .with_document_title_changed_handler(move |next_title| {
+                    if let Ok(mut g) = title_meta.lock()
+                        && !next_title.trim().is_empty()
+                        && g.title != next_title
+                    {
+                        g.title = next_title;
+                        g.dirty = true;
+                    }
+                })
+                .with_new_window_req_handler(move |popup_url, _features| {
+                    let low = popup_url.to_ascii_lowercase();
+                    if low.starts_with("http://") || low.starts_with("https://") {
+                        if let Ok(mut g) = newwin_meta.lock() {
+                            if g.pending_new_tabs.len() < 4 {
+                                g.pending_new_tabs.push(popup_url);
+                            }
+                            g.dirty = true;
+                        }
+                        NewWindowResponse::Deny
+                    } else {
+                        NewWindowResponse::Deny
+                    }
+                })
+                .build_as_child(window)
+                .map_err(|e| format!("No se pudo crear el navegador embebido: {e}"))?;
+
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            self.tabs.push(NativeBrowserTab {
+                id,
+                webview,
+                meta,
+                last_bounds: Some(key),
+                visible,
+            });
+            self.active_tab = self.tabs.len() - 1;
+            self.last_reported_url = normalized;
+            Ok(())
+        }
+
+        pub fn select_tab(
+            &mut self,
+            ix: usize,
+            bounds: Option<(f32, f32, f32, f32)>,
+            visible: bool,
+        ) {
+            if ix >= self.tabs.len() {
+                return;
+            }
+            self.active_tab = ix;
+            let rect_pair = bounds.map(to_wry_rect);
+            for (i, tab) in self.tabs.iter_mut().enumerate() {
+                let want_vis = visible && i == ix;
+                if want_vis
+                    && let Some((ref rect, key)) = rect_pair
+                    && tab.last_bounds != Some(key)
+                {
+                    let _ = tab.webview.set_bounds(*rect);
+                    tab.last_bounds = Some(key);
+                }
+                if tab.visible != want_vis {
+                    let _ = tab.webview.set_visible(want_vis);
+                    tab.visible = want_vis;
+                }
+            }
+        }
+
+        pub fn close_tab(
+            &mut self,
+            ix: usize,
+            bounds: Option<(f32, f32, f32, f32)>,
+            visible: bool,
+        ) {
+            if ix >= self.tabs.len() {
+                return;
+            }
+            let removed = self.tabs.remove(ix);
+            let _ = removed.webview.set_visible(false);
+            drop(removed);
+            if self.tabs.is_empty() {
+                self.active_tab = 0;
+                self.last_reported_url.clear();
+                return;
+            }
+            if self.active_tab >= self.tabs.len() {
+                self.active_tab = self.tabs.len() - 1;
+            }
+            self.select_tab(self.active_tab, bounds, visible);
+        }
+
+        pub fn navigate_active(&mut self, raw: &str) -> Result<String, String> {
+            let url = normalize_omnibox_input(raw)?;
+            let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+                return Err("No hay pestaña activa en el navegador interno.".into());
+            };
+            tab.webview
+                .load_url(&url)
+                .map_err(|e| format!("No se pudo cargar `{url}`: {e}"))?;
+            if let Ok(mut g) = tab.meta.lock() {
+                g.url = url.clone();
+                g.dirty = true;
+            }
+            self.last_reported_url = url.clone();
+            Ok(url)
+        }
+
+        pub fn go_back(&self) {
+            if let Some(tab) = self.tabs.get(self.active_tab) {
+                let _ = tab.webview.evaluate_script("history.back()");
+            }
+        }
+
+        pub fn go_forward(&self) {
+            if let Some(tab) = self.tabs.get(self.active_tab) {
+                let _ = tab.webview.evaluate_script("history.forward()");
+            }
+        }
+
+        pub fn reload(&self) {
+            if let Some(tab) = self.tabs.get(self.active_tab) {
+                let _ = tab.webview.reload();
+            }
+        }
+
+        pub fn toggle_devtools(&self) {
+            if let Some(tab) = self.tabs.get(self.active_tab) {
+                if tab.webview.is_devtools_open() {
+                    tab.webview.close_devtools();
+                } else {
+                    tab.webview.open_devtools();
+                }
+            }
+        }
+
+        pub fn has_pending_updates(&self) -> bool {
+            for tab in &self.tabs {
+                if let Ok(g) = tab.meta.lock()
+                    && (g.dirty || !g.pending_new_tabs.is_empty())
+                {
+                    return true;
+                }
+            }
+            if let Some(tab) = self.tabs.get(self.active_tab)
+                && let Ok(live_url) = tab.webview.url()
+                && !live_url.is_empty()
+                && live_url != self.last_reported_url
+            {
+                return true;
+            }
+            false
+        }
+
+        pub fn hide_all(&mut self) {
+            for tab in &mut self.tabs {
+                if tab.visible {
+                    let _ = tab.webview.set_visible(false);
+                    tab.visible = false;
+                }
+            }
+        }
+
+        pub fn sync(
+            &mut self,
+            window: &Window,
+            bounds: Option<(f32, f32, f32, f32)>,
+            visible: bool,
+            initial_url: &str,
+        ) -> NativeBrowserSyncResult {
+            let mut out = NativeBrowserSyncResult::default();
+            let valid_bounds = bounds.filter(|b| b.2 >= 40.0 && b.3 >= 40.0);
+
+            if !visible || valid_bounds.is_none() {
+                self.hide_all();
+                return out;
+            }
+
+            let b = valid_bounds.expect("checked");
+
+            // Crear la primera pestaña de forma perezosa cuando el panel se abre y tiene bounds reales.
+            if self.tabs.is_empty() {
+                if let Err(err) = self.open_new_tab(window, initial_url, b, true) {
+                    out.error = Some(err);
+                } else {
+                    out.metadata_dirty = true;
+                    out.active_url_changed = Some(self.last_reported_url.clone());
+                }
+                return out;
+            }
+
+            // Recoger enlaces `target="_blank"` pendientes para abrirlos como pestañas internas.
+            let mut to_open = Vec::new();
+            for tab in &self.tabs {
+                if let Ok(mut g) = tab.meta.lock() {
+                    if !g.pending_new_tabs.is_empty() {
+                        to_open.append(&mut g.pending_new_tabs);
+                    }
+                    if g.dirty {
+                        g.dirty = false;
+                        out.metadata_dirty = true;
+                    }
+                }
+            }
+            for new_url in to_open {
+                if let Err(err) = self.open_new_tab(window, &new_url, b, true) {
+                    out.error = Some(err);
+                } else {
+                    out.metadata_dirty = true;
+                    out.active_url_changed = Some(self.last_reported_url.clone());
+                }
+            }
+
+            // Sincronizar bounds y visibilidad solo si cambiaron.
+            let (rect, key) = to_wry_rect(b);
+            for (ix, tab) in self.tabs.iter_mut().enumerate() {
+                let want_vis = ix == self.active_tab;
+                if want_vis && tab.last_bounds != Some(key) {
+                    let _ = tab.webview.set_bounds(rect);
+                    tab.last_bounds = Some(key);
+                }
+                if tab.visible != want_vis {
+                    let _ = tab.webview.set_visible(want_vis);
+                    tab.visible = want_vis;
+                }
+            }
+
+            // Mantener sincronizada la barra de URL con navegaciones internas (SPA/clics).
+            if let Some(tab) = self.tabs.get(self.active_tab)
+                && let Ok(live_url) = tab.webview.url()
+                && !live_url.is_empty()
+                && live_url != self.last_reported_url
+            {
+                self.last_reported_url = live_url.clone();
+                if let Ok(mut g) = tab.meta.lock() {
+                    g.url = live_url.clone();
+                }
+                out.active_url_changed = Some(live_url);
+                out.metadata_dirty = true;
+            }
+
+            out
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct NativeBrowserHost;
+
+    impl NativeBrowserHost {
+        pub fn is_supported() -> bool {
+            false
+        }
+        pub fn has_tabs(&self) -> bool {
+            false
+        }
+        pub fn tab_summaries(&self) -> Vec<NativeTabSummary> {
+            Vec::new()
+        }
+        pub fn active_url(&self) -> Option<String> {
+            None
+        }
+        pub fn open_new_tab(
+            &mut self,
+            _window: &Window,
+            _url: &str,
+            _bounds: (f32, f32, f32, f32),
+            _visible: bool,
+        ) -> Result<(), String> {
+            Err("El navegador WebView nativo no está habilitado en este sistema; usa la pestaña Chrome CDP.".into())
+        }
+        pub fn select_tab(&mut self, _ix: usize, _bounds: Option<(f32, f32, f32, f32)>, _visible: bool) {}
+        pub fn close_tab(&mut self, _ix: usize, _bounds: Option<(f32, f32, f32, f32)>, _visible: bool) {}
+        pub fn navigate_active(&mut self, _raw: &str) -> Result<String, String> {
+            Err("Usa la pestaña Chrome CDP en este sistema.".into())
+        }
+        pub fn go_back(&self) {}
+        pub fn go_forward(&self) {}
+        pub fn reload(&self) {}
+        pub fn toggle_devtools(&self) {}
+        pub fn has_pending_updates(&self) -> bool {
+            false
+        }
+        pub fn hide_all(&mut self) {}
+        pub fn sync(
+            &mut self,
+            _window: &Window,
+            _bounds: Option<(f32, f32, f32, f32)>,
+            _visible: bool,
+            _initial_url: &str,
+        ) -> NativeBrowserSyncResult {
+            NativeBrowserSyncResult::default()
+        }
+    }
+}
+
+pub use imp::NativeBrowserHost;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn omnibox_normalizes_urls_localhost_and_search_queries() {
+        assert_eq!(
+            normalize_omnibox_input("https://github.com/M4QSZ").unwrap(),
+            "https://github.com/M4QSZ"
+        );
+        assert_eq!(
+            normalize_omnibox_input("localhost:5173").unwrap(),
+            "http://localhost:5173"
+        );
+        assert_eq!(
+            normalize_omnibox_input("127.0.0.1:3000/app").unwrap(),
+            "http://127.0.0.1:3000/app"
+        );
+        assert_eq!(
+            normalize_omnibox_input("youtube.com").unwrap(),
+            "https://youtube.com"
+        );
+        assert_eq!(
+            normalize_omnibox_input("rust gpui docs").unwrap(),
+            "https://www.google.com/search?q=rust+gpui+docs"
+        );
+        assert!(normalize_omnibox_input("   ").is_err());
+    }
+}

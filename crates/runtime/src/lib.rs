@@ -36,6 +36,8 @@ pub mod remote_client;
 pub mod provider_api;
 pub mod browser_open;
 pub mod cdp_browser;
+#[cfg(any(target_os = "linux", test))]
+pub mod linux_headless_browser;
 pub mod diagnostics;
 pub mod hooks;
 pub mod timers;

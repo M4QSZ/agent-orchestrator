@@ -123,6 +123,7 @@ mod model_picker_simple;
 mod model_picker_simple_stage1;
 mod model_picker_simple_stage2;
 mod model_picker_stage1;
+mod native_browser;
 mod onboarding_modal;
 mod persistence;
 mod preview_panel;
@@ -201,6 +202,7 @@ use self::window_chrome::*;
 
 /// Estado principal de la ventana de Cockpit exportado hacia `main.rs`.
 pub use self::state::AgentCockpitApp;
+use self::state::PreviewTab;
 
 /// Clave estable de copiado para tablas Markdown usada desde `markdown_table.rs`.
 pub(crate) use self::types::table_copy_key;

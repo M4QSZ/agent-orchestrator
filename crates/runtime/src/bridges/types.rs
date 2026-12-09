@@ -24,6 +24,7 @@ pub enum Need {
     None,
     Cmd(&'static str),
     RobloxStudioMcp,
+    ScarletMcp,
 }
 
 /// Definición estática de un puente integrado en el catálogo.

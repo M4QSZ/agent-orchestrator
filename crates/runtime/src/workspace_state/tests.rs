@@ -81,6 +81,8 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         theme_preset: "tokyo-night".into(),
         theme_monochrome_accent: true,
         theme_high_contrast: true,
+        theme_glass: true,
+        theme_glass_opacity_pct: 78,
         ui_language: "en".into(),
         threads: vec![SavedThread {
             id: "00000000-0000-0000-0000-000000000001".into(),

@@ -24,8 +24,8 @@ pub(crate) const MONO_FONT: &str = "Menlo";
 pub(crate) const MONO_FONT: &str = "DejaVu Sans Mono";
 
 pub(crate) use apply::{
-    ActivePalette, apply_codex_dark_theme, apply_theme_preset, current_palette, hex_hsla, hex_rgba,
-    rgba_with_alpha,
+    ActivePalette, DEFAULT_GLASS_OPACITY_PCT, apply_codex_dark_theme, apply_theme_preset_full,
+    clamp_glass_opacity_pct, current_palette, hex_hsla, hex_rgba, rgba_with_alpha,
 };
 pub(crate) use presets::{ThemeCategory, ThemePreset, ThemeSpec};
 pub(crate) use transform::resolve_theme_spec;

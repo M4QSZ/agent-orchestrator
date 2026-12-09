@@ -2,6 +2,8 @@
 
 Native Cockpit companion app for **iPhone and iPad (iOS 16+)** in 1:1 parity with the Android client (`android/`), with zero third-party dependencies (Apple frameworks only: `SwiftUI`, `CryptoKit`, `Security`, `AVFoundation`, `Speech`, `URLSession`).
 
+For maintainers, see the [TestFlight release guide](TESTFLIGHT.md) to sign and upload the native app from GitHub Actions.
+
 ## Features
 - **Cockpit Mesh E2EE v1 (`MeshCrypto.swift`):** AES-256-GCM encryption with AAD and anti-replay protection, 100% interoperable with `crates/runtime/src/mesh_crypto.rs`.
 - **Seamless Wi-Fi LAN ↔ 4G Relay Switching (`CockpitTransport.swift`):** Uses local LAN (`192.168.x.x:47823`) at home and automatically falls back to your HTTPS Cloudflare Relay over 4G/LTE.

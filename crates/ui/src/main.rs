@@ -31,7 +31,9 @@ mod vpn_badge;
 #[cfg(target_os = "windows")]
 mod windows_shell;
 
-use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
+};
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use orchestrator_runtime::OrchestratorRuntime;
 
@@ -188,6 +190,9 @@ fn main() {
                 })
                 .unwrap_or_else(|| size(px(1280.), px(820.)));
             let bounds = Bounds::centered(None, init_size, cx);
+            let initial_glass = orchestrator_runtime::workspace_state::load_workspace_state()
+                .is_some_and(|ws| ws.theme_glass)
+                && !orchestrator_runtime::offload::is_game_mode();
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(680.), px(480.))),
@@ -199,6 +204,9 @@ fn main() {
 
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title(window_title());
+                if initial_glass {
+                    window.set_background_appearance(WindowBackgroundAppearance::Blurred);
+                }
                 let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
                 let app_for_close = app_entity.clone();
                 window.on_window_should_close(cx, move |_window, cx| {
@@ -217,6 +225,8 @@ fn main() {
                     }
                     #[cfg(not(target_os = "windows"))]
                     {
+                        #[cfg(target_os = "linux")]
+                        orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
                         true
                     }
                 });
@@ -260,4 +270,7 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     tray::remove_tray_icon();
+
+    #[cfg(target_os = "linux")]
+    orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
 }

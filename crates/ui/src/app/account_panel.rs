@@ -67,6 +67,16 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_0p5()
                             .child(
+                                Button::new("rp-open-native-browser")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Monitor)
+                                    .tooltip("Abrir navegador interno")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_preview_panel(cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new("rp-refresh-all")
                                     .xsmall()
                                     .ghost()

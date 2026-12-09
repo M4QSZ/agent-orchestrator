@@ -120,10 +120,64 @@
       <div class="download-box">
         <div id="platforms" class="segmented" role="group" data-label="platform" aria-label="Operating system"></div>
         <h3 id="artifact"></h3><p id="platform-note"></p>
-        <div class="command-head"><strong data-i18n="install">Install command</strong> <button type="button" id="copy-command" aria-live="polite">Copy</button></div>
-        <pre><code id="install-command"></code></pre>
+        <div id="install-block" hidden>
+          <div class="command-head"><strong data-i18n="install">Install command</strong> <button type="button" id="copy-command" aria-live="polite">Copy</button></div>
+          <pre><code id="install-command"></code></pre>
+        </div>
         <p id="mac-extra" hidden><span data-i18n="macNote">If Gatekeeper blocks the app in /Applications, run</span> <code>xattr -dr com.apple.quarantine /Applications/Cockpit.app</code>. <a data-i18n="cask" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/blob/main/scripts/homebrew/cockpit.rb">Homebrew Cask template</a></p>
-        <div class="actions"><a id="artifact-link" class="btn-primary"></a> <a data-i18n="releases" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/releases">All releases</a></div>
+        <div class="actions">
+          <a id="artifact-link" class="btn-primary" hidden></a>
+          <a data-i18n="releases" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/releases">All releases</a>
+        </div>
+      </div>
+    </section>
+    <section class="section container" id="ios" aria-labelledby="ios-title" tabindex="-1" hidden>
+      <h2 id="ios-title" data-i18n="iosTitle">Cockpit on iPhone and iPad</h2>
+      <p class="lead" data-i18n="iosIntro">Install the native app for free or connect over Wi-Fi from Safari.</p>
+      <div class="actions ios-options">
+        <a class="btn-primary" data-i18n="iosNativeTitle" href="#ios-native">Install the native app</a>
+        <a class="text-link" data-i18n="iosSafariTitle" href="#ios-safari">Use Safari over Wi-Fi</a>
+      </div>
+      <div class="download-box ios-guide">
+        <h3 id="ios-native" data-i18n="iosNativeTitle">Install the native app</h3>
+        <p data-i18n="iosNative">You need iOS or iPadOS 16 or later, a Windows PC or Mac, a USB cable, and your free Apple Account. Cockpit is installed directly on your device using Sideloadly.</p>
+        <div class="actions">
+          <a id="ios-ipa" class="btn-primary" data-i18n="iosIpa" href="https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-iOS.ipa" hidden>Download Cockpit for iOS (.ipa)</a>
+          <a id="ios-release-link" class="text-link" data-i18n="iosReleaseLink" href="https://github.com/M4QSZ/agent-orchestrator/releases/latest">Check available downloads</a>
+        </div>
+        <p id="ios-ipa-status" data-i18n="iosIpaLookup" role="status">Look for Cockpit-iOS.ipa in the downloads. The Xcode and Safari guides below also work without this file.</p>
+        <ol>
+          <li><a class="text-link" data-i18n="iosSideloadly" href="https://sideloadly.io/">Download Sideloadly</a>. <span data-i18n="iosSideloadSetup">On Windows, install the iTunes and iCloud versions linked on its download page. Download Cockpit-iOS.ipa to the same computer.</span></li>
+          <li data-i18n="iosSideloadConnect">Plug in and unlock your iPhone or iPad. Tap Trust if asked. In Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your Apple Account, and click Start.</li>
+          <li data-i18n="iosSideloadTrust">On your iPhone or iPad, open Settings → Privacy & Security → Developer Mode. Turn it on, restart, and confirm. If asked to trust the developer, go to Settings → General → VPN & Device Management and trust the account you used.</li>
+        </ol>
+        <p data-i18n="iosRenew">Your free signature lasts 7 days. Enable automatic refresh in Sideloadly and let the computer see your device over USB or Wi-Fi sync before it expires. You can also run the installation again using the same account.</p>
+        <details>
+          <summary data-i18n="iosXcodeTitle">Install with Xcode on a Mac</summary>
+          <ol>
+            <li><a class="text-link" data-i18n="iosXcodeDownload" href="https://github.com/M4QSZ/agent-orchestrator/archive/refs/heads/main.zip">Download the Cockpit source</a>. <span data-i18n="iosXcodeSetup">Unzip it. On your Mac, install Xcode and Homebrew. Run these commands in Terminal from the extracted folder.</span></li>
+            <li><pre><code>brew install xcodegen
+cd ios
+xcodegen generate
+open CockpitMobile.xcodeproj</code></pre></li>
+            <li data-i18n="iosXcodeSign">In Xcode, add your Apple Account under Settings → Accounts. Select the CockpitMobile target, open Signing & Capabilities, enable Automatically manage signing, and select your Personal Team. If Xcode says the bundle identifier is already taken, choose a unique one.</li>
+            <li data-i18n="iosXcodeRun">Connect your device, select it in Xcode, enable Developer Mode when prompted, and click Run (▶). To renew the app after 7 days, run it on the device again from Xcode.</li>
+          </ol>
+        </details>
+        <p data-i18n="iosNativePair">Open Cockpit on the computer you want to control. Go to Devices → This device → Generate QR. Open Cockpit on your iPhone or iPad and scan that QR while both devices are on the same Wi-Fi.</p>
+        <h3 id="ios-safari" data-i18n="iosSafariTitle">Use Safari over Wi-Fi</h3>
+        <ol>
+          <li data-i18n="iosStepNetwork">Connect your iPhone or iPad and the computer to the same network. Keep the computer awake with Cockpit running.</li>
+          <li data-i18n="iosStepDesktop">On the computer, open Devices → This device. Generate a QR code if prompted, then expand Advanced network to find the Wi-Fi address.</li>
+          <li><span data-i18n="iosStepAddress">Open your computer’s Wi-Fi address in Safari, for example</span> <code>http://192.168.1.50:47823</code>.</li>
+          <li data-i18n="iosStepHome">For a Home Screen icon, tap Share → Add to Home Screen. Turn on Open as Web App if shown, tap Add, then open Cockpit from the new icon.</li>
+          <li data-i18n="iosStepPair">Enter the 8-digit code shown on the computer and tap Pair. If the code has expired (120 seconds), generate a new one.</li>
+        </ol>
+        <h3 data-i18n="iosRelayTitle">Away from home</h3>
+        <p data-i18n="iosRelay">In Devices → This device, select Enable 4G on the computer. Use the managed relay with Cockpit Cloud/Pro or configure your own Cloudflare Worker in Advanced network. Once it’s ready, copy the full HTTPS link, open it in Safari, and pair with a new code.</p>
+        <div class="actions">
+          <a id="ios-apple-link" data-i18n="iosAppleLink" class="text-link" href="https://support.apple.com/guide/iphone/iphea86e5236/ios">Apple’s Safari guide</a>
+        </div>
       </div>
     </section>
     <section class="section container" id="planes">

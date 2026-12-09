@@ -383,3 +383,29 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
     assert!(pw_args.windows(2).any(|w| w[0] == "--cdp-endpoint" && w[1] == format!("http://127.0.0.1:{CHROME_WORK_CDP_PORT}")));
     assert!(!pw_args.iter().any(|a| a == "--user-data-dir" || a == "--browser"));
 }
+
+#[test]
+fn scarlet_bridge_builds_stdio_mcp_and_parses_remote_url_token() {
+    let mut st = State::new();
+    st.insert(
+        "scarlet".to_string(),
+        BridgeState {
+            enabled: true,
+            value: "http://127.0.0.1:4123 | secret-tok".to_string(),
+        },
+    );
+    let specs = build_servers(&st, false);
+    let spec = specs.iter().find(|s| s.id == "scarlet").expect("scarlet spec");
+    match &spec.transport {
+        ServerTransport::Stdio { command, args, env } => {
+            assert!(command.to_ascii_lowercase().contains("scarlet-engine"));
+            assert_eq!(args, &vec!["mcp".to_string()]);
+            assert!(env.contains(&("SCARLET_SERVER".to_string(), "http://127.0.0.1:4123".to_string())));
+            assert!(env.contains(&("SCARLET_TOKEN".to_string(), "secret-tok".to_string())));
+        }
+        other => panic!("expected stdio transport for scarlet, got {other:?}"),
+    }
+    let hint = token_saving_bridge_hint(&st, false).expect("scarlet hint");
+    assert!(hint.contains("Scarlet["));
+    assert!(hint.contains("project_list"));
+}

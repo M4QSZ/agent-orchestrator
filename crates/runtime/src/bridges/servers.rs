@@ -9,7 +9,8 @@ use super::tools::find_npx_exe;
 use super::tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path,
     detect_chrome_attach_mode, expand, find_chrome_executable, find_roblox_studio_mcp_exe,
-    find_uvx_exe, missing_requirement, needs_input, playwright_work_profile_dir,
+    find_scarlet_mcp_exe, find_uvx_exe, missing_requirement, needs_input,
+    playwright_work_profile_dir,
 };
 use super::types::{CustomBridge, Input, ServerSpec, ServerTransport, State};
 
@@ -114,6 +115,11 @@ pub fn build_all_servers(
         {
             command = studio_exe.to_string_lossy().to_string();
             args = vec!["--stdio".to_string()];
+        } else if b.id == "scarlet"
+            && let Some(scarlet_exe) = find_scarlet_mcp_exe()
+        {
+            command = scarlet_exe.to_string_lossy().to_string();
+            args = vec!["mcp".to_string()];
         } else if b.command == "uvx"
             && let Some(uvx_exe) = find_uvx_exe()
         {
@@ -175,6 +181,15 @@ pub fn build_all_servers(
                         env.push(("GOOGLE_OAUTH_CLIENT_ID".to_string(), cid.trim().to_string()));
                         env.push(("GOOGLE_OAUTH_CLIENT_SECRET".to_string(), csec.trim().to_string()));
                         env.push(("OAUTHLIB_INSECURE_TRANSPORT".to_string(), "1".to_string()));
+                    } else if b.id == "scarlet"
+                        && let Some((server_url, token)) = trimmed_val.split_once('|')
+                    {
+                        if !server_url.trim().is_empty() {
+                            env.push(("SCARLET_SERVER".to_string(), server_url.trim().to_string()));
+                        }
+                        if !token.trim().is_empty() {
+                            env.push(("SCARLET_TOKEN".to_string(), token.trim().to_string()));
+                        }
                     } else {
                         env.push((var.to_string(), trimmed_val.to_string()));
                     }

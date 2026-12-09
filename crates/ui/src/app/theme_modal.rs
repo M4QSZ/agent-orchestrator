@@ -16,6 +16,10 @@ impl AgentCockpitApp {
         self.set_theme_options(preset, monochrome_accent, self.theme_high_contrast, window, cx);
     }
 
+    pub(in crate::app) fn effective_glass_active(&self) -> bool {
+        self.theme_glass && !self.game_mode
+    }
+
     pub(in crate::app) fn set_theme_options(
         &mut self,
         preset: ThemePreset,
@@ -24,13 +28,41 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.theme_preset = preset;
-        self.theme_monochrome_accent = monochrome_accent;
-        self.theme_high_contrast = high_contrast;
-        crate::theme::apply_theme_preset(
+        self.set_theme_full(
             preset,
             monochrome_accent,
             high_contrast,
+            self.theme_glass,
+            self.theme_glass_opacity_pct,
+            window,
+            cx,
+        );
+    }
+
+    pub(in crate::app) fn set_theme_full(
+        &mut self,
+        preset: ThemePreset,
+        monochrome_accent: bool,
+        high_contrast: bool,
+        glass: bool,
+        glass_opacity_pct: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let glass_opacity_pct = crate::theme::clamp_glass_opacity_pct(glass_opacity_pct);
+        self.theme_preset = preset;
+        self.theme_monochrome_accent = monochrome_accent;
+        self.theme_high_contrast = high_contrast;
+        self.theme_glass = glass;
+        self.theme_glass_opacity_pct = glass_opacity_pct;
+        let eff_glass = self.effective_glass_active();
+        self.applied_window_glass = Some((eff_glass, glass_opacity_pct));
+        crate::theme::apply_theme_preset_full(
+            preset,
+            monochrome_accent,
+            high_contrast,
+            eff_glass,
+            glass_opacity_pct,
             Some(window),
             cx,
         );
@@ -58,10 +90,16 @@ impl AgentCockpitApp {
         let active_preset = self.theme_preset;
         let mono_now = self.theme_monochrome_accent;
         let hc_now = self.theme_high_contrast;
+        let glass_now = self.theme_glass;
+        let glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
+        let glass_paused_by_game = glass_now && self.game_mode;
         let lang = self.ui_language;
         let active_spec_owned = resolve_theme_spec(active_preset.spec(), mono_now, hc_now);
         let active_spec = &active_spec_owned;
-        let is_default = active_preset == ThemePreset::CockpitGraphite && !mono_now && !hc_now;
+        let is_default = active_preset == ThemePreset::CockpitGraphite
+            && !mono_now
+            && !hc_now
+            && !glass_now;
 
         let mut section_els: Vec<gpui::AnyElement> = Vec::with_capacity(ThemeCategory::ALL.len());
         for cat in ThemeCategory::ALL {
@@ -271,6 +309,63 @@ impl AgentCockpitApp {
                                         muted,
                                     )),
                             )
+                            .child(
+                                h_flex()
+                                    .id("theme-glass-toggle")
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(9.))
+                                    .bg(if glass_now { pal.pill_active_bg } else { pal.pill_bg })
+                                    .border_1()
+                                    .border_color(if glass_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Native blurred glass backdrop (Windows Acrylic / macOS Vibrancy) on sidebar and chat while keeping code, diffs, and modals 100% opaque. Auto-paused in Game Mode.",
+                                                "Transparencia nativa con blur (Acrylic en Windows / Vibrancy en macOS) en barra lateral y chat, manteniendo código, diffs y modales 100% opacos. Se pausa en Modo Juego.",
+                                            )
+                                            .into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.set_theme_full(
+                                            this.theme_preset,
+                                            this.theme_monochrome_accent,
+                                            this.theme_high_contrast,
+                                            !this.theme_glass,
+                                            this.theme_glass_opacity_pct,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(lang, "Glass", "Vidrio")),
+                                    )
+                                    .child(menu_pill_badge(
+                                        if glass_paused_by_game {
+                                            "JUEGO"
+                                        } else if glass_now {
+                                            "BLUR"
+                                        } else {
+                                            "OFF"
+                                        },
+                                        glass_now && !glass_paused_by_game,
+                                        true,
+                                        pal.is_dark,
+                                        fg,
+                                        muted,
+                                    )),
+                            )
                             .child({
                                 let lang_now = self.ui_language;
                                 let is_en = lang_now == crate::i18n::UiLanguage::En;
@@ -326,10 +421,12 @@ impl AgentCockpitApp {
                                         .label("Original")
                                         .tooltip("Volver a Cockpit Graphite (Original)")
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.set_theme_options(
+                                            this.set_theme_full(
                                                 ThemePreset::CockpitGraphite,
                                                 false,
                                                 false,
+                                                false,
+                                                crate::theme::DEFAULT_GLASS_OPACITY_PCT,
                                                 window,
                                                 cx,
                                             );
@@ -338,6 +435,98 @@ impl AgentCockpitApp {
                             }),
                     ),
             )
+            .when(glass_now, |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(10.))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(crate::i18n::tr(
+                                            lang,
+                                            "Glass opacity (code, diffs & modals stay solid)",
+                                            "Opacidad del vidrio (código, diffs y modales quedan sólidos)",
+                                        )),
+                                )
+                                .when(glass_paused_by_game, |v| {
+                                    v.child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(pal.warn)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Paused automatically while Game Mode is ON to save GPU/DWM.",
+                                                "Pausado automáticamente mientras Modo Juego está activo para ahorrar GPU/DWM.",
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .children(
+                                    [
+                                        (68u8, "68%"),
+                                        (75u8, "75%"),
+                                        (82u8, "82%"),
+                                        (90u8, "90%"),
+                                    ]
+                                    .into_iter()
+                                    .map(|(pct, label)| {
+                                        let active = glass_pct == pct;
+                                        h_flex()
+                                            .id(("theme-glass-pct", pct as usize))
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded(px(8.))
+                                            .cursor_pointer()
+                                            .bg(if active { pal.pill_active_bg } else { pal.pill_bg })
+                                            .border_1()
+                                            .border_color(if active {
+                                                cx.theme().primary
+                                            } else {
+                                                gpui::rgb_to_hsla(pal.hairline)
+                                            })
+                                            .text_size(px(11.))
+                                            .font_weight(if active {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(if active { fg } else { muted })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_theme_full(
+                                                    this.theme_preset,
+                                                    this.theme_monochrome_accent,
+                                                    this.theme_high_contrast,
+                                                    true,
+                                                    pct,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(label)
+                                    }),
+                                ),
+                        ),
+                )
+            })
             .children(section_els)
     }
 

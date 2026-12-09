@@ -44,6 +44,8 @@ impl AgentCockpitApp {
             theme_preset: self.theme_preset.id().to_string(),
             theme_monochrome_accent: self.theme_monochrome_accent,
             theme_high_contrast: self.theme_high_contrast,
+            theme_glass: self.theme_glass,
+            theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
             ui_language: self.ui_language.code().to_string(),
             permission_profile: profile.to_string(),
             effort: self.current_effort().unwrap_or("auto").to_string(),
@@ -245,6 +247,8 @@ impl AgentCockpitApp {
             theme_preset: self.theme_preset.id().to_string(),
             theme_monochrome_accent: self.theme_monochrome_accent,
             theme_high_contrast: self.theme_high_contrast,
+            theme_glass: self.theme_glass,
+            theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
             ui_language: self.ui_language.code().to_string(),
             threads: saved_threads,
         }

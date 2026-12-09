@@ -3,6 +3,13 @@
 use super::*;
 
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PreviewTab {
+    NativeBrowser,
+    LocalApps,
+    ChromeCdp,
+}
+
 pub struct AgentCockpitApp {
     pub(in crate::app) orchestrator: OrchestratorHandle,
     pub(in crate::app) threads: Vec<ChatThread>,
@@ -31,7 +38,12 @@ pub struct AgentCockpitApp {
     pub(in crate::app) preview_selected_label: Option<String>,
     pub(in crate::app) preview_busy: bool,
     pub(in crate::app) preview_notice: Option<String>,
-    pub(in crate::app) preview_browser_tab: bool,
+    pub(in crate::app) preview_tab: PreviewTab,
+    pub(in crate::app) right_panel_menu_open: bool,
+    pub(in crate::app) native_browser: native_browser::NativeBrowserHost,
+    pub(in crate::app) native_browser_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
+    pub(in crate::app) native_browser_poll_task: Option<Task<()>>,
+    pub(in crate::app) native_browser_initial_url: String,
     pub(in crate::app) browser_url_input: Entity<InputState>,
     pub(in crate::app) _browser_url_sub: gpui::Subscription,
     pub(in crate::app) browser_type_input: Entity<InputState>,
@@ -75,6 +87,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) theme_preset: crate::theme::ThemePreset,
     pub(in crate::app) theme_monochrome_accent: bool,
     pub(in crate::app) theme_high_contrast: bool,
+    pub(in crate::app) theme_glass: bool,
+    pub(in crate::app) theme_glass_opacity_pct: u8,
+    pub(in crate::app) applied_window_glass: Option<(bool, u8)>,
     pub(in crate::app) ui_language: crate::i18n::UiLanguage,
     pub(in crate::app) onboarding_notice: Option<String>,
     pub(in crate::app) onboarding_connecting: Option<AgentKind>,
