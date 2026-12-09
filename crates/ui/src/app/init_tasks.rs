@@ -30,12 +30,20 @@ pub(in crate::app) fn spawn_app_background_tasks(
         });
 
         let _auto_resume_task = cx.spawn(async move |weak_self, cx| {
-            // One-time cleanup of stale sessions, orphaned .tmp files, old jobs/checkpoints/attachments off the UI thread.
-            cx.background_executor()
-                .spawn(async {
-                    let _ = orchestrator_runtime::workspace_state::cleanup_app_data();
-                })
+            // One-time cleanup of stale sessions, orphaned .tmp files, expired non-favorite images (>48h),
+            // and old jobs/checkpoints/attachments off the UI thread.
+            let cleanup_rep = cx
+                .background_executor()
+                .spawn(async { orchestrator_runtime::workspace_state::cleanup_app_data() })
                 .await;
+            if cleanup_rep.pruned_expired_images > 0 {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.media_indexed_threads.clear();
+                    if let Some(tid) = this.active_thread {
+                        this.refresh_thread_images_async(tid, cx);
+                    }
+                });
+            }
             let mut fast_tick = false;
             let mut last_quota_refresh = std::time::Instant::now();
             let mut last_models_refresh = std::time::Instant::now();

@@ -251,6 +251,8 @@ impl AgentCockpitApp {
         }
         self.active_thread = Some(tid);
         self.media_view = None;
+        self.media_visible_limit = media_panel::MEDIA_PAGE_SIZE;
+        self.media_favorites_only = false;
         self.editing_queue_item = None;
         self.handoff_preview_open = false;
         self.handoff_disabled_sections.clear();
@@ -263,6 +265,7 @@ impl AgentCockpitApp {
                 self.refresh_workspace_entries(cx);
             }
         }
+        self.ensure_thread_images_indexed_async(tid, cx);
         self.sync_thread_plan_from_tasks_jsonl(tid, false);
         self.sync_tray_attention_badge();
         self.restore_draft_into_input(window, cx);

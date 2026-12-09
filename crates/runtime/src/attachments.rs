@@ -1,6 +1,7 @@
 //! Stages pasted/dropped/uploaded images and arbitrary files for any AI backend
 //! (`Claude Code`, `Codex CLI`, `Antigravity`, `OpenCode`).
 
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::ImageEncoder as _;
 
 use crate::skills::app_data_dir;
+
+/// Retención automática por defecto para imágenes en `attachments/` que no estén marcadas como favoritas (48 horas).
+pub const DEFAULT_IMAGE_RETENTION_SECS: u64 = 48 * 3600;
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -23,6 +27,120 @@ pub struct AttachmentItem {
 
 pub fn attachments_dir() -> PathBuf {
     app_data_dir().join("attachments")
+}
+
+/// Normaliza una ruta de imagen a clave estable multiplataforma (sin prefijo `//?/`, con `/`).
+pub fn normalize_media_key(path: &Path) -> String {
+    let norm = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches("//?/")
+        .to_string();
+    if cfg!(windows) {
+        norm.to_ascii_lowercase()
+    } else {
+        norm
+    }
+}
+
+pub fn favorite_images_path_in(app_dir: &Path) -> PathBuf {
+    app_dir.join("favorite_images.json")
+}
+
+pub fn load_favorite_images_in(app_dir: &Path) -> HashSet<String> {
+    let path = favorite_images_path_in(app_dir);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .map(|list| list.into_iter().collect())
+        .unwrap_or_default()
+}
+
+pub fn load_favorite_images() -> HashSet<String> {
+    load_favorite_images_in(&app_data_dir())
+}
+
+pub fn save_favorite_images_in(
+    app_dir: &Path,
+    favorites: &HashSet<String>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
+    let mut sorted: Vec<&String> = favorites.iter().collect();
+    sorted.sort();
+    let data = serde_json::to_vec_pretty(&sorted).map_err(|e| e.to_string())?;
+    let target = favorite_images_path_in(app_dir);
+    let tmp = app_dir.join(format!(
+        ".tmp-fav-imgs-{}-{}.json",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, &data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).or_else(|_| {
+        let _ = std::fs::remove_file(&target);
+        std::fs::rename(&tmp, &target)
+    })
+    .map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+pub fn save_favorite_images(favorites: &HashSet<String>) -> Result<(), String> {
+    save_favorite_images_in(&app_data_dir(), favorites)
+}
+
+/// Comprueba si `path` está marcado como imagen favorita (protegida contra limpieza automática de 48h).
+pub fn is_favorite_image(favorites: &HashSet<String>, path: &Path) -> bool {
+    if favorites.is_empty() {
+        return false;
+    }
+    let key = normalize_media_key(path);
+    if favorites.contains(&key) {
+        return true;
+    }
+    if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+        let low_name = format!("name:{}", fname.to_ascii_lowercase());
+        if favorites.contains(&low_name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Alterna el estado favorito de `path`, persiste en disco y devuelve el nuevo estado (`true` = favorita).
+pub fn toggle_favorite_image_in(
+    app_dir: &Path,
+    favorites: &mut HashSet<String>,
+    path: &Path,
+) -> bool {
+    let key = normalize_media_key(path);
+    let name_key = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| format!("name:{}", n.to_ascii_lowercase()));
+    let now_fav = if is_favorite_image(favorites, path) {
+        favorites.remove(&key);
+        if let Some(ref nk) = name_key {
+            favorites.remove(nk);
+        }
+        false
+    } else {
+        favorites.insert(key);
+        // Solo guardamos fallback por nombre para archivos staged en `attachments/` (nombres únicos con timestamp+seq)
+        if path.starts_with(app_dir.join("attachments"))
+            && let Some(nk) = name_key
+        {
+            favorites.insert(nk);
+        }
+        true
+    };
+    let _ = save_favorite_images_in(app_dir, favorites);
+    now_fav
+}
+
+pub fn toggle_favorite_image(favorites: &mut HashSet<String>, path: &Path) -> bool {
+    toggle_favorite_image_in(&app_data_dir(), favorites, path)
 }
 
 pub fn is_image_path(path: &Path) -> bool {
@@ -559,5 +677,23 @@ mod tests {
             path_to_file_uri(Path::new("C:\\Users\\alice\\my app\\index.html")),
             "file:///C:/Users/alice/my%20app/index.html"
         );
+    }
+
+    #[test]
+    fn favorite_images_roundtrip_and_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let attach_dir = dir.path().join("attachments");
+        std::fs::create_dir_all(&attach_dir).unwrap();
+        let img = attach_dir.join("170000-1-shot.png");
+        let mut favs = load_favorite_images_in(dir.path());
+        assert!(!is_favorite_image(&favs, &img));
+        assert!(toggle_favorite_image_in(dir.path(), &mut favs, &img));
+        assert!(is_favorite_image(&favs, &img));
+
+        let reloaded = load_favorite_images_in(dir.path());
+        assert!(is_favorite_image(&reloaded, &img));
+
+        assert!(!toggle_favorite_image_in(dir.path(), &mut favs, &img));
+        assert!(!is_favorite_image(&favs, &img));
     }
 }

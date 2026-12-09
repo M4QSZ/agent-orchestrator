@@ -605,6 +605,9 @@ impl AgentCockpitApp {
         self.media_view = Some(path);
         self.right_panel_media_open = true;
         self.right_panel_open = true;
+        if let Some(tid) = self.active_thread {
+            self.ensure_thread_images_indexed_async(tid, cx);
+        }
         cx.notify();
     }
 

@@ -435,8 +435,15 @@ impl AgentCockpitApp {
                     }) {
                         self.sync_discovered_models_async(cx);
                     }
+                    let heavy_thread = self
+                        .threads
+                        .iter()
+                        .find(|t| t.id == t_id)
+                        .is_some_and(|t| t.turns.len() > 60);
                     if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
-                        th.refresh_cached_images();
+                        if !heavy_thread {
+                            th.refresh_cached_images();
+                        }
                         if !is_active && !manually_stopped {
                             if err_hint.is_some() {
                                 th.needs_attention = Some("Error".into());
@@ -444,6 +451,9 @@ impl AgentCockpitApp {
                                 th.needs_attention = Some("Terminó".into());
                             }
                         }
+                    }
+                    if heavy_thread {
+                        self.refresh_thread_images_async(t_id, cx);
                     }
                     if is_active && turn_ok && self.active_preset_id.as_deref() == Some("canva-studio")
                         && let Some(canva_preview) = self.threads.iter().find(|t| t.id == t_id).and_then(|th| {

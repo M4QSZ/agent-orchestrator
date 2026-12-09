@@ -130,7 +130,7 @@ Usa este flujo siempre que el usuario quiera modelar, texturizar, animar, riggea
 2. **Checkpoint obligatorio:** guarda `cockpit_blender_audit(mode:'checkpoint')` antes de booleans, decimate, baking o refactors grandes (`undo` revierte en 1 paso).
 3. **Construir y posicionar con medidas reales:** usa `spawn_kit`, `mesh_op`, `place_relative`, `scene_measure` y `pbr_fetch` (caché CC0 Poly Haven) en vez de coordenadas a ciegas.
 4. **Inspección visual barata (ahorra 6× vision tokens):** usa `cockpit_blender_audit(mode:'contact_sheet')` o `quad_view` / `topology_xray` (1 imagen 2×3) en lugar de tomar 6 capturas sueltas.
-5. **QA + Rig + Export:** corre `audit` -> `polish` -> `lods` (y `setup_ik` / `retarget_r15` / `cage_atlas` si es personaje o ropa) antes de exportar `.glb`/`.fbx`.
+5. **QA + Rig + Export → Studio:** corre `audit` -> `polish` -> `lods` (o `blender_to_roblox_pbr`) antes de exportar `.glb`/`.fbx`. Al entrar en Roblox Studio, cierra el ciclo con **`cockpit_roblox_audit(action:'import_verify')`** (escala vs R15, `SurfaceAppearance`, `Anchored`, grounding, 0 backdoors) y **`ugc_audit`** + **`roblox-studio::auto_setup_avatar`** si es avatar R15/ropa/UGC.
 
 ## 3. Reglas técnicas críticas (Blender 5.x & `.glb`/Roblox)
 - **Puente exclusivo:** respeta `host_limits.max_parallel_heavy_3d = 1` (máximo 1 subagente renderizando/editando Blender a la vez).
@@ -147,7 +147,14 @@ Usa este flujo siempre que el usuario quiera crear, editar, depurar, optimizar o
   - `deps_graph`: mapa de `ModuleScript`s, `RemoteEvent`/`RemoteFunction` huérfanos y ciclos.
   - `ui_audit`: solapes, clipping, texto ilegible, `UDim2` offset vs scale y zonas seguras sin capturas.
   - `perf_check`: memoria, scripts calientes, partes sin anclar, draw calls y colisiones.
+  - `import_verify`: verificación post-import de `.glb`/Blender o Creator Store en Studio (escala vs R15, `MeshPart <= 175`, PBR `SurfaceAppearance`, `Anchored`, grounding y 0 backdoors; soporta `auto_fix: true` en `Edit`).
+  - `ugc_audit`: pre-chequeo Marketplace UGC (Accesorios, Layered Clothing `WrapLayer`, Avatares R15 + `WrapTarget`/`FaceControls` FACS + recomendación de `auto_setup_avatar`).
   - `audit` (14 reglas Luau/seguridad), `toolchain`, `lune`, `rojo`, `level_gen`, `vfx_flipbook`, `sfx_variants`, `pack_sprites`.
+
+## 1b. Herramientas oficiales de creación/assets del MCP `roblox-studio` (Úsalas antes de reinventar)
+- **Generación nativa:** `generate_mesh`, `generate_material`, `generate_texture`, `generate_procedural_model`, `generate_scene`, `generate_animation`, `segment_mesh` y **`auto_setup_avatar`** (rig R15 + skinning + cages + FACS completo).
+- **Creator Store:** `search_asset` -> `insert_asset` -> pasa SIEMPRE **`cockpit_roblox_audit(action:'import_verify')`** para verificar escala, PBR y cero scripts ocultos/backdoors.
+- **Blender → Studio:** exporta con `cockpit_blender_audit(mode:'blender_to_roblox_pbr')`, sube con `open_cloud_invoke` + `insert_asset` (o importación local en Studio si falta token Open Cloud) y valida con `import_verify` / `ugc_audit`.
 
 ## 2. Reglas exactas de MCP `roblox-studio` (NO romper)
 - **NUNCA** edites un `.rbxlx` en disco esperando que Studio lo recargue: aplica cambios en vivo con `execute_luau` + `save_place`.
@@ -163,8 +170,9 @@ Usa este flujo siempre que el usuario quiera crear, editar, depurar, optimizar o
 1. Edita en `Edit` (`execute_luau` / `multi_edit`).
 2. Arranca prueba: `start_stop_play(is_start: true, studio_id)`.
 3. Inspecciona en vivo: `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)`.
-4. Detén prueba: `start_stop_play(is_start: false, studio_id)`.
-5. Corrige errores en `Edit` y guarda con `save_place`.
+4. **Si cambiaste movimiento, física, puertas, animaciones o cámara:** prueba con `character_navigation` / `user_keyboard_input` + `video_capture` y analiza el clip a bajo costo con **`cockpit_video_keyframes`** (detecta atascos, jitter y bugs temporales invisibles en foto fija).
+5. Detén prueba: `start_stop_play(is_start: false, studio_id)`.
+6. Corrige errores en `Edit` y guarda con `save_place`.
 
 ## 4. Calidad Luau, Mundo & Assets 3D
 - **Luau moderno:** usa `--!strict`, `task.wait`/`task.spawn`/`task.delay` (nunca `wait()`/`spawn()` obsoletos), limpia conexiones/tweens con `Trove`/`Janitor` y valida todo `RemoteEvent`/`RemoteFunction` en `ServerScriptService`.
@@ -218,7 +226,7 @@ Usa este flujo cuando un modelo en Blender se vea gris/plano en Roblox, tenga te
 - **Geometry Nodes:** aplica **`Realize Instances`** y convierte a mesh limpio antes de exportar `.glb` (verifica que el conteo total siga `<=10,000` tris por MeshPart y `<=175` MeshParts).
 - **UVs:** marca seams lógicos, evita UVs solapadas en mapas bakeados y mantén *texel density* uniforme.
 - **Escala y pivote Roblox:** aplica escala (`Ctrl+A` Apply Scale/Rotation), respeta `1 stud = 0.28 m`, pivote en el suelo (`Z=0`), normales hacia afuera y sin caras non-manifold.
-- Verifica siempre con `cockpit_blender_audit(mode:'topology_xray')` + `audit` + `lods` + `contact_sheet` antes de exportar.
+- Verifica siempre con `cockpit_blender_audit(mode:'topology_xray')` + `audit` + `lods` + `contact_sheet` antes de exportar, y al importar en Roblox Studio ejecuta **`cockpit_roblox_audit(action:'import_verify')`** (y `ugc_audit` / `auto_setup_avatar` si es personaje o accesorio UGC).
 "#;
 
 const ROBLOX_LEVEL_DESIGN_BODY: &str = r#"# Roblox Level Design, Escala en Studs y Cero Colisiones

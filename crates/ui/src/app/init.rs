@@ -439,6 +439,11 @@ impl AgentCockpitApp {
             cdp_canvas_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
             cdp_poll_task: None,
             media_view: None,
+            favorite_images: attachments::load_favorite_images(),
+            media_visible_limit: media_panel::MEDIA_PAGE_SIZE,
+            media_favorites_only: false,
+            media_indexed_threads: HashSet::new(),
+            media_indexing_threads: HashSet::new(),
             selected_change_file: None,
             chat_timeline_open: true,
             open_projects,
@@ -781,6 +786,13 @@ impl AgentCockpitApp {
                 .detach();
             }
             app.active_modal = Some(ActiveModal::Onboarding);
+            orchestrator_runtime::updater::mark_current_version_seen();
+        } else if !crate::showcase_mode() && orchestrator_runtime::updater::should_show_whats_new() {
+            orchestrator_runtime::updater::mark_current_version_seen();
+            app.active_modal = Some(ActiveModal::WhatsNew);
+        }
+        if let Some(active_tid) = app.active_thread {
+            app.ensure_thread_images_indexed_async(active_tid, cx);
         }
         if !crate::showcase_mode() {
             app.refresh_all_accounts_telemetry(cx);

@@ -260,6 +260,47 @@ pub(super) fn handle_roblox_audit(args: &Value) -> Value {
                 Err(e) => err_text(e),
             }
         }
+        "import_verify" => {
+            let target_path = args.get("target_path").and_then(Value::as_str);
+            let expected_h = args.get("expected_height_studs").and_then(Value::as_f64);
+            let auto_fix = args.get("auto_fix").and_then(Value::as_bool).unwrap_or(false);
+            let emit_only = args.get("emit_luau_only").and_then(Value::as_bool).unwrap_or(false);
+            if emit_only {
+                return match crate::roblox_explorer::build_import_verify_luau(target_path, expected_h, auto_fix) {
+                    Ok(code) => ok_text(format!(
+                        "# Roblox Post-Import Verify Luau ($0)\nRun via `roblox-studio::execute_luau`:\n```lua\n{code}\n```"
+                    )),
+                    Err(e) => err_text(e),
+                };
+            }
+            let dm = args.get("datamodel_type").and_then(Value::as_str);
+            let studio_id = args.get("studio_id").and_then(Value::as_str);
+            match crate::roblox_explorer::run_live_import_verify(studio_id, dm, target_path, expected_h, auto_fix) {
+                Ok(rep) => ok_text(crate::roblox_explorer::format_import_verify_report(&rep)),
+                Err(e) => err_text(format!(
+                    "{e}\n\nFallback sin Open Cloud/Studio activo: importa el `.glb`/`.fbx` en Studio (o usa `open_cloud_invoke` + `insert_asset` si tienes token) y re-ejecuta `cockpit_roblox_audit(action:'import_verify', target_path:'Workspace.<Modelo>')`."
+                )),
+            }
+        }
+        "ugc_audit" => {
+            let target_path = args.get("target_path").and_then(Value::as_str);
+            let ugc_type = args.get("ugc_type").and_then(Value::as_str).unwrap_or("auto");
+            let emit_only = args.get("emit_luau_only").and_then(Value::as_bool).unwrap_or(false);
+            if emit_only {
+                return match crate::roblox_explorer::build_ugc_audit_luau(target_path, ugc_type) {
+                    Ok(code) => ok_text(format!(
+                        "# Roblox UGC / Avatar Audit Luau ($0)\nRun via `roblox-studio::execute_luau`:\n```lua\n{code}\n```"
+                    )),
+                    Err(e) => err_text(e),
+                };
+            }
+            let dm = args.get("datamodel_type").and_then(Value::as_str);
+            let studio_id = args.get("studio_id").and_then(Value::as_str);
+            match crate::roblox_explorer::run_live_ugc_audit(studio_id, dm, target_path, ugc_type) {
+                Ok(rep) => ok_text(crate::roblox_explorer::format_ugc_audit_report(&rep)),
+                Err(e) => err_text(e),
+            }
+        }
         "compute_layout" => {
             let mut req = crate::roblox_loop::LayoutRequest::default();
             if let Some(lt) = args.get("layout_type").and_then(Value::as_str) {

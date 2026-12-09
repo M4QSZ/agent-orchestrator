@@ -37,7 +37,14 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
         crate::resource_guard::prune_old_jobs(20, 86_400)
     };
 
-    // 5. Adjuntos en staging sin referencia (> 7d con disco bajo, > 14d normal).
+    // 5. Limpieza automática de imágenes de chat > 48h (protegiendo siempre las marcadas como ★ Favoritas
+    //    y las que están en prompts en cola pendientes de envío).
+    report.pruned_expired_images = prune_expired_chat_images_in(
+        &dir,
+        crate::attachments::DEFAULT_IMAGE_RETENTION_SECS,
+    );
+
+    // 5b. Adjuntos no-imagen o huérfanos en staging sin referencia (> 7d con disco bajo, > 14d normal).
     let attach_max_age = if low_disk { 7 * 86_400 } else { 14 * 86_400 };
     report.pruned_attachments = prune_unreferenced_attachments(&dir, attach_max_age);
 
@@ -158,6 +165,61 @@ fn prune_orphaned_tmp_files(dir: &Path, min_age_secs: u64) -> usize {
     removed
 }
 
+/// Elimina imágenes en `attachments/` más antiguas que `max_age_secs` (48h por defecto)
+/// para evitar acumulación de miles de capturas en conversaciones largas.
+/// Protege siempre: (1) imágenes marcadas como favoritas (`favorite_images.json`) y
+/// (2) imágenes adjuntas en prompts en cola todavía no enviados.
+pub fn prune_expired_chat_images_in(app_dir: &Path, max_age_secs: u64) -> usize {
+    let attach_dir = app_dir.join("attachments");
+    let Ok(entries) = std::fs::read_dir(&attach_dir) else {
+        return 0;
+    };
+    let Some(cutoff) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(max_age_secs))
+    else {
+        return 0;
+    };
+    let favorites = crate::attachments::load_favorite_images_in(app_dir);
+    let mut queued = std::collections::HashSet::<String>::new();
+    if let Some(state) = load_workspace_state_in(app_dir) {
+        for thread in &state.threads {
+            for q in &thread.queued_prompts {
+                for a in &q.attachments {
+                    if let Some(name) = Path::new(&a.path).file_name().and_then(|n| n.to_str()) {
+                        queued.insert(name.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !crate::attachments::is_image_path(&path) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if crate::attachments::is_favorite_image(&favorites, &path) {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if queued.contains(&fname) {
+            continue;
+        }
+        if meta.modified().is_ok_and(|mtime| mtime < cutoff)
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
     let attach_dir = app_dir.join("attachments");
     let Ok(entries) = std::fs::read_dir(&attach_dir) else {
@@ -187,6 +249,7 @@ fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
             }
         }
     }
+    let favorites = crate::attachments::load_favorite_images_in(app_dir);
     let mut removed = 0usize;
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else {
@@ -197,6 +260,9 @@ fn prune_unreferenced_attachments(app_dir: &Path, max_age_secs: u64) -> usize {
         }
         let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if referenced.contains(&fname) {
+            continue;
+        }
+        if crate::attachments::is_favorite_image(&favorites, &entry.path()) {
             continue;
         }
         if meta.modified().is_ok_and(|mtime| mtime < cutoff)
@@ -220,4 +286,37 @@ pub(super) fn cap_log_file(path: &Path, max_bytes: u64, keep_tail_bytes: usize) 
     };
     let start = bytes.len().saturating_sub(keep_tail_bytes);
     atomic_write_bytes(path, &bytes[start..]).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_expired_chat_images_protects_favorites_and_non_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let attach = dir.path().join("attachments");
+        std::fs::create_dir_all(&attach).unwrap();
+        let old_img = attach.join("old-temp.png");
+        let fav_img = attach.join("old-fav.png");
+        let doc = attach.join("notes.pdf");
+        std::fs::write(&old_img, b"png").unwrap();
+        std::fs::write(&fav_img, b"png").unwrap();
+        std::fs::write(&doc, b"pdf").unwrap();
+
+        let mut favs = std::collections::HashSet::new();
+        assert!(crate::attachments::toggle_favorite_image_in(
+            dir.path(),
+            &mut favs,
+            &fav_img
+        ));
+
+        // max_age_secs = 0 prunes every non-favorite image whose mtime < now.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let removed = prune_expired_chat_images_in(dir.path(), 0);
+        assert_eq!(removed, 1);
+        assert!(!old_img.exists(), "expired non-favorite image must be removed");
+        assert!(fav_img.exists(), "favorite image must be protected");
+        assert!(doc.exists(), "non-image attachment must not be pruned as image");
+    }
 }

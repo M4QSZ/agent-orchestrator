@@ -227,7 +227,7 @@ pub(in crate::app) fn restore_saved_workspace(
                         lr.iteration, lr.max_iterations
                     ));
                 }
-                let mut restored = ChatThread {
+                let restored = ChatThread {
                     id: tid,
                     title: strip_recovered_project_prefix(&st.title, &tdir),
                     working_dir: tdir,
@@ -278,7 +278,8 @@ pub(in crate::app) fn restore_saved_workspace(
                         &restored.pinned_rules,
                     );
                 }
-                restored.refresh_cached_images();
+                // Lazy & async image indexing: never run thousands of blocking NTFS stat()
+                // calls on the main UI thread during startup when chats have hundreds/thousands of images.
                 threads.push(restored);
             }
             if unclean_shutdown_turns > 0 {

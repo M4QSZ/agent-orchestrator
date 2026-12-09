@@ -465,6 +465,8 @@ pub(super) fn is_external_bridge_probe(name: &str, args: &Value) -> bool {
             None | Some(
                 "audit"
                     | "gatekeeper"
+                    | "import_verify"
+                    | "ugc_audit"
                     | "deps_graph"
                     | "ui_audit"
                     | "perf_check"

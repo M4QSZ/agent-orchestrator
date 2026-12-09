@@ -7,6 +7,7 @@
 mod api;
 mod audits_watch;
 mod direct_edit;
+mod import_ugc_audit;
 mod parse_inspect;
 mod parse_tree;
 mod session;
@@ -26,6 +27,11 @@ pub use audits_watch::{
     parse_watchlist_read_output, refresh_watchlist_batch, run_live_gui_snapshot,
     run_live_perf_check, run_live_scene_snapshot, run_live_ui_audit, run_live_ui_style,
     write_watchlist_item,
+};
+pub use import_ugc_audit::{
+    RobloxImportIssue, RobloxImportVerifyReport, RobloxUgcAuditReport, build_import_verify_luau,
+    build_ugc_audit_luau, format_import_verify_report, format_ugc_audit_report,
+    parse_import_verify_output, parse_ugc_audit_output, run_live_import_verify, run_live_ugc_audit,
 };
 pub use direct_edit::{
     EDITABLE_PROPERTIES, LuauScalarValue, build_get_tags_luau, build_resolve_instance_luau,

@@ -2,6 +2,14 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.6] - 2026-12-09
+
+### Added
+- **Async Chat Image Gallery, ★ Favorites & 48h Auto-Cleanup:** Eliminated startup and open-chat UI freezes on long conversations (even with thousands of images) by moving thread image indexing off the UI thread (`background_executor`), fixing O(N²) dedup to O(N), capping inline thumbnails per turn (6 + `+N más en Galería`), and paginating the right-panel gallery newest-first (24 per page + `Mostrar más`). Added persistent **★ Favorita** toggles (`favorite_images.json`) and automatic 48-hour retention cleanup (`prune_expired_chat_images_in`) for non-favorite images with graceful expired placeholders.
+- **What's New Version Popup (`ActiveModal::WhatsNew`):** Shows a localized ES/EN changelog modal automatically once after updating to a new version (`last_seen_version.txt`), also accessible anytime from Settings → Version → `Novedades`.
+- **Blender → Roblox Studio QA & UGC Validation (`cockpit_roblox_audit`):** Added `$0` live Studio `import_verify` (bounds vs R15, `MeshPart <= 175`, `SurfaceAppearance` PBR check, `Anchored`, grounding raycast, backdoor script scan, and atomic `ChangeHistoryService` `auto_fix`) and `ugc_audit` (Marketplace Accessory, Layered Clothing `WrapLayer`, and R15 Avatar + `WrapTarget`/`FaceControls` validation with `auto_setup_avatar` guidance).
+- **Official Roblox Studio MCP Wiring & Video Playtest Verification:** Routed official Studio MCP tools (`generate_mesh`, `generate_material`, `generate_procedural_model`, `auto_setup_avatar`, `segment_mesh`, `search_asset`/`insert_asset`) across skills/hints and extended `/verify-play` with motion verification (`character_navigation` + `user_keyboard_input` + `video_capture` → `cockpit_video_keyframes`).
+
 ## [0.2.5] - 2026-12-08
 
 ### Added

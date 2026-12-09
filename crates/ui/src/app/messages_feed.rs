@@ -350,79 +350,131 @@ impl AgentCockpitApp {
                                     col.child(self.render_failure_card(turn, error, cx))
                                 })
                                 .when(!turn.is_user && !turn.cached_image_paths.is_empty(), |col| {
-                                    let turn_imgs = turn.cached_image_paths.clone();
-                                    col.when(true, |col| {
-                                        col.child(
-                                            h_flex()
-                                                .flex_wrap()
-                                                .gap_2()
-                                                .pt_1()
-                                                .children(turn_imgs.into_iter().enumerate().map(|(ix, path)| {
-                                                    let open_path = path.clone();
-                                                    let panel_path = path.clone();
-                                                    let dl_path = path.clone();
-                                                    let name = path
-                                                        .file_name()
-                                                        .map(|n| n.to_string_lossy().to_string())
-                                                        .unwrap_or_else(|| format!("Imagen {}", ix + 1));
-                                                    v_flex()
-                                                        .id(("assistant-img", turn.id * 100 + ix))
-                                                        .w(px(210.))
-                                                        .p_1p5()
-                                                        .gap_1()
-                                                        .rounded_lg()
-                                                        .border_1()
-                                                        .border_color(if is_dark { rgba(0xffffff18) } else { rgba(0x00000014) })
-                                                        .bg(if is_dark { rgba(0xffffff06) } else { rgba(0x00000003) })
-                                                        .child(
-                                                            div()
-                                                                .id(("assistant-img-open", turn.id * 100 + ix))
-                                                                .w_full()
-                                                                .cursor_pointer()
-                                                                .rounded_md()
-                                                                .overflow_hidden()
-                                                                .tooltip(|window, cx| make_wrapped_tooltip("Clic para abrir en el visor del sistema (Windows / Linux)".into(), window, cx))
-                                                                .on_click(move |_, _, _| {
-                                                                    open_path_in_system(&open_path);
-                                                                })
-                                                                .child(
-                                                                    gpui::img(path)
-                                                                        .w_full()
-                                                                        .h(px(116.))
-                                                                        .rounded_md(),
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            h_flex()
-                                                                .w_full()
-                                                                .items_center()
-                                                                .justify_between()
-                                                                .gap_1()
-                                                                .child(div().flex_1().min_w_0().truncate().text_size(px(10.)).text_color(muted).child(name))
-                                                                .child(
-                                                                    Button::new(("assistant-img-dl", turn.id * 100 + ix))
-                                                                        .xsmall()
-                                                                        .ghost()
-                                                                        .icon(LucideIconName::Download)
-                                                                        .tooltip("Descargar imagen a Descargas")
-                                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            this.download_image_to_downloads(&dl_path, cx);
-                                                                        })),
-                                                                )
-                                                                .child(
-                                                                    Button::new(("assistant-img-panel", turn.id * 100 + ix))
-                                                                        .xsmall()
-                                                                        .ghost()
-                                                                        .icon(LucideIconName::Eye)
-                                                                        .tooltip("Ver en el panel derecho")
-                                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            this.open_image_in_right_panel(panel_path.clone(), cx);
-                                                                        })),
-                                                                ),
-                                                        )
-                                                })),
-                                        )
-                                    })
+                                    let total_imgs = turn.cached_image_paths.len();
+                                    let max_inline = 6usize;
+                                    let hidden_imgs = total_imgs.saturating_sub(max_inline);
+                                    let turn_imgs: Vec<PathBuf> = turn
+                                        .cached_image_paths
+                                        .iter()
+                                        .take(max_inline)
+                                        .cloned()
+                                        .collect();
+                                    let star_gold = crate::hex_hsla(0xf59e0b, 1.0);
+                                    let star_gold_border = crate::hex_hsla(0xf59e0b, 0.55);
+                                    col.child(
+                                        h_flex()
+                                            .flex_wrap()
+                                            .gap_2()
+                                            .pt_1()
+                                            .children(turn_imgs.into_iter().enumerate().map(|(ix, path)| {
+                                                let open_path = path.clone();
+                                                let panel_path = path.clone();
+                                                let dl_path = path.clone();
+                                                let fav_path = path.clone();
+                                                let is_fav = self.is_image_favorited(&path);
+                                                let name = path
+                                                    .file_name()
+                                                    .map(|n| n.to_string_lossy().to_string())
+                                                    .unwrap_or_else(|| format!("Imagen {}", ix + 1));
+                                                v_flex()
+                                                    .id(("assistant-img", turn.id * 100 + ix))
+                                                    .w(px(210.))
+                                                    .p_1p5()
+                                                    .gap_1()
+                                                    .rounded_lg()
+                                                    .border_1()
+                                                    .border_color(if is_fav {
+                                                        star_gold_border
+                                                    } else if is_dark {
+                                                        crate::hex_hsla(0xffffff, 0.10)
+                                                    } else {
+                                                        crate::hex_hsla(0x000000, 0.08)
+                                                    })
+                                                    .bg(if is_dark { rgba(0xffffff06) } else { rgba(0x00000003) })
+                                                    .child(
+                                                        div()
+                                                            .id(("assistant-img-open", turn.id * 100 + ix))
+                                                            .w_full()
+                                                            .cursor_pointer()
+                                                            .rounded_md()
+                                                            .overflow_hidden()
+                                                            .tooltip(|window, cx| make_wrapped_tooltip("Clic para abrir en el visor del sistema".into(), window, cx))
+                                                            .on_click(move |_, _, _| {
+                                                                open_path_in_system(&open_path);
+                                                            })
+                                                            .child(
+                                                                gpui::img(path)
+                                                                    .w_full()
+                                                                    .h(px(116.))
+                                                                    .rounded_md(),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        h_flex()
+                                                            .w_full()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .gap_0p5()
+                                                            .child(div().flex_1().min_w_0().truncate().text_size(px(10.)).text_color(muted).child(name))
+                                                            .child(
+                                                                Button::new(("assistant-img-fav", turn.id * 100 + ix))
+                                                                    .xsmall()
+                                                                    .ghost()
+                                                                    .tooltip(if is_fav {
+                                                                        "★ Favorita (protegida de limpieza 48h)"
+                                                                    } else {
+                                                                        "Guardar en favoritas (no se borra a las 48h)"
+                                                                    })
+                                                                    .child(
+                                                                        div()
+                                                                            .text_size(px(11.5))
+                                                                            .text_color(if is_fav { star_gold } else { muted })
+                                                                            .child(if is_fav { "★" } else { "☆" }),
+                                                                    )
+                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                        this.toggle_favorite_image(&fav_path, cx);
+                                                                    })),
+                                                            )
+                                                            .child(
+                                                                Button::new(("assistant-img-dl", turn.id * 100 + ix))
+                                                                    .xsmall()
+                                                                    .ghost()
+                                                                    .icon(LucideIconName::Download)
+                                                                    .tooltip("Descargar imagen a Descargas")
+                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                        this.download_image_to_downloads(&dl_path, cx);
+                                                                    })),
+                                                            )
+                                                            .child(
+                                                                Button::new(("assistant-img-panel", turn.id * 100 + ix))
+                                                                    .xsmall()
+                                                                    .ghost()
+                                                                    .icon(LucideIconName::Eye)
+                                                                    .tooltip("Ver en el panel derecho")
+                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                        this.open_image_in_right_panel(panel_path.clone(), cx);
+                                                                    })),
+                                                            ),
+                                                    )
+                                            }))
+                                            .when(hidden_imgs > 0, |row| {
+                                                row.child(
+                                                    Button::new(("assistant-img-more", turn.id))
+                                                        .xsmall()
+                                                        .outline()
+                                                        .icon(LucideIconName::Image)
+                                                        .label(format!("+{hidden_imgs} más en Galería"))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.right_panel_media_open = true;
+                                                            this.right_panel_open = true;
+                                                            if let Some(tid) = this.active_thread {
+                                                                this.ensure_thread_images_indexed_async(tid, cx);
+                                                            }
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                            }),
+                                    )
                                 })
                                 .into_any_element()
                         }

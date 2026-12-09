@@ -27,6 +27,7 @@ pub(in crate::app) enum ActiveModal {
     BlindCompare,
     LiveVoice,
     Projects,
+    WhatsNew,
 }
 
 #[derive(Debug, Clone)]

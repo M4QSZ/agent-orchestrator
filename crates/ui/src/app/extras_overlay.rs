@@ -47,6 +47,12 @@ impl AgentCockpitApp {
                 px(980.),
                 false,
             ),
+            ActiveModal::WhatsNew => (
+                LucideIconName::Sparkles,
+                crate::i18n::tr(self.ui_language, "What's new in Cockpit", "Novedades de Cockpit"),
+                px(660.),
+                true,
+            ),
         };
 
         div()
@@ -61,6 +67,9 @@ impl AgentCockpitApp {
             .px_6()
             .py_6()
             .on_click(cx.listener(|this, _, _, cx| {
+                if this.active_modal == Some(ActiveModal::WhatsNew) {
+                    orchestrator_runtime::updater::mark_current_version_seen();
+                }
                 this.active_modal = None;
                 cx.notify();
             }))
@@ -143,6 +152,9 @@ impl AgentCockpitApp {
                                             .hover(move |s| s.bg(row_hover))
                                             .tooltip(|w, cx| make_wrapped_tooltip("Cerrar (Esc)".into(), w, cx))
                                             .on_click(cx.listener(|this, _, _, cx| {
+                                                if this.active_modal == Some(ActiveModal::WhatsNew) {
+                                                    orchestrator_runtime::updater::mark_current_version_seen();
+                                                }
                                                 this.active_modal = None;
                                                 cx.notify();
                                             }))
@@ -209,6 +221,9 @@ impl AgentCockpitApp {
                                 }
                                 ActiveModal::Projects => {
                                     self.render_projects_modal(cx).into_any_element()
+                                }
+                                ActiveModal::WhatsNew => {
+                                    self.render_whats_new_modal(cx).into_any_element()
                                 }
                             }),
                     ),

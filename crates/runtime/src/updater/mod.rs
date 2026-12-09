@@ -9,6 +9,7 @@ mod onboarding;
 mod ota;
 mod releases;
 mod self_update;
+mod whats_new;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,12 @@ pub use ota::{
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
 pub use self_update::{SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update};
+pub use whats_new::{
+    RELEASE_NOTES, ReleaseHighlight, ReleaseNotesEntry, current_release_notes,
+    last_seen_version_path_in, load_last_seen_version, load_last_seen_version_in,
+    mark_current_version_seen, mark_version_seen_in, should_show_whats_new,
+    should_show_whats_new_in,
+};
 
 /// Versión actual compilada del paquete.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

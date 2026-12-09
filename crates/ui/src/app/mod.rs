@@ -166,6 +166,7 @@ mod usage_modal;
 mod usage_modal_bench;
 mod usage_modal_stats;
 mod welcome_hero;
+mod whats_new_modal;
 mod window_chrome;
 mod worktree_drawer;
 

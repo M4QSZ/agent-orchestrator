@@ -86,7 +86,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
             "OFFLINE (open .rbxlx in Roblox Studio)"
         };
         parts.push(format!(
-            "Roblox[Studio:{studio_tag}]: `roblox-studio` + `cockpit_roblox_audit` (`deps_graph`/`ui_audit`/`perf_check`/`audit`/`toolchain`/`lune`/`rojo`/`level_gen`/`vfx_flipbook`/`sfx_variants`/`pack_sprites`) + Explorer Watchlist"
+            "Roblox[Studio:{studio_tag}]: `roblox-studio` (`generate_mesh`/`generate_material`/`generate_procedural_model`/`auto_setup_avatar`/`segment_mesh`/`search_asset`/`insert_asset`/`character_navigation`/`video_capture`) + `cockpit_roblox_audit` (`import_verify`/`ugc_audit`/`deps_graph`/`ui_audit`/`perf_check`/`audit`/`toolchain`/`lune`/`rojo`/`level_gen`/`vfx_flipbook`/`sfx_variants`/`pack_sprites`) + Explorer Watchlist"
         ));
     }
     if bld {
@@ -127,7 +127,7 @@ pub fn active_bridge_guardrail_hint(
     let mut lines = Vec::new();
     if roblox_active {
         lines.push(
-            "- Roblox Studio: never reloads external `.rbxlx` disk edits (apply via `execute_luau` + `save_place`); exact MCP args: `start_stop_play(is_start:bool, studio_id)` (not `mode`), `execute_luau(code, datamodel_type:\"Edit\"|\"Client\"|\"Server\", studio_id)` (not `script`), `script_read(target_file:\"game....\", studio_id)`, `user_mouse_input` targets `GuiObject` only (never `MeshPart`). If `open_cloud_invoke` lacks scope/token, do not retry in loop—use local `execute_luau`/`insert_asset`. Verify `get_studio_state` in `Edit` before editing (`Edit` has no `Client`/`Server`; `Play` has no `Edit`—stop first; refresh `studio_id` via `list_roblox_studios` if dropped). `/verify-play`: `Edit` -> `start_stop_play(true)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` -> `start_stop_play(false)` -> fix in `Edit`.".to_string(),
+            "- Roblox Studio: never reloads external `.rbxlx` disk edits (apply via `execute_luau` + `save_place`); exact MCP args: `start_stop_play(is_start:bool, studio_id)` (not `mode`), `execute_luau(code, datamodel_type:\"Edit\"|\"Client\"|\"Server\", studio_id)` (not `script`), `script_read(target_file:\"game....\", studio_id)`, `user_mouse_input` targets `GuiObject` only (never `MeshPart`). Use official Studio MCP tools directly (`generate_mesh`, `generate_material`, `generate_procedural_model`, `auto_setup_avatar`, `segment_mesh`, `search_asset`/`insert_asset`) instead of reinventing; after importing any Blender `.glb` or Creator Store asset, run `cockpit_roblox_audit(action:'import_verify')` (and `ugc_audit` for UGC/avatars). If `open_cloud_invoke` lacks scope/token, do not retry in loop—use local `execute_luau`/`insert_asset` + `import_verify`. Verify `get_studio_state` in `Edit` before editing (`Edit` has no `Client`/`Server`; `Play` has no `Edit`—stop first; refresh `studio_id` via `list_roblox_studios` if dropped). `/verify-play`: `Edit` -> `start_stop_play(true)` -> `get_console_output` + `perf_check` + `ui_audit` + `screen_capture(capture_id, studio_id)` (or `character_navigation`/`user_keyboard_input` + `video_capture` -> `cockpit_video_keyframes` for movement/physics) -> `start_stop_play(false)` -> fix in `Edit`.".to_string(),
         );
         lines.push(
             "- Roblox GLB: <=175 MeshParts, <=10k tris/mesh, <20 MB, <=2048 studs; run `cockpit_roblox_audit(deps_graph/ui_audit)` ($0) first (exclusive bridge: max 1 subagent).".to_string(),

@@ -251,6 +251,7 @@ pub struct AppDataCleanupReport {
     pub pruned_checkpoints: usize,
     pub pruned_jobs: usize,
     pub pruned_attachments: usize,
+    pub pruned_expired_images: usize,
     pub truncated_logs: usize,
 }
 

@@ -31,7 +31,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("goal", "Trabajo largo duradero (auto-continuación, rotación de sesión y failover): /goal [--max N] [--verify \"cmd\"] <objetivo> | stop | status"),
     ("recover", "Recuperar chats perdidos desde sesiones CLI (AGY/Codex/Claude) y papelera: /recover [horas]"),
     ("gemini", "Plan compacto con Gemini API"),
-    ("verify-play", "Playtest-Driven Roblox: Edit -> Play -> Console + Perf/Memory (Stats/LuaHeap/LibMP) + UI Audit + screen_capture(capture_id, studio_id) -> Stop -> corrige en Edit"),
+    ("verify-play", "Playtest-Driven Roblox: Edit -> Play -> Console + Perf/Memory + UI Audit + screen_capture / video_capture + character_navigation -> Stop -> corrige en Edit"),
     ("diagnostico", "Detector de bugs: modo, proyecto, modelo y errores (sin tokens)"),
     ("preset", "Aplicar o listar presets 1-clic (Pro y Modo Simple): /preset [id]"),
     ("research", "Investigación persistida multi-fuente (.cockpit/research/): /research <tema>"),
@@ -142,7 +142,7 @@ pub fn build_verify_play_prompt(objective: &str) -> String {
             - Consola: llama `get_console_output` buscando errores o warnings de Client/Server.\n\
             - Perf / Memory Check (`$0`): llama `cockpit_roblox_audit(action:'perf_check', datamodel_type:'Client')` (y `'Server'` si hay lógica de servidor) — mide `Stats:GetTotalMemoryUsageMb()`, `Stats:GetMemoryUsageMbForTag(Enum.DeveloperMemoryTag.LuaHeap)`, `Stats.InstanceCount`, `RunService.Heartbeat` (p95/max ms) y `pcall` `require(\"@rbx/LibMP\")` (cerrando siempre `session:Dispose()` y `EnableCapture(false)`) para detectar picos de lag `>33-50ms` o `LuaHeap` subiendo.\n\
             - UI Audit (`$0`, si tocaste GUI/HUD): llama `cockpit_roblox_audit(action:'ui_audit', datamodel_type:'Client')` para detectar botones solapados, elementos fuera de pantalla, texto cortado (`TextFits=false`) o falta de `UIAspectRatioConstraint` antes de tomar screenshots.\n\
-            - Visual: toma `screen_capture(capture_id:\"ScreenCapture_1\", studio_id)` (pasa ambos obligatorios; si el objetivo es interactivo, ejecuta `user_mouse_input` / `user_keyboard_input` antes de capturar).\n\
+            - Visual y movimiento: toma `screen_capture(capture_id:\"ScreenCapture_1\", studio_id)` (pasa ambos obligatorios; si el objetivo es interactivo, ejecuta `user_mouse_input` / `user_keyboard_input` antes de capturar). Si involucra movimiento del personaje, física, puertas, animaciones o cámara, usa `character_navigation` + `video_capture` y analiza el video con `cockpit_video_keyframes` (ahorra 10×–50× tokens y detecta fallos temporales invisibles en foto fija).\n\
          4. Cierra SIEMPRE el playtest con `start_stop_play` (`Stop`) para dejar Studio en modo `Edit`.\n\
          5. Si apareció cualquier error en `get_console_output`, pico/fuga en `perf_check`, solape en `ui_audit` o fallo visual en `screen_capture`, corrígelo en `Edit` y repite el bucle hasta lograr verificación limpia antes de reportar éxito."
     )

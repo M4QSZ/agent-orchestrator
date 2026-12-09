@@ -188,6 +188,7 @@ pub(in crate::app) fn save_image_to_downloads(src: &std::path::Path) -> Result<P
 }
 
 pub(in crate::app) fn extract_image_paths_from_text(text: &str, out: &mut Vec<PathBuf>) {
+    let mut seen: HashSet<String> = out.iter().map(|p| normalize_image_key(p)).collect();
     for raw in text.split(|c: char| matches!(c, ' ' | '\n' | '\r' | '\t' | '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')) {
         let stripped = attachments::strip_file_uri(raw);
         let cleaned = stripped.trim_end_matches('.');
@@ -204,7 +205,12 @@ pub(in crate::app) fn extract_image_paths_from_text(text: &str, out: &mut Vec<Pa
             continue;
         }
         let candidate = PathBuf::from(cleaned);
-        if candidate.is_file() && !out.contains(&candidate) {
+        let key = normalize_image_key(&candidate);
+        if seen.contains(&key) {
+            continue;
+        }
+        if candidate.is_file() {
+            seen.insert(key);
             out.push(candidate);
         }
     }
@@ -225,30 +231,30 @@ pub(in crate::app) fn is_transient_network_drop(err_text: &str) -> bool {
 }
 
 pub(in crate::app) fn normalize_image_key(path: &Path) -> String {
-    let norm = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .trim_start_matches("//?/")
-        .to_string();
-    if cfg!(windows) {
-        norm.to_ascii_lowercase()
-    } else {
-        norm
-    }
+    attachments::normalize_media_key(path)
 }
 
 pub(in crate::app) fn extract_turn_image_paths(turn: &ChatTurn) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let mut seen = HashSet::<String>::new();
     for path_str in &turn.analyzed_files {
         let p = PathBuf::from(path_str);
-        if attachments::is_image_path(&p) && p.is_file() && !out.contains(&p) {
-            out.push(p);
+        if attachments::is_image_path(&p) {
+            let key = normalize_image_key(&p);
+            if !seen.contains(&key) && p.is_file() {
+                seen.insert(key);
+                out.push(p);
+            }
         }
     }
     for m in &turn.modified_files {
         let p = PathBuf::from(&m.path);
-        if attachments::is_image_path(&p) && p.is_file() && !out.contains(&p) {
-            out.push(p);
+        if attachments::is_image_path(&p) {
+            let key = normalize_image_key(&p);
+            if !seen.contains(&key) && p.is_file() {
+                seen.insert(key);
+                out.push(p);
+            }
         }
     }
     for (tool, detail) in &turn.tools {
@@ -259,14 +265,16 @@ pub(in crate::app) fn extract_turn_image_paths(turn: &ChatTurn) -> Vec<PathBuf> 
     out
 }
 
-pub(in crate::app) fn turn_image_preview(turn: &ChatTurn) -> String {
-    let raw = if turn.is_user {
-        turn.user_text
-            .split("\n\n[Adjuntos:")
-            .next()
-            .unwrap_or(&turn.user_text)
+pub(in crate::app) fn turn_image_preview_from_parts(
+    is_user: bool,
+    user_text: &str,
+    markdown_text: &str,
+    model_label: &str,
+) -> String {
+    let raw = if is_user {
+        user_text.split("\n\n[Adjuntos:").next().unwrap_or(user_text)
     } else {
-        &turn.markdown_text
+        markdown_text
     };
     let line = raw
         .lines()
@@ -274,68 +282,223 @@ pub(in crate::app) fn turn_image_preview(turn: &ChatTurn) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or_default();
     if line.is_empty() {
-        if turn.is_user {
+        if is_user {
             "Adjunto enviado".to_string()
         } else {
-            format!("Respuesta de {}", turn.model_label)
+            format!("Respuesta de {model_label}")
         }
     } else {
         clip_chars(line, 72)
     }
 }
 
+pub(in crate::app) fn turn_image_preview(turn: &ChatTurn) -> String {
+    turn_image_preview_from_parts(
+        turn.is_user,
+        &turn.user_text,
+        &turn.markdown_text,
+        &turn.model_label,
+    )
+}
+
+/// Instantánea `Send` mínima de un turno para indexar imágenes en `background_executor()` sin tocar la UI.
+pub(in crate::app) struct BgTurnImageInput {
+    pub id: usize,
+    pub is_user: bool,
+    pub user_text: String,
+    pub attachments: Vec<AttachmentItem>,
+    pub analyzed_files: Vec<String>,
+    pub modified_paths: Vec<String>,
+    pub tools: Vec<(String, String)>,
+    pub markdown_text: String,
+    pub model_label: String,
+}
+
+/// Resultado de indexar todas las imágenes de un hilo fuera del hilo principal de GPUI.
+pub(in crate::app) struct BgThreadImagesResult {
+    pub per_turn_paths: HashMap<usize, Vec<PathBuf>>,
+    pub cached_images: Vec<ThreadImageItem>,
+}
+
+pub(in crate::app) fn compute_thread_images_bg(turns: Vec<BgTurnImageInput>) -> BgThreadImagesResult {
+    let mut user_attached: HashSet<String> = HashSet::new();
+    let mut scratch: Vec<PathBuf> = Vec::new();
+    for t in &turns {
+        if t.is_user {
+            for att in &t.attachments {
+                if att.is_image {
+                    user_attached.insert(normalize_image_key(&att.path));
+                }
+            }
+            scratch.clear();
+            extract_image_paths_from_text(&t.user_text, &mut scratch);
+            for p in &scratch {
+                user_attached.insert(normalize_image_key(p));
+            }
+        }
+    }
+
+    let mut per_turn_paths: HashMap<usize, Vec<PathBuf>> = HashMap::new();
+    let mut items: Vec<ThreadImageItem> = Vec::new();
+    let mut seen_items: HashSet<String> = HashSet::new();
+    let mut user_turn_num = 0usize;
+
+    for (turn_index, t) in turns.iter().enumerate() {
+        if t.is_user {
+            user_turn_num += 1;
+            let preview = turn_image_preview_from_parts(true, &t.user_text, "", &t.model_label);
+            for att in &t.attachments {
+                if !att.is_image {
+                    continue;
+                }
+                let key = normalize_image_key(&att.path);
+                if seen_items.contains(&key) || !att.path.is_file() {
+                    continue;
+                }
+                seen_items.insert(key);
+                let size_label = if att.size_bytes > 0 {
+                    attachments::fmt_bytes(att.size_bytes)
+                } else {
+                    std::fs::metadata(&att.path)
+                        .map(|m| attachments::fmt_bytes(m.len()))
+                        .unwrap_or_default()
+                };
+                items.push(ThreadImageItem {
+                    path: att.path.clone(),
+                    label: att.name.clone(),
+                    from_user: true,
+                    size_label,
+                    turn_index,
+                    turn_number: user_turn_num,
+                    turn_preview: preview.clone(),
+                });
+            }
+        } else {
+            let mut out: Vec<PathBuf> = Vec::new();
+            let mut seen_turn: HashSet<String> = HashSet::new();
+            for path_str in &t.analyzed_files {
+                let p = PathBuf::from(path_str);
+                if attachments::is_image_path(&p) {
+                    let key = normalize_image_key(&p);
+                    if !seen_turn.contains(&key) && !user_attached.contains(&key) && p.is_file() {
+                        seen_turn.insert(key);
+                        out.push(p);
+                    }
+                }
+            }
+            for path_str in &t.modified_paths {
+                let p = PathBuf::from(path_str);
+                if attachments::is_image_path(&p) {
+                    let key = normalize_image_key(&p);
+                    if !seen_turn.contains(&key) && !user_attached.contains(&key) && p.is_file() {
+                        seen_turn.insert(key);
+                        out.push(p);
+                    }
+                }
+            }
+            for (tool, detail) in &t.tools {
+                extract_image_paths_from_text(tool, &mut out);
+                extract_image_paths_from_text(detail, &mut out);
+            }
+            extract_image_paths_from_text(&t.markdown_text, &mut out);
+            out.retain(|p| !user_attached.contains(&normalize_image_key(p)));
+
+            let preview = turn_image_preview_from_parts(false, "", &t.markdown_text, &t.model_label);
+            let turn_number = user_turn_num.max(1);
+            for path in &out {
+                let key = normalize_image_key(path);
+                if seen_items.contains(&key) {
+                    continue;
+                }
+                seen_items.insert(key);
+                let label = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Captura".to_string());
+                let size_label = std::fs::metadata(path)
+                    .map(|m| attachments::fmt_bytes(m.len()))
+                    .unwrap_or_default();
+                items.push(ThreadImageItem {
+                    path: path.clone(),
+                    label,
+                    from_user: false,
+                    size_label,
+                    turn_index,
+                    turn_number,
+                    turn_preview: preview.clone(),
+                });
+            }
+            if !out.is_empty() {
+                per_turn_paths.insert(t.id, out);
+            }
+        }
+    }
+
+    BgThreadImagesResult {
+        per_turn_paths,
+        cached_images: items,
+    }
+}
+
 pub(in crate::app) fn collect_thread_images(thread: &ChatThread) -> Vec<ThreadImageItem> {
     let mut items: Vec<ThreadImageItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut user_turn_num = 0usize;
     for (turn_index, turn) in thread.turns.iter().enumerate() {
         if turn.is_user {
             user_turn_num += 1;
             let preview = turn_image_preview(turn);
             for att in &turn.attachments {
-                if att.is_image
-                    && att.path.is_file()
-                    && !items.iter().any(|it| it.path == att.path)
-                {
-                    let size_label = if att.size_bytes > 0 {
-                        attachments::fmt_bytes(att.size_bytes)
-                    } else {
-                        std::fs::metadata(&att.path)
-                            .map(|m| attachments::fmt_bytes(m.len()))
-                            .unwrap_or_default()
-                    };
-                    items.push(ThreadImageItem {
-                        path: att.path.clone(),
-                        label: att.name.clone(),
-                        from_user: true,
-                        size_label,
-                        turn_index,
-                        turn_number: user_turn_num,
-                        turn_preview: preview.clone(),
-                    });
+                if !att.is_image {
+                    continue;
                 }
+                let key = normalize_image_key(&att.path);
+                if seen.contains(&key) || !att.path.is_file() {
+                    continue;
+                }
+                seen.insert(key);
+                let size_label = if att.size_bytes > 0 {
+                    attachments::fmt_bytes(att.size_bytes)
+                } else {
+                    std::fs::metadata(&att.path)
+                        .map(|m| attachments::fmt_bytes(m.len()))
+                        .unwrap_or_default()
+                };
+                items.push(ThreadImageItem {
+                    path: att.path.clone(),
+                    label: att.name.clone(),
+                    from_user: true,
+                    size_label,
+                    turn_index,
+                    turn_number: user_turn_num,
+                    turn_preview: preview.clone(),
+                });
             }
         } else {
             let preview = turn_image_preview(turn);
             let turn_number = user_turn_num.max(1);
             for path in turn.cached_image_paths.iter().cloned() {
-                if !items.iter().any(|it| it.path == path) {
-                    let label = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "Captura".to_string());
-                    let size_label = std::fs::metadata(&path)
-                        .map(|m| attachments::fmt_bytes(m.len()))
-                        .unwrap_or_default();
-                    items.push(ThreadImageItem {
-                        path,
-                        label,
-                        from_user: false,
-                        size_label,
-                        turn_index,
-                        turn_number,
-                        turn_preview: preview.clone(),
-                    });
+                let key = normalize_image_key(&path);
+                if seen.contains(&key) {
+                    continue;
                 }
+                seen.insert(key);
+                let label = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Captura".to_string());
+                let size_label = std::fs::metadata(&path)
+                    .map(|m| attachments::fmt_bytes(m.len()))
+                    .unwrap_or_default();
+                items.push(ThreadImageItem {
+                    path,
+                    label,
+                    from_user: false,
+                    size_label,
+                    turn_index,
+                    turn_number,
+                    turn_preview: preview.clone(),
+                });
             }
         }
     }

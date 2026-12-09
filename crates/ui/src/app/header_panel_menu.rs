@@ -217,6 +217,9 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             this.right_panel_preview_open = false;
                                                             this.right_panel_media_open = true;
                                                             this.right_panel_open = true;
+                                                            if let Some(tid) = this.active_thread {
+                                                                this.ensure_thread_images_indexed_async(tid, cx);
+                                                            }
                                                         }
                                                         cx.notify();
                                                     });

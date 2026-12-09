@@ -310,6 +310,22 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
+                                Button::new("open-whats-new")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Sparkles)
+                                    .label(tr(lang, "What's new", "Novedades"))
+                                    .tooltip(tr(
+                                        lang,
+                                        "See what was added in this version",
+                                        "Ver qué se agregó en esta versión",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_modal = Some(ActiveModal::WhatsNew);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 Button::new("check-for-updates")
                                     .xsmall()
                                     .outline()
