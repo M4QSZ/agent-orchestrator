@@ -181,6 +181,8 @@ pub struct SavedThread {
     pub usage: SavedUsageTotals,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_assistant_bot: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_rules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,11 +201,24 @@ pub struct SavedThread {
     pub turns: Vec<SavedTurn>,
 }
 
+/// Sección personalizable de proyectos en la barra lateral (estilo ChatGPT / Slack).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectSection {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub projects: Vec<String>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 /// Estado global persistido de Cockpit: proyectos abiertos, preferencias y todos los hilos.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SavedWorkspaceState {
     #[serde(default)]
     pub open_projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_sections: Vec<ProjectSection>,
     #[serde(default)]
     pub active_working_dir: String,
     #[serde(default)]

@@ -566,6 +566,9 @@ impl AgentCockpitApp {
                     self.save_workspace_snapshot();
                 }
             }
+            "bot" | "dot" => {
+                self.open_assistant_bot_modal(window, cx);
+            }
             "preset" => {
                 let dir = self
                     .active_thread_ref()
@@ -918,6 +921,7 @@ impl AgentCockpitApp {
                     },
                     quota: None,
                     pinned: st.pinned,
+                    is_assistant_bot: st.is_assistant_bot,
                     pinned_rules: st.pinned_rules.clone(),
                     worktree: None,
                     needs_attention: None,

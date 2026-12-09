@@ -49,6 +49,42 @@ impl AgentCockpitApp {
         }
     }
 
+    /// Mueve un chat existente dentro de un proyecto específico o fuera de proyectos
+    /// (por ejemplo a `general_chat_dir()`), actualizando `working_dir`, estado de `long_run`
+    /// y forzando compactación segura de sesión CLI para el nuevo directorio.
+    pub(in crate::app) fn move_thread_to_dir(
+        &mut self,
+        thread_id: ThreadId,
+        target_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.threads.iter().position(|t| t.id == thread_id) else {
+            return;
+        };
+        if self.threads[pos].working_dir == target_dir {
+            return;
+        }
+        let old_dir = self.threads[pos].working_dir.clone();
+        let tid_s = thread_id.to_string();
+        let _ = orchestrator_runtime::long_run::move_run(&old_dir, &target_dir, &tid_s);
+
+        self.threads[pos].working_dir = target_dir.clone();
+        // Reset CLI session resume binding safely so the next turn carries context into the new cwd.
+        self.threads[pos].cli_sessions = [None, None, None, None];
+        self.threads[pos].compact_pending = !self.threads[pos].turns.is_empty();
+
+        if !is_general_chat_dir(&target_dir) {
+            self.ensure_project_open(&target_dir);
+            self.collapsed_folders.remove(&target_dir);
+        }
+        if self.active_thread == Some(thread_id) {
+            self.working_dir = target_dir;
+            self.refresh_workspace_entries(cx);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
     pub(in crate::app) fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         self.dismissed_threads.insert(thread_id);
         if self.renaming_thread.is_some_and(|(id, _)| id == thread_id) {
@@ -900,6 +936,7 @@ impl AgentCockpitApp {
                 usage: UsageTotals::default(),
                 quota: None,
                 pinned: false,
+                is_assistant_bot: false,
                 pinned_rules: Vec::new(),
                 worktree: None,
                 needs_attention: None,

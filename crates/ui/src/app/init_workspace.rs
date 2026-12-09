@@ -5,6 +5,7 @@ use super::*;
 pub(in crate::app) struct RestoredWorkspace {
     pub(in crate::app) working_dir: PathBuf,
     pub(in crate::app) open_projects: Vec<PathBuf>,
+    pub(in crate::app) project_sections: Vec<ProjectSection>,
     pub(in crate::app) collapsed_folders: HashSet<PathBuf>,
     pub(in crate::app) new_chat_draft: String,
     pub(in crate::app) selected_model_ix: usize,
@@ -32,6 +33,7 @@ pub(in crate::app) fn restore_saved_workspace(
         let (
             working_dir,
             open_projects,
+            project_sections,
             collapsed_folders,
             new_chat_draft,
             selected_model_ix,
@@ -266,6 +268,7 @@ pub(in crate::app) fn restore_saved_workspace(
                     },
                     quota: None,
                     pinned: st.pinned,
+                    is_assistant_bot: st.is_assistant_bot,
                     pinned_rules: st.pinned_rules,
                     worktree: st.worktree,
                     needs_attention: restored_attention,
@@ -318,6 +321,7 @@ pub(in crate::app) fn restore_saved_workspace(
             (
                 active_dir,
                 projs,
+                ws.project_sections,
                 collapsed,
                 ws.new_chat_draft,
                 ws.selected_model_ix,
@@ -340,6 +344,7 @@ pub(in crate::app) fn restore_saved_workspace(
             (
                 default_dir.clone(),
                 vec![default_dir],
+                Vec::new(),
                 HashSet::new(),
                 String::new(),
                 0usize,
@@ -362,6 +367,7 @@ pub(in crate::app) fn restore_saved_workspace(
         RestoredWorkspace {
             working_dir,
             open_projects,
+            project_sections,
             collapsed_folders,
             new_chat_draft,
             selected_model_ix,

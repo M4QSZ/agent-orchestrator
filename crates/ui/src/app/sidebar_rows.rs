@@ -215,6 +215,8 @@ impl AgentCockpitApp {
         };
 
         let clean_title = clean_sidebar_thread_title(&t.title, &t.working_dir);
+        let is_bot_thread = t.is_assistant_bot;
+        let drag_title = clean_title.clone();
         let has_status_dot = !is_running && attention.is_some();
 
         let lang = self.ui_language;
@@ -251,7 +253,15 @@ impl AgentCockpitApp {
                 move |window, cx| make_wrapped_tooltip(tip.clone(), window, cx)
             })
             .when(!is_renaming, |d| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
+                let drag_payload = DraggedThread {
+                    thread_id: tid,
+                    title: drag_title,
+                };
+                d.on_drag(drag_payload, move |drag, _pos, _window, cx| {
+                    let title = drag.title.clone();
+                    cx.new(move |_| sidebar_projects::DraggedThreadPreview { title })
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.switch_to_thread(tid, window, cx);
                 }))
             })
@@ -267,6 +277,22 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
+                            .when(is_bot_thread && !is_renaming, |row| {
+                                let bot_col = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .size(px(14.))
+                                        .rounded_full()
+                                        .bg(bot_col.opacity(0.20))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(8.5))
+                                        .text_color(bot_col)
+                                        .child(self.assistant_bot.display_emoji().to_string()),
+                                )
+                            })
                             .child(if is_renaming {
                                 div()
                                     .flex_1()

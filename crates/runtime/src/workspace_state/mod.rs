@@ -42,7 +42,7 @@ pub use split_store::{
     save_workspace_state, save_workspace_state_durable,
 };
 pub use types::{
-    AppDataCleanupReport, CliRecoveryResult, MergeReport, SavedAttachment, SavedMarathonState,
-    SavedModelSelection, SavedModifiedFile, SavedQueuedPrompt, SavedThread, SavedTurn,
-    SavedUsageTotals, SavedWorkspaceState,
+    AppDataCleanupReport, CliRecoveryResult, MergeReport, ProjectSection, SavedAttachment,
+    SavedMarathonState, SavedModelSelection, SavedModifiedFile, SavedQueuedPrompt, SavedThread,
+    SavedTurn, SavedUsageTotals, SavedWorkspaceState,
 };

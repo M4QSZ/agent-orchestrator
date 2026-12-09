@@ -181,6 +181,7 @@ impl AgentCockpitApp {
                     turns: t.usage.turns,
                 },
                 pinned: t.pinned,
+                is_assistant_bot: t.is_assistant_bot,
                 pinned_rules: t.pinned_rules.clone(),
                 worktree: t.worktree.clone(),
                 action_plan: t.action_plan.clone(),
@@ -230,6 +231,7 @@ impl AgentCockpitApp {
 
         SavedWorkspaceState {
             open_projects: projects,
+            project_sections: self.project_sections.clone(),
             active_working_dir: active_dir_str,
             active_thread_id: self.active_thread.map(|id| id.to_string()),
             collapsed_folders: self

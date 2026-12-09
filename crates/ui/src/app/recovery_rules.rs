@@ -170,6 +170,7 @@ impl AgentCockpitApp {
                         },
                         quota: None,
                         pinned: false,
+                        is_assistant_bot: st.is_assistant_bot,
                         pinned_rules: st.pinned_rules,
                         worktree: None,
                         needs_attention: None,

@@ -47,6 +47,12 @@ impl AgentCockpitApp {
                 px(980.),
                 false,
             ),
+            ActiveModal::AssistantBot => (
+                LucideIconName::Sparkles,
+                crate::i18n::tr(self.ui_language, "Personal Assistant Bot", "Asistente Personal (Bot)"),
+                px(620.),
+                true,
+            ),
             ActiveModal::WhatsNew => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(self.ui_language, "What's new in Cockpit", "Novedades de Cockpit"),
@@ -228,6 +234,9 @@ impl AgentCockpitApp {
                                 }
                                 ActiveModal::Projects => {
                                     self.render_projects_modal(cx).into_any_element()
+                                }
+                                ActiveModal::AssistantBot => {
+                                    self.render_assistant_bot_modal(cx).into_any_element()
                                 }
                                 ActiveModal::WhatsNew => {
                                     self.render_whats_new_modal(cx).into_any_element()

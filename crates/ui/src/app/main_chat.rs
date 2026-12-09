@@ -80,6 +80,7 @@ impl AgentCockpitApp {
             usage: UsageTotals::default(),
             quota: None,
             pinned: false,
+            is_assistant_bot: orig.is_assistant_bot,
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
             needs_attention: None,

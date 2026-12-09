@@ -68,6 +68,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
 
     let st = SavedWorkspaceState {
         open_projects: vec!["C:\\RepoA".into(), "C:\\RepoB".into()],
+        project_sections: Vec::new(),
         active_working_dir: "C:\\RepoB".into(),
         active_thread_id: Some("00000000-0000-0000-0000-000000000001".into()),
         collapsed_folders: vec!["C:\\RepoA".into()],
@@ -119,6 +120,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: true,
+            is_assistant_bot: false,
             pinned_rules: vec!["Usar materiales realistas, nunca low poly".into()],
             worktree: None,
             action_plan: None,
@@ -244,6 +246,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: false,
+            is_assistant_bot: false,
             pinned_rules: Vec::new(),
             worktree: None,
             action_plan: None,
@@ -302,4 +305,21 @@ fn simple_mode_defaults_false_and_round_trips() {
     let decoded: SavedWorkspaceState = serde_json::from_str(&encoded).unwrap();
     assert!(decoded.simple_mode);
     assert!(decoded.simple_fast_mode);
+}
+
+#[test]
+fn project_sections_and_assistant_bot_roundtrip() {
+    let mut st = SavedWorkspaceState::default();
+    st.project_sections.push(ProjectSection {
+        id: "sec-work".into(),
+        name: "Clientes".into(),
+        projects: vec!["/Users/demo/client-a".into(), "/Users/demo/client-b".into()],
+        collapsed: true,
+    });
+    let encoded = serde_json::to_string(&st).unwrap();
+    let decoded: SavedWorkspaceState = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.project_sections.len(), 1);
+    assert_eq!(decoded.project_sections[0].name, "Clientes");
+    assert_eq!(decoded.project_sections[0].projects.len(), 2);
+    assert!(decoded.project_sections[0].collapsed);
 }
