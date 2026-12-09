@@ -262,12 +262,22 @@ pub(in crate::app) fn restore_saved_workspace(
                     },
                     quota: None,
                     pinned: st.pinned,
+                    pinned_rules: st.pinned_rules,
                     worktree: st.worktree,
                     needs_attention: restored_attention,
                     action_plan: restored_action_plan,
                     action_plan_collapsed: st.action_plan_collapsed,
                     marathon: st.marathon,
+                    compaction_anchor: st.compaction_anchor,
+                    epoch_base_sha: st.epoch_base_sha,
+                    anchor_refresh_in_flight: false,
                 };
+                if !restored.pinned_rules.is_empty() {
+                    orchestrator_runtime::pinned_rules::save_thread_rules(
+                        &restored.id.to_string(),
+                        &restored.pinned_rules,
+                    );
+                }
                 restored.refresh_cached_images();
                 threads.push(restored);
             }

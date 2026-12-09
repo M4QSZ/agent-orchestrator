@@ -134,6 +134,15 @@ fn redact_secrets_masks_keys_jwts_bearer_and_dsn_passwords() {
     assert!(!clean.contains("OiJIUzI1NiIsInR5cCI6IkpXVCJ9"), "jwt leaked: {clean}");
     assert!(clean.contains("[REDACTED]"));
     assert!(clean.contains("db.local:5432/app"));
+
+    // Linear-time guard: 60 KB input must finish in milliseconds (previously O(N^2) allocated ~1.8 GB).
+    let mut big = "lorem ipsum dolor sit amet ".repeat(2200);
+    big.push_str("api_key=mysecretvalue123");
+    let t0 = std::time::Instant::now();
+    let big_clean = redact_secrets(&big);
+    assert!(t0.elapsed() < std::time::Duration::from_millis(250), "elapsed={:?}", t0.elapsed());
+    assert!(!big_clean.contains("mysecretvalue123"));
+    assert!(big_clean.contains("api_key=[REDACTED]"));
 }
 
 #[test]
@@ -166,6 +175,18 @@ fn delegation_snippet_and_summary_surface_trailing_timeout_and_quota() {
     let mut e_quota = sample_entry();
     e_quota.message = quota_msg;
     assert_eq!(humanize_entry(&e_quota).tag, "Delegación · Cuota");
+
+    // Long `[Subagente: ... Auto: ...]` headers (>220 chars) must compact the header so `[Timeout tras ...]` stays visible.
+    let long_header_timeout = "[Subagente: Codex CLI (gpt-6.2-astra) · Auto: Categoría: 3D/Espacial/CAD · Regla: fallback tras Opus 5.5 (S+ 3D/Blender/Roblox) (Cuenta del motor sin verificar) -> GPT-6.2 Astra (S+ 3D/CAD/math) · Complejo · Máxima capacidad · modo: solo lectura · 120512ms · tok: 0 in / 0 out]\n[Timeout tras 120s — usa background: true (hasta 1200s sin límite RPC de 180s) o divide la subtarea]";
+    let lh_snip = sanitize_error_snippet(long_header_timeout, 220);
+    assert!(lh_snip.contains("[Subagente: Codex CLI (gpt-6.2-astra)]"), "lh_snip={lh_snip}");
+    assert!(lh_snip.contains("[Timeout tras 120s"), "lh_snip={lh_snip}");
+
+    let mut e_sb = sample_entry();
+    e_sb.category = Category::Supabase;
+    e_sb.tool = Some("supabase_mcp/list_tables".into());
+    e_sb.message = "Failed to run sql query: FATAL: 28P01: password authentication failed for user \"supabase_read_only_user\"".into();
+    assert_eq!(humanize_entry(&e_sb).tag, "Supabase · DB Auth");
 }
 
 #[test]

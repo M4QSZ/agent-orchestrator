@@ -7,6 +7,14 @@ impl AgentCockpitApp {
     /// por agentes MCP para abrir o continuar chats reales en esta misma PC incluso sin servidor LAN activo.
     pub(in crate::app) fn tick_local_dispatch(&mut self, cx: &mut Context<Self>) {
         let requests = orchestrator_runtime::offload::drain_local_dispatches(6);
+        self.apply_local_dispatches(requests, cx);
+    }
+
+    pub(in crate::app) fn apply_local_dispatches(
+        &mut self,
+        requests: Vec<orchestrator_runtime::offload::LocalDispatchRequest>,
+        cx: &mut Context<Self>,
+    ) {
         if requests.is_empty() {
             return;
         }
@@ -143,12 +151,21 @@ impl AgentCockpitApp {
     /// y los aplica en vivo sobre la UI de Cockpit sin reiniciar.
     pub(in crate::app) fn tick_settings_ipc(&mut self, cx: &mut Context<Self>) {
         let patches = orchestrator_runtime::app_settings::drain_patches(12);
+        self.apply_settings_patches(patches, cx);
+    }
+
+    pub(in crate::app) fn apply_settings_patches(
+        &mut self,
+        patches: Vec<orchestrator_runtime::app_settings::AppSettingsPatch>,
+        cx: &mut Context<Self>,
+    ) {
         if patches.is_empty() {
             return;
         }
         let mut theme_dirty = false;
         let mut bridges_dirty = false;
         let mut pc_dirty = false;
+        let mut rules_dirty = false;
         for patch in patches {
             if let Some(v) = patch.simple_mode {
                 self.simple_mode = v;
@@ -266,6 +283,9 @@ impl AgentCockpitApp {
             if patch.reload_bridges.unwrap_or(false) {
                 bridges_dirty = true;
             }
+            if patch.reload_rules.unwrap_or(false) {
+                rules_dirty = true;
+            }
         }
         if theme_dirty {
             crate::theme::apply_theme_preset(
@@ -287,6 +307,12 @@ impl AgentCockpitApp {
             self.bridge_state = bridges::load_state();
             self.custom_bridges = bridges::load_custom_bridges();
         }
+        if rules_dirty {
+            for th in &mut self.threads {
+                th.pinned_rules =
+                    orchestrator_runtime::pinned_rules::load_thread_rules(&th.id.to_string());
+            }
+        }
         self.save_workspace_snapshot();
         cx.notify();
     }
@@ -295,9 +321,20 @@ impl AgentCockpitApp {
         self.tick_local_dispatch(cx);
         self.tick_settings_ipc(cx);
         self.tick_pending_approvals(cx);
+        self.tick_remote_server(cx);
+    }
+
+    /// Publica el snapshot remoto en hilo de fondo (sin bloquear el hilo UI) y procesa acciones entrantes.
+    pub(in crate::app) fn tick_remote_server(&mut self, cx: &mut Context<Self>) {
         use orchestrator_runtime::remote_server::Action;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static PUBLISH_INFLIGHT: AtomicBool = AtomicBool::new(false);
         let Some(remote) = self.remote.clone() else { return; };
-        if remote.should_publish_snapshot() {
+        if remote.should_publish_snapshot()
+            && PUBLISH_INFLIGHT
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
             let active = self.active_thread;
             let pending = remote.pending_counts();
             let threads = self.threads.iter().take(50).map(|thread| {
@@ -406,7 +443,7 @@ impl AgentCockpitApp {
             })
             .collect();
             let (prof_name, prof_email, _, _) = self.resolved_user_identity();
-            remote.publish(serde_json::json!({
+            let payload = serde_json::json!({
                 "active": active,
                 "host": host,
                 "simple_mode": self.simple_mode,
@@ -431,7 +468,14 @@ impl AgentCockpitApp {
                 "resources": orchestrator_runtime::resource_guard::snapshot().label(),
                 "usage": self.collect_usage_tips(),
                 "pending_approvals": self.pending_approvals,
-            }));
+            });
+            let remote_bg = remote.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    remote_bg.publish(payload);
+                    PUBLISH_INFLIGHT.store(false, Ordering::Release);
+                })
+                .detach();
         }
         let mut deferred: HashSet<_> = self.threads.iter().filter(|thread| thread.should_enqueue_message()).map(|thread| thread.id).collect();
         for _ in 0..8 {

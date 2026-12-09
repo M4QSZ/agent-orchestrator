@@ -93,7 +93,10 @@ pub(super) fn redact_json_secrets(val: &mut Value) {
             }
         }
         Value::Object(map) => {
-            for (_, v) in map.iter_mut() {
+            for (k, v) in map.iter_mut() {
+                if k == "avatar_data_url" {
+                    continue;
+                }
                 redact_json_secrets(v);
             }
         }

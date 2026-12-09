@@ -179,10 +179,13 @@ impl AgentCockpitApp {
                     turns: t.usage.turns,
                 },
                 pinned: t.pinned,
+                pinned_rules: t.pinned_rules.clone(),
                 worktree: t.worktree.clone(),
                 action_plan: t.action_plan.clone(),
                 action_plan_collapsed: t.action_plan_collapsed,
                 marathon: t.marathon.clone(),
+                compaction_anchor: t.compaction_anchor.clone(),
+                epoch_base_sha: t.epoch_base_sha.clone(),
                 turns: t
                     .turns
                     .iter()
@@ -356,6 +359,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn store_current_draft_before_switch(&mut self, cx: &mut Context<Self>) {
+        self.suggested_pin_rule = None;
         let current_txt = self.prompt_input.read(cx).value().to_string();
         let current_atts = std::mem::take(&mut self.attachments);
         if let Some(tid) = self.active_thread

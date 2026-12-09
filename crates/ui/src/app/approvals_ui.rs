@@ -8,6 +8,14 @@ impl AgentCockpitApp {
     /// Refresca las solicitudes pendientes de aprobación de comandos sin bloquear el hilo UI.
     pub(in crate::app) fn tick_pending_approvals(&mut self, cx: &mut Context<Self>) {
         let fresh = approvals::list_pending_approvals();
+        self.apply_pending_approvals(fresh, cx);
+    }
+
+    pub(in crate::app) fn apply_pending_approvals(
+        &mut self,
+        fresh: Vec<approvals::PendingApproval>,
+        cx: &mut Context<Self>,
+    ) {
         if fresh != self.pending_approvals {
             self.pending_approvals = fresh;
             cx.notify();

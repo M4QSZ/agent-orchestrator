@@ -322,6 +322,8 @@ impl AgentCockpitApp {
             self.working_dir = general_chat_dir();
         }
         self.active_thread = None;
+        let cur_dir = self.working_dir.clone();
+        self.apply_project_defaults_for_new_chat(&cur_dir);
         self.media_view = None;
         self.autocomplete = None;
         self.restore_draft_into_input(window, cx);
@@ -341,6 +343,7 @@ impl AgentCockpitApp {
         self.working_dir = dir.clone();
         self.collapsed_folders.remove(&dir);
         self.active_thread = None;
+        self.apply_project_defaults_for_new_chat(&dir);
         self.media_view = None;
         self.autocomplete = None;
         self.refresh_workspace_entries(cx);

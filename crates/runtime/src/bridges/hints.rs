@@ -262,15 +262,33 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "pasa a ",
         "configura",
         "ajusta",
+        "fija",
+        "fijar",
+        "guarda",
+        "guardar",
+        "recuerda",
+        "olvida",
+        "quita",
+        "borra",
+        "elimina",
         "enable",
         "disable",
         "toggle",
         "switch",
         "turn on",
         "turn off",
+        "remember",
+        "forget",
+        "pin",
     ];
     const TARGETS: &[&str] = &[
         "cockpit",
+        "proyecto",
+        "project",
+        "regla",
+        "rule",
+        "instrucci",
+        "verific",
         "modo simple",
         "modo pro",
         "modo auto",
@@ -314,13 +332,14 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         "chrome",
         "worktree",
     ];
+    let is_rule_directive = crate::pinned_rules::detect_rule_candidate(prompt, &[]).is_some();
     let has_intent = INTENT_VERBS.iter().any(|v| lower.contains(v));
     let has_target = TARGETS.iter().any(|t| lower.contains(t));
-    if !(has_intent && has_target) {
+    if !is_rule_directive && !(has_intent && has_target) {
         return None;
     }
     Some(
-        "[Cockpit Self-Config] Toggle bridges & settings live via `cockpit_settings` (`simple_mode`, `auto_mode`, `coordinator_mode`, `game_mode`, `caveman_mode`, `lean_mcp`, `browser`, `pc_control`, `theme_preset`, `theme_monochrome_accent`, `theme_high_contrast`, `ui_language`, `permission_profile`, `effort`, `model`, `preset`, `sidebar_open`, `right_panel_open`, `bridges`) or `cockpit_toggle_bridge` / `cockpit_list_connections`. Apply directly when requested."
+        "[Cockpit Self-Config] Manage live app settings, per-project config, and persistent rules via `cockpit_settings`: app (`set`/`get`/`list_themes`: `simple_mode`, `auto_mode`, `coordinator_mode`, `game_mode`, `caveman_mode`, `lean_mcp`, `browser`, `pc_control`, `theme_preset`, `ui_language`, `permission_profile`, `effort`, `model`, `preset`, `bridges`), project (`project_get`/`project_set`: `default_model`, `default_effort`, `permission_profile`, `caveman_mode`, `lean_mcp`, `enabled_bridges`, `verify_command`, `custom_instructions`), and rules (`rule_list`/`rule_add`/`rule_remove`/`rule_clear` with `scope:\"project\"|\"chat\"`). Apply directly when the user sets persistent preferences or rules."
             .to_string(),
     )
 }

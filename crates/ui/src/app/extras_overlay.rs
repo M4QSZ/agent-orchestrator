@@ -41,6 +41,12 @@ impl AgentCockpitApp {
                 px(500.),
                 true,
             ),
+            ActiveModal::Projects => (
+                LucideIconName::FolderOpen,
+                crate::i18n::tr(self.ui_language, "Projects & Rules", "Proyectos y reglas"),
+                px(980.),
+                false,
+            ),
         };
 
         div()
@@ -200,6 +206,9 @@ impl AgentCockpitApp {
                                 }
                                 ActiveModal::LiveVoice => {
                                     self.render_live_voice_settings_body(cx).into_any_element()
+                                }
+                                ActiveModal::Projects => {
+                                    self.render_projects_modal(cx).into_any_element()
                                 }
                             }),
                     ),

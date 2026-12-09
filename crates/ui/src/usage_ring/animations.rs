@@ -1,107 +1,259 @@
-//! Animaciones vectoriales GPUI y anillo compacto de porcentaje restante.
+//! Animaciones vectoriales GPU aisladas en vistas GPUI independientes y anillo de cuota.
+//!
+//! Cada animación (`orbital_arc` y `thinking_ripple`) vive dentro de un `Entity<IsolatedAnimView>`
+//! retenido por `ElementId` con propiedades compartidas en `Rc<Cell<AnimSpec>>` (cero lectura de
+//! entidad desde la vista padre):
+//! - `window.request_animation_frame()` marca sucia **solo** la micro-vista de 14–16px, nunca
+//!   `AgentCockpitApp`, evitando re-renderizar toda la app 60–144 veces/s.
+//! - La fase usa reloj monotónico `Instant` continuo (cero salto/pausa al completar cada vuelta).
+//! - Todos los trazos y ondas usan SVGs cacheados en atlas + matrices GPU (`Transformation::rotate`
+//!   y `Transformation::scale`), eliminando el salto entero de píxeles y el pase MSAA por frame.
 
-use std::time::Duration;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use gpui::{
-    Animation, AnimationExt as _, IntoElement, ParentElement, Styled, Transformation, div,
-    percentage, px, rgba, svg,
+    AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
+    Render, Styled, Transformation, Window, div, percentage, px, rgba, size as gpui_size, svg,
 };
 
 use super::tooltip::remaining_color;
 
-/// Arco orbital fino en rotación continua sobre una pista sutil (reemplaza spinners clásicos).
-///
-/// Usa un borde circular GPUI para la pista y un SVG cacheado en atlas rotado en GPU con
-/// `Transformation::rotate`, evitando teselado `lyon` y el pase MSAA full-screen de `paint_path`
-/// en cada frame (suave a 60–240 Hz en Windows/macOS/Linux).
-pub fn orbital_arc(
-    id: impl Into<gpui::ElementId>,
-    size: f32,
-    color: gpui::Hsla,
-    is_dark: bool,
-) -> gpui::AnyElement {
-    let track = if is_dark {
-        rgba(0xffffff20)
-    } else {
-        rgba(0x00000018)
-    };
-    let stroke_w = (size * 0.125).clamp(1.3, 1.8);
-    div()
-        .relative()
-        .flex_shrink_0()
-        .size(px(size))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .border(px(stroke_w))
-                .border_color(track),
-        )
-        .child(
-            div().absolute().inset_0().child(
-                svg()
-                    .size(px(size))
-                    .data(crate::assets::ORBITAL_ARC_SVG)
-                    .text_color(color)
-                    .with_animation(
-                        id,
-                        Animation::new(Duration::from_millis(820)).repeat_synced(),
-                        |arc, delta| {
-                            arc.with_transformation(Transformation::rotate(percentage(delta)))
-                        },
-                    ),
-            ),
-        )
-        .into_any_element()
+fn anim_epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
 }
 
-/// Animación concéntrica suave para el estado "Pensando…" del agente.
-pub fn thinking_ripple(id_seed: usize, color: gpui::Hsla) -> gpui::AnyElement {
-    let size = 16.0_f32;
-    div()
-        .relative()
-        .flex_shrink_0()
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .with_animation(
-            ("think-rip", id_seed),
-            Animation::new(Duration::from_millis(1800))
-                .repeat_synced(),
-            move |container, delta| {
-                let wave = 0.5 + 0.5 * (delta * std::f32::consts::TAU).sin();
-                container
-                    .children([0usize, 1].into_iter().map(move |ring_ix| {
-                        let t = (delta + ring_ix as f32 * 0.5) % 1.0;
-                        let d = 4.5 + 11.0 * t;
-                        let alpha = (1.0 - t) * (1.0 - t) * 0.72;
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(color)
-                                    .size(px(d))
-                                    .opacity(alpha),
-                            )
+#[derive(Clone, Copy, PartialEq)]
+enum AnimKind {
+    OrbitalArc { size: f32, color: Hsla, is_dark: bool },
+    ThinkingRipple { color: Hsla },
+}
+
+struct IsolatedAnimView {
+    spec: Rc<Cell<AnimKind>>,
+}
+
+impl Render for IsolatedAnimView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reduce = cx.reduce_motion();
+        let elapsed_secs = if reduce {
+            0.0
+        } else {
+            window.request_animation_frame();
+            anim_epoch().elapsed().as_secs_f64()
+        };
+
+        match self.spec.get() {
+            AnimKind::OrbitalArc {
+                size,
+                color,
+                is_dark,
+            } => {
+                let track = if is_dark {
+                    rgba(0xffffff22)
+                } else {
+                    rgba(0x0000001a)
+                };
+                let phase = ((elapsed_secs / 0.82) % 1.0) as f32;
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .size(px(size))
+                    .child(
+                        div().absolute().inset_0().child(
+                            svg()
+                                .size(px(size))
+                                .data(crate::assets::ORBITAL_TRACK_SVG)
+                                .text_color(track),
+                        ),
+                    )
+                    .child(
+                        div().absolute().inset_0().child(
+                            svg()
+                                .size(px(size))
+                                .data(crate::assets::ORBITAL_ARC_SVG)
+                                .text_color(color)
+                                .with_transformation(Transformation::rotate(percentage(phase))),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            AnimKind::ThinkingRipple { color } => {
+                let size = 16.0_f32;
+                let phase = ((elapsed_secs / 1.75) % 1.0) as f32;
+                let breath = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
+                let core_scale = 0.88 + 0.22 * breath;
+                let core_alpha = 0.62 + 0.38 * breath;
+
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .size(px(size))
+                    .children([0.0_f32, 0.5_f32].into_iter().map(move |offset| {
+                        let t = (phase + offset) % 1.0;
+                        // Expansión continua subpíxel en GPU (sin redondeo entero de layout).
+                        let ease = 1.0 - (1.0 - t) * (1.0 - t);
+                        let scale = 0.28 + 0.72 * ease;
+                        // Envolvente suave: nace sin "pop" en t=0 y se disuelve limpio en t=1.
+                        let fade_in = (t * 4.0).min(1.0);
+                        let fade_out = (1.0 - t) * (1.0 - t);
+                        let alpha = fade_in * fade_out * 0.78;
+                        let ring_col = Hsla {
+                            alpha: color.alpha * alpha,
+                            ..color
+                        };
+                        div().absolute().inset_0().child(
+                            svg()
+                                .size(px(size))
+                                .data(crate::assets::THINKING_RING_SVG)
+                                .text_color(ring_col)
+                                .with_transformation(Transformation::scale(gpui_size(
+                                    scale, scale,
+                                ))),
+                        )
                     }))
                     .child(
-                        div()
-                            .size(px(4.5))
-                            .rounded_full()
-                            .bg(color)
-                            .opacity(0.55 + 0.45 * wave),
+                        div().absolute().inset_0().child(
+                            svg()
+                                .size(px(size))
+                                .data(crate::assets::THINKING_DOT_SVG)
+                                .text_color(Hsla {
+                                    alpha: color.alpha * core_alpha,
+                                    ..color
+                                })
+                                .with_transformation(Transformation::scale(gpui_size(
+                                    core_scale, core_scale,
+                                ))),
+                        ),
                     )
-            },
-        )
-        .into_any_element()
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+struct IsolatedAnimSlot {
+    entity: Entity<IsolatedAnimView>,
+    spec: Rc<Cell<AnimKind>>,
+}
+
+struct IsolatedAnimElement {
+    id: ElementId,
+    spec: AnimKind,
+}
+
+impl IntoElement for IsolatedAnimElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for IsolatedAnimElement {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let spec = self.spec;
+        window.with_element_state::<IsolatedAnimSlot, _>(global_id.unwrap(), |existing, window| {
+            let slot = match existing {
+                Some(slot) => {
+                    // Actualiza props en memoria sin tocar la entidad GPUI -> cero dependencia
+                    // de la vista padre sobre los frames del spinner.
+                    slot.spec.set(spec);
+                    slot
+                }
+                None => {
+                    let shared = Rc::new(Cell::new(spec));
+                    let shared_for_view = shared.clone();
+                    let entity = cx.new(|_| IsolatedAnimView {
+                        spec: shared_for_view,
+                    });
+                    IsolatedAnimSlot {
+                        entity,
+                        spec: shared,
+                    }
+                }
+            };
+            let mut child = slot.entity.clone().into_any_element();
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, child), slot)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+/// Arco orbital fino en rotación continua sobre una pista sutil (reemplaza spinners clásicos).
+///
+/// Corre en su propia micro-vista GPUI aislada para mantener 60–240 Hz constantes sin
+/// re-renderizar `AgentCockpitApp` ni engancharse al completar cada vuelta.
+pub fn orbital_arc(
+    id: impl Into<ElementId>,
+    size: f32,
+    color: Hsla,
+    is_dark: bool,
+) -> AnyElement {
+    IsolatedAnimElement {
+        id: id.into(),
+        spec: AnimKind::OrbitalArc {
+            size,
+            color,
+            is_dark,
+        },
+    }
+    .into_any_element()
+}
+
+/// Animación concéntrica suave en GPU para el estado "Pensando…" del agente.
+pub fn thinking_ripple(id_seed: usize, color: Hsla) -> AnyElement {
+    IsolatedAnimElement {
+        id: ("think-rip", id_seed).into(),
+        spec: AnimKind::ThinkingRipple { color },
+    }
+    .into_any_element()
 }
 
 /// Anillo circular compacto que representa el porcentaje de cuota restante (`0..=100`).

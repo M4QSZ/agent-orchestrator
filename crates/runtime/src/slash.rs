@@ -21,7 +21,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("spec", "Spec-Driven: crea .cockpit/specs/<slug>/{requirements,design,tasks}.md"),
     ("review", "Revisar diff, riesgos y pruebas"),
     ("init", "Preparar instrucciones del proyecto"),
-    ("learn", "Guardar regla aprendida en .cockpit/rules/learned.md: /learn <regla>"),
+    ("learn", "Guardar regla del proyecto en .cockpit/rules/learned.md: /learn <regla> | list | rm <#>"),
+    ("pin", "Fijar regla permanente para este chat (activa en cada turno y subagentes): /pin <regla> | list | clear"),
+    ("unpin", "Quitar regla fija de este chat: /unpin <#|texto|all>"),
     ("sync-skills", "Sincronizar /skills, reglas y flujos vía Git entre Windows y Linux"),
     ("run", "Terminal segura: /run <comando>"),
     ("remote", "Emparejar Android y gestionar dispositivos"),
@@ -67,6 +69,8 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "modelo" => "model",
         "espec" | "specs" => "spec",
         "aprender" | "regla" => "learn",
+        "fijar" | "reglas" | "pins" => "pin",
+        "desfijar" | "quitar-regla" => "unpin",
         "sync" | "sincronizar" => "sync-skills",
         "recuperar" | "restaurar" => "recover",
         "largo" | "long" | "mision" | "misión" => "goal",
@@ -104,6 +108,7 @@ pub fn autocomplete() -> Vec<SkillInfo> {
             description: (*description).into(),
             path: Default::default(),
             source: "Cockpit",
+            triggers: Vec::new(),
         })
         .collect()
 }
@@ -230,6 +235,10 @@ mod tests {
         assert_eq!(parse("/diagnóstico"), Some(("diagnostico", "")));
         assert_eq!(parse("/learn usar cargo check -p"), Some(("learn", "usar cargo check -p")));
         assert_eq!(parse("/aprender no usar unwrap"), Some(("learn", "no usar unwrap")));
+        assert_eq!(parse("/pin usar materiales realistas"), Some(("pin", "usar materiales realistas")));
+        assert_eq!(parse("/fijar nunca low poly"), Some(("pin", "nunca low poly")));
+        assert_eq!(parse("/unpin 1"), Some(("unpin", "1")));
+        assert_eq!(parse("/desfijar all"), Some(("unpin", "all")));
         assert_eq!(parse("/spec video pipeline"), Some(("spec", "video pipeline")));
         assert_eq!(parse("/sync push"), Some(("sync-skills", "push")));
         assert_eq!(parse("/ramificar 4"), Some(("fork", "4")));

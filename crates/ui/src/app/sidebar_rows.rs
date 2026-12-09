@@ -495,7 +495,7 @@ impl AgentCockpitApp {
 
 /// Limpia prefijos crudos frecuentes en títulos autogenerados de la barra lateral
 /// (numeraciones iniciales como `(1. `, viñetas markdown `#`/`-`, espacios múltiples).
-fn clean_sidebar_thread_title(raw: &str, working_dir: &Path) -> String {
+pub(in crate::app) fn clean_sidebar_thread_title(raw: &str, working_dir: &Path) -> String {
     let base = strip_recovered_project_prefix(raw, working_dir);
     let mut s = base.trim();
     loop {

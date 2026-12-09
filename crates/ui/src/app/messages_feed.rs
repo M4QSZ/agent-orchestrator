@@ -403,7 +403,7 @@ impl AgentCockpitApp {
                                                                     Button::new(("assistant-img-dl", turn.id * 100 + ix))
                                                                         .xsmall()
                                                                         .ghost()
-                                                                        .label("↓")
+                                                                        .icon(LucideIconName::Download)
                                                                         .tooltip("Descargar imagen a Descargas")
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                                             this.download_image_to_downloads(&dl_path, cx);

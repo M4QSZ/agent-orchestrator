@@ -74,6 +74,7 @@ impl AgentCockpitApp {
         }
         let removed = self.threads.remove(pos);
         let _ = orchestrator_runtime::long_run::stop_run(&removed.working_dir, &thread_id.to_string());
+        orchestrator_runtime::pinned_rules::remove_thread_rules(&thread_id.to_string());
         self.long_run_retry_counts.remove(&thread_id);
         self.pending_steer_attachments.remove(&thread_id);
         {
@@ -258,6 +259,7 @@ impl AgentCockpitApp {
                 })
                 .unwrap_or_default();
 
+            let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let in_general = is_general_chat_dir(&self.working_dir);
             let virtuals: &[&str] = if in_general {
                 &["errors", "last"]
@@ -267,8 +269,9 @@ impl AgentCockpitApp {
             let mut scored: Vec<(i32, WorkspaceEntry)> = Vec::new();
             for &virt in virtuals {
                 if let Some(sc) = fuzzy_match_score(&query, virt) {
+                    let bonus = self.autocomplete_usage.file_bonus(virt, now_secs);
                     scored.push((
-                        sc + if query.is_empty() { 10 } else { 45 },
+                        sc + bonus + if query.is_empty() { 10 } else { 45 },
                         WorkspaceEntry {
                             rel_path: virt.to_string(),
                             is_dir: false,
@@ -282,6 +285,7 @@ impl AgentCockpitApp {
                     if recent_files.contains(&norm) {
                         sc += 65;
                     }
+                    sc += self.autocomplete_usage.file_bonus(&norm, now_secs);
                     scored.push((sc, e.clone()));
                 }
             }
@@ -333,6 +337,7 @@ impl AgentCockpitApp {
             });
             self.inline_ghost_suggestion = None;
         } else if let Some((start, end, query)) = extract_trigger_at_cursor(&text, cursor, '/') {
+            let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let native_commands = orchestrator_runtime::slash::autocomplete();
             let mut scored: Vec<(i32, SkillInfo)> = native_commands
                 .iter()
@@ -344,7 +349,8 @@ impl AgentCockpitApp {
                         (Some(a), Some(b)) => Some(a.max(b)),
                         (a, b) => a.or(b),
                     }?;
-                    Some((best, s.clone()))
+                    let freq_bonus = self.autocomplete_usage.slash_bonus(&s.name, now_secs);
+                    Some((best + freq_bonus, s.clone()))
                 })
                 .collect();
             scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
@@ -520,55 +526,69 @@ impl AgentCockpitApp {
             return None;
         }
 
-        // 3. Coincidencia por prefijo con prompts recientes del usuario (prioriza proyecto activo,
-        // insensible a mayúsculas y tildes).
-        let fold_spanish = |s: &str| -> String {
-            s.chars()
-                .map(|c| match c.to_lowercase().next().unwrap_or(c) {
-                    'á' | 'à' | 'ä' => 'a',
-                    'é' | 'è' | 'ë' => 'e',
-                    'í' | 'ì' | 'ï' => 'i',
-                    'ó' | 'ò' | 'ö' => 'o',
-                    'ú' | 'ù' | 'ü' => 'u',
-                    other => other,
-                })
-                .collect()
-        };
-        let folded_query = fold_spanish(trimmed);
-        let mut best: Option<String> = None;
-        for th in self.threads.iter().take(28) {
+        // 3. Coincidencia por prefijo rankeada por frecuencia + recencia (persistida en
+        // `autocomplete_usage.json` + hasta 120 turnos del chat activo y 40 por hilo).
+        let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
+        let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
+        let active_proj = self.working_dir.to_string_lossy().to_string();
+        let mut best: Option<(i32, String)> = self.autocomplete_usage.best_phrase_match(
+            &folded_query,
+            trimmed_chars,
+            &active_proj,
+            now_secs,
+        );
+        // Conteo agregado en hilos abiertos para capturar frases repetidas aún no persistidas.
+        let mut history_tally: HashMap<String, (i32, String)> = HashMap::new();
+        for th in self.threads.iter().take(40) {
+            let is_active_th = self.active_thread == Some(th.id);
             let same_proj = th.working_dir == self.working_dir;
-            for turn in th.turns.iter().rev().filter(|t| t.is_user).take(14) {
-                let first_line = turn
-                    .user_text
-                    .split("\n\n[Adjuntos:")
-                    .next()
-                    .unwrap_or(&turn.user_text)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim();
+            let turn_limit = if is_active_th { 120 } else { 40 };
+            for (rank, turn) in th
+                .turns
+                .iter()
+                .rev()
+                .filter(|t| t.is_user)
+                .take(turn_limit)
+                .enumerate()
+            {
+                let Some(first_line) =
+                    orchestrator_runtime::autocomplete_usage::extract_clean_phrase(&turn.user_text)
+                else {
+                    continue;
+                };
                 let line_chars = first_line.chars().count();
-                if line_chars <= trimmed_chars + 2 || line_chars > 160 {
+                if line_chars <= trimmed_chars + 2 {
                     continue;
                 }
-                let prefix_folded = fold_spanish(
-                    &first_line.chars().take(trimmed_chars).collect::<String>(),
-                );
-                if prefix_folded == folded_query {
-                    let suffix: String = first_line.chars().skip(trimmed_chars).collect();
-                    if !suffix.is_empty() {
-                        if same_proj {
-                            return Some(suffix);
-                        }
-                        if best.is_none() {
-                            best = Some(suffix);
-                        }
-                    }
+                let folded_line =
+                    orchestrator_runtime::autocomplete_usage::fold_spanish(&first_line);
+                if !folded_line.starts_with(&folded_query) {
+                    continue;
                 }
+                let suffix: String = first_line.chars().skip(trimmed_chars).collect();
+                if suffix.is_empty() {
+                    continue;
+                }
+                let recency_pts = (36 - (rank as i32 / 3)).max(4);
+                let scope_pts = if is_active_th {
+                    20
+                } else if same_proj {
+                    12
+                } else {
+                    0
+                };
+                let entry = history_tally
+                    .entry(folded_line)
+                    .or_insert_with(|| (scope_pts + recency_pts, suffix.clone()));
+                entry.0 += 18;
             }
         }
-        best
+        for (_, (score, suffix)) in history_tally {
+            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, suffix));
+            }
+        }
+        best.map(|(_, suffix)| suffix)
     }
 
     fn set_composer_text_and_cursor(
@@ -608,6 +628,9 @@ impl AgentCockpitApp {
         }
         let next = format!("{}{}{}", &current[..insert_at], suffix, &current[insert_at..]);
         let next_cursor = insert_at + suffix.len();
+        let proj = self.working_dir.to_string_lossy().to_string();
+        self.autocomplete_usage.record_phrase(&next, &proj);
+        self.autocomplete_usage.save();
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         self.inline_ghost_suggestion = self.compute_inline_ghost_suggestion(&next, next_cursor);
         cx.notify();
@@ -716,6 +739,13 @@ impl AgentCockpitApp {
             let pos = out.len();
             (out, pos)
         };
+        if let Some(cmd) = replacement.strip_prefix('/') {
+            self.autocomplete_usage.record_slash(cmd);
+            self.autocomplete_usage.save();
+        } else if let Some(file) = replacement.strip_prefix('@') {
+            self.autocomplete_usage.record_file(file);
+            self.autocomplete_usage.save();
+        }
         self.autocomplete = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         self.inline_ghost_suggestion = self.compute_inline_ghost_suggestion(&next, next_cursor);
@@ -870,11 +900,15 @@ impl AgentCockpitApp {
                 usage: UsageTotals::default(),
                 quota: None,
                 pinned: false,
+                pinned_rules: Vec::new(),
                 worktree: None,
                 needs_attention: None,
                 action_plan: None,
                 action_plan_collapsed: false,
                 marathon: None,
+                compaction_anchor: None,
+                epoch_base_sha: None,
+                anchor_refresh_in_flight: false,
             },
         );
         self.working_dir = cwd;

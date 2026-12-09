@@ -130,11 +130,15 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) usage: UsageTotals,
     pub(in crate::app) quota: Option<String>,
     pub(in crate::app) pinned: bool,
+    pub(in crate::app) pinned_rules: Vec<String>,
     pub(in crate::app) worktree: Option<orchestrator_runtime::worktree::WorktreeInfo>,
     pub(in crate::app) needs_attention: Option<String>,
     pub(in crate::app) action_plan: Option<orchestrator_core::TaskPlan>,
     pub(in crate::app) action_plan_collapsed: bool,
     pub(in crate::app) marathon: Option<SavedMarathonState>,
+    pub(in crate::app) compaction_anchor: Option<compact_context::CompactionAnchor>,
+    pub(in crate::app) epoch_base_sha: Option<String>,
+    pub(in crate::app) anchor_refresh_in_flight: bool,
 }
 
 impl ChatThread {
@@ -166,11 +170,15 @@ impl ChatThread {
             usage: UsageTotals::default(),
             quota: None,
             pinned: false,
+            pinned_rules: Vec::new(),
             worktree: None,
             needs_attention: None,
             action_plan: None,
             action_plan_collapsed: false,
             marathon: None,
+            compaction_anchor: None,
+            epoch_base_sha: None,
+            anchor_refresh_in_flight: false,
         }
     }
 
@@ -422,14 +430,110 @@ impl ChatThread {
         } else {
             None
         };
-        compact_context::build_rebase_handoff_with_profile(
+        let verified_commands = self.collect_verified_commands();
+        let open_tasks = self.collect_open_plan_tasks();
+        compact_context::build_rebase_handoff_with_signals(
             &records,
             &files,
             request,
             Some(&self.working_dir),
             profile,
             snapshot_path.as_deref(),
+            compact_context::HandoffSignals {
+                verified_commands: &verified_commands,
+                open_tasks: &open_tasks,
+                dead_ends: &[],
+                anchor: self.compaction_anchor.as_ref(),
+                epoch_base_sha: self.epoch_base_sha.as_deref(),
+            },
         )
+    }
+
+    fn collect_verified_commands(&self) -> Vec<String> {
+        const CMD_NEEDLES: &[&str] = &[
+            "cargo test",
+            "cargo check",
+            "cargo build",
+            "cargo clippy",
+            "npm test",
+            "pnpm test",
+            "yarn test",
+            "pytest",
+            "go test",
+            "tsc ",
+            "vitest",
+            "jest",
+            "git commit",
+        ];
+        let mut out = Vec::new();
+        for turn in self.turns.iter().rev().filter(|t| !t.is_user).take(8) {
+            for (tool_name, detail) in turn.tools.iter().rev() {
+                let tn = tool_name.to_ascii_lowercase();
+                let is_exec = tn.contains("command")
+                    || tn.contains("bash")
+                    || tn.contains("shell")
+                    || tn.contains("exec")
+                    || tn.contains("rts")
+                    || tn.contains("rebuild");
+                let low = detail.to_lowercase();
+                if !is_exec && !CMD_NEEDLES.iter().any(|n| low.contains(n)) {
+                    continue;
+                }
+                if !CMD_NEEDLES.iter().any(|n| low.contains(n)) {
+                    continue;
+                }
+                let compact: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+                let short: String = compact.chars().take(80).collect();
+                let tag = if turn.error_text.is_some() { "FAIL" } else { "ok" };
+                let entry = format!("{short} ({tag})");
+                if !out.contains(&entry) {
+                    out.push(entry);
+                    if out.len() >= 3 {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_open_plan_tasks(&self) -> Vec<String> {
+        fn walk(nodes: &[orchestrator_core::TaskNode], out: &mut Vec<String>) {
+            for node in nodes {
+                if !node.children.is_empty() {
+                    walk(&node.children, out);
+                    continue;
+                }
+                if node.status != orchestrator_core::TaskStatus::Completed {
+                    let prefix = match node.status {
+                        orchestrator_core::TaskStatus::InProgress => "[in_progress] ",
+                        orchestrator_core::TaskStatus::Blocked => "[blocked] ",
+                        _ => "",
+                    };
+                    let title = node.title.trim();
+                    if !title.is_empty() {
+                        let entry = format!("{prefix}{title}");
+                        if !out.contains(&entry) && out.len() < 5 {
+                            out.push(entry);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(plan) = self.action_plan.as_ref() {
+            walk(&plan.tasks, &mut out);
+        }
+        if out.is_empty()
+            && let Some(plan) = self
+                .turns
+                .iter()
+                .rev()
+                .find_map(|t| t.task_plan.as_ref())
+        {
+            walk(&plan.tasks, &mut out);
+        }
+        out
     }
 
     pub(in crate::app) fn history_capsule(&self, synced: usize, request: &str) -> Capsule {

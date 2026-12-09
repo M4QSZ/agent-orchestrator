@@ -142,5 +142,35 @@ fn parses_frontmatter_and_expands_skill() {
     assert!(auto_browser.contains("### Skill: agent-browser (Cockpit auto-skill)"));
     assert!(auto_browser.contains("Chrome principal abierto"));
 
+    // Auto-activación de `asset-art-director` junto con Blender/Roblox.
+    let auto_art = expand_skills_in_prompt(
+        "Busca y elige props 3D de calidad para decorar el edificio en Blender y Roblox",
+        &root,
+    );
+    assert!(
+        auto_art.contains("### Skill: asset-art-director (Cockpit auto-skill)"),
+        "expected asset-art-director auto-activation: {auto_art}"
+    );
+    assert!(auto_art.contains("NO mezclar estilos"));
+
+    // Auto-activación de skill custom en `.cockpit/skills/` vía `triggers: [...]`.
+    let custom_dir = root.join(".cockpit").join("skills").join("mi-estilo");
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    std::fs::write(
+        custom_dir.join("SKILL.md"),
+        "---\nname: mi-estilo\ndescription: \"Guía visual propia\"\ntriggers: [neon cyberpunk, paleta oscura]\n---\nUsa siempre contraste alto y acentos cian.",
+    )
+    .unwrap();
+    let auto_custom = expand_skills_in_prompt_scoped(
+        "Aplica la paleta oscura al lobby principal",
+        &root,
+        Some("session-custom-trig"),
+    );
+    assert!(
+        auto_custom.contains("### Skill: mi-estilo (auto-activated"),
+        "expected custom trigger skill activation: {auto_custom}"
+    );
+    assert!(auto_custom.contains("acentos cian"));
+
     let _ = std::fs::remove_dir_all(&root);
 }

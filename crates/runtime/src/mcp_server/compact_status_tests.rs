@@ -285,6 +285,30 @@ fn frontier_tools_fast_context_cartridge_compiled_flow_blender_and_mcp_zero_work
     assert!(fc_txt.contains("compute_boost") && fc_txt.contains("render_frame"), "fc={fc_txt}");
     assert!(fc_txt.contains("skeleton `src/engine.rs`"), "fc={fc_txt}");
 
+    // Also accept object-shaped queries (`[{"mode":"symbols","query":"..."}]`) and single `query` fallback.
+    let fc_obj = call_tool(
+        "fs_fast_context",
+        &json!({
+            "path": root_str,
+            "queries": [
+                { "mode": "symbols", "query": "compute_boost" },
+                { "mode": "symbols", "symbol": "render_frame" }
+            ]
+        }),
+        false,
+    );
+    assert!(fc_obj.get("isError").and_then(Value::as_bool) != Some(true), "fc_obj={fc_obj}");
+    let fc_obj_txt = fc_obj["content"][0]["text"].as_str().unwrap();
+    assert!(fc_obj_txt.contains("compute_boost") && fc_obj_txt.contains("render_frame"), "fc_obj={fc_obj_txt}");
+
+    let fc_single = call_tool(
+        "fs_fast_context",
+        &json!({ "path": root_str, "query": "compute_boost" }),
+        false,
+    );
+    assert!(fc_single.get("isError").and_then(Value::as_bool) != Some(true), "fc_single={fc_single}");
+    assert!(fc_single["content"][0]["text"].as_str().unwrap().contains("compute_boost"));
+
     // #37* cockpit_cartridge builds & caches `.cockpit/cartridge.md`.
     let c1 = call_tool("cockpit_cartridge", &json!({ "working_dir": root_str }), false);
     let c1_txt = c1["content"][0]["text"].as_str().unwrap();

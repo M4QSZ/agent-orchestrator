@@ -279,6 +279,46 @@ fn rebase_handoff_relativizes_paths_drops_stale_errors_and_avoids_duplicate_next
 }
 
 #[test]
+fn rebase_handoff_preserves_mid_sentence_constraints_without_word_overlap() {
+    let history = [
+        user("Construye una ciudad en Roblox"),
+        HistoryTurn {
+            user: false,
+            text: "Listo el plano inicial",
+            error: None,
+            edited_file: None,
+        },
+        user("Por favor usa materiales realistas y no low poly en todos los edificios"),
+        HistoryTurn {
+            user: false,
+            text: "Entendido, materiales PBR",
+            error: None,
+            edited_file: None,
+        },
+        user("Agrega calles y aceras"),
+        HistoryTurn {
+            user: false,
+            text: "Calles listas",
+            error: None,
+            edited_file: None,
+        },
+        user("Agrega farolas"),
+        HistoryTurn {
+            user: false,
+            text: "Farolas listas",
+            error: None,
+            edited_file: None,
+        },
+    ];
+    let cap = build_rebase_handoff(&history, &[], "ahora haz el parque central", None);
+    assert!(
+        cap.text.contains("CONSTRAINT:") && cap.text.contains("materiales realistas"),
+        "mid-sentence constraint should survive with zero word overlap: {}",
+        cap.text
+    );
+}
+
+#[test]
 fn compaction_profile_resolves_families_thresholds_and_min_floor() {
     use orchestrator_core::AgentKind;
 
@@ -415,4 +455,260 @@ fn open_weight_handoff_is_richer_and_reversible_snapshot_is_referenced() {
         cap_qwen.text.len(),
         cap_claude.text.len()
     );
+}
+
+#[test]
+fn structured_excerpt_is_tail_biased_and_keeps_code_fences_balanced() {
+    let reply = format!(
+        "Claro, reviso ahora.\n\
+         Intro inicial breve.\n\
+         ```rust\n{}\n```\n\
+         Conclusión final crítica: migración completada en crates/ui/src/app.rs.",
+        "let padding_line = 123456789;\n".repeat(40)
+    );
+    let cut = super::text::excerpt_structured(&reply, 260);
+    assert!(
+        !cut.starts_with("Claro, reviso ahora."),
+        "conversational filler should be stripped: {cut}"
+    );
+    assert!(
+        cut.contains("Conclusión final crítica"),
+        "tail conclusion must survive: {cut}"
+    );
+    let fence_count = cut
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```"))
+        .count();
+    assert_eq!(
+        fence_count % 2,
+        0,
+        "code fences must never be left unbalanced: {cut}"
+    );
+}
+
+#[test]
+fn constraint_filter_rejects_questions_and_pasted_replies_while_keeping_real_rules() {
+    let history = [
+        user("Rediseña la barra lateral de Cockpit"),
+        user("pregunta de donde se metio eso? no te parece que redunda o a ti te parece bueno?"),
+        user("y esto ya lo hiciste? ### 1) ¿Ya puedo cerrar Cockpit?\nNo todavía — falta compilar"),
+        user("Nunca uses opencode-go/* por defecto en el router"),
+        user("Revisa los spinners ahora"),
+        user("Ya puedo cerrar y abrir?"),
+        HistoryTurn {
+            user: false,
+            text: "Listo, compilado.",
+            error: None,
+            edited_file: None,
+        },
+    ];
+    let cap = build_rebase_handoff(&history, &[], "revisa el log", None);
+    assert!(
+        cap.text.contains("CONSTRAINT:") && cap.text.contains("Nunca uses opencode-go/*"),
+        "real rule must survive: {}",
+        cap.text
+    );
+    assert!(
+        !cap.text.contains("pregunta de donde se metio"),
+        "pure question must not be promoted to CONSTRAINT: {}",
+        cap.text
+    );
+    assert!(
+        !cap.text.contains("y esto ya lo hiciste"),
+        "pasted assistant block must not be promoted to CONSTRAINT: {}",
+        cap.text
+    );
+}
+
+#[test]
+fn goal_pivot_emits_initial_and_active_goal_when_topic_changes() {
+    let history = [
+        user("Rediseña los iconos de carpetas en el sidebar"),
+        HistoryTurn {
+            user: false,
+            text: "Iconos de carpetas actualizados.",
+            error: None,
+            edited_file: Some("crates/ui/src/app/sidebar.rs"),
+        },
+        user("Arregla los tooltips de carpetas"),
+        HistoryTurn {
+            user: false,
+            text: "Tooltips corregidos.",
+            error: None,
+            edited_file: None,
+        },
+        user("Ahora cambiemos al compactador de contexto y añade ancla incremental"),
+        HistoryTurn {
+            user: false,
+            text: "Revisando compact_context.",
+            error: None,
+            edited_file: Some("crates/runtime/src/compact_context/handoff.rs"),
+        },
+        user("Agrega tests para el ancla incremental y el TOC"),
+        HistoryTurn {
+            user: false,
+            text: "Preparando tests de compact_context.",
+            error: None,
+            edited_file: None,
+        },
+    ];
+    let cap = build_rebase_handoff(&history, &[], "ejecuta cargo test", None);
+    assert!(
+        cap.text.contains("INITIAL_GOAL:") && cap.text.contains("ACTIVE_GOAL:"),
+        "topic pivot should emit INITIAL_GOAL + ACTIVE_GOAL: {}",
+        cap.text
+    );
+    assert!(
+        cap.text.contains("compactador de contexto"),
+        "ACTIVE_GOAL should point to the pivot turn: {}",
+        cap.text
+    );
+}
+
+#[test]
+fn handoff_surfaces_decisions_dead_ends_verified_and_open_tasks() {
+    let anchor = CompactionAnchor {
+        synced_turns: 4,
+        decisions: vec!["Precomputar anchor en background para 0ms al enviar".into()],
+        dead_ends: vec!["Llamar LLM síncrono al compactar bloquea UI 4s".into()],
+        open_tasks: vec!["Añadir tests de git untracked en text.rs".into()],
+        model_label: Some("opencode/deepseek-v4.1-flash-free ($0)".into()),
+    };
+    let history = [
+        user("Mejora compact_context"),
+        HistoryTurn {
+            user: false,
+            text: "Intento 1",
+            error: Some("borrow checker error E0502 en handoff.rs"),
+            edited_file: Some("crates/runtime/src/compact_context/handoff.rs"),
+        },
+        user("Arregla y prueba"),
+        HistoryTurn {
+            user: false,
+            text: "Arreglado. cargo test -p orchestrator-runtime pasó OK.\n- [ ] Verificar build release",
+            error: None,
+            edited_file: Some("crates/runtime/src/compact_context/handoff.rs"),
+        },
+    ];
+    let verified_cmds = vec!["cargo check -p orchestrator-ui (ok)".to_string()];
+    let plan_tasks = vec!["[in_progress] Actualizar Cockpit.exe".to_string()];
+    let cap = build_rebase_handoff_with_signals(
+        &history,
+        &["crates/runtime/src/compact_context/handoff.rs"],
+        "sigue",
+        None,
+        CompactionProfile::default(),
+        None,
+        HandoffSignals {
+            verified_commands: &verified_cmds,
+            open_tasks: &plan_tasks,
+            dead_ends: &[],
+            anchor: Some(&anchor),
+            epoch_base_sha: None,
+        },
+    );
+    for needle in [
+        "DECISIONS:",
+        "Precomputar anchor en background",
+        "DEAD_ENDS:",
+        "bloquea UI 4s",
+        "E0502",
+        "VERIFIED:",
+        "cargo check -p orchestrator-ui (ok)",
+        "OPEN_TASKS:",
+        "Verificar build release",
+        "Actualizar Cockpit.exe",
+    ] {
+        assert!(cap.text.contains(needle), "missing `{needle}` in:\n{}", cap.text);
+    }
+}
+
+#[test]
+fn structural_diff_prioritizes_signatures_over_imports_and_covers_untracked_files() {
+    let raw = "diff --git a/crates/runtime/src/demo.rs b/crates/runtime/src/demo.rs\n\
+--- a/crates/runtime/src/demo.rs\n\
++++ a/crates/runtime/src/demo.rs\n\
+@@ -1,0 +1,5 @@\n\
++use std::path::Path;\n\
++use std::collections::HashSet;\n\
++use serde::Serialize;\n\
++pub struct CompactionAnchor {\n\
++pub fn parse_anchor_json(raw: &str) -> Option<CompactionAnchor> {\n";
+    let micro = filter_structural_diff_output(raw, 600);
+    assert!(
+        micro.contains("+pub struct CompactionAnchor"),
+        "signature should beat import noise: {micro}"
+    );
+    assert!(
+        micro.contains("+pub fn parse_anchor_json"),
+        "fn signature should beat import noise: {micro}"
+    );
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let new_file = tmp.path().join("new_mod.rs");
+    std::fs::write(
+        &new_file,
+        "use std::fs;\n\npub struct NewThing {\n    id: u32,\n}\n\npub fn run_thing() {}\n",
+    )
+    .expect("write untracked");
+    let untracked = structural_micro_diff_with_base(tmp.path(), &["new_mod.rs"], None, 400);
+    assert!(
+        untracked.contains("* new_mod.rs (new)")
+            && untracked.contains("+pub struct NewThing")
+            && untracked.contains("+pub fn run_thing()"),
+        "untracked file should emit signature summary: {untracked}"
+    );
+}
+
+#[test]
+fn snapshot_includes_accurate_toc_line_ranges() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let history = [
+        user("Primera instrucción del hilo"),
+        HistoryTurn {
+            user: false,
+            text: "Respuesta línea 1\nRespuesta línea 2\nRespuesta línea 3",
+            error: Some("error de prueba"),
+            edited_file: Some("src/lib.rs"),
+        },
+        user("Segunda instrucción"),
+    ];
+    let snap = write_pre_compact_snapshot_in(tmp.path(), "99", "TOC Test", None, &history)
+        .expect("snapshot written");
+    let content = std::fs::read_to_string(&snap).expect("read snapshot");
+    assert!(content.contains("## Index (TOC)"), "missing TOC:\n{content}");
+    let lines: Vec<&str> = content.lines().collect();
+    for turn_num in 1..=3 {
+        let prefix = format!("- Turn {turn_num} [");
+        let toc_line = lines
+            .iter()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing TOC line for turn {turn_num}:\n{content}"));
+        let l_start_pos = toc_line.find("(L").expect("(L marker");
+        let rest = &toc_line[l_start_pos + 2..];
+        let dash = rest.find("-L").expect("-L marker");
+        let start_line: usize = rest[..dash].parse().expect("start line num");
+        assert!(
+            lines[start_line - 1].starts_with(&format!("## Turn {turn_num} [")),
+            "TOC start line {start_line} pointed to `{}` instead of Turn {turn_num}",
+            lines[start_line - 1]
+        );
+    }
+}
+
+#[test]
+fn compaction_anchor_json_parser_and_refresh_policy() {
+    assert!(!should_refresh_anchor(None, 2, 2_000));
+    assert!(!should_refresh_anchor(None, 6, 400));
+    assert!(should_refresh_anchor(None, 4, 2_000));
+
+    let raw = "```json\n{\"decisions\":[\"- Usar background anchor\",\"Usar background anchor\"],\"dead_ends\":[\"Sync LLM bloquea UI\"],\"open_tasks\":[\"Correr release build\"]}\n```";
+    let anchor = parse_anchor_json(raw, 6, Some("deepseek-free".into())).expect("valid anchor");
+    assert_eq!(anchor.synced_turns, 6);
+    assert_eq!(anchor.decisions, vec!["Usar background anchor"]);
+    assert_eq!(anchor.dead_ends, vec!["Sync LLM bloquea UI"]);
+    assert_eq!(anchor.open_tasks, vec!["Correr release build"]);
+    assert!(!should_refresh_anchor(Some(&anchor), 7, 5_000));
+    assert!(should_refresh_anchor(Some(&anchor), 8, 5_000));
+    assert!(parse_anchor_json("not json at all", 1, None).is_none());
 }

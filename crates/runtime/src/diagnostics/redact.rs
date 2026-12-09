@@ -43,89 +43,108 @@ const SECRET_KEYS: &[&str] = &[
     "secret_key=",
 ];
 
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
+}
+
 /// Enmascara claves API, tokens Bearer, JWTs, contraseñas en URLs y pares `clave=secreto`.
 pub fn redact_secrets(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
+    if input.starts_with("data:image/") {
+        return input.to_string();
+    }
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
     let bytes = input.as_bytes();
     while i < bytes.len() {
-        let rest = &input[i..];
-        let rest_low = rest.to_ascii_lowercase();
+        let rest_bytes = &bytes[i..];
+        let b0 = rest_bytes[0].to_ascii_lowercase();
+        let may_match = matches!(
+            b0,
+            b'p' | b'm' | b'r' | b'h' | b's' | b'g' | b'a' | b'e' | b'b' | b'c'
+        );
+        if may_match {
+            let rest = &input[i..];
 
-        // 1. Credenciales embebidas en URL: `scheme://user:pass@host`
-        if let Some(scheme_end) = URL_SCHEMES
-            .iter()
-            .find_map(|p| rest_low.starts_with(p).then_some(p.len()))
-        {
-            let after = &rest[scheme_end..];
-            let end_tok = after
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ','))
-                .unwrap_or(after.len());
-            let authority = &after[..end_tok];
-            if let Some(at_pos) = authority.find('@')
-                && authority[..at_pos].contains(':')
+            // 1. Credenciales embebidas en URL: `scheme://user:pass@host`
+            if matches!(b0, b'p' | b'm' | b'r' | b'h')
+                && let Some(scheme_end) = URL_SCHEMES
+                    .iter()
+                    .find_map(|p| starts_with_ignore_ascii_case(rest_bytes, p.as_bytes()).then_some(p.len()))
             {
-                out.push_str(&rest[..scheme_end]);
-                out.push_str("[REDACTED]@");
-                out.push_str(&authority[at_pos + 1..]);
-                i += scheme_end + end_tok;
-                continue;
+                let after = &rest[scheme_end..];
+                let end_tok = after
+                    .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ','))
+                    .unwrap_or(after.len());
+                let authority = &after[..end_tok];
+                if let Some(at_pos) = authority.find('@')
+                    && authority[..at_pos].contains(':')
+                {
+                    out.push_str(&rest[..scheme_end]);
+                    out.push_str("[REDACTED]@");
+                    out.push_str(&authority[at_pos + 1..]);
+                    i += scheme_end + end_tok;
+                    continue;
+                }
+            }
+
+            // 2. Prefijos conocidos de tokens (OpenAI/Anthropic/Groq/GitHub/Google/Supabase/AWS/JWT)
+            if matches!(b0, b's' | b'g' | b'a' | b'e')
+                && let Some(pfx) = TOKEN_PREFIXES.iter().find(|p| rest.starts_with(**p))
+            {
+                let tok_len = rest
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                    .count();
+                if tok_len >= pfx.len() + 10 {
+                    out.push_str(pfx);
+                    out.push_str("[REDACTED]");
+                    i += tok_len;
+                    continue;
+                }
+            }
+
+            // 3. Cabecera `Bearer <token>`
+            if b0 == b'b' && starts_with_ignore_ascii_case(rest_bytes, b"bearer ") {
+                let after = &rest[7..];
+                let tok_len = after
+                    .bytes()
+                    .take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b'}' | b')'))
+                    .count();
+                if tok_len >= 12 {
+                    out.push_str(&rest[..7]);
+                    out.push_str("[REDACTED]");
+                    i += 7 + tok_len;
+                    continue;
+                }
+            }
+
+            // 4. Pares `api_key=...`, `token=...`, `password=...`, etc.
+            if matches!(b0, b'a' | b'r' | b's' | b'c' | b'p')
+                && let Some(klen) = SECRET_KEYS
+                    .iter()
+                    .find_map(|k| starts_with_ignore_ascii_case(rest_bytes, k.as_bytes()).then_some(k.len()))
+            {
+                let after = &rest[klen..];
+                let val_len = after
+                    .bytes()
+                    .take_while(|b| {
+                        !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b'&' | b',' | b'}' | b')' | b';')
+                    })
+                    .count();
+                if val_len >= 6 && !after[..val_len].starts_with("[REDACTED") {
+                    out.push_str(&rest[..klen]);
+                    out.push_str("[REDACTED]");
+                    i += klen + val_len;
+                    continue;
+                }
             }
         }
 
-        // 2. Prefijos conocidos de tokens (OpenAI/Anthropic/Groq/GitHub/Google/Supabase/AWS/JWT)
-        if let Some(pfx) = TOKEN_PREFIXES.iter().find(|p| rest.starts_with(**p)) {
-            let tok_len = rest
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-                .count();
-            if tok_len >= pfx.len() + 10 {
-                out.push_str(pfx);
-                out.push_str("[REDACTED]");
-                i += tok_len;
-                continue;
-            }
-        }
-
-        // 3. Cabecera `Bearer <token>`
-        if rest_low.starts_with("bearer ") {
-            let after = &rest[7..];
-            let tok_len = after
-                .bytes()
-                .take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b'}' | b')'))
-                .count();
-            if tok_len >= 12 {
-                out.push_str(&rest[..7]);
-                out.push_str("[REDACTED]");
-                i += 7 + tok_len;
-                continue;
-            }
-        }
-
-        // 4. Pares `api_key=...`, `token=...`, `password=...`, etc.
-        if let Some(klen) = SECRET_KEYS
-            .iter()
-            .find_map(|k| rest_low.starts_with(k).then_some(k.len()))
-        {
-            let after = &rest[klen..];
-            let val_len = after
-                .bytes()
-                .take_while(|b| {
-                    !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b'&' | b',' | b'}' | b')' | b';')
-                })
-                .count();
-            if val_len >= 6 && !after[..val_len].starts_with("[REDACTED") {
-                out.push_str(&rest[..klen]);
-                out.push_str("[REDACTED]");
-                i += klen + val_len;
-                continue;
-            }
-        }
-
-        let ch = rest.chars().next().unwrap();
+        let ch = input[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
     }

@@ -20,7 +20,9 @@ pub fn expand_skills_in_prompt_scoped(
 ) -> String {
     let has_slash = prompt.contains('/');
     let auto_matches = super::builtins::auto_detect_builtin_skills(prompt);
-    if !has_slash && auto_matches.is_empty() {
+    let skills = discover_skills(working_dir);
+    let has_custom_triggers = skills.iter().any(|s| !s.triggers.is_empty());
+    if !has_slash && auto_matches.is_empty() && !has_custom_triggers {
         return prompt.to_string();
     }
     static SKILL_DEDUP: std::sync::OnceLock<
@@ -28,7 +30,6 @@ pub fn expand_skills_in_prompt_scoped(
     > = std::sync::OnceLock::new();
     let scope_key = dedup_scope.map(str::trim).filter(|s| !s.is_empty());
 
-    let skills = discover_skills(working_dir);
     let mut blocks = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut rewritten = if has_slash {
@@ -161,6 +162,76 @@ pub fn expand_skills_in_prompt_scoped(
             blocks.push(format!(
                 "### Skill: {auto_name} (Cockpit auto-skill)\n{body}"
             ));
+        }
+    }
+
+    // Auto-activación `$0` para skills custom con `triggers: [...]` en su frontmatter YAML.
+    if has_custom_triggers && blocks.len() < 3 {
+        let mut prose = String::with_capacity(prompt.len());
+        let mut in_fence = false;
+        for line in prompt.lines() {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+                continue;
+            }
+            if !in_fence {
+                prose.push_str(line);
+                prose.push('\n');
+            }
+        }
+        let lower_prose = prose.to_ascii_lowercase();
+        for skill in &skills {
+            if blocks.len() >= 3 {
+                break;
+            }
+            if skill.triggers.is_empty() || skill.path.as_os_str().is_empty() {
+                continue;
+            }
+            let matched = skill
+                .triggers
+                .iter()
+                .any(|t| !t.is_empty() && lower_prose.contains(t.as_str()));
+            if !matched || !seen.insert(skill.name.to_ascii_lowercase()) {
+                continue;
+            }
+            let meta_sig = std::fs::metadata(&skill.path).ok().map(|m| {
+                let mtime = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                (mtime, m.len())
+            });
+            let already_loaded = scope_key.zip(meta_sig).is_some_and(|(sc, sig)| {
+                let cache = SKILL_DEDUP.get_or_init(Default::default);
+                let mut map = cache.lock().unwrap();
+                let key = (sc.to_string(), skill.path.to_string_lossy().to_string());
+                if map.get(&key) == Some(&sig) {
+                    true
+                } else {
+                    if map.len() > 256 {
+                        map.clear();
+                    }
+                    map.insert(key, sig);
+                    false
+                }
+            });
+            if already_loaded {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&skill.path) {
+                let body: String = strip_yaml_frontmatter(&text).chars().take(12_000).collect();
+                let base = skill
+                    .path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                blocks.push(format!(
+                    "### Skill: {} (auto-activated · folder: `{base}`)\n{body}",
+                    skill.name
+                ));
+            }
         }
     }
 

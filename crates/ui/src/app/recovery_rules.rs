@@ -170,11 +170,15 @@ impl AgentCockpitApp {
                         },
                         quota: None,
                         pinned: false,
+                        pinned_rules: st.pinned_rules,
                         worktree: None,
                         needs_attention: None,
                         action_plan: None,
                         action_plan_collapsed: false,
                         marathon: None,
+                        compaction_anchor: st.compaction_anchor,
+                        epoch_base_sha: st.epoch_base_sha,
+                        anchor_refresh_in_flight: false,
                     };
                     restored.refresh_cached_images();
                     this.threads.insert(0, restored);
@@ -200,48 +204,322 @@ impl AgentCockpitApp {
         .detach();
     }
 
-    pub(in crate::app) fn save_learned_rule(&mut self, rule: &str, cx: &mut Context<Self>) {
-        let clean = rule.trim();
+    pub(in crate::app) fn active_chat_pinned_rules(&self) -> Vec<String> {
+        if let Some(th) = self.active_thread_ref() {
+            th.pinned_rules.clone()
+        } else {
+            self.new_chat_pinned_rules.clone()
+        }
+    }
+
+    pub(in crate::app) fn active_project_learned_rules(&self) -> Vec<String> {
+        let dir = if self.active_modal == Some(ActiveModal::Projects)
+            && let Some(sel) = self.project_modal_selected.clone()
+        {
+            sel
+        } else {
+            self.active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+        };
+        if is_general_chat_dir(&dir) {
+            return Vec::new();
+        }
+        orchestrator_runtime::pinned_rules::load_project_learned_rules(&dir)
+    }
+
+    pub(in crate::app) fn add_pinned_rule(&mut self, rule: &str, cx: &mut Context<Self>) -> Result<bool, String> {
+        let Some(clean) = orchestrator_runtime::pinned_rules::normalize_rule(rule) else {
+            return Err("Escribe una regla antes de fijarla.".into());
+        };
+        if let Some(tid) = self.active_thread
+            && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
+        {
+            if th.pinned_rules.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
+                return Ok(false);
+            }
+            th.pinned_rules.push(clean);
+            th.pinned_rules =
+                orchestrator_runtime::pinned_rules::sanitize_rule_list(&th.pinned_rules);
+            orchestrator_runtime::pinned_rules::save_thread_rules(&tid.to_string(), &th.pinned_rules);
+            self.suggested_pin_rule = None;
+            self.save_workspace_snapshot();
+            cx.notify();
+            return Ok(true);
+        }
+        if self.new_chat_pinned_rules.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
+            return Ok(false);
+        }
+        self.new_chat_pinned_rules.push(clean);
+        self.new_chat_pinned_rules =
+            orchestrator_runtime::pinned_rules::sanitize_rule_list(&self.new_chat_pinned_rules);
+        self.suggested_pin_rule = None;
+        cx.notify();
+        Ok(true)
+    }
+
+    pub(in crate::app) fn remove_pinned_rule_at(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<String> {
+        if let Some(tid) = self.active_thread
+            && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
+        {
+            if ix < th.pinned_rules.len() {
+                let removed = th.pinned_rules.remove(ix);
+                orchestrator_runtime::pinned_rules::save_thread_rules(&tid.to_string(), &th.pinned_rules);
+                self.save_workspace_snapshot();
+                cx.notify();
+                return Some(removed);
+            }
+            return None;
+        }
+        if ix < self.new_chat_pinned_rules.len() {
+            let removed = self.new_chat_pinned_rules.remove(ix);
+            cx.notify();
+            return Some(removed);
+        }
+        None
+    }
+
+    pub(in crate::app) fn clear_pinned_rules(&mut self, cx: &mut Context<Self>) -> usize {
+        if let Some(tid) = self.active_thread
+            && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
+        {
+            let count = th.pinned_rules.len();
+            th.pinned_rules.clear();
+            orchestrator_runtime::pinned_rules::save_thread_rules(&tid.to_string(), &[]);
+            self.save_workspace_snapshot();
+            cx.notify();
+            return count;
+        }
+        let count = self.new_chat_pinned_rules.len();
+        self.new_chat_pinned_rules.clear();
+        cx.notify();
+        count
+    }
+
+    pub(in crate::app) fn promote_pinned_rule_to_project(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let dir = if self.active_modal == Some(ActiveModal::Projects)
+            && let Some(sel) = self.project_modal_selected.clone()
+        {
+            sel
+        } else {
+            self.active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+        };
+        if is_general_chat_dir(&dir) {
+            self.attach_notice = Some("Abre una carpeta de proyecto para guardar reglas globales del proyecto.".into());
+            cx.notify();
+            return;
+        }
+        let rules = self.active_chat_pinned_rules();
+        let Some(rule) = rules.get(ix).cloned() else {
+            return;
+        };
+        match orchestrator_runtime::pinned_rules::add_project_learned_rule(&dir, &rule) {
+            Ok(_) => {
+                let _ = self.remove_pinned_rule_at(ix, cx);
+                self.attach_notice = Some("Regla movida al proyecto (`.cockpit/rules/learned.md`).".into());
+                cx.notify();
+            }
+            Err(e) => {
+                self.attach_notice = Some(e);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in crate::app) fn remove_project_learned_rule_at(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let dir = if self.active_modal == Some(ActiveModal::Projects)
+            && let Some(sel) = self.project_modal_selected.clone()
+        {
+            sel
+        } else {
+            self.active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+        };
+        let selector = (ix + 1).to_string();
+        let _ = orchestrator_runtime::pinned_rules::remove_project_learned_rule(&dir, &selector);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn submit_pin_rule_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.pin_rule_input.read(cx).value().to_string();
+        let clean = raw.trim();
         if clean.is_empty() {
+            return;
+        }
+        let dir = if self.active_modal == Some(ActiveModal::Projects)
+            && let Some(sel) = self.project_modal_selected.clone()
+        {
+            sel
+        } else {
+            self.active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+        };
+        if self.pin_rule_scope_project && !is_general_chat_dir(&dir) {
+            match orchestrator_runtime::pinned_rules::add_project_learned_rule(&dir, clean) {
+                Ok(_) => {
+                    self.pin_rule_input.update(cx, |i, cx| i.set_value("", window, cx));
+                    cx.notify();
+                }
+                Err(e) => {
+                    self.attach_notice = Some(e);
+                    cx.notify();
+                }
+            }
+        } else if self.add_pinned_rule(clean, cx).is_ok() {
+            self.pin_rule_input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+    }
+
+    pub(in crate::app) fn handle_pin_command(&mut self, args: &str, cx: &mut Context<Self>) {
+        let clean = args.trim();
+        let low = clean.to_ascii_lowercase();
+        if clean.is_empty() || matches!(low.as_str(), "list" | "listar" | "ver") {
+            let chat = self.active_chat_pinned_rules();
+            let proj = self.active_project_learned_rules();
+            if chat.is_empty() && proj.is_empty() {
+                self.command_result(
+                    "Sin reglas fijas activas. Usa `/pin <regla>` para este chat, `/learn <regla>` para el proyecto, o abre `Proyectos` en el menú inferior.".into(),
+                    cx,
+                );
+                return;
+            }
+            let mut lines = Vec::new();
+            if !chat.is_empty() {
+                lines.push("Reglas fijas de este chat (activas en cada turno y subagentes):".into());
+                for (i, r) in chat.iter().enumerate() {
+                    lines.push(format!("{}. {r}", i + 1));
+                }
+            }
+            if !proj.is_empty() {
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push("Reglas del proyecto (`.cockpit/rules/learned.md`):".into());
+                for (i, r) in proj.iter().enumerate() {
+                    lines.push(format!("{}. {r}", i + 1));
+                }
+            }
+            lines.push("\nUsa `/unpin <#>` para quitar una regla del chat o `/pin clear` para vaciarlas.".into());
+            self.command_result(lines.join("\n"), cx);
+            return;
+        }
+        if matches!(low.as_str(), "clear" | "limpiar" | "all" | "todas") {
+            let n = self.clear_pinned_rules(cx);
             self.command_result(
-                "Usa /learn <regla> para guardar una convención en .cockpit/rules/learned.md (se inyecta automático en este repo).".into(),
+                if n == 0 {
+                    "Este chat no tenía reglas fijas.".into()
+                } else {
+                    format!("Se quitaron {n} regla(s) fija(s) de este chat.")
+                },
                 cx,
             );
             return;
         }
-        let dir = self
-            .active_thread_ref()
-            .map(|t| t.working_dir.clone())
-            .unwrap_or_else(|| self.working_dir.clone());
-        let rules_dir = dir.join(".cockpit").join("rules");
-        let file_path = rules_dir.join("learned.md");
-        if let Err(e) = std::fs::create_dir_all(&rules_dir) {
-            self.command_result(format!("No se pudo crear .cockpit/rules: {e}"), cx);
-            return;
-        }
-        let existing = std::fs::read_to_string(&file_path).unwrap_or_default();
-        let entry = format!("- {clean}");
-        if existing.lines().any(|l| l.trim().eq_ignore_ascii_case(&entry)) {
-            self.command_result(format!("Esa regla ya existe en {}", file_path.display()), cx);
-            return;
-        }
-        let mut next = if existing.trim().is_empty() {
-            "---\nalwaysApply: true\ndescription: Reglas aprendidas con /learn\n---\n\n# Reglas aprendidas del proyecto\n\n".to_string()
-        } else {
-            let mut s = existing;
-            if !s.ends_with('\n') {
-                s.push('\n');
-            }
-            s
-        };
-        next.push_str(&entry);
-        next.push('\n');
-        match orchestrator_runtime::workspace_state::atomic_write_bytes(&file_path, next.as_bytes()) {
-            Ok(()) => self.command_result(
-                format!("Regla guardada en `.cockpit/rules/learned.md`:\n{entry}"),
+        match self.add_pinned_rule(clean, cx) {
+            Ok(true) => self.command_result(
+                format!("Regla fijada para este chat (se inyectará al final de cada turno y en subagentes):\n- {clean}"),
                 cx,
             ),
-            Err(e) => self.command_result(format!("Error guardando regla: {e}"), cx),
+            Ok(false) => self.command_result("Esa regla ya estaba fijada en este chat.".into(), cx),
+            Err(e) => self.command_result(e, cx),
+        }
+    }
+
+    pub(in crate::app) fn handle_unpin_command(&mut self, args: &str, cx: &mut Context<Self>) {
+        let sel = args.trim();
+        if sel.is_empty() {
+            self.command_result(
+                "Usa `/unpin <número|texto|all>` para quitar una regla fija de este chat (`/pin` para listar).".into(),
+                cx,
+            );
+            return;
+        }
+        let low = sel.to_ascii_lowercase();
+        if matches!(low.as_str(), "all" | "todas" | "todo" | "clear") {
+            let n = self.clear_pinned_rules(cx);
+            self.command_result(format!("Se quitaron {n} regla(s) fija(s) de este chat."), cx);
+            return;
+        }
+        let rules = self.active_chat_pinned_rules();
+        let target_ix = if let Ok(one_based) = sel.parse::<usize>()
+            && one_based >= 1
+            && one_based <= rules.len()
+        {
+            Some(one_based - 1)
+        } else {
+            rules
+                .iter()
+                .position(|r| r.eq_ignore_ascii_case(sel))
+                .or_else(|| rules.iter().position(|r| r.to_lowercase().contains(&low)))
+        };
+        if let Some(ix) = target_ix
+            && let Some(removed) = self.remove_pinned_rule_at(ix, cx)
+        {
+            self.command_result(format!("Regla quitada de este chat:\n- {removed}"), cx);
+        } else {
+            self.command_result(format!("No se encontró ninguna regla fija que coincida con `{sel}`."), cx);
+        }
+    }
+
+    pub(in crate::app) fn save_learned_rule(&mut self, rule: &str, cx: &mut Context<Self>) {
+        let clean = rule.trim();
+        let dir = if self.active_modal == Some(ActiveModal::Projects)
+            && let Some(sel) = self.project_modal_selected.clone()
+        {
+            sel
+        } else {
+            self.active_thread_ref()
+                .map(|t| t.working_dir.clone())
+                .unwrap_or_else(|| self.working_dir.clone())
+        };
+        let low = clean.to_ascii_lowercase();
+        if clean.is_empty() || matches!(low.as_str(), "list" | "listar") {
+            let rules = orchestrator_runtime::pinned_rules::load_project_learned_rules(&dir);
+            if rules.is_empty() {
+                self.command_result(
+                    "Usa `/learn <regla>` para guardar una regla permanente del proyecto en `.cockpit/rules/learned.md` (o `/pin <regla>` solo para este chat).".into(),
+                    cx,
+                );
+            } else {
+                let list = rules
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| format!("{}. {r}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.command_result(
+                    format!("Reglas del proyecto (`.cockpit/rules/learned.md`):\n{list}\n\nUsa `/learn rm <#>` para borrar una."),
+                    cx,
+                );
+            }
+            return;
+        }
+        if let Some(rest) = clean
+            .strip_prefix("rm ")
+            .or_else(|| clean.strip_prefix("borrar "))
+            .or_else(|| clean.strip_prefix("quitar "))
+        {
+            match orchestrator_runtime::pinned_rules::remove_project_learned_rule(&dir, rest.trim()) {
+                Ok(Some(removed)) => self.command_result(
+                    format!("Regla eliminada de `.cockpit/rules/learned.md`:\n- {removed}"),
+                    cx,
+                ),
+                Ok(None) => self.command_result("No se encontró esa regla en `.cockpit/rules/learned.md`.".into(), cx),
+                Err(e) => self.command_result(e, cx),
+            }
+            return;
+        }
+        match orchestrator_runtime::pinned_rules::add_project_learned_rule(&dir, clean) {
+            Ok(true) => self.command_result(
+                format!("Regla del proyecto guardada en `.cockpit/rules/learned.md` (activa en todos los chats y subagentes de este proyecto):\n- {clean}"),
+                cx,
+            ),
+            Ok(false) => self.command_result("Esa regla ya existe en `.cockpit/rules/learned.md`.".into(), cx),
+            Err(e) => self.command_result(e, cx),
         }
     }
 

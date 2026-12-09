@@ -117,10 +117,13 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: true,
+            pinned_rules: vec!["Usar materiales realistas, nunca low poly".into()],
             worktree: None,
             action_plan: None,
             action_plan_collapsed: false,
             marathon: None,
+            compaction_anchor: None,
+            epoch_base_sha: None,
             turns: [
                 "Rate limit reached on OTPM; try again in 23s",
                 "HTTP 403: network_edge_blocked · unsupported region",
@@ -172,6 +175,10 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
     assert_eq!(back.threads[0].cli_epoch_start, [1, 0, 0, 0]);
     assert_eq!(back.threads[0].cli_epoch_lean, [true, false, false, false]);
     assert!(back.threads[0].compact_pending);
+    assert_eq!(
+        back.threads[0].pinned_rules,
+        vec!["Usar materiales realistas, nunca low poly".to_string()]
+    );
     use crate::diagnostics::{FailureKind, classify_failure};
     for (turn, expected) in back.threads[0]
         .turns
@@ -235,10 +242,13 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: false,
+            pinned_rules: Vec::new(),
             worktree: None,
             action_plan: None,
             action_plan_collapsed: false,
             marathon: None,
+            compaction_anchor: None,
+            epoch_base_sha: None,
             turns: (0..6).map(make_turn).collect(),
         }],
         ..Default::default()

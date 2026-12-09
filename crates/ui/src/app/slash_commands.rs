@@ -5,6 +5,8 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn execute_slash(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((command, args)) = orchestrator_runtime::slash::parse(text) else { return false; };
+        self.autocomplete_usage.record_slash(command);
+        self.autocomplete_usage.save();
         self.prompt_input.update(cx, |input, cx| input.set_value("", window, cx));
         self.autocomplete = None;
         match command {
@@ -61,6 +63,13 @@ impl AgentCockpitApp {
                     .collect();
                 forked.model_selection = self.threads[src_ix].model_selection.clone();
                 forked.permission_profile = self.threads[src_ix].permission_profile;
+                forked.pinned_rules = self.threads[src_ix].pinned_rules.clone();
+                if !forked.pinned_rules.is_empty() {
+                    orchestrator_runtime::pinned_rules::save_thread_rules(
+                        &new_id.to_string(),
+                        &forked.pinned_rules,
+                    );
+                }
                 if keep == self.threads[src_ix].turns.len() {
                     forked.cli_sessions = self.threads[src_ix].cli_sessions.clone();
                     forked.cli_synced_turns = self.threads[src_ix].cli_synced_turns;
@@ -403,6 +412,8 @@ impl AgentCockpitApp {
                 self.command_result(msg, cx);
             }
             "learn" => self.save_learned_rule(args, cx),
+            "pin" => self.handle_pin_command(args, cx),
+            "unpin" => self.handle_unpin_command(args, cx),
             "spec" => {
                 let dir = self
                     .active_thread_ref()
@@ -890,11 +901,15 @@ impl AgentCockpitApp {
                     },
                     quota: None,
                     pinned: st.pinned,
+                    pinned_rules: st.pinned_rules.clone(),
                     worktree: None,
                     needs_attention: None,
                     action_plan: st.action_plan.clone(),
                     action_plan_collapsed: st.action_plan_collapsed,
                     marathon: st.marathon.clone(),
+                    compaction_anchor: st.compaction_anchor.clone(),
+                    epoch_base_sha: st.epoch_base_sha.clone(),
+                    anchor_refresh_in_flight: false,
                 };
                 restored.refresh_cached_images();
                 self.threads.insert(0, restored);

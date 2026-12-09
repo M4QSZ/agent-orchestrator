@@ -2,13 +2,27 @@
 
 use super::*;
 
+fn extract_fast_context_query(v: &Value) -> Option<&str> {
+    if let Some(s) = v.as_str() {
+        return Some(s);
+    }
+    if let Some(obj) = v.as_object() {
+        for key in ["query", "pattern", "symbol", "text", "q"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
-    let queries: Vec<String> = args
+    let mut queries: Vec<String> = args
         .get("queries")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter_map(Value::as_str)
+                .filter_map(extract_fast_context_query)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .take(16)
@@ -17,7 +31,20 @@ pub(super) fn handle_fs_fast_context(args: &Value) -> Value {
         })
         .unwrap_or_default();
     if queries.is_empty() {
-        return err_text("Missing non-empty `queries` array for `fs_fast_context`.".into());
+        for key in ["queries", "query", "pattern"] {
+            if let Some(single) = args.get(key).and_then(extract_fast_context_query) {
+                let trimmed = single.trim();
+                if !trimmed.is_empty() {
+                    queries.push(trimmed.to_string());
+                    break;
+                }
+            }
+        }
+    }
+    if queries.is_empty() {
+        return err_text(
+            "Missing non-empty `queries` array for `fs_fast_context` (expected e.g. `queries: [\"fn_name\", \"MyStruct\"]`).".into(),
+        );
     }
     let root = resolve_fs_path(args.get("path").and_then(Value::as_str));
     if !root.exists() {

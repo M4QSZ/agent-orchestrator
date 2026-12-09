@@ -80,6 +80,15 @@ pub fn merge_workspace_threads(
             if existing.permission_profile.is_none() && inc.permission_profile.is_some() {
                 existing.permission_profile = inc.permission_profile;
             }
+            for rule in &inc.pinned_rules {
+                if !existing
+                    .pinned_rules
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(rule))
+                {
+                    existing.pinned_rules.push(rule.clone());
+                }
+            }
             // Completar slots de sesiones CLI vacíos sin sobrescribir los ya enlazados.
             for i in 0..4 {
                 if existing.cli_sessions[i].is_none() && inc.cli_sessions[i].is_some() {

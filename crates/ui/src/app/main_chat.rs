@@ -80,12 +80,22 @@ impl AgentCockpitApp {
             usage: UsageTotals::default(),
             quota: None,
             pinned: false,
+            pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
             needs_attention: None,
             action_plan: None,
             action_plan_collapsed: false,
             marathon: None,
+            compaction_anchor: orig.compaction_anchor.clone(),
+            epoch_base_sha: orig.epoch_base_sha.clone(),
+            anchor_refresh_in_flight: false,
         };
+        if !forked.pinned_rules.is_empty() {
+            orchestrator_runtime::pinned_rules::save_thread_rules(
+                &fork_id.to_string(),
+                &forked.pinned_rules,
+            );
+        }
         self.threads.insert(orig_ix + 1, forked);
         self.split_thread = Some(orig_id);
         self.active_thread = Some(fork_id);

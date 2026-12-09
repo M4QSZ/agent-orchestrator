@@ -209,61 +209,44 @@ impl AgentCockpitApp {
                         let err_col = gpui::rgb_to_hsla(pal.err);
                         let warn_col = gpui::rgb_to_hsla(pal.warn);
                         let ok_col = gpui::rgb_to_hsla(pal.ok);
-                        let primary_col = cx.theme().primary;
                         let fg_col = cx.theme().foreground;
                         let has_pending_approval = !self.pending_approvals.is_empty();
 
-                        // Attention Inbox: surface threads needing action first (Error > Needs you > Working/Queued)
+                        // Attention Inbox: solo chats que requieren acción real (Error, Permiso/Autorización o Listo).
+                        // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
                         let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
                         for th in &self.threads {
-                            let is_cur = self.active_thread == Some(th.id);
                             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
                             let is_err = last_ai.is_some_and(|t| {
                                 t.status == AgentStatus::Error || t.error_text.is_some()
                             });
                             let running = th.is_running();
-                            let queued = th.queued_prompts.len();
-                            if is_err {
+                            let title = sidebar_rows::clean_sidebar_thread_title(&th.title, &th.working_dir);
+                            if !running && is_err {
                                 attention_items.push((
                                     0,
                                     th.id,
-                                    th.title.clone(),
+                                    title,
                                     crate::i18n::tr(lang, "Error", "Error").into(),
                                     err_col,
                                 ));
                             } else if let Some(ref attn) = th.needs_attention {
-                                let tag = if attn.to_ascii_lowercase().contains("permis")
-                                    || attn.to_ascii_lowercase().contains("aprob")
-                                {
-                                    crate::i18n::tr(lang, "Need you", "Permiso").into()
+                                let lower_attn = attn.to_ascii_lowercase();
+                                let needs_auth = lower_attn.contains("permis")
+                                    || lower_attn.contains("aprob")
+                                    || lower_attn.contains("autoriz");
+                                let (prio, tag, dot) = if needs_auth {
+                                    (1, crate::i18n::tr(lang, "Approve", "Permiso").into(), warn_col)
                                 } else {
-                                    crate::i18n::tr(lang, "Done", "Listo").into()
+                                    (2, crate::i18n::tr(lang, "Ready", "Listo").into(), ok_col)
                                 };
-                                let dot = if tag == "Listo" || tag == "Done" { ok_col } else { warn_col };
-                                attention_items.push((1, th.id, th.title.clone(), tag, dot));
-                            } else if running && (!is_cur || self.threads.len() > 1) {
-                                attention_items.push((
-                                    2,
-                                    th.id,
-                                    th.title.clone(),
-                                    crate::i18n::tr(lang, "Working", "En curso").into(),
-                                    primary_col,
-                                ));
-                            } else if queued > 0 {
-                                attention_items.push((
-                                    3,
-                                    th.id,
-                                    th.title.clone(),
-                                    format!("{} {}", queued, crate::i18n::tr(lang, "queued", "cola")),
-                                    warn_col,
-                                ));
+                                attention_items.push((prio, th.id, title, tag, dot));
                             }
                         }
                         attention_items.sort_by_key(|x| x.0);
                         let attention_total = attention_items.len() + usize::from(has_pending_approval);
                         let show_attention = attention_total > 0;
-                        let pill_bg = pal.pill_bg;
-                        let pill_border = pal.hairline;
+                        let soft_pill = |c: gpui::Hsla| gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..c };
 
                         div()
                             .id("threads-scroll-list")
@@ -275,26 +258,24 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .gap(px(10.))
-                                    // Section 0: Attention Inbox (auto-surfaces Error / Need you / Working / Done)
+                                    // Section 0: Attention Inbox (misma estética limpia sin caja pesada que Fijados/Proyectos/Recientes)
                                     .when(show_attention, |col| {
                                         col.child(
                                             v_flex()
-                                                .gap(px(2.))
-                                                .p(px(5.))
-                                                .rounded(px(9.))
-                                                .bg(pill_bg)
-                                                .border_1()
-                                                .border_color(pill_border)
+                                                .gap(px(1.5))
+                                                .pb(px(4.))
+                                                .border_b_1()
+                                                .border_color(pal.hairline)
                                                 .child(
                                                     h_flex()
-                                                        .px_1p5()
+                                                        .px_2()
                                                         .pb(px(1.))
                                                         .items_center()
                                                         .justify_between()
                                                         .child(
                                                             div()
-                                                                .text_size(px(10.))
-                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_size(px(10.5))
+                                                                .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(section_label_col)
                                                                 .child(format!(
                                                                     "{} ({attention_total})",
@@ -322,9 +303,9 @@ impl AgentCockpitApp {
                                                     box_v.child(
                                                         h_flex()
                                                             .id("attn-pending-approval-row")
-                                                            .h(px(26.))
-                                                            .px_1p5()
-                                                            .rounded_md()
+                                                            .h(px(28.))
+                                                            .px_2()
+                                                            .rounded(px(7.))
                                                             .items_center()
                                                             .justify_between()
                                                             .gap_1p5()
@@ -339,14 +320,14 @@ impl AgentCockpitApp {
                                                                     .flex_1()
                                                                     .min_w_0()
                                                                     .items_center()
-                                                                    .gap_1p5()
-                                                                    .child(div().size(px(6.5)).rounded_full().flex_shrink_0().bg(warn_col))
+                                                                    .gap_2()
+                                                                    .child(div().size(px(6.)).rounded_full().flex_shrink_0().bg(warn_col))
                                                                     .child(
                                                                         div()
                                                                             .flex_1()
                                                                             .min_w_0()
                                                                             .truncate()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(px(12.))
                                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                                             .text_color(fg_col)
                                                                             .child(format!(
@@ -362,10 +343,14 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 div()
                                                                     .flex_shrink_0()
+                                                                    .px(px(6.))
+                                                                    .py(px(1.))
+                                                                    .rounded_full()
+                                                                    .bg(soft_pill(warn_col))
                                                                     .text_size(px(9.5))
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(warn_col)
-                                                                    .child(crate::i18n::tr(lang, "Need you", "Permiso")),
+                                                                    .child(crate::i18n::tr(lang, "Approve", "Permiso")),
                                                             ),
                                                     )
                                                 })
@@ -373,9 +358,9 @@ impl AgentCockpitApp {
                                                     |(a_ix, (_prio, tid, title, tag, dot_col))| {
                                                         h_flex()
                                                             .id(("attn-inbox-row", a_ix))
-                                                            .h(px(26.))
-                                                            .px_1p5()
-                                                            .rounded_md()
+                                                            .h(px(28.))
+                                                            .px_2()
+                                                            .rounded(px(7.))
                                                             .items_center()
                                                             .justify_between()
                                                             .gap_1p5()
@@ -389,21 +374,25 @@ impl AgentCockpitApp {
                                                                     .flex_1()
                                                                     .min_w_0()
                                                                     .items_center()
-                                                                    .gap_1p5()
-                                                                    .child(div().size(px(6.5)).rounded_full().flex_shrink_0().bg(dot_col))
+                                                                    .gap_2()
+                                                                    .child(div().size(px(6.)).rounded_full().flex_shrink_0().bg(dot_col))
                                                                     .child(
                                                                         div()
                                                                             .flex_1()
                                                                             .min_w_0()
                                                                             .truncate()
-                                                                            .text_size(px(11.5))
-                                                                            .text_color(fg_col)
+                                                                            .text_size(px(12.))
+                                                                            .text_color(gpui::Hsla { alpha: 0.90, ..fg_col })
                                                                             .child(title),
                                                                     ),
                                                             )
                                                             .child(
                                                                 div()
                                                                     .flex_shrink_0()
+                                                                    .px(px(6.))
+                                                                    .py(px(1.))
+                                                                    .rounded_full()
+                                                                    .bg(soft_pill(dot_col))
                                                                     .text_size(px(9.5))
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(dot_col)

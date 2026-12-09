@@ -123,7 +123,7 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     let (default_timeout, max_timeout) = if background {
         (if read_only { 180 } else { 300 }, 1200)
     } else {
-        (if read_only { 120 } else { 155 }, 160)
+        (if read_only { 145 } else { 155 }, 160)
     };
     let timeout_secs = args
         .get("timeout_secs")

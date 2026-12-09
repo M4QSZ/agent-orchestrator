@@ -16,6 +16,45 @@ impl AgentCockpitApp {
         });
         let new_bridge_name =
             cx.new(|cx| InputState::new(window, cx).placeholder("Nombre (ej. Notion, Unity, DB)"));
+        let pin_rule_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Ej. Usar materiales realistas, nunca low poly")
+        });
+        let _pin_rule_sub = cx.subscribe_in(
+            &pin_rule_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_pin_rule_input(window, cx);
+                }
+            },
+        );
+        let project_verify_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Ej. cargo test -p mi-crate --lib  o  npm run typecheck")
+        });
+        let _project_verify_sub = cx.subscribe_in(
+            &project_verify_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_project_modal_text_fields(cx);
+                }
+            },
+        );
+        let project_instr_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Ej. Stack Rust + GPUI. Responder en español, sin unwrap.")
+        });
+        let _project_instr_sub = cx.subscribe_in(
+            &project_instr_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_project_modal_text_fields(cx);
+                }
+            },
+        );
         let new_bridge_cmd = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Comando (uvx / npx / exe) o https://.../mcp")
         });
@@ -406,6 +445,16 @@ impl AgentCockpitApp {
             collapsed_folders,
             new_chat_draft,
             new_chat_attachments: Vec::new(),
+            new_chat_pinned_rules: Vec::new(),
+            pin_rule_input,
+            _pin_rule_sub,
+            pin_rule_scope_project: true,
+            suggested_pin_rule: None,
+            project_modal_selected: None,
+            project_verify_input,
+            _project_verify_sub,
+            project_instr_input,
+            _project_instr_sub,
             selected_model_ix,
             auto_mode,
             coordinator_mode,
@@ -611,6 +660,7 @@ impl AgentCockpitApp {
             model_specialty_filter: None,
             model_notice: None,
             skills: skills_list,
+            autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage::load(),
             skill_notice: None,
             show_new_skill_form: false,
             new_skill_name,

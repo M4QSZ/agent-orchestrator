@@ -177,6 +177,432 @@ impl AgentCockpitApp {
             })
     }
 
+    /// Control discreto monocromo de reglas fijas (`/pin` chat + `/learn` proyecto) junto a Permisos.
+    #[allow(dead_code)]
+    pub(in crate::app) fn render_pinned_rules_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let lang = self.ui_language;
+        let view = cx.entity().clone();
+
+        let chat_rules = self.active_chat_pinned_rules();
+        let proj_rules = self.active_project_learned_rules();
+        let total_rules = chat_rules.len() + proj_rules.len();
+        let has_rules = total_rules > 0;
+
+        let tip = if has_rules {
+            let mut preview: Vec<String> = chat_rules
+                .iter()
+                .chain(proj_rules.iter())
+                .take(4)
+                .map(|r| format!("• {}", clip_chars(r, 72)))
+                .collect();
+            if total_rules > 4 {
+                preview.push(format!("… +{} más", total_rules - 4));
+            }
+            format!(
+                "{} ({total_rules})\n{}\n{}",
+                crate::i18n::tr(lang, "Active pinned rules", "Reglas fijas activas"),
+                preview.join("\n"),
+                crate::i18n::tr(
+                    lang,
+                    "Click to edit or remove (/pin · /learn)",
+                    "Clic para editar o quitar (/pin · /learn)",
+                )
+            )
+        } else {
+            crate::i18n::tr(
+                lang,
+                "Pinned rules for this chat\nInstructions the AI keeps on every turn & subagent (/pin)",
+                "Reglas fijas de este chat\nInstrucciones que la IA recuerda en cada turno y subagentes (/pin)",
+            )
+            .to_string()
+        };
+
+        style_menu_popover(
+            Popover::new("composer-pinned-rules-popover")
+                .anchor(Anchor::BottomLeft),
+            is_dark,
+        )
+        .trigger(
+            Button::new("composer-pinned-rules-trigger")
+                .xsmall()
+                .ghost()
+                .rounded_full()
+                .when(has_rules, |b| b.bg(pal.pill_bg))
+                .tooltip(tip)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Icon::new(LucideIconName::Pin)
+                                .size(px(12.))
+                                .text_color(if has_rules {
+                                    gpui::Hsla { alpha: 0.88, ..fg }
+                                } else {
+                                    muted
+                                }),
+                        )
+                        .when(has_rules, |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(format!("{total_rules}")),
+                            )
+                        }),
+                ),
+        )
+        .content(move |_, _, pop_cx| {
+            let dark_now = pop_cx.theme().is_dark();
+            let pal = floating_palette(dark_now);
+            let fg = pop_cx.theme().foreground;
+            let muted = pop_cx.theme().muted_foreground;
+            let danger = pop_cx.theme().danger;
+            let row_hover = pal.row_hover;
+            let hairline = pal.hairline;
+
+            let (live_chat_rules, live_proj_rules, has_project, scope_project, input_entity) = {
+                let app = view.read(pop_cx);
+                let dir = app
+                    .active_thread_ref()
+                    .map(|t| t.working_dir.clone())
+                    .unwrap_or_else(|| app.working_dir.clone());
+                let has_proj = !is_general_chat_dir(&dir);
+                (
+                    app.active_chat_pinned_rules(),
+                    app.active_project_learned_rules(),
+                    has_proj,
+                    app.pin_rule_scope_project && has_proj,
+                    app.pin_rule_input.clone(),
+                )
+            };
+
+            let v_scope_chat = view.clone();
+            let v_scope_proj = view.clone();
+            let v_add = view.clone();
+            let v_clear = view.clone();
+            let v_rows = view.clone();
+            let v_proj_rows = view.clone();
+
+            v_flex()
+                .w(px(332.))
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(menu_section_header(
+                            crate::i18n::tr(lang, "PINNED RULES", "REGLAS FIJAS"),
+                            muted,
+                        ))
+                        .when(has_project, |row| {
+                            row.child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .p(px(2.))
+                                    .rounded_full()
+                                    .bg(pal.pill_bg)
+                                    .child(
+                                        div()
+                                            .id("pin-scope-chat")
+                                            .px_2()
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .text_size(px(10.))
+                                            .font_weight(if !scope_project {
+                                                gpui::FontWeight::MEDIUM
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(if !scope_project { fg } else { muted })
+                                            .when(!scope_project, |d| d.bg(pal.row_active))
+                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                v_scope_chat.update(cx, |this, cx| {
+                                                    this.pin_rule_scope_project = false;
+                                                    cx.notify();
+                                                });
+                                            }))
+                                            .child(crate::i18n::tr(lang, "This chat", "Este chat")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("pin-scope-project")
+                                            .px_2()
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .text_size(px(10.))
+                                            .font_weight(if scope_project {
+                                                gpui::FontWeight::MEDIUM
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(if scope_project { fg } else { muted })
+                                            .when(scope_project, |d| d.bg(pal.row_active))
+                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                v_scope_proj.update(cx, |this, cx| {
+                                                    this.pin_rule_scope_project = true;
+                                                    cx.notify();
+                                                });
+                                            }))
+                                            .child(crate::i18n::tr(lang, "Project", "Proyecto")),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded(px(9.))
+                        .bg(pal.pill_bg)
+                        .border_1()
+                        .border_color(hairline)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&input_entity).xsmall().appearance(false)),
+                        )
+                        .child(
+                            div()
+                                .id("pin-rule-add-btn")
+                                .flex_shrink_0()
+                                .size(px(22.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(muted)
+                                .hover(move |s| s.bg(row_hover).text_color(fg))
+                                .tooltip(|w, cx| {
+                                    make_wrapped_tooltip("Agregar regla fija (Enter)".into(), w, cx)
+                                })
+                                .on_click(pop_cx.listener(move |_, _, window, cx| {
+                                    v_add.update(cx, |this, cx| {
+                                        this.submit_pin_rule_input(window, cx);
+                                    });
+                                }))
+                                .child(Icon::new(LucideIconName::Plus).size(px(13.))),
+                        ),
+                )
+                .when(live_chat_rules.is_empty() && live_proj_rules.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .px_1p5()
+                            .py_1()
+                            .text_size(px(10.5))
+                            .line_height(px(15.))
+                            .text_color(gpui::Hsla { alpha: 0.78, ..muted })
+                            .whitespace_normal()
+                            .child(crate::i18n::tr(
+                                lang,
+                                "Pin style, material, or workflow rules. Kept active on every turn, after compaction, and in subagents.",
+                                "Fija estilo, materiales o límites. Se mantienen activos en cada turno, tras compactar y en subagentes.",
+                            )),
+                    )
+                })
+                .when(!live_chat_rules.is_empty(), |col| {
+                    col.child(
+                        v_flex()
+                            .w_full()
+                            .gap(px(2.))
+                            .children(live_chat_rules.iter().enumerate().map(|(ix, rule)| {
+                                let v_rm = v_rows.clone();
+                                let v_prom = v_rows.clone();
+                                h_flex()
+                                    .id(("chat-pinned-rule-row", ix))
+                                    .w_full()
+                                    .px_2()
+                                    .py(px(5.5))
+                                    .gap_2()
+                                    .rounded(px(8.))
+                                    .items_start()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .child(
+                                        div()
+                                            .mt(px(5.))
+                                            .flex_shrink_0()
+                                            .size(px(4.))
+                                            .rounded_full()
+                                            .bg(gpui::Hsla { alpha: 0.55, ..fg }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(11.5))
+                                            .line_height(px(15.5))
+                                            .text_color(gpui::Hsla { alpha: 0.92, ..fg })
+                                            .whitespace_normal()
+                                            .child(rule.clone()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(px(2.))
+                                            .when(has_project, |acts| {
+                                                acts.child(
+                                                    div()
+                                                        .id(("promote-pin-rule", ix))
+                                                        .size(px(18.))
+                                                        .rounded_md()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .text_color(muted)
+                                                        .hover(move |s| s.text_color(fg))
+                                                        .tooltip(|w, cx| {
+                                                            make_wrapped_tooltip(
+                                                                "Mover a todo el proyecto (.cockpit/rules/learned.md)".into(),
+                                                                w,
+                                                                cx,
+                                                            )
+                                                        })
+                                                        .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                            v_prom.update(cx, |this, cx| {
+                                                                this.promote_pinned_rule_to_project(ix, cx);
+                                                            });
+                                                        }))
+                                                        .child(
+                                                            Icon::new(LucideIconName::ArrowUpRight)
+                                                                .size(px(11.)),
+                                                        ),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .id(("rm-pin-rule", ix))
+                                                    .size(px(18.))
+                                                    .rounded_md()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .text_size(px(12.))
+                                                    .text_color(muted)
+                                                    .hover(move |s| s.text_color(danger))
+                                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                        v_rm.update(cx, |this, cx| {
+                                                            let _ = this.remove_pinned_rule_at(ix, cx);
+                                                        });
+                                                    }))
+                                                    .child("×"),
+                                            ),
+                                    )
+                            })),
+                    )
+                })
+                .when(!live_proj_rules.is_empty(), |col| {
+                    col.when(!live_chat_rules.is_empty(), |c| {
+                        c.child(div().w_full().h(px(1.)).bg(hairline))
+                    })
+                    .child(menu_section_header(
+                        crate::i18n::tr(lang, "PROJECT (.cockpit/rules)", "PROYECTO (.cockpit/rules)"),
+                        muted,
+                    ))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap(px(2.))
+                            .children(live_proj_rules.iter().enumerate().map(|(ix, rule)| {
+                                let v_rm = v_proj_rows.clone();
+                                h_flex()
+                                    .id(("proj-learned-rule-row", ix))
+                                    .w_full()
+                                    .px_2()
+                                    .py(px(5.))
+                                    .gap_2()
+                                    .rounded(px(8.))
+                                    .items_start()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .child(
+                                        Icon::new(LucideIconName::FolderOpen)
+                                            .size(px(10.5))
+                                            .text_color(muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(11.))
+                                            .line_height(px(15.))
+                                            .text_color(gpui::Hsla { alpha: 0.85, ..fg })
+                                            .whitespace_normal()
+                                            .child(rule.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("rm-proj-rule", ix))
+                                            .flex_shrink_0()
+                                            .size(px(18.))
+                                            .rounded_md()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_size(px(12.))
+                                            .text_color(muted)
+                                            .hover(move |s| s.text_color(danger))
+                                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                                v_rm.update(cx, |this, cx| {
+                                                    this.remove_project_learned_rule_at(ix, cx);
+                                                });
+                                            }))
+                                            .child("×"),
+                                    )
+                            })),
+                    )
+                })
+                .when(!live_chat_rules.is_empty(), |col| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .pt_1()
+                            .border_t_1()
+                            .border_color(hairline)
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                    .child("/pin · /unpin · /learn"),
+                            )
+                            .child(
+                                div()
+                                    .id("clear-all-pin-rules")
+                                    .cursor_pointer()
+                                    .text_size(px(10.5))
+                                    .text_color(muted)
+                                    .hover(move |s| s.text_color(fg))
+                                    .on_click(pop_cx.listener(move |_, _, _, cx| {
+                                        v_clear.update(cx, |this, cx| {
+                                            let _ = this.clear_pinned_rules(cx);
+                                        });
+                                    }))
+                                    .child(crate::i18n::tr(lang, "Clear chat rules", "Limpiar chat")),
+                            ),
+                    )
+                })
+        })
+    }
+
     pub(in crate::app) fn trigger_prompt_optimize_ai(
         &mut self,
         lang: router::PromptOptimizeLanguage,

@@ -2,6 +2,20 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.5] - 2026-12-08
+
+### Added
+- **Per-Project Settings (`Proyectos` Modal & `.cockpit/project.json`):** New `Proyectos` section in the bottom-left menu with a 2-column modal for per-project rules (`.cockpit/rules/learned.md`), active-chat rules, project defaults (permissions, model, effort, Caveman, lean MCP), per-project MCP bridges, Stop-Gate verification command, harness instructions, and `.cockpit/hooks.json` trust.
+- **Autonomous AI Harness Config (`cockpit_settings`):** Extended `cockpit_settings` MCP tool with `project_get`, `project_set`, `rule_list`, `rule_add`, `rule_remove`, and `rule_clear` (live-synced to the UI) and removed the intrusive composer Pin button/banner.
+- **Level A + Background Level B Context Compaction:** Tail-biased code-balanced excerpts, `OPEN_TASKS`/`VERIFIED`/`DECISIONS`/`DEAD_ENDS` sections, `INITIAL_GOAL` + `ACTIVE_GOAL` pivoting, `CONSTRAINT` question/quote filtering, untracked-aware structural micro-diffs, TOC-indexed snapshots, and precomputed background `CompactionAnchor` with automatic Level A fallback.
+- **Persistent Frecency Autocomplete (`autocomplete_usage.json`):** `/commands`, `@files`, and inline ghost-text now rank by persistent frequency + recency instead of dropping popular entries.
+- **`asset-art-director` Auto-Skill & Custom YAML `triggers:`:** Built-in visual curation skill for Blender/Roblox 3D assets plus `.cockpit/skills/` YAML `triggers:` auto-activation.
+
+### Fixed
+- **Smooth GPU-Isolated Spinners (`orbital_arc` & `thinking_ripple`):** Isolated spinner animations into a dedicated GPUI view using monotonic `Instant` phases and subpixel GPU transforms (0 `AgentCockpitApp` re-renders per frame).
+- **UI Polish:** Clean SVG `Download` icon, streamlined sidebar `Atención` section (Error / Approval / Ready only), and clearer `Temas` label in the profile menu.
+- **Diagnostics & MCP Hardening:** Flexible `fs_fast_context` query parsing (strings and objects), preserved `[Timeout]`/`[Error]` reasons in compacted subagent diagnostics, higher sync `read_only` delegate timeout (`145s`), and clearer Supabase DB auth error tagging.
+
 ## [0.2.4] - 2026-12-07
 
 ### Fixed

@@ -151,7 +151,7 @@ impl AgentCockpitApp {
                                                                                 Button::new(("sent-att-dl", turn.id * 100 + index))
                                                                                     .xsmall()
                                                                                     .ghost()
-                                                                                    .label("↓")
+                                                                                    .icon(LucideIconName::Download)
                                                                                     .tooltip("Descargar imagen a Descargas")
                                                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                                                         this.download_image_to_downloads(&dl_path, cx);

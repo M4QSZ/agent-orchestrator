@@ -33,6 +33,8 @@ pub struct SkillInfo {
     pub path: PathBuf,
     /// Origen de descubrimiento (`App`, `Project`, `Claude`, `Codex`, `Antigravity`).
     pub source: &'static str,
+    /// Palabras/frases clave opcionales (`triggers: [...]` en frontmatter) para auto-activar a `$0`.
+    pub triggers: Vec<String>,
 }
 
 /// Devuelve el directorio persistente de datos de Cockpit respetando las convenciones
@@ -76,6 +78,7 @@ pub fn skills_dir() -> PathBuf {
 fn roots(working_dir: &Path) -> Vec<(&'static str, PathBuf)> {
     let mut v = vec![
         ("App", skills_dir()),
+        ("Project", working_dir.join(".cockpit").join("skills")),
         ("Project", working_dir.join(".claude").join("skills")),
         ("Project", working_dir.join(".agents").join("skills")),
     ];
@@ -91,14 +94,16 @@ fn roots(working_dir: &Path) -> Vec<(&'static str, PathBuf)> {
     v
 }
 
-/// Extrae `name` y `description` del bloque YAML frontmatter (`--- ... ---`) de un `SKILL.md`.
-fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>) {
+/// Extrae `name`, `description` y `triggers` del bloque YAML frontmatter (`--- ... ---`) de un `SKILL.md`.
+fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>, Vec<String>) {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
-        return (None, None);
+        return (None, None, Vec::new());
     }
     let (mut name, mut desc) = (None, None);
+    let mut triggers = Vec::<String>::new();
     let mut collecting_desc = false;
+    let mut collecting_triggers = false;
     let mut desc_buf = Vec::<String>::new();
 
     for raw in lines {
@@ -115,6 +120,19 @@ fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>) {
             }
             collecting_desc = false;
         }
+        if collecting_triggers {
+            if let Some(item) = trimmed.strip_prefix('-') {
+                let cleaned = item.trim().trim_matches(['"', '\'']).trim().to_ascii_lowercase();
+                if cleaned.len() >= 2 {
+                    triggers.push(cleaned);
+                }
+                continue;
+            }
+            if trimmed.is_empty() {
+                continue;
+            }
+            collecting_triggers = false;
+        }
         let clean = |v: &str| v.trim().trim_matches(['"', '\'']).to_string();
         if let Some(v) = trimmed.strip_prefix("name:") {
             name = Some(clean(v));
@@ -125,12 +143,25 @@ fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>) {
             } else {
                 desc = Some(clean(val));
             }
+        } else if let Some(v) = trimmed.strip_prefix("triggers:") {
+            let val = v.trim();
+            if val.is_empty() {
+                collecting_triggers = true;
+            } else {
+                let inner = val.trim_start_matches('[').trim_end_matches(']');
+                for part in inner.split(',') {
+                    let cleaned = part.trim().trim_matches(['"', '\'']).trim().to_ascii_lowercase();
+                    if cleaned.len() >= 2 {
+                        triggers.push(cleaned);
+                    }
+                }
+            }
         }
     }
     if desc.is_none() && !desc_buf.is_empty() {
         desc = Some(desc_buf.join(" "));
     }
-    (name, desc)
+    (name, desc, triggers)
 }
 
 /// Elimina el bloque YAML frontmatter inicial (`--- ... ---`) de un `SKILL.md` para ahorrar tokens.
@@ -174,7 +205,7 @@ pub fn discover_skills(working_dir: &Path) -> Vec<SkillInfo> {
             let Ok(text) = std::fs::read_to_string(&md) else {
                 continue;
             };
-            let (fm_name, fm_desc) = parse_frontmatter(&text);
+            let (fm_name, fm_desc, fm_triggers) = parse_frontmatter(&text);
             let name = fm_name.filter(|n| !n.is_empty()).unwrap_or(folder);
             if out.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
                 continue;
@@ -184,6 +215,7 @@ pub fn discover_skills(working_dir: &Path) -> Vec<SkillInfo> {
                 description: fm_desc.unwrap_or_default(),
                 path: md,
                 source,
+                triggers: fm_triggers,
             });
         }
     }

@@ -328,7 +328,8 @@ impl AgentCockpitApp {
                                                     Button::new("media-download-selected")
                                                         .xsmall()
                                                         .secondary()
-                                                        .label("↓ Descargar")
+                                                        .icon(LucideIconName::Download)
+                                                        .label("Descargar")
                                                         .tooltip("Guardar copia en tu carpeta Descargas")
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.download_image_to_downloads(&dl_btn_path, cx);

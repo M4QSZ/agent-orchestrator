@@ -454,6 +454,256 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             }
             ok_text(msg)
         }
-        other => err_text(format!("Unknown action `{other}` (use get | set | list_themes)")),
+        "project_get" => {
+            let dir = resolve_project_dir(args);
+            let cfg = crate::project_config::load_project_config(&dir);
+            let proj_rules = crate::pinned_rules::load_project_learned_rules(&dir);
+            let thread_rules = std::env::var("COCKPIT_THREAD_ID")
+                .ok()
+                .map(|tid| crate::pinned_rules::load_thread_rules(&tid))
+                .unwrap_or_default();
+            ok_text(crate::project_config::format_project_summary(
+                &dir,
+                &cfg,
+                &proj_rules,
+                &thread_rules,
+            ))
+        }
+        "project_set" => {
+            let dir = resolve_project_dir(args);
+            let mut cfg = crate::project_config::load_project_config(&dir);
+            let mut applied = Vec::new();
+            let mut errors = Vec::new();
+
+            if let Some(v) = args.get("default_model").and_then(Value::as_str) {
+                let clean = v.trim();
+                cfg.default_model = if clean.is_empty() || clean.eq_ignore_ascii_case("inherit") {
+                    applied.push("default_model=(inherit)".into());
+                    None
+                } else {
+                    applied.push(format!("default_model={clean}"));
+                    Some(clean.to_string())
+                };
+            }
+            if let Some(v) = args.get("default_effort").and_then(Value::as_str) {
+                let clean = v.trim();
+                if clean.is_empty() || clean.eq_ignore_ascii_case("inherit") {
+                    cfg.default_effort = None;
+                    applied.push("default_effort=(inherit)".into());
+                } else if let Some(norm) = app_settings::normalize_effort(clean) {
+                    cfg.default_effort = Some(norm.to_string());
+                    applied.push(format!("default_effort={norm}"));
+                } else {
+                    errors.push(format!("Unknown default_effort `{clean}`"));
+                }
+            }
+            if let Some(v) = args.get("permission_profile").and_then(Value::as_str) {
+                let clean = v.trim();
+                if clean.is_empty() || clean.eq_ignore_ascii_case("inherit") {
+                    cfg.permission_profile = None;
+                    applied.push("permission_profile=(inherit)".into());
+                } else if let Some(norm) = app_settings::normalize_permission_profile(clean) {
+                    cfg.permission_profile = Some(norm.to_string());
+                    applied.push(format!("permission_profile={norm}"));
+                } else {
+                    errors.push(format!("Unknown permission_profile `{clean}`"));
+                }
+            }
+            if let Some(v) = args.get("caveman_mode") {
+                if v.is_null() {
+                    cfg.caveman_mode = None;
+                    applied.push("caveman_mode=(inherit)".into());
+                } else if let Some(b) = v.as_bool() {
+                    cfg.caveman_mode = Some(b);
+                    applied.push(format!("caveman_mode={b}"));
+                }
+            }
+            if let Some(v) = args.get("lean_mcp") {
+                if v.is_null() {
+                    cfg.lean_mcp = None;
+                    applied.push("lean_mcp=(inherit)".into());
+                } else if let Some(b) = v.as_bool() {
+                    cfg.lean_mcp = Some(b);
+                    applied.push(format!("lean_mcp={b}"));
+                }
+            }
+            if let Some(arr) = args.get("enabled_bridges").and_then(Value::as_array) {
+                let list: Vec<String> = arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                applied.push(if list.is_empty() {
+                    "enabled_bridges=(inherit global)".into()
+                } else {
+                    format!("enabled_bridges=[{}]", list.join(", "))
+                });
+                cfg.enabled_bridges = list;
+            }
+            if let Some(v) = args.get("verify_command").and_then(Value::as_str) {
+                let clean = v.trim();
+                cfg.verify_command = if clean.is_empty() {
+                    applied.push("verify_command=(cleared)".into());
+                    None
+                } else {
+                    applied.push(format!("verify_command=`{clean}`"));
+                    Some(clean.to_string())
+                };
+            }
+            if let Some(v) = args.get("custom_instructions").and_then(Value::as_str) {
+                let clean = v.trim();
+                cfg.custom_instructions = if clean.is_empty() {
+                    applied.push("custom_instructions=(cleared)".into());
+                    None
+                } else {
+                    applied.push("custom_instructions=(updated)".into());
+                    Some(clean.to_string())
+                };
+            }
+            if applied.is_empty() && !errors.is_empty() {
+                return err_text(errors.join("; "));
+            }
+            if let Err(e) = crate::project_config::save_project_config(&dir, &cfg) {
+                return err_text(e);
+            }
+            let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                reload_rules: Some(true),
+                ..Default::default()
+            });
+            let mut msg = format!(
+                "Project config saved in `{}`: {}.",
+                crate::project_config::project_config_path(&dir).display(),
+                if applied.is_empty() { "unchanged".into() } else { applied.join(", ") }
+            );
+            if !errors.is_empty() {
+                msg.push_str(&format!(" Warnings: {}.", errors.join("; ")));
+            }
+            ok_text(msg)
+        }
+        "rule_list" => {
+            let dir = resolve_project_dir(args);
+            let proj_rules = crate::pinned_rules::load_project_learned_rules(&dir);
+            let thread_rules = std::env::var("COCKPIT_THREAD_ID")
+                .ok()
+                .map(|tid| crate::pinned_rules::load_thread_rules(&tid))
+                .unwrap_or_default();
+            let mut lines = Vec::new();
+            lines.push(format!("project ({}):", dir.display()));
+            if proj_rules.is_empty() {
+                lines.push("  (none)".into());
+            } else {
+                for (i, r) in proj_rules.iter().enumerate() {
+                    lines.push(format!("  {}. {}", i + 1, r));
+                }
+            }
+            lines.push("chat (current thread):".into());
+            if thread_rules.is_empty() {
+                lines.push("  (none)".into());
+            } else {
+                for (i, r) in thread_rules.iter().enumerate() {
+                    lines.push(format!("  {}. {}", i + 1, r));
+                }
+            }
+            ok_text(lines.join("\n"))
+        }
+        "rule_add" => {
+            let Some(rule) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                return err_text("Missing required `rule` text.".into());
+            };
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("project");
+            let res = if scope.eq_ignore_ascii_case("chat") {
+                let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                crate::pinned_rules::add_thread_rule(&tid, rule).map(|added| (added, "chat"))
+            } else {
+                let dir = resolve_project_dir(args);
+                crate::pinned_rules::add_project_learned_rule(&dir, rule).map(|added| (added, "project"))
+            };
+            match res {
+                Ok((true, sc)) => {
+                    let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                        reload_rules: Some(true),
+                        ..Default::default()
+                    });
+                    ok_text(format!("Added persistent {sc} rule: {rule}"))
+                }
+                Ok((false, sc)) => ok_text(format!("Rule already active in {sc}: {rule}")),
+                Err(e) => err_text(e),
+            }
+        }
+        "rule_remove" => {
+            let Some(sel) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                return err_text("Missing required `rule` selector (index or text).".into());
+            };
+            let scope = args.get("scope").and_then(Value::as_str);
+            let dir = resolve_project_dir(args);
+            let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+            let removed = match scope {
+                Some(s) if s.eq_ignore_ascii_case("chat") => {
+                    crate::pinned_rules::remove_thread_rule(&tid, sel).map(|r| (r, "chat"))
+                }
+                Some(_) => {
+                    crate::pinned_rules::remove_project_learned_rule(&dir, sel).map(|r| (r, "project"))
+                }
+                None => {
+                    match crate::pinned_rules::remove_thread_rule(&tid, sel) {
+                        Ok(Some(r)) => Ok((Some(r), "chat")),
+                        _ => crate::pinned_rules::remove_project_learned_rule(&dir, sel)
+                            .map(|r| (r, "project")),
+                    }
+                }
+            };
+            match removed {
+                Ok((Some(text), sc)) => {
+                    let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                        reload_rules: Some(true),
+                        ..Default::default()
+                    });
+                    ok_text(format!("Removed {sc} rule: {text}"))
+                }
+                Ok((None, _)) => err_text(format!("No matching rule found for `{sel}`.")),
+                Err(e) => err_text(e),
+            }
+        }
+        "rule_clear" => {
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("chat");
+            if scope.eq_ignore_ascii_case("project") {
+                let dir = resolve_project_dir(args);
+                let existing = crate::pinned_rules::load_project_learned_rules(&dir);
+                let count = existing.len();
+                for _ in 0..count {
+                    let _ = crate::pinned_rules::remove_project_learned_rule(&dir, "1");
+                }
+                let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                    reload_rules: Some(true),
+                    ..Default::default()
+                });
+                ok_text(format!("Cleared {count} project rules."))
+            } else {
+                let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                let count = crate::pinned_rules::load_thread_rules(&tid).len();
+                crate::pinned_rules::remove_thread_rules(&tid);
+                let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                    reload_rules: Some(true),
+                    ..Default::default()
+                });
+                ok_text(format!("Cleared {count} chat rules."))
+            }
+        }
+        other => err_text(format!(
+            "Unknown action `{other}` (use get | set | list_themes | project_get | project_set | rule_list | rule_add | rule_remove | rule_clear)"
+        )),
     }
+}
+
+fn resolve_project_dir(args: &Value) -> std::path::PathBuf {
+    if let Some(p) = args
+        .get("project_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return std::path::PathBuf::from(p);
+    }
+    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
 }

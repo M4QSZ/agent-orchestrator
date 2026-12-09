@@ -181,6 +181,8 @@ pub struct SavedThread {
     pub usage: SavedUsageTotals,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_rules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::worktree::WorktreeInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +191,10 @@ pub struct SavedThread {
     pub action_plan_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marathon: Option<SavedMarathonState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_anchor: Option<crate::compact_context::CompactionAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_base_sha: Option<String>,
     #[serde(default)]
     pub turns: Vec<SavedTurn>,
 }

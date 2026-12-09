@@ -81,4 +81,7 @@ pub mod research;
 pub mod personal_tools;
 pub mod canva_studio;
 pub mod colab_runner;
+pub mod pinned_rules;
+pub mod project_config;
 pub mod whatsapp;
+pub mod autocomplete_usage;

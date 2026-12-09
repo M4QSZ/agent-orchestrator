@@ -317,6 +317,7 @@ impl AgentCockpitApp {
         let last_model_label = self.threads[src_idx].last_model_label.clone();
         let model_selection = self.threads[src_idx].model_selection.clone();
         let permission_profile = self.threads[src_idx].permission_profile;
+        let pinned_rules = self.threads[src_idx].pinned_rules.clone();
 
         // Snapshot cloned turn payloads before mutating self.alloc_turn_id().
         let snapshots: Vec<(bool, String, String, AgentKind, String, PathBuf, Vec<ModifiedFileEntry>)> =
@@ -410,13 +411,23 @@ impl AgentCockpitApp {
                 usage: UsageTotals::default(),
                 quota: None,
                 pinned: false,
+                pinned_rules: pinned_rules.clone(),
                 worktree: None,
                 needs_attention: None,
                 action_plan: None,
                 action_plan_collapsed: false,
                 marathon: None,
+                compaction_anchor: None,
+                epoch_base_sha: None,
+                anchor_refresh_in_flight: false,
             },
         );
+        if !pinned_rules.is_empty() {
+            orchestrator_runtime::pinned_rules::save_thread_rules(
+                &new_tid.to_string(),
+                &pinned_rules,
+            );
+        }
         self.switch_to_thread(new_tid, window, cx);
         self.save_workspace_snapshot();
         self.scroll_chat_to_bottom();

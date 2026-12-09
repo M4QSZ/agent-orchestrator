@@ -109,6 +109,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     busy_child_threads,
                     roblox_probe,
                     colab_autostopped,
+                    local_dispatches,
+                    settings_patches,
+                    pending_approvals,
                 ) = cx
                     .background_executor()
                     .spawn(async move {
@@ -124,8 +127,22 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             std::collections::HashSet::new()
                         };
+                        let dispatches = orchestrator_runtime::offload::drain_local_dispatches(6);
+                        let patches = orchestrator_runtime::app_settings::drain_patches(12);
+                        let approvals = orchestrator_runtime::approvals::list_pending_approvals();
                         if hidden_after {
-                            return (None, due, active, None, busy_children, None, colab_auto);
+                            return (
+                                None,
+                                due,
+                                active,
+                                None,
+                                busy_children,
+                                None,
+                                colab_auto,
+                                dispatches,
+                                patches,
+                                approvals,
+                            );
                         }
                         let delegated =
                             orchestrator_runtime::coordination::recent_delegated_sessions(900);
@@ -142,7 +159,18 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         } else {
                             None
                         };
-                        (Some(delegated), due, active, Some(procs), busy_children, rbx, colab_auto)
+                        (
+                            Some(delegated),
+                            due,
+                            active,
+                            Some(procs),
+                            busy_children,
+                            rbx,
+                            colab_auto,
+                            dispatches,
+                            patches,
+                            approvals,
+                        )
                     })
                     .await;
                 fast_tick = has_auto_resume
@@ -186,7 +214,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         };
                         this.tick_auto_resume(cx);
                         this.tick_long_run_watchdog(&busy_child_threads, cx);
-                        this.tick_remote(cx);
+                        this.apply_local_dispatches(local_dispatches, cx);
+                        this.apply_settings_patches(settings_patches, cx);
+                        this.apply_pending_approvals(pending_approvals, cx);
+                        this.tick_remote_server(cx);
                         this.tick_peers(cx);
                         this.tick_cloud_and_telemetry(cx);
                         this.poll_steer_receipts(cx);

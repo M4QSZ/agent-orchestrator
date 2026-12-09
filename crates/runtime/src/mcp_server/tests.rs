@@ -230,3 +230,70 @@ fn remote_run_blocks_disallowed_tools_and_allows_read_only_tools() {
         assert!(allowed["isError"].is_null());
     });
 }
+
+#[test]
+fn cockpit_settings_manages_project_config_and_rules() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "cockpit-proj-mcp-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_s = dir.to_string_lossy().to_string();
+
+    let set_res = call_tool(
+        "cockpit_settings",
+        &json!({
+            "action": "project_set",
+            "project_path": dir_s,
+            "permission_profile": "turbo",
+            "default_effort": "high",
+            "enabled_bridges": ["roblox-studio", "blender"],
+            "verify_command": "cargo test --lib",
+            "custom_instructions": "Responder siempre en español"
+        }),
+        false,
+    );
+    assert!(set_res["isError"].is_null());
+
+    let add_rule = call_tool(
+        "cockpit_settings",
+        &json!({
+            "action": "rule_add",
+            "project_path": dir_s,
+            "scope": "project",
+            "rule": "Nunca usar unwrap en producción"
+        }),
+        false,
+    );
+    assert!(add_rule["isError"].is_null());
+
+    let get_res = call_tool(
+        "cockpit_settings",
+        &json!({ "action": "project_get", "project_path": dir_s }),
+        false,
+    );
+    let txt = get_res["content"][0]["text"].as_str().unwrap();
+    assert!(txt.contains("full_access"));
+    assert!(txt.contains("roblox-studio, blender"));
+    assert!(txt.contains("cargo test --lib"));
+    assert!(txt.contains("Nunca usar unwrap en producción"));
+
+    let rm_rule = call_tool(
+        "cockpit_settings",
+        &json!({
+            "action": "rule_remove",
+            "project_path": dir_s,
+            "scope": "project",
+            "rule": "1"
+        }),
+        false,
+    );
+    assert!(rm_rule["isError"].is_null());
+    assert!(crate::pinned_rules::load_project_learned_rules(&dir).is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

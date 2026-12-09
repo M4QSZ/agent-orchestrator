@@ -593,7 +593,7 @@ impl AgentCockpitApp {
                             .child(self.render_simple_model_popover(&model, dot, cx))
                             .into_any_element()
                     } else {
-                        // Left: Clean borderless model selector + permissions selector (no divider, no gear clutter)
+                        // Left: Clean borderless model selector + permissions selector (rules & project config live in Projects modal + AI harness)
                         h_flex()
                             .min_w_0()
                             .flex_wrap()

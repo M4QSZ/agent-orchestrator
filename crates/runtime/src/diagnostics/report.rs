@@ -48,8 +48,17 @@ pub fn sanitize_error_snippet(raw: &str, max_chars: usize) -> String {
             && m_idx + 1 > max_chars / 2
         {
             let head = &collapsed[..h_end];
+            let compact_head = if head.chars().count() > max_chars / 2 {
+                if let Some(dot) = head.find(" · ") {
+                    format!("{}]", &head[..dot])
+                } else {
+                    format!("{}]", clip_str(&head[..head.len().saturating_sub(1)], max_chars / 2))
+                }
+            } else {
+                head.to_string()
+            };
             let cause = &collapsed[m_idx..];
-            let combined = format!("{head} {cause}");
+            let combined = format!("{compact_head} {cause}");
             return clip_str(&combined, max_chars);
         }
     }
@@ -103,11 +112,23 @@ pub fn humanize_entry(entry: &Entry) -> HumanSummary {
             title: "Comando bloqueado por el perfil de permisos".into(),
             hint: "Si confías en la tarea, cambia el perfil de permisos; si no, ignóralo.",
         },
-        Category::Supabase => HumanSummary {
-            tag: "Supabase",
-            title: "Error en el puente o consulta de Supabase".into(),
-            hint: "Revisa el token, el proyecto activo o el estado del puente MCP de Supabase.",
-        },
+        Category::Supabase => {
+            if msg_low.contains("supabase_read_only_user")
+                || (msg_low.contains("28p01") && msg_low.contains("password authentication failed"))
+            {
+                HumanSummary {
+                    tag: "Supabase · DB Auth",
+                    title: "Error de autenticación interna de Postgres en Supabase (28P01)".into(),
+                    hint: "Reinicia la base de datos en Supabase Dashboard (Project Settings -> General -> Restart database) o refresca el token/OAuth del puente.",
+                }
+            } else {
+                HumanSummary {
+                    tag: "Supabase",
+                    title: "Error en el puente o consulta de Supabase".into(),
+                    hint: "Revisa el token, el proyecto activo o el estado del puente MCP de Supabase.",
+                }
+            }
+        }
         Category::Agent => humanize_agent_failure(entry, &msg_low),
     }
 }

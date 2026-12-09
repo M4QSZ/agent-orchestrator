@@ -258,6 +258,8 @@ pub struct AppSettingsPatch {
     pub preset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload_bridges: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reload_rules: Option<bool>,
 }
 
 impl AppSettingsPatch {
@@ -284,6 +286,7 @@ impl AppSettingsPatch {
             && self.model.is_none()
             && self.preset.is_none()
             && self.reload_bridges.is_none()
+            && self.reload_rules.is_none()
     }
 
     /// Aplica optimistamente el patch sobre un snapshot en disco para consultas inmediatas.

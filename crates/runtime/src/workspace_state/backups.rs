@@ -272,10 +272,13 @@ pub(super) fn reconstruct_thread_from_turns(
         auto_resume_prompt: None,
         usage,
         pinned: false,
+        pinned_rules: Vec::new(),
         worktree: None,
         action_plan: None,
         action_plan_collapsed: false,
         marathon: None,
+        compaction_anchor: None,
+        epoch_base_sha: None,
         turns,
     }
 }

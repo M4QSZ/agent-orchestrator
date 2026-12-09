@@ -83,6 +83,17 @@ pub fn prompt_or_workspace_needs_optional_bridges(
 /// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
 /// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
 pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<String>, String)> {
+    let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
+    let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
+    let effective_spec_owned;
+    let spec = if spec.allowed_bridges.is_none() && !proj_cfg.enabled_bridges.is_empty() {
+        let mut cloned = spec.clone();
+        cloned.allowed_bridges = Some(proj_cfg.enabled_bridges.clone());
+        effective_spec_owned = cloned;
+        &effective_spec_owned
+    } else {
+        spec
+    };
     let is_fresh_session = spec.resume_id.as_deref().is_none_or(str::is_empty);
     let has_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let bridge_allows = |id: &str| -> bool {
@@ -93,10 +104,14 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
             _ => true,
         }
     };
-    let effective_lean = if has_bridge_filter {
+    let effective_lean = if explicit_bridge_filter {
+        false
+    } else if spec.lean_mcp {
+        true
+    } else if has_bridge_filter {
         false
     } else {
-        spec.lean_mcp
+        proj_cfg.lean_mcp.unwrap_or(false)
             || (is_fresh_session
                 && !prompt_or_workspace_needs_optional_bridges(&spec.prompt, &spec.working_dir))
     };
@@ -293,6 +308,29 @@ fn prepare_expanded_prompt(
         {
             expanded_prompt.push_str("\nAbre las imágenes adjuntas con la herramienta de lectura y examina su contenido visual para responder.");
         }
+    }
+
+    // Re-inyección obligatoria al FINAL de CADA turno (sesión nueva, native_resume y subagentes):
+    // zona de máxima atención para que la IA respete config del proyecto y reglas fijadas.
+    let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
+    if is_fresh
+        && let Some(proj_block) = crate::project_config::format_project_harness_block(&proj_cfg)
+    {
+        expanded_prompt.push_str("\n\n");
+        expanded_prompt.push_str(&proj_block);
+    }
+    let thread_rules = spec
+        .env
+        .iter()
+        .find(|(k, _)| k == "COCKPIT_THREAD_ID")
+        .map(|(_, tid)| crate::pinned_rules::load_thread_rules(tid))
+        .unwrap_or_default();
+    let project_rules = crate::pinned_rules::load_project_learned_rules(&spec.working_dir);
+    if let Some(rules_block) =
+        crate::pinned_rules::format_active_rules_block(&thread_rules, &project_rules)
+    {
+        expanded_prompt.push_str("\n\n");
+        expanded_prompt.push_str(&rules_block);
     }
 
     // Limpiar bytes NUL (fatales en CreateProcessW / exec POSIX) y volcar prompts largos en Windows

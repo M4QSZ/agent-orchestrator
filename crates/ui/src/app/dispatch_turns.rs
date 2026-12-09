@@ -42,6 +42,13 @@ impl AgentCockpitApp {
             );
             thread.worktree = thread_wt;
             thread.permission_profile = self.access;
+            thread.pinned_rules = std::mem::take(&mut self.new_chat_pinned_rules);
+            if !thread.pinned_rules.is_empty() {
+                orchestrator_runtime::pinned_rules::save_thread_rules(
+                    &id.to_string(),
+                    &thread.pinned_rules,
+                );
+            }
             self.access = PermissionProfile::AcceptEdits;
             thread.model_selection = Some(SavedModelSelection {
                 kind: model.kind,
@@ -66,8 +73,32 @@ impl AgentCockpitApp {
         };
         self.threads[t_ix].auto_resume_at = None;
         self.threads[t_ix].auto_resume_prompt = None;
+        if !self.threads[t_ix].pinned_rules.is_empty() {
+            orchestrator_runtime::pinned_rules::save_thread_rules(
+                &thread_id.to_string(),
+                &self.threads[t_ix].pinned_rules,
+            );
+        }
+        self.suggested_pin_rule = None;
         if !user_prompt.trim_start().starts_with("[Stop-Gate") {
             self.turn_verify_auto_retries.remove(&thread_id);
+            let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();
+            self.autocomplete_usage.record_phrase(&user_prompt, &proj_str);
+            for tok in user_prompt.split_whitespace().take(32) {
+                let cleaned = tok.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
+                if let Some(cmd) = cleaned.strip_prefix('/')
+                    && !cmd.is_empty()
+                    && !cmd.contains('/')
+                {
+                    self.autocomplete_usage.record_slash(cmd);
+                } else if let Some(file) = cleaned.strip_prefix('@')
+                    && !file.is_empty()
+                    && !file.contains('@')
+                {
+                    self.autocomplete_usage.record_file(file);
+                }
+            }
+            self.autocomplete_usage.save();
         }
 
         // Preventive CLI session rotation before Antigravity (>1000 steps exit 2) or context rot ("dumb zone").
@@ -419,9 +450,20 @@ impl AgentCockpitApp {
         } else {
             thread_access
         };
+        let proj_cfg = if is_general_chat_dir(&cwd) {
+            orchestrator_runtime::project_config::ProjectConfig::default()
+        } else {
+            orchestrator_runtime::project_config::load_project_config(&cwd)
+        };
         let browser = self.browser && !from_remote;
         let pc_control = self.pc_control && !from_remote;
-        let caveman_mode = self.caveman_mode;
+        let caveman_mode = proj_cfg.caveman_mode.unwrap_or(self.caveman_mode);
+        let proj_lean_override = proj_cfg.lean_mcp;
+        let proj_allowed_bridges = if proj_cfg.enabled_bridges.is_empty() {
+            None
+        } else {
+            Some(proj_cfg.enabled_bridges.clone())
+        };
 
         self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
         let now_inst = std::time::Instant::now();
@@ -538,22 +580,24 @@ impl AgentCockpitApp {
                     }
                     cx.notify();
                 }
+                let effective_lean_setting = proj_lean_override.unwrap_or(this.lean_mcp);
+                let has_proj_bridges = proj_allowed_bridges.is_some();
                 let epoch_lean = if is_fresh_turn {
                     let preserve_bridges = did_preventive_rotate && prev_epoch_needed_bridges;
-                    let lean = this.lean_mcp
+                    let lean = effective_lean_setting
                         || untrusted_remote
-                        || (!user_needs_bridges && !preserve_bridges);
+                        || (!user_needs_bridges && !preserve_bridges && !has_proj_bridges);
                     this.threads[t_ix].cli_epoch_lean[slot] = lean;
                     lean
                 } else {
                     if this.threads[t_ix].cli_epoch_lean[slot]
-                        && !this.lean_mcp
+                        && !effective_lean_setting
                         && !untrusted_remote
-                        && user_needs_bridges
+                        && (user_needs_bridges || has_proj_bridges)
                     {
                         this.threads[t_ix].cli_epoch_lean[slot] = false;
                     }
-                    this.lean_mcp || untrusted_remote || this.threads[t_ix].cli_epoch_lean[slot]
+                    effective_lean_setting || untrusted_remote || this.threads[t_ix].cli_epoch_lean[slot]
                 };
 
                 let mut spec = AgentLaunchSpec {
@@ -562,6 +606,11 @@ impl AgentCockpitApp {
                     browser,
                     pc_control,
                     lean_mcp: epoch_lean,
+                    allowed_bridges: if epoch_lean || untrusted_remote {
+                        None
+                    } else {
+                        proj_allowed_bridges.clone()
+                    },
                     resume_id: native_resume,
                     env: base_env,
                     attachments: attach_paths,

@@ -123,7 +123,11 @@ pub fn collect_scoped_rules(working_dir: &Path, prompt: &str, active_files: &[&s
 
     let mut matched = Vec::new();
     let mut total_chars = 0usize;
+    let learned_injected_at_tail = !crate::pinned_rules::load_project_learned_rules(working_dir).is_empty();
     for rule in rules {
+        if learned_injected_at_tail && rule.name.eq_ignore_ascii_case("learned") {
+            continue;
+        }
         let applies = rule.always_apply
             || (!rule.globs.is_empty()
                 && candidates

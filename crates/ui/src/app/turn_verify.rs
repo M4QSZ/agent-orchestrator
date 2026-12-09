@@ -140,8 +140,25 @@ impl AgentCockpitApp {
                         return (TurnCheckState::Passed, false);
                     }
 
-                    let (prog, args, hint, needs_heavy_lock): (&str, Vec<String>, &str, bool) =
-                        if has_rs && cwd.join("Cargo.toml").is_file() {
+                    let custom_verify_cmd =
+                        orchestrator_runtime::project_config::load_project_config(&cwd)
+                            .verify_command;
+                    let (prog, args, hint, needs_heavy_lock): (&str, Vec<String>, String, bool) =
+                        if let Some(custom_cmd) = custom_verify_cmd {
+                            #[cfg(windows)]
+                            let (shell, shell_args) = (
+                                "powershell",
+                                vec![
+                                    "-NoProfile".into(),
+                                    "-NonInteractive".into(),
+                                    "-Command".into(),
+                                    custom_cmd.clone(),
+                                ],
+                            );
+                            #[cfg(not(windows))]
+                            let (shell, shell_args) = ("sh", vec!["-c".into(), custom_cmd.clone()]);
+                            (shell, shell_args, custom_cmd, true)
+                        } else if has_rs && cwd.join("Cargo.toml").is_file() {
                             let pkgs = detect_workspace_cargo_packages(&cwd, &files);
                             let mut a = vec!["check".into()];
                             if !pkgs.is_empty() && pkgs.len() <= 3 {
@@ -151,18 +168,18 @@ impl AgentCockpitApp {
                                 }
                             }
                             a.extend(["-q".into(), "-j".into(), "2".into()]);
-                            ("cargo", a, "cargo check", true)
+                            ("cargo", a, "cargo check".into(), true)
                         } else if has_ts && cwd.join("tsconfig.json").is_file() {
                             (
                                 if cfg!(windows) { "npx.cmd" } else { "npx" },
                                 vec!["--no-install".into(), "tsc".into(), "--noEmit".into()],
-                                "tsc --noEmit",
+                                "tsc --noEmit".into(),
                                 true,
                             )
                         } else if !py_files.is_empty() {
                             let mut a = vec!["-m".into(), "py_compile".into()];
                             a.extend(py_files);
-                            ("python", a, "python -m py_compile", false)
+                            ("python", a, "python -m py_compile".into(), false)
                         } else {
                             return (
                                 TurnCheckState::Failed(
@@ -208,7 +225,7 @@ impl AgentCockpitApp {
                                 (TurnCheckState::Passed, false)
                             } else {
                                 let filtered = orchestrator_runtime::cli_filter::filter_cli_output(
-                                    Some(hint),
+                                    Some(hint.as_str()),
                                     &combined,
                                     Some(900),
                                 );

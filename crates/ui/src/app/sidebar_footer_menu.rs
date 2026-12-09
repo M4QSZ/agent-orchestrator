@@ -50,6 +50,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
             has_peer_now,
             peer_name_now,
             bridges_on,
+            projects_count,
             skills_count,
             bug_count,
             has_threads,
@@ -64,6 +65,11 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
             let app = view.read(pop_cx);
             let bridges = app.bridge_state.values().filter(|s| s.enabled).count()
                 + app.custom_bridges.iter().filter(|c| c.enabled).count();
+            let projects_n = app
+                .open_projects
+                .iter()
+                .filter(|p| !is_general_chat_dir(p))
+                .count();
             let repo = app.cockpit_repo_root.clone();
             let in_repo = repo.as_ref().is_some_and(|r| r == &app.working_dir);
             let peer_lbl = app
@@ -84,6 +90,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                 !app.peers.peers.is_empty(),
                 peer_lbl,
                 bridges,
+                projects_n,
                 app.skills.len(),
                 app.bug_logs.len(),
                 !app.threads.is_empty(),
@@ -268,6 +275,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
         let v_acc = view.clone();
         let v_use = view.clone();
         let v_br = view.clone();
+        let v_proj = view.clone();
         let v_eq = view.clone();
         let v_pc_menu = view.clone();
         let v_simple = view.clone();
@@ -374,15 +382,23 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     .min_w_0()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(Icon::new(LucideIconName::SlidersHorizontal).size(px(12.)).text_color(pm))
+                                    .child(Icon::new(LucideIconName::Palette).size(px(12.5)).text_color(pm))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(11.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(pfg)
+                                            .child(crate::i18n::tr(ui_language, "Themes", "Temas")),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(11.))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(pfg)
+                                            .text_right()
+                                            .text_size(px(10.))
+                                            .text_color(pm)
                                             .child(theme_short_name),
                                     ),
                             )
@@ -602,6 +618,22 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                             }),
                                         ))
                                     })
+                                    .child(menu_item(
+                                        "opt-projects",
+                                        LucideIconName::FolderOpen,
+                                        crate::i18n::tr(ui_language, "Projects", "Proyectos").into(),
+                                        if projects_count > 0 {
+                                            format!("{projects_count}")
+                                        } else {
+                                            "".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |window, cx| {
+                                            v_proj.update(cx, |this, cx| {
+                                                this.open_projects_modal(None, window, cx);
+                                            });
+                                        }),
+                                    ))
                                     .child(menu_item(
                                         "opt-remote-qr",
                                         LucideIconName::Monitor,
