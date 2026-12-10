@@ -886,7 +886,7 @@ impl AgentCockpitApp {
                                                                         .bg(primary.opacity(0.16))
                                                                         .text_size(px(9.5))
                                                                         .text_color(primary)
-                                                                        .child("En curso"),
+                                                                        .child(crate::i18n::tr(lang, "Running", "En curso")),
                                                                 )
                                                             }),
                                                     )

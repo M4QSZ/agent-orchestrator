@@ -985,7 +985,11 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Plus)
-                                    .tooltip("Nuevo chat en este proyecto")
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "New chat in this project",
+                                        "Nuevo chat en este proyecto",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.new_chat_in_folder(f_new.clone(), window, cx);
@@ -997,7 +1001,11 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Close)
-                                        .tooltip("Quitar proyecto vacío")
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Remove empty project",
+                                            "Quitar proyecto vacío",
+                                        ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.close_project(&f_close, cx);
@@ -1040,9 +1048,13 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     }))
                                     .child(if hidden_count > 0 {
-                                        format!("Ver todos ({count})")
+                                        if lang == crate::i18n::UiLanguage::En {
+                                            format!("Show all ({count})")
+                                        } else {
+                                            format!("Ver todos ({count})")
+                                        }
                                     } else {
-                                        "Mostrar menos".to_string()
+                                        crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
                                     }),
                             )
                         }),

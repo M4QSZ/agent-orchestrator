@@ -8,17 +8,31 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Load persisted workspace state early so `crate::i18n::t(...)` reflects the saved
+        // UI language when constructing input/textarea placeholders below.
+        let saved_ws = workspace_state::load_workspace_state();
+        if let Some(ref ws) = saved_ws {
+            if !ws.ui_language.trim().is_empty() {
+                crate::i18n::set_current(crate::i18n::UiLanguage::from_code(&ws.ui_language));
+            }
+        }
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 6)
                 .submit_on_enter(true)
-                .placeholder("Escribe un mensaje…")
+                .placeholder(crate::i18n::t("Write a message…", "Escribe un mensaje…"))
         });
-        let new_bridge_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre (ej. Notion, Unity, DB)"));
+        let new_bridge_name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Name (e.g. Notion, Unity, DB)",
+                "Nombre (ej. Notion, Unity, DB)",
+            ))
+        });
         let pin_rule_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Ej. Usar materiales realistas, nunca low poly")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "E.g. Use realistic materials, never low poly",
+                "Ej. Usar materiales realistas, nunca low poly",
+            ))
         });
         let _pin_rule_sub = cx.subscribe_in(
             &pin_rule_input,
@@ -30,8 +44,10 @@ impl AgentCockpitApp {
             },
         );
         let project_verify_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Ej. cargo test -p mi-crate --lib  o  npm run typecheck")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "E.g. cargo test -p my-crate --lib or npm run typecheck",
+                "Ej. cargo test -p mi-crate --lib  o  npm run typecheck",
+            ))
         });
         let _project_verify_sub = cx.subscribe_in(
             &project_verify_input,
@@ -43,8 +59,10 @@ impl AgentCockpitApp {
             },
         );
         let project_instr_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Ej. Stack Rust + GPUI. Responder en español, sin unwrap.")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "E.g. Rust + GPUI stack. Reply concisely, no unwrap.",
+                "Ej. Stack Rust + GPUI. Responder en español, sin unwrap.",
+            ))
         });
         let _project_instr_sub = cx.subscribe_in(
             &project_instr_input,
@@ -56,15 +74,22 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_desc_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Describe el proyecto: categoría, tono, objetivos, pilares…")
+            TextareaState::new(window, cx).placeholder(crate::i18n::t(
+                "Describe the project: category, tone, goals, pillars…",
+                "Describe el proyecto: categoría, tono, objetivos, pilares…",
+            ))
         });
         let project_hub_instr_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Añade instrucciones para adaptar las respuestas en este proyecto…")
+            TextareaState::new(window, cx).placeholder(crate::i18n::t(
+                "Add instructions to tailor responses in this project…",
+                "Añade instrucciones para adaptar las respuestas en este proyecto…",
+            ))
         });
         let project_hub_prompt_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("¿Cómo puedo ayudarte hoy en este proyecto?")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "How can I help you today in this project?",
+                "¿Cómo puedo ayudarte hoy en este proyecto?",
+            ))
         });
         let _project_hub_prompt_sub = cx.subscribe_in(
             &project_hub_prompt_input,
@@ -76,7 +101,10 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_chat_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filtrar chats del proyecto…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Filter project chats…",
+                "Filtrar chats del proyecto…",
+            ))
         });
         let _project_hub_chat_search_sub = cx.subscribe_in(
             &project_hub_chat_search,
@@ -88,7 +116,10 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_context_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Buscar archivos locales o enlaces cloud…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Search local files or cloud links…",
+                "Buscar archivos locales o enlaces cloud…",
+            ))
         });
         let _project_hub_context_search_sub = cx.subscribe_in(
             &project_hub_context_search,
@@ -100,7 +131,10 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_memory_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Guardar dato o decisión en memoria del proyecto…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Save a fact or decision to project memory…",
+                "Guardar dato o decisión en memoria del proyecto…",
+            ))
         });
         let _project_hub_memory_sub = cx.subscribe_in(
             &project_hub_memory_input,
@@ -112,7 +146,10 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_cloud_label_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Nombre (ej. Carpeta Drive, Figma, Notion)")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Name (e.g. Drive Folder, Figma, Notion)",
+                "Nombre (ej. Carpeta Drive, Figma, Notion)",
+            ))
         });
         let project_hub_cloud_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("https://drive.google.com/…")
@@ -127,14 +164,22 @@ impl AgentCockpitApp {
             },
         );
         let new_bridge_cmd = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Comando (uvx / npx / exe) o https://.../mcp")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Command (uvx / npx / exe) or https://.../mcp",
+                "Comando (uvx / npx / exe) o https://.../mcp",
+            ))
         });
         let new_bridge_args = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Argumentos separados por espacio (opcional)")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Space-separated arguments (optional)",
+                "Argumentos separados por espacio (opcional)",
+            ))
         });
         let bridge_search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Buscar programa: Gmail, Canva, Excel, Word, Godot…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Search app: Gmail, Canva, Excel, Word, Godot…",
+                "Buscar programa: Gmail, Canva, Excel, Word, Godot…",
+            ))
         });
         let _bridge_search_sub = cx.subscribe_in(
             &bridge_search_input,
@@ -162,16 +207,28 @@ impl AgentCockpitApp {
         }
         let peers = remote_view::PeerHub::new(window, cx);
         let new_model_id = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("ID exacto del modelo (ej. meta/muse-spark-1.3)")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Exact model ID (e.g. meta/muse-spark-1.3)",
+                "ID exacto del modelo (ej. meta/muse-spark-1.3)",
+            ))
         });
-        let new_model_label =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre corto (ej. Muse Spark 1.3)"));
+        let new_model_label = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Short name (e.g. Muse Spark 1.3)",
+                "Nombre corto (ej. Muse Spark 1.3)",
+            ))
+        });
         let new_model_hint = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Subtítulo opcional (ej. Nuevo proveedor)")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Optional subtitle (e.g. New provider)",
+                "Subtítulo opcional (ej. Nuevo proveedor)",
+            ))
         });
         let model_search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Buscar modelo, marca o uso…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Search model, vendor, or use…",
+                "Buscar modelo, marca o uso…",
+            ))
         });
         let _model_search_sub = cx.subscribe_in(
             &model_search_input,
@@ -209,23 +266,38 @@ impl AgentCockpitApp {
                 }
             },
         );
-        let new_skill_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del comando (sin /)"));
-        let new_skill_desc =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Cuándo usar esta skill"));
+        let new_skill_name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Command name (without /)",
+                "Nombre del comando (sin /)",
+            ))
+        });
+        let new_skill_desc = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "When to use this skill",
+                "Cuándo usar esta skill",
+            ))
+        });
         let new_skill_body = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 8)
-                .placeholder("Instrucciones Markdown que seguirá la IA…")
+                .placeholder(crate::i18n::t(
+                    "Markdown instructions for the AI to follow…",
+                    "Instrucciones Markdown que seguirá la IA…",
+                ))
         });
 
         let bug_search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Filtrar errores por texto, modelo, herramienta o proyecto…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Filter errors by text, model, tool, or project…",
+                "Filtrar errores por texto, modelo, herramienta o proyecto…",
+            ))
         });
         let bug_note_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Nota opcional: ¿qué estabas haciendo cuando pasó el error?…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Optional note: what were you doing when this happened?…",
+                "Nota opcional: ¿qué estabas haciendo cuando pasó el error?…",
+            ))
         });
         let _bug_search_sub = cx.subscribe_in(
             &bug_search_input,
@@ -236,44 +308,95 @@ impl AgentCockpitApp {
                 }
             },
         );
-        let rename_thread_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre del chat…"));
-        let rename_section_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre de la sección…"));
-        let new_section_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nueva sección (ej. Clientes, Personal)…"));
+        let rename_thread_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t("Chat name…", "Nombre del chat…"))
+        });
+        let rename_section_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t("Section name…", "Nombre de la sección…"))
+        });
+        let new_section_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "New section (e.g. Clients, Personal)…",
+                "Nueva sección (ej. Clientes, Personal)…",
+            ))
+        });
         let assistant_bot = orchestrator_runtime::assistant_bot::load_personal_bot();
         let bot_name_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("Nombre del bot (ej. Dot, Nova)…");
+            let mut s = InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Bot name (e.g. Dot, Nova)…",
+                "Nombre del bot (ej. Dot, Nova)…",
+            ));
             s.set_value(&assistant_bot.name, window, cx);
             s
         });
         let bot_emoji_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("Icono o emoji (ej. ●, ✦, 🤖)…");
+            let mut s = InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Icon or emoji (e.g. ●, ✦, 🤖)…",
+                "Icono o emoji (ej. ●, ✦, 🤖)…",
+            ));
             s.set_value(&assistant_bot.avatar_emoji, window, cx);
             s
         });
         let bot_tagline_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("Rol o descripción corta…");
+            let mut s = InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Role or short description…",
+                "Rol o descripción corta…",
+            ));
             s.set_value(&assistant_bot.role_tagline, window, cx);
             s
         });
         let bot_persona_input = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx)
                 .auto_grow(4, 10)
-                .placeholder("Describe el personaje, tono, estilo y reglas de tu asistente personal…");
+                .placeholder(crate::i18n::t(
+                    "Describe your personal assistant's persona, tone, style, and rules…",
+                    "Describe el personaje, tono, estilo y reglas de tu asistente personal…",
+                ));
             s.set_value(&assistant_bot.persona_prompt, window, cx);
             s
         });
-        let profile_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tu nombre visible (ej. Alex)…"));
-        let profile_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("Correo o cuenta para reconocerte en otros equipos…"));
+        let profile_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Your display name (e.g. Alex)…",
+                "Tu nombre visible (ej. Alex)…",
+            ))
+        });
+        let profile_email_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Email or account to recognize you across devices…",
+                "Correo o cuenta para reconocerte en otros equipos…",
+            ))
+        });
         let license_state = orchestrator_runtime::license::load_license();
-        let license_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Pega tu clave de licencia (ckpt2.…)"));
+        let license_key_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Paste your license key (ckpt2.…)",
+                "Pega tu clave de licencia (ckpt2.…)",
+            ))
+        });
         let cloud_config = orchestrator_runtime::cloud_session::load_supabase_config();
         let cloud_session = orchestrator_runtime::cloud_session::load_session();
         let privacy_config = orchestrator_runtime::telemetry::sharing::load_privacy_config();
-        let cloud_email_input = cx.new(|cx| InputState::new(window, cx).placeholder("tu-correo@ejemplo.com"));
-        let cloud_password_input = cx.new(|cx| InputState::new(window, cx).placeholder("Contraseña (mín. 8 caracteres)"));
-        let cloud_otp_input = cx.new(|cx| InputState::new(window, cx).placeholder("Código de 6 dígitos"));
+        let cloud_email_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t("you@example.com", "tu-correo@ejemplo.com"))
+        });
+        let cloud_password_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Password (min. 8 characters)",
+                "Contraseña (mín. 8 caracteres)",
+            ))
+        });
+        let cloud_otp_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t("6-digit code", "Código de 6 dígitos"))
+        });
         let agy_code_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Pega aquí el código de Google…")
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Paste Google code here…",
+                "Pega aquí el código de Google…",
+            ))
         });
         let _agy_code_sub = cx.subscribe_in(
             &agy_code_input,
@@ -428,7 +551,6 @@ impl AgentCockpitApp {
                 )
             })
             .collect();
-        let saved_ws = workspace_state::load_workspace_state();
         let has_saved_ws = saved_ws.is_some();
         let emergency_draft = workspace_state::load_composer_draft();
         let default_dir = default_working_dir();
@@ -490,7 +612,12 @@ impl AgentCockpitApp {
         let roblox_explorer =
             roblox_explorer_view::RobloxExplorerState::new(&working_dir, window, cx);
 
-        let terminal_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comando en terminal interactiva…"));
+        let terminal_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Interactive terminal command…",
+                "Comando en terminal interactiva…",
+            ))
+        });
         let _terminal_input_sub = cx.subscribe_in(
             &terminal_input,
             window,
@@ -500,7 +627,12 @@ impl AgentCockpitApp {
                 }
             },
         );
-        let browser_url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://... o buscar en la web"));
+        let browser_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "https://... or search the web",
+                "https://... o buscar en la web",
+            ))
+        });
         let _browser_url_sub = cx.subscribe_in(
             &browser_url_input,
             window,
@@ -510,7 +642,12 @@ impl AgentCockpitApp {
                 }
             },
         );
-        let browser_type_input = cx.new(|cx| InputState::new(window, cx).placeholder("Escribir texto en el elemento enfocado + Enter…"));
+        let browser_type_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Type into focused element + Enter…",
+                "Escribir texto en el elemento enfocado + Enter…",
+            ))
+        });
         let _browser_type_sub = cx.subscribe_in(
             &browser_type_input,
             window,
@@ -672,18 +809,36 @@ impl AgentCockpitApp {
             git_publish_entries: Vec::new(),
             git_publish_branch: String::new(),
             git_publish_base: "main".into(),
-            git_publish_title: cx.new(|cx| InputState::new(window, cx).placeholder("Título del commit o Pull Request…")),
-            git_publish_body: cx.new(|cx| TextareaState::new(window, cx).placeholder("Descripción del PR…")),
+            git_publish_title: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "Commit or Pull Request title…",
+                    "Título del commit o Pull Request…",
+                ))
+            }),
+            git_publish_body: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(crate::i18n::t("PR description…", "Descripción del PR…"))
+            }),
             git_publish_draft_pr: false,
             git_publish_busy: false,
             git_publish_notice: None,
             active_preset_id: None,
             active_preset_instructions: None,
             blind_compare: None,
-            blind_compare_prompt: cx.new(|cx| InputState::new(window, cx).placeholder("Prompt para comparar 2 modelos a ciegas…")),
+            blind_compare_prompt: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "Prompt to blind-compare 2 models…",
+                    "Prompt para comparar 2 modelos a ciegas…",
+                ))
+            }),
             diff_line_comments: Vec::new(),
             diff_comment_target: None,
-            diff_comment_input: cx.new(|cx| InputState::new(window, cx).placeholder("Comentario sobre esta línea…")),
+            diff_comment_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t(
+                    "Comment on this line…",
+                    "Comentario sobre esta línea…",
+                ))
+            }),
             pending_attachments: 0,
             attach_notice: None,
             remote: if skills::app_data_dir().join("remote_enabled").exists() { orchestrator_runtime::remote_server::Remote::start().ok() } else { None },

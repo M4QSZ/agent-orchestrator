@@ -39,7 +39,10 @@ impl LiveVoiceUiState {
         let config = live_voice::load_config();
         let key_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Pega tu GEMINI_API_KEY de Google AI Studio (AIza…)")
+                .placeholder(crate::i18n::t(
+                    "Paste your Google AI Studio GEMINI_API_KEY (AIza…)",
+                    "Pega tu GEMINI_API_KEY de Google AI Studio (AIza…)",
+                ))
         });
         Self {
             config,

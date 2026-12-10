@@ -216,7 +216,11 @@ impl AgentCockpitApp {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(stop_hover_bg))
                                 .tooltip(|window, cx| {
-                                    make_wrapped_tooltip("Cancelar este timer".into(), window, cx)
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t("Cancel this timer", "Cancelar este timer").into(),
+                                        window,
+                                        cx,
+                                    )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let _ = orchestrator_runtime::timers::cancel_timer(&tid_cancel);

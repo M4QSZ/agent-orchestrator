@@ -209,7 +209,10 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Close)
-                            .tooltip("Cancelar compactación pendiente")
+                            .tooltip(crate::i18n::t(
+                                "Cancel pending compaction",
+                                "Cancelar compactación pendiente",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(t) = this.active_thread_mut() {
                                     t.compact_pending = false;
