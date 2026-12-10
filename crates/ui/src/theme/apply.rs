@@ -159,6 +159,12 @@ impl ActivePalette {
         }
     }
 
+    #[inline]
+    fn darken_rgba(color: Rgba, amount: f32) -> Rgba {
+        let k = 1.0 - amount.clamp(0.0, 1.0);
+        Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
+    }
+
     /// Capa 2: Composer flotante (vidrio escarchado medio, 0.54–0.74).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
@@ -167,6 +173,24 @@ impl ActivePalette {
             Rgba { alpha, ..lifted }
         } else {
             self.card
+        }
+    }
+
+    /// Capa 2b: Composer flotante cuando el usuario sube en el chat y hay contenido detrás.
+    /// Se oscurece ligeramente y sube la opacidad para evitar que el texto detrás opaque la barra.
+    pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let darkened = if self.is_dark {
+                Self::darken_rgba(self.card, 0.22)
+            } else {
+                Self::darken_rgba(self.card, 0.05)
+            };
+            let alpha = (0.82 + 0.12 * self.glass_t()).clamp(0.82, 0.94);
+            Rgba { alpha, ..darkened }
+        } else if self.high_contrast {
+            self.card
+        } else {
+            Self::darken_rgba(self.card, if self.is_dark { 0.14 } else { 0.04 })
         }
     }
 

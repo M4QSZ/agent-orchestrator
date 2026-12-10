@@ -199,10 +199,17 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
     assert_eq!(active.glass_opacity_pct, 82);
     let card_a = active.glass_card_bg().alpha;
     let comp_a = active.glass_composer_bg().alpha;
+    let comp_scrolled = active.glass_composer_scrolled_bg();
     let pop_a = active.glass_surface(active.popover, 0.90).alpha;
     assert!(card_a < comp_a && comp_a < pop_a, "expected card({card_a}) < composer({comp_a}) < popover({pop_a})");
+    assert!(
+        comp_scrolled.alpha > comp_a && comp_scrolled.red < active.glass_composer_bg().red,
+        "expected scrolled composer to be darker and more opaque than resting glass composer"
+    );
 
     let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 82);
     assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_composer_bg().alpha - 1.0).abs() < 0.001);
+    assert!((opaque.glass_composer_scrolled_bg().alpha - 1.0).abs() < 0.001);
+    assert!(opaque.glass_composer_scrolled_bg().red < opaque.glass_composer_bg().red);
 }

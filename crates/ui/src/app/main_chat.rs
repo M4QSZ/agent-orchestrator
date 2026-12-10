@@ -306,8 +306,14 @@ impl AgentCockpitApp {
                         let bg_solid = cx.theme().background;
                         let pal = crate::theme::current_palette();
                         let bottom_clearance = self.bottom_dock_clearance_px(cx);
+                        let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
+                        let scrolled_up = has_turns && self.chat_is_scrolled_up();
                         let bottom_fade_max = if pal.glass && !pal.high_contrast {
-                            0.55 * bg_solid.alpha
+                            if scrolled_up {
+                                0.78 * bg_solid.alpha
+                            } else {
+                                0.55 * bg_solid.alpha
+                            }
                         } else {
                             0.94 * bg_solid.alpha
                         };
@@ -319,7 +325,6 @@ impl AgentCockpitApp {
                                 1.0,
                             ),
                         );
-                        let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let animate_dock_settle = has_turns
                             && active.is_some_and(|thread| thread.turns.len() <= 2)
                             && self
@@ -388,7 +393,7 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap_6()
                                                     .child(self.render_welcome_hero_header(cx))
-                                                    .child(self.render_composer_dock(true, cx))
+                                                    .child(self.render_composer_dock(true, false, cx))
                                                     .when(self.simple_mode, |col| {
                                                         col.child(self.render_welcome_hero_cards(cx))
                                                     }),
@@ -416,7 +421,7 @@ impl AgentCockpitApp {
                                     .px_4()
                                     .pb_5()
                                     .pt_1p5()
-                                    .child(self.render_composer_dock(false, cx));
+                                    .child(self.render_composer_dock(false, scrolled_up, cx));
                                 let dock_el = if animate_dock_settle {
                                     dock.with_spring(
                                         ("composer-dock-settle", anim_seq),
@@ -459,9 +464,110 @@ impl AgentCockpitApp {
             .into_any_element()
     }
 
+    /// True only when the active conversation has scrollable overflow AND the user
+    /// has scrolled up away from the bottom (so content passes underneath the composer).
+    pub(in crate::app) fn chat_is_scrolled_up(&self) -> bool {
+        let Some(thread) = self.active_thread_ref() else {
+            return false;
+        };
+        if thread.turns.is_empty() {
+            return false;
+        }
+        if self.chat_list_state.is_following_tail()
+            || self.chat_list_state.is_scrolled_to_end().unwrap_or(false)
+        {
+            return false;
+        }
+        let max_y = self.chat_list_state.max_offset_for_scrollbar().y;
+        if max_y <= px(24.) {
+            return false;
+        }
+        let dist_from_bottom = max_y + self.chat_list_state.scroll_px_offset_for_scrollbar().y;
+        dist_from_bottom > px(24.)
+    }
+
+    fn render_scroll_to_bottom_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let active_palette = crate::theme::current_palette();
+        let btn_bg = active_palette.glass_composer_scrolled_bg();
+        let btn_hover = if is_dark {
+            gpui::Rgba::new(
+                (btn_bg.red + 0.06).min(1.0),
+                (btn_bg.green + 0.06).min(1.0),
+                (btn_bg.blue + 0.06).min(1.0),
+                (btn_bg.alpha + 0.05).min(0.98),
+            )
+        } else {
+            gpui::Rgba::new(
+                (btn_bg.red - 0.04).max(0.0),
+                (btn_bg.green - 0.04).max(0.0),
+                (btn_bg.blue - 0.04).max(0.0),
+                (btn_bg.alpha + 0.04).min(0.98),
+            )
+        };
+        let btn_border = pal.border;
+        let btn_hover_border = if is_dark {
+            rgba(0xffffff38)
+        } else {
+            rgba(0x0000002e)
+        };
+        let fg = cx.theme().foreground;
+
+        h_flex()
+            .w_full()
+            .justify_center()
+            .pb_2p5()
+            .child(
+                h_flex()
+                    .id("chat-scroll-to-bottom-btn")
+                    .occlude()
+                    .size(px(34.))
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .bg(btn_bg)
+                    .border_1()
+                    .border_color(btn_border)
+                    .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
+                    .tooltip(|window, cx| {
+                        make_wrapped_tooltip(
+                            crate::i18n::t(
+                                "Scroll to bottom",
+                                "Bajar al final de la conversación",
+                            )
+                            .into(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.scroll_chat_to_bottom();
+                        cx.notify();
+                    }))
+                    .child(
+                        Icon::new(LucideIconName::ArrowDown)
+                            .size(px(16.))
+                            .text_color(fg),
+                    )
+                    .with_spring(
+                        "chat-scroll-to-bottom-in",
+                        gpui::SpringAnimation::new(snappy_ui_spring())
+                            .to(1.0_f32)
+                            .from(0.0_f32),
+                        |el, t| {
+                            let k = t.clamp(0.0, 1.0);
+                            el.opacity(k).mt(px(6.0 * (1.0 - k)))
+                        },
+                    ),
+            )
+    }
+
     pub(in crate::app) fn render_composer_dock(
         &self,
         popup_below: bool,
+        scrolled_up: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()
@@ -469,6 +575,9 @@ impl AgentCockpitApp {
             .min_w_0()
             .max_w(px(780.))
             .gap_0()
+            .when(!popup_below && scrolled_up && self.autocomplete.is_none(), |dock| {
+                dock.child(self.render_scroll_to_bottom_button(cx))
+            })
             .when(!popup_below, |dock| {
                 dock.when_some(self.render_autocomplete_popup(cx), |d, popup| {
                     d.child(div().w_full().pb_2().occlude().child(popup))
@@ -480,7 +589,7 @@ impl AgentCockpitApp {
             .when_some(self.render_continuity(cx), |dock, tray| {
                 dock.child(tray)
             })
-            .child(self.render_composer_card(cx))
+            .child(self.render_composer_card(scrolled_up, cx))
             .when(popup_below, |dock| {
                 dock.when_some(self.render_autocomplete_popup(cx), |d, popup| {
                     d.child(div().w_full().pt_2().occlude().child(popup))

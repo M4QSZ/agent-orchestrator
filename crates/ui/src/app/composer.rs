@@ -3,7 +3,11 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_composer_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_composer_card(
+        &self,
+        has_content_behind: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let model = self.current_model();
         let dot = kind_accent(model.kind, is_dark);
@@ -23,7 +27,9 @@ impl AgentCockpitApp {
         let active_palette = crate::theme::current_palette();
         let muted = cx.theme().muted_foreground;
         let hairline = pal.hairline;
-        let card_bg = active_palette.glass_composer_bg();
+        let card_bg_normal = active_palette.glass_composer_bg();
+        let card_bg_scrolled = active_palette.glass_composer_scrolled_bg();
+        let scroll_backdrop_target = if has_content_behind { 1.0_f32 } else { 0.0_f32 };
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
@@ -42,7 +48,6 @@ impl AgentCockpitApp {
             .rounded_smoothing_ios()
             .border_1()
             .border_color(card_border)
-            .bg(card_bg)
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_external_paths(paths, cx);
@@ -937,6 +942,20 @@ impl AgentCockpitApp {
                                 }
                             }),
                     ),
+            )
+            .with_spring(
+                "composer-scroll-backdrop",
+                gpui::SpringAnimation::new(snappy_ui_spring()).to(scroll_backdrop_target),
+                move |card, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    let bg = gpui::Rgba::new(
+                        card_bg_normal.red + (card_bg_scrolled.red - card_bg_normal.red) * k,
+                        card_bg_normal.green + (card_bg_scrolled.green - card_bg_normal.green) * k,
+                        card_bg_normal.blue + (card_bg_scrolled.blue - card_bg_normal.blue) * k,
+                        card_bg_normal.alpha + (card_bg_scrolled.alpha - card_bg_normal.alpha) * k,
+                    );
+                    card.bg(bg)
+                },
             )
     }
 
