@@ -60,6 +60,19 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: top_fade_max, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
         );
+        let has_chat_bottom_fade = self.project_hub_dir.is_none();
+        let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
+        let bottom_fade_max = if pal.glass && !pal.high_contrast {
+            0.55 * bg_solid.alpha
+        } else {
+            0.94 * bg_solid.alpha
+        };
+        let bottom_fade = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_solid }, 1.0),
+        );
+        let header_top_inset = if left_traffic_inset { px(9.) } else { px(0.) };
         let chat_area_w = workspace_w - if self.right_panel_open { right_panel_w } else { 0. };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
         // so scope the floating header strictly to the chat pane and let the right floating card
@@ -82,7 +95,7 @@ impl Render for AgentCockpitApp {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(46.))
+                            .h(px(52.))
                             .bg(top_fade),
                     )
                     // Floating transparent titlebar overlay scoped to the chat column.
@@ -92,6 +105,8 @@ impl Render for AgentCockpitApp {
                             .top_0()
                             .left_0()
                             .right_0()
+                            .pt(header_top_inset)
+                            .window_control_area(gpui::WindowControlArea::Drag)
                             .child(self.render_header(
                                 is_fullscreen,
                                 left_traffic_inset,
@@ -154,11 +169,40 @@ impl Render for AgentCockpitApp {
                     )
                     .child(
                         div()
+                            .relative()
                             .w(px(right_panel_w))
                             .flex_shrink_0()
                             .h_full()
                             .min_h_0()
-                            .child(self.render_right_panel(right_panel_top_pad, cx)),
+                            // Match top & bottom background scrim behind the floating right panel card
+                            // so there is zero vertical color seam between the chat and the side panel.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(52.))
+                                    .bg(top_fade),
+                            )
+                            .when(has_chat_bottom_fade, |col| {
+                                col.child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(bottom_fade_h))
+                                        .bg(bottom_fade),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .size_full()
+                                    .min_h_0()
+                                    .child(self.render_right_panel(right_panel_top_pad, cx)),
+                            ),
                     )
                     .into_any_element()
             } else {
@@ -171,7 +215,7 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(46.))
+                        .h(px(52.))
                         .bg(top_fade),
                 )
                 .child(
@@ -180,6 +224,8 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .left_0()
                         .right_0()
+                        .pt(header_top_inset)
+                        .window_control_area(gpui::WindowControlArea::Drag)
                         .child(self.render_header(
                             is_fullscreen,
                             left_traffic_inset,
@@ -202,16 +248,45 @@ impl Render for AgentCockpitApp {
                 .bg(bg_solid)
                 .child(
                     div()
+                        .relative()
                         .w(px(sidebar_w))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
-                        .pt(px(8.))
-                        .pb(px(8.))
-                        .pl(px(8.))
-                        .pr(px(2.))
                         .overflow_hidden()
-                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
+                        // Match top & bottom background scrim behind the floating left sidebar card
+                        // so the backdrop flows seamlessly edge-to-edge with zero vertical seam.
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(52.))
+                                .bg(top_fade),
+                        )
+                        .when(has_chat_bottom_fade, |col| {
+                            col.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(bottom_fade_h))
+                                    .bg(bottom_fade),
+                            )
+                        })
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .min_h_0()
+                                .pt(px(8.))
+                                .pb(px(8.))
+                                .pl(px(8.))
+                                .pr(px(2.))
+                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
+                        ),
                 )
                 .child(
                     div()

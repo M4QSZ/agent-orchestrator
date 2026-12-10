@@ -69,7 +69,7 @@ impl AgentCockpitApp {
             .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
 
         let left_inset = if !self.sidebar_open && left_traffic_inset {
-            px(76.)
+            px(82.)
         } else if self.sidebar_open {
             px(16.)
         } else {

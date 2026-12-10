@@ -69,14 +69,14 @@ impl AgentCockpitApp {
             .when(!pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
             .overflow_hidden()
             .child(
-                // Top utility row inside the floating card: macOS traffic lights sit on the left,
-                // search + new general chat + collapse sit cleanly on the right.
+                // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)
+                // sit dead-center inside this 36px row, aligned with search + new chat + collapse on the right.
                 h_flex()
                     .id("sidebar-window-header")
                     .w_full()
-                    .h(px(34.))
+                    .h(px(36.))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(68.) } else { px(12.) })
+                    .pl(if left_traffic_inset { px(74.) } else { px(12.) })
                     .pr_2()
                     .gap_1()
                     .items_center()

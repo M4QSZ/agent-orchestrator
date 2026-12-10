@@ -200,6 +200,12 @@ fn main() {
             };
             if let Some(tb) = options.titlebar.as_mut() {
                 tb.title = Some(window_title().into());
+                #[cfg(target_os = "macos")]
+                {
+                    // Place traffic lights cleanly inside the 8px-inset floating sidebar card
+                    // (centered vertically with the 36px top utility row at y=27px).
+                    tb.traffic_light_position = Some(gpui::point(px(20.0), px(21.0)));
+                }
             }
 
             gpui_kit::open_window(options, cx, |window, cx| {
