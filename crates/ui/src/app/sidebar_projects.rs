@@ -533,6 +533,7 @@ impl AgentCockpitApp {
                                         .flex_shrink_0()
                                         .text_size(px(9.5))
                                         .text_color(gpui::Hsla { alpha: 0.55, ..muted })
+                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .child(format!("{proj_count}")),
                                 )
                             }),
@@ -898,6 +899,7 @@ impl AgentCockpitApp {
                                         .h(px(12.))
                                         .items_center()
                                         .gap(px(1.5))
+                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .with_animation(
                                             ("sb-folder-eq", f_ix),
                                             Animation::new(Duration::from_millis(1100))
@@ -924,7 +926,8 @@ impl AgentCockpitApp {
                                         .flex_shrink_0()
                                         .size(px(5.))
                                         .rounded_full()
-                                        .bg(err_dot_col),
+                                        .bg(err_dot_col)
+                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0)),
                                 )
                             })
                             .when(!is_expanded && unread_ready > 0, |r| {
@@ -938,6 +941,7 @@ impl AgentCockpitApp {
                                         .text_size(px(9.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(unread_pill_fg)
+                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .child(unread_ready.to_string()),
                                 )
                             }),

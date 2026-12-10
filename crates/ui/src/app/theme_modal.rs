@@ -436,95 +436,339 @@ impl AgentCockpitApp {
                     ),
             )
             .when(glass_now, |col| {
+                let frac = ((f32::from(glass_pct) - 65.0) / 30.0).clamp(0.0, 1.0);
+                let stage_label = if glass_pct <= 73 {
+                    crate::i18n::tr(lang, "Clear", "Claro")
+                } else if glass_pct >= 87 {
+                    crate::i18n::tr(lang, "Tinted", "Tintado")
+                } else {
+                    crate::i18n::tr(lang, "Balanced", "Equilibrado")
+                };
+                let track_inactive = gpui::Hsla { alpha: 0.24, ..muted };
+                let tick_col = gpui::Hsla { alpha: 0.42, ..muted };
+                let thumb_bg = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 0.96, 0.95)
+                } else {
+                    gpui::hsla(0.0, 0.0, 1.0, 0.98)
+                };
+                let thumb_border = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 1.0, 0.35)
+                } else {
+                    gpui::hsla(0.0, 0.0, 0.0, 0.16)
+                };
+                let icon_outline = gpui::Hsla { alpha: 0.78, ..fg };
+                let icon_tinted_fill = gpui::Hsla { alpha: 0.72, ..fg };
+                let icon_clear_fill = gpui::Hsla { alpha: 0.14, ..fg };
+
                 col.child(
-                    h_flex()
+                    v_flex()
                         .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
                         .gap_2()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(10.))
+                        .px_3p5()
+                        .py_2p5()
+                        .rounded(px(14.))
                         .bg(cx.theme().secondary)
                         .border_1()
                         .border_color(pal.hairline)
                         .child(
-                            v_flex()
-                                .gap_0p5()
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
                                 .child(
                                     div()
                                         .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child("Liquid Glass"),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_full()
+                                        .bg(pal.pill_bg)
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .text_size(px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(fg)
-                                        .child(crate::i18n::tr(
-                                            lang,
-                                            "Glass opacity",
-                                            "Opacidad del vidrio",
-                                        )),
-                                )
-                                .when(glass_paused_by_game, |v| {
-                                    v.child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(pal.warn)
-                                            .child(crate::i18n::tr(
-                                                lang,
-                                                "Paused automatically while Game Mode is ON to save GPU/DWM.",
-                                                "Pausado automáticamente mientras Modo Juego está activo para ahorrar GPU/DWM.",
-                                            )),
-                                    )
-                                }),
+                                        .child(format!("{stage_label} · {glass_pct}%")),
+                                ),
                         )
+                        // Apple-style Liquid Glass slider pill: Clear <-> Tinted
                         .child(
                             h_flex()
+                                .w_full()
+                                .h(px(38.))
+                                .px_3()
+                                .gap_3()
                                 .items_center()
-                                .gap_1p5()
-                                .children(
-                                    [
-                                        (68u8, "68%"),
-                                        (75u8, "75%"),
-                                        (82u8, "82%"),
-                                        (90u8, "90%"),
-                                    ]
-                                    .into_iter()
-                                    .map(|(pct, label)| {
-                                        let active = glass_pct == pct;
-                                        h_flex()
-                                            .id(("theme-glass-pct", pct as usize))
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded(px(8.))
-                                            .cursor_pointer()
-                                            .bg(if active { pal.pill_active_bg } else { pal.pill_bg })
-                                            .border_1()
-                                            .border_color(if active {
-                                                cx.theme().primary
-                                            } else {
-                                                gpui::rgb_to_hsla(pal.hairline)
-                                            })
-                                            .text_size(px(11.))
-                                            .font_weight(if active {
-                                                gpui::FontWeight::SEMIBOLD
-                                            } else {
-                                                gpui::FontWeight::NORMAL
-                                            })
-                                            .text_color(if active { fg } else { muted })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.set_theme_full(
-                                                    this.theme_preset,
-                                                    this.theme_monochrome_accent,
-                                                    this.theme_high_contrast,
-                                                    true,
-                                                    pct,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(label)
-                                    }),
+                                .rounded_full()
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                // Left button: Clear (65%)
+                                .child(
+                                    h_flex()
+                                        .id("theme-glass-clear-btn")
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::tr(lang, "Clear (65%)", "Claro (65%)").into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_theme_full(
+                                                this.theme_preset,
+                                                this.theme_monochrome_accent,
+                                                this.theme_high_contrast,
+                                                true,
+                                                65,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .w(px(17.))
+                                                .h(px(15.))
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(0.))
+                                                        .top(px(0.))
+                                                        .w(px(11.))
+                                                        .h(px(10.))
+                                                        .rounded(px(3.))
+                                                        .border_1()
+                                                        .border_color(icon_outline),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(5.))
+                                                        .top(px(4.))
+                                                        .w(px(11.))
+                                                        .h(px(10.))
+                                                        .rounded(px(3.))
+                                                        .bg(icon_clear_fill)
+                                                        .border_1()
+                                                        .border_color(icon_outline),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(if glass_pct <= 73 { fg } else { muted })
+                                                .child(crate::i18n::tr(lang, "Clear", "Claro")),
+                                        ),
+                                )
+                                // Center interactive track (click or drag smoothly 65%..=95%)
+                                .child(
+                                    div()
+                                        .id("theme-glass-slider-track")
+                                        .relative()
+                                        .flex_1()
+                                        .h(px(28.))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        // Track rail + active fill + tick marks
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .w_full()
+                                                .h(px(5.))
+                                                .mx(px(14.))
+                                                .rounded_full()
+                                                .bg(track_inactive)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(gpui::relative(frac))
+                                                        .rounded_full()
+                                                        .bg(cx.theme().primary),
+                                                ),
+                                        )
+                                        // Subtle tick dots below the rail
+                                        .child(
+                                            h_flex()
+                                                .absolute()
+                                                .left(px(14.))
+                                                .right(px(14.))
+                                                .bottom(px(2.))
+                                                .justify_between()
+                                                .items_center()
+                                                .children((0..3).map(|_| {
+                                                    div()
+                                                        .size(px(3.))
+                                                        .rounded_full()
+                                                        .bg(tick_col)
+                                                })),
+                                        )
+                                        // Glossy pill thumb positioned along the padded rail
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(14.))
+                                                .right(px(14.))
+                                                .top_0()
+                                                .bottom_0()
+                                                .flex()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(gpui::relative(frac))
+                                                        .ml(px(-15.))
+                                                        .w(px(30.))
+                                                        .h(px(18.))
+                                                        .rounded_full()
+                                                        .bg(thumb_bg)
+                                                        .border_1()
+                                                        .border_color(thumb_border),
+                                                ),
+                                        )
+                                        // 31 fine hit-segments (65..=95) for instant click & smooth drag
+                                        .child(
+                                            h_flex()
+                                                .absolute()
+                                                .inset_0()
+                                                .children((65u8..=95u8).map(|pct| {
+                                                    div()
+                                                        .id(("theme-glass-seg", pct as usize))
+                                                        .flex_1()
+                                                        .h_full()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |this, _, window, cx| {
+                                                                if this.theme_glass_opacity_pct != pct {
+                                                                    this.set_theme_full(
+                                                                        this.theme_preset,
+                                                                        this.theme_monochrome_accent,
+                                                                        this.theme_high_contrast,
+                                                                        true,
+                                                                        pct,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                }
+                                                            }),
+                                                        )
+                                                        .on_mouse_move(cx.listener(
+                                                            move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                                                                if ev.pressed_button == Some(MouseButton::Left)
+                                                                    && this.theme_glass_opacity_pct != pct
+                                                                {
+                                                                    this.set_theme_full(
+                                                                        this.theme_preset,
+                                                                        this.theme_monochrome_accent,
+                                                                        this.theme_high_contrast,
+                                                                        true,
+                                                                        pct,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                }
+                                                            },
+                                                        ))
+                                                })),
+                                        ),
+                                )
+                                // Right button: Tinted (95%)
+                                .child(
+                                    h_flex()
+                                        .id("theme-glass-tinted-btn")
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::tr(lang, "Tinted (95%)", "Tintado (95%)").into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.set_theme_full(
+                                                this.theme_preset,
+                                                this.theme_monochrome_accent,
+                                                this.theme_high_contrast,
+                                                true,
+                                                95,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(if glass_pct >= 87 { fg } else { muted })
+                                                .child(crate::i18n::tr(lang, "Tinted", "Tintado")),
+                                        )
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .w(px(17.))
+                                                .h(px(15.))
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(0.))
+                                                        .top(px(0.))
+                                                        .w(px(11.))
+                                                        .h(px(10.))
+                                                        .rounded(px(3.))
+                                                        .border_1()
+                                                        .border_color(icon_outline),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(5.))
+                                                        .top(px(4.))
+                                                        .w(px(11.))
+                                                        .h(px(10.))
+                                                        .rounded(px(3.))
+                                                        .bg(icon_tinted_fill)
+                                                        .border_1()
+                                                        .border_color(icon_outline),
+                                                ),
+                                        ),
                                 ),
-                        ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .child(crate::i18n::tr(
+                                    lang,
+                                    "Clear is more transparent and tinted increases opacity, adding contrast to content and controls.",
+                                    "Claro es más transparente y tintado aumenta la opacidad, añadiendo contraste al contenido y controles.",
+                                )),
+                        )
+                        .when(glass_paused_by_game, |v| {
+                            v.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(pal.warn)
+                                    .child(crate::i18n::tr(
+                                        lang,
+                                        "Paused automatically while Game Mode is ON to save GPU/DWM.",
+                                        "Pausado automáticamente mientras Modo Juego está activo para ahorrar GPU/DWM.",
+                                    )),
+                            )
+                        }),
                 )
             })
             .children(section_els)

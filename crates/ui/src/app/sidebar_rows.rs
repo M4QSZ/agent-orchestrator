@@ -335,7 +335,8 @@ impl AgentCockpitApp {
                                         .flex_shrink_0()
                                         .size(px(5.5))
                                         .rounded_full()
-                                        .bg(ready_dot_col),
+                                        .bg(ready_dot_col)
+                                        .group_hover(row_grp.clone(), |s| s.opacity(0.0)),
                                 )
                             })
                             .when(is_running && !is_renaming, |row| {
@@ -346,6 +347,7 @@ impl AgentCockpitApp {
                                         .h(px(12.))
                                         .items_center()
                                         .gap(px(1.5))
+                                        .group_hover(row_grp.clone(), |s| s.opacity(0.0))
                                         .with_animation(
                                             ("sb-eq", row_id_key),
                                             Animation::new(Duration::from_millis(1100))
