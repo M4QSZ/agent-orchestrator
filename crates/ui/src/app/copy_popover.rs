@@ -138,7 +138,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                                         .gap_2()
                                         .px_2p5()
                                         .py_2()
-                                        .rounded(px(10.))
+                                        .rounded(crate::theme::radius::control())
                                         .border_1()
                                         .border_color(pal.hairline)
                                         .bg(card_bg)

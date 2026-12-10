@@ -26,7 +26,7 @@ impl AgentCockpitApp {
                 .items_center()
                 .px_2()
                 .py_1()
-                .rounded_md()
+                .rounded(crate::theme::radius::compact())
                 .cursor_pointer()
                 .when(active, |d| d.bg(accent))
                 .when(!active, |d| d.hover(move |s| s.bg(hover_bg)))

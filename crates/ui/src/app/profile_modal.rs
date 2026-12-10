@@ -489,7 +489,7 @@ impl AgentCockpitApp {
                                 let accent = kind_accent(kind, is_dark);
                                 h_flex()
                                     .p_3()
-                                    .rounded(px(11.))
+                                    .rounded(crate::theme::radius::control())
                                     .bg(modal_surface_bg(is_dark))
                                     .border_1()
                                     .border_color(if logged {
@@ -509,7 +509,7 @@ impl AgentCockpitApp {
                                             .child(
                                                 div()
                                                     .size(px(30.))
-                                                    .rounded(px(8.))
+                                                    .rounded(crate::theme::radius::control())
                                                     .bg(pal.pill_bg)
                                                     .border_1()
                                                     .border_color(pal.hairline)
@@ -611,7 +611,7 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .px_2()
                                     .py_2()
-                                    .rounded(px(10.))
+                                    .rounded(crate::theme::radius::control())
                                     .bg(pal.pill_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
@@ -677,7 +677,7 @@ impl AgentCockpitApp {
                                                 .w_full()
                                                 .px_2p5()
                                                 .py(px(7.5))
-                                                .rounded(px(8.))
+                                                .rounded(crate::theme::radius::control())
                                                 .items_center()
                                                 .justify_between()
                                                 .gap_2()

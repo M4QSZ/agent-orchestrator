@@ -130,13 +130,14 @@ pub(in crate::app) fn menu_pill_badge(
         .child(text.into())
 }
 
-/// Unified elevated rounded-16px menu surface for all Cockpit popovers (matches Tahoe floating cards).
+/// Unified elevated rounded-14px menu surface for all Cockpit popovers (concentric with 18px Tahoe panels).
 pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Popover {
     let pal = floating_palette(is_dark);
     popover
         .offset(px(6.))
-        .p(px(6.))
-        .rounded(px(16.))
+        .p(px(5.))
+        .rounded(crate::theme::radius::surface())
+        .rounded_smoothing_ios()
         .bg(pal.menu_bg)
         .border_1()
         .border_color(pal.border)

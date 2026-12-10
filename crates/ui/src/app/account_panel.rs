@@ -113,7 +113,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_1p5()
-                                    .rounded_xl()
+                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -197,7 +197,7 @@ impl AgentCockpitApp {
                                     ),
                             )
                             .when(estimate.score > 0, |column| {
-                                column.child(v_flex().p_2p5().gap_1().rounded_xl().border_1().border_color(rp_card_border).bg(rp_card_bg)
+                                column.child(v_flex().p_2p5().gap_1().rounded(crate::theme::radius::surface()).rounded_smoothing_ios().border_1().border_color(rp_card_border).bg(rp_card_bg)
                                     .child(metric_row(crate::i18n::t("Estimated complexity", "Complejidad estimada"), format!("{}/100", estimate.score), muted))
                                     .child(div().h(px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
                                         .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
@@ -206,7 +206,7 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .p_2p5()
-                                    .rounded_xl()
+                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -217,7 +217,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_2()
-                                    .rounded_xl()
+                                    .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                     .border_1()
                                     .border_color(rp_card_border)
                                     .bg(rp_card_bg)
@@ -258,7 +258,7 @@ impl AgentCockpitApp {
                                         col.child(
                                             div()
                                                 .p_1p5()
-                                                .rounded_md()
+                                                .rounded(crate::theme::radius::compact())
                                                 .bg(cx.theme().sidebar)
                                                 .text_size(px(11.))
                                                 .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
@@ -277,7 +277,7 @@ impl AgentCockpitApp {
                                     v_flex()
                                         .px_2p5()
                                         .py_1p5()
-                                        .rounded_xl()
+                                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                         .border_1()
                                         .border_color(rp_card_border)
                                         .bg(rp_card_bg)

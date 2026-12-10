@@ -207,7 +207,7 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_1()
-                                    .rounded_lg()
+                                    .rounded(crate::theme::radius::control())
                                     .border_1()
                                     .border_color(border)
                                     .bg(if is_user { cx.theme().accent } else { cx.theme().sidebar })

@@ -77,7 +77,7 @@ impl AgentCockpitApp {
             .items_center()
             .justify_between()
             .p_2p5()
-            .rounded_lg()
+            .rounded(crate::theme::radius::control())
             .bg(cx.theme().sidebar)
             .child(
                 h_flex()
@@ -202,7 +202,7 @@ impl AgentCockpitApp {
             .overflow_y_scroll()
             .gap_1()
             .p_1p5()
-            .rounded_lg()
+            .rounded(crate::theme::radius::control())
             .border_1()
             .border_color(cx.theme().border)
             .child(
@@ -260,7 +260,7 @@ impl AgentCockpitApp {
                             .id(element_key("peer-thread", &thread.id))
                             .px_2()
                             .py_1p5()
-                            .rounded_md()
+                            .rounded(crate::theme::radius::compact())
                             .cursor_pointer()
                             .when(is_sel, |d| d.bg(cx.theme().accent))
                             .when(!is_sel, |d| d.hover(|s| s.bg(cx.theme().muted)))
@@ -328,7 +328,7 @@ impl AgentCockpitApp {
             .overflow_y_scroll()
             .gap_2()
             .p_2()
-            .rounded_lg()
+            .rounded(crate::theme::radius::control())
             .border_1()
             .border_color(cx.theme().border)
             .when(current.is_none(), |col| {
@@ -363,7 +363,7 @@ impl AgentCockpitApp {
                             .max_w(px(560.))
                             .px_3()
                             .py_2()
-                            .rounded_lg()
+                            .rounded(crate::theme::radius::control())
                             .border_1()
                             .border_color(cx.theme().border)
                             .bg(if turn.user {
@@ -473,7 +473,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .p_1()
-                    .rounded_lg()
+                    .rounded(crate::theme::radius::control())
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(Textarea::new(&self.peers.prompt_input).appearance(false)),

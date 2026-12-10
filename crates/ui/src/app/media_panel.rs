@@ -346,7 +346,7 @@ impl AgentCockpitApp {
                                 div()
                                     .px_1p5()
                                     .py(px(1.))
-                                    .rounded_md()
+                                    .rounded(crate::theme::radius::compact())
                                     .bg(badge_bg)
                                     .text_size(px(10.))
                                     .text_color(muted)
@@ -419,7 +419,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .p_4()
-                                .rounded_xl()
+                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                 .border_1()
                                 .border_color(border)
                                 .bg(card_bg)
@@ -446,7 +446,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .p_4()
-                                .rounded_xl()
+                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                 .border_1()
                                 .border_color(border)
                                 .bg(card_bg)
@@ -498,7 +498,7 @@ impl AgentCockpitApp {
                                 .w_full()
                                 .p_2()
                                 .gap_2()
-                                .rounded_xl()
+                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                 .border_1()
                                 .border_color(if is_fav { star_gold_border } else { border })
                                 .bg(card_bg)
@@ -506,7 +506,7 @@ impl AgentCockpitApp {
                                     div()
                                         .id("media-preview-main")
                                         .w_full()
-                                        .rounded_lg()
+                                        .rounded(crate::theme::radius::control())
                                         .overflow_hidden()
                                         .cursor_pointer()
                                         .tooltip(|window, cx| {
@@ -527,7 +527,7 @@ impl AgentCockpitApp {
                                             gpui::img(meta.path.clone())
                                                 .w_full()
                                                 .max_h(px(320.))
-                                                .rounded_lg(),
+                                                .rounded(crate::theme::radius::control()),
                                         ),
                                 )
                                 .child(
@@ -554,7 +554,7 @@ impl AgentCockpitApp {
                                                         .flex_shrink_0()
                                                         .px_1p5()
                                                         .py(px(1.))
-                                                        .rounded_md()
+                                                        .rounded(crate::theme::radius::compact())
                                                         .bg(badge_bg)
                                                         .text_size(px(10.))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
@@ -727,7 +727,7 @@ impl AgentCockpitApp {
                                                 .w(px(124.))
                                                 .p_1()
                                                 .gap_1()
-                                                .rounded_lg()
+                                                .rounded(crate::theme::radius::control())
                                                 .border_1()
                                                 .border_color(if is_sel {
                                                     cx.theme().primary
@@ -748,7 +748,7 @@ impl AgentCockpitApp {
                                                     gpui::img(item.path)
                                                         .w_full()
                                                         .h(px(74.))
-                                                        .rounded_md(),
+                                                        .rounded(crate::theme::radius::compact()),
                                                 )
                                                 .child(
                                                     h_flex()

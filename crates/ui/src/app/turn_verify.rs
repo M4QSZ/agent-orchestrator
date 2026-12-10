@@ -492,7 +492,7 @@ impl AgentCockpitApp {
     /// wrap-safe `markdown_table` block renderer so headers and right-hand prose never clip).
     pub(in crate::app) fn markdown_view_style(is_dark: bool) -> TextViewStyle {
         let table = gpui::StyleRefinement::default()
-            .rounded(px(10.))
+            .rounded(crate::theme::radius::control())
             .bg(if is_dark { rgb(0x16171d) } else { rgb(0xffffff) })
             .border_color(if is_dark { rgba(0xffffff1c) } else { rgba(0x00000016) });
 

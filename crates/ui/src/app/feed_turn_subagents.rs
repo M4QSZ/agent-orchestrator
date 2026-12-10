@@ -144,7 +144,7 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .when(has_body, |card| {
-                card.rounded_xl()
+                card.rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                     .border_1()
                     .border_color(pal.border)
                     .bg(cx.theme().sidebar)
@@ -156,9 +156,9 @@ impl AgentCockpitApp {
                     .w_full()
                     .px(if has_body { px(12.) } else { px(10.) })
                     .py(if has_body { px(8.) } else { px(5.5) })
-                    .when(has_body, |h| h.rounded_tl(px(11.)).rounded_tr(px(11.)))
+                    .when(has_body, |h| h.rounded_tl(crate::theme::radius::surface_inner()).rounded_tr(crate::theme::radius::surface_inner()))
                     .when(!has_body, |h| {
-                        h.rounded(px(9.))
+                        h.rounded(crate::theme::radius::control())
                             .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
                     })
                     .items_center()
@@ -269,7 +269,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .px_1()
                                         .py(px(1.))
-                                        .rounded_md()
+                                        .rounded(crate::theme::radius::compact())
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(header_hover).text_color(fg))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -404,7 +404,7 @@ impl AgentCockpitApp {
                                         .w_full()
                                         .px_2()
                                         .py(px(4.5))
-                                        .rounded_lg()
+                                        .rounded(crate::theme::radius::control())
                                         .items_center()
                                         .justify_between()
                                         .gap_2()

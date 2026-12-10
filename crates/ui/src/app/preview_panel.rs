@@ -886,7 +886,7 @@ impl AgentCockpitApp {
                     .gap_0p5()
                     .px_2()
                     .py(px(3.))
-                    .rounded_md()
+                    .rounded(crate::theme::radius::compact())
                     .border_1()
                     .border_color(if is_active { border } else { hairline })
                     .bg(if is_active {
@@ -1099,7 +1099,7 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_h(px(240.))
                     .w_full()
-                    .rounded_lg()
+                    .rounded(crate::theme::radius::control())
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
@@ -1455,7 +1455,7 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_h(px(260.))
                     .w_full()
-                    .rounded_lg()
+                    .rounded(crate::theme::radius::control())
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
@@ -1619,7 +1619,7 @@ impl AgentCockpitApp {
                                 .w_full()
                                 .gap_2()
                                 .p_2()
-                                .rounded_lg()
+                                .rounded(crate::theme::radius::control())
                                 .border_1()
                                 .border_color(border)
                                 .bg(cx.theme().background)
@@ -1676,7 +1676,7 @@ impl AgentCockpitApp {
                                         .w_full()
                                         .max_h(px(360.))
                                         .object_fit(gpui::ObjectFit::Contain)
-                                        .rounded_md(),
+                                        .rounded(crate::theme::radius::compact()),
                                 ),
                         )
                     })
@@ -1698,7 +1698,7 @@ impl AgentCockpitApp {
                                 list.child(
                                     div()
                                         .p_3()
-                                        .rounded_lg()
+                                        .rounded(crate::theme::radius::control())
                                         .border_1()
                                         .border_color(hairline)
                                         .text_xs()
@@ -1738,7 +1738,7 @@ impl AgentCockpitApp {
             .w_full()
             .px_2p5()
             .py_2()
-            .rounded_lg()
+            .rounded(crate::theme::radius::control())
             .border_1()
             .border_color(border)
             .bg(cx.theme().secondary)

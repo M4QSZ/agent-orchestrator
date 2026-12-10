@@ -23,6 +23,65 @@ pub(crate) const MONO_FONT: &str = "Menlo";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) const MONO_FONT: &str = "DejaVu Sans Mono";
 
+/// Escala concéntrica unificada de esquinas derivada del marco de 26pt de macOS Tahoe.
+/// Cada nivel resta el margen/padding contenedor (`26 → 18 → 14 → 10 → 6`) para lograr
+/// geometría visual 100% cohesiva en paneles, modales, popovers, tarjetas y controles.
+#[allow(dead_code)]
+pub(crate) mod radius {
+    use gpui::{Pixels, px};
+
+    /// Paneles flotantes principales con margen de 8px dentro de la ventana de 26pt:
+    /// sidebar, panel derecho, modales flotantes, drawer de worktree y compositores.
+    pub(crate) const PANEL: f32 = 18.0;
+    /// Encabezado interno recortado dentro de un `PANEL` con borde de 1px (`PANEL - 1`).
+    pub(crate) const PANEL_INNER: f32 = 17.0;
+    /// Superficies elevadas secundarias, popovers, burbujas, hover cards y tarjetas de sección (`18 - 4`).
+    pub(crate) const SURFACE: f32 = 14.0;
+    /// Encabezado/pie interno recortado dentro de una `SURFACE` con borde de 1px (`SURFACE - 1`).
+    pub(crate) const SURFACE_INNER: f32 = 13.0;
+    /// Controles, filas de menú/sidebar, inputs, tiles anidados y tooltips simples (`18 - 8` y `14 - 4`).
+    pub(crate) const CONTROL: f32 = 10.0;
+    /// Encabezado/pie interno recortado dentro de un `CONTROL` con borde de 1px (`CONTROL - 1`).
+    pub(crate) const CONTROL_INNER: f32 = 9.0;
+    /// Bloques compactos, código inline, chips pequeños y botones densos (`10 - 4`).
+    pub(crate) const COMPACT: f32 = 6.0;
+    /// Insignias micro, barras y miniaturas de vista previa.
+    pub(crate) const MICRO: f32 = 4.0;
+
+    #[inline]
+    pub(crate) fn panel() -> Pixels {
+        px(PANEL)
+    }
+    #[inline]
+    pub(crate) fn panel_inner() -> Pixels {
+        px(PANEL_INNER)
+    }
+    #[inline]
+    pub(crate) fn surface() -> Pixels {
+        px(SURFACE)
+    }
+    #[inline]
+    pub(crate) fn surface_inner() -> Pixels {
+        px(SURFACE_INNER)
+    }
+    #[inline]
+    pub(crate) fn control() -> Pixels {
+        px(CONTROL)
+    }
+    #[inline]
+    pub(crate) fn control_inner() -> Pixels {
+        px(CONTROL_INNER)
+    }
+    #[inline]
+    pub(crate) fn compact() -> Pixels {
+        px(COMPACT)
+    }
+    #[inline]
+    pub(crate) fn micro() -> Pixels {
+        px(MICRO)
+    }
+}
+
 pub(crate) use apply::{
     ActivePalette, DEFAULT_GLASS_OPACITY_PCT, apply_codex_dark_theme, apply_theme_preset_full,
     clamp_glass_opacity_pct, current_palette, hex_hsla, hex_rgba, rgba_with_alpha,

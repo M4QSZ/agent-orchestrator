@@ -435,9 +435,12 @@ pub fn render_cockpit_table(
         .w_full()
         .min_w_0()
         .items_stretch()
-        .rounded_tl(px(9.))
-        .rounded_tr(px(9.))
-        .when(row_count == 0, |r| r.rounded_bl(px(9.)).rounded_br(px(9.)))
+        .rounded_tl(crate::theme::radius::control_inner())
+        .rounded_tr(crate::theme::radius::control_inner())
+        .when(row_count == 0, |r| {
+            r.rounded_bl(crate::theme::radius::control_inner())
+                .rounded_br(crate::theme::radius::control_inner())
+        })
         .bg(head_bg)
         .border_b_1()
         .border_color(outer_border)
@@ -465,7 +468,10 @@ pub fn render_cockpit_table(
             .w_full()
             .min_w_0()
             .items_stretch()
-            .when(is_last, |r| r.rounded_bl(px(9.)).rounded_br(px(9.)))
+            .when(is_last, |r| {
+                r.rounded_bl(crate::theme::radius::control_inner())
+                    .rounded_br(crate::theme::radius::control_inner())
+            })
             .when(is_odd, |r| r.bg(zebra_bg))
             .when(!is_last, |r| r.border_b_1().border_color(inner_border))
             .children((0..col_count).map(|ix| {
@@ -499,7 +505,7 @@ pub fn render_cockpit_table(
                 .id(copy_key.clone())
                 .w_full()
                 .min_w_0()
-                .rounded(px(10.))
+                .rounded(crate::theme::radius::control())
                 .bg(card_bg)
                 .border_1()
                 .border_color(outer_border)
@@ -510,7 +516,7 @@ pub fn render_cockpit_table(
         .child(
             h_flex().w_full().justify_end().child(
                 div()
-                    .rounded_md()
+                    .rounded(crate::theme::radius::compact())
                     .bg(cx.theme().popover)
                     .border_1()
                     .border_color(cx.theme().border)

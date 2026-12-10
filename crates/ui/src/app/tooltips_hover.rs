@@ -78,7 +78,8 @@ pub(in crate::app) fn make_wrapped_tooltip(
                 }
             }))
     })
-    .rounded(px(12.))
+    .rounded(crate::theme::radius::control())
+    .rounded_smoothing_ios()
     .px_3()
     .py_2()
     .bg(pal.menu_bg)
@@ -387,7 +388,8 @@ pub(in crate::app) fn make_model_hover_card(
                     }),
             )
     })
-    .rounded(px(14.))
+    .rounded(crate::theme::radius::surface())
+    .rounded_smoothing_ios()
     .p(px(4.))
     .bg(pal_shell.menu_bg)
     .border_1()

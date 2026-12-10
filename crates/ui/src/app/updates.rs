@@ -267,7 +267,7 @@ impl AgentCockpitApp {
             .w_full()
             .gap_2()
             .p_3()
-            .rounded(px(12.))
+            .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
             .bg(cx.theme().secondary)
             .border_1()
             .border_color(crate::theme::current_palette().border)

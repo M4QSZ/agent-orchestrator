@@ -220,7 +220,7 @@ impl AgentCockpitApp {
             .pr_1p5()
             .py(px(3.5))
             .gap_1()
-            .rounded(px(6.))
+            .rounded(crate::theme::radius::compact())
             .bg(row_bg)
             .items_center()
             .cursor_pointer()
@@ -252,7 +252,7 @@ impl AgentCockpitApp {
                     .justify_center()
                     .flex_shrink_0()
                     .when(is_dir && !flat_mode, |d| {
-                        d.rounded_sm()
+                        d.rounded(crate::theme::radius::micro())
                             .hover(move |s| s.bg(badge_bg))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -317,7 +317,7 @@ impl AgentCockpitApp {
                     div()
                         .id(("fs-node-eye", row_ix))
                         .p(px(2.))
-                        .rounded_sm()
+                        .rounded(crate::theme::radius::micro())
                         .flex_shrink_0()
                         .hover(move |s| s.bg(badge_bg))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -422,7 +422,7 @@ impl AgentCockpitApp {
                     .max_h(px(172.))
                     .overflow_y_scroll()
                     .p_2()
-                    .rounded(px(8.))
+                    .rounded(crate::theme::radius::control())
                     .bg(code_bg)
                     .border_1()
                     .border_color(pal.hairline)

@@ -271,7 +271,7 @@ impl AgentCockpitApp {
                                                     .code_block_actions(|block, _, cx| {
                                                         let code = block.code();
                                                         div()
-                                                            .rounded_md()
+                                                            .rounded(crate::theme::radius::compact())
                                                             .bg(cx.theme().popover)
                                                             .border_1()
                                                             .border_color(cx.theme().border)
@@ -319,7 +319,7 @@ impl AgentCockpitApp {
                                                 .gap_y_1()
                                                 .px_2()
                                                 .py_1p5()
-                                                .rounded_md()
+                                                .rounded(crate::theme::radius::compact())
                                                 .border_1()
                                                 .border_color(palette.hairline)
                                                 .bg(palette.glass_card_bg())
@@ -407,7 +407,7 @@ impl AgentCockpitApp {
                                                     .w(px(210.))
                                                     .p_1p5()
                                                     .gap_1()
-                                                    .rounded_lg()
+                                                    .rounded(crate::theme::radius::control())
                                                     .border_1()
                                                     .border_color(if is_fav {
                                                         star_gold_border
@@ -422,7 +422,7 @@ impl AgentCockpitApp {
                                                             .id(("assistant-img-open", turn.id * 100 + ix))
                                                             .w_full()
                                                             .cursor_pointer()
-                                                            .rounded_md()
+                                                            .rounded(crate::theme::radius::compact())
                                                             .overflow_hidden()
                                                             .tooltip(|window, cx| {
                                                                 make_wrapped_tooltip(
@@ -442,7 +442,7 @@ impl AgentCockpitApp {
                                                                 gpui::img(path)
                                                                     .w_full()
                                                                     .h(px(116.))
-                                                                    .rounded_md(),
+                                                                    .rounded(crate::theme::radius::compact()),
                                                             ),
                                                     )
                                                     .child(

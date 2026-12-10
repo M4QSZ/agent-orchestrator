@@ -88,7 +88,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             .w_full()
                                             .px_2p5()
                                             .py(px(6.5))
-                                            .rounded(px(9.))
+                                            .rounded(crate::theme::radius::control())
                                             .cursor_pointer()
                                             .when(is_on, |d| d.bg(pal.row_active))
                                             .hover(move |s| s.bg(row_hover))

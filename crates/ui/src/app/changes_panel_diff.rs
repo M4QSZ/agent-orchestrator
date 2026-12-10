@@ -185,7 +185,7 @@ impl AgentCockpitApp {
                                                 .items_center()
                                                 .gap_1()
                                                 .px_1()
-                                                .rounded_sm()
+                                                .rounded(crate::theme::radius::micro())
                                                 .when_some(row_bg, |r, bg| r.bg(bg))
                                                 .when(line_no.is_some(), |r| {
                                                     r.cursor_pointer().hover(|s| s.bg(card_bg))
@@ -229,7 +229,7 @@ impl AgentCockpitApp {
                                                         div()
                                                             .flex_shrink_0()
                                                             .px_1()
-                                                            .rounded_sm()
+                                                            .rounded(crate::theme::radius::micro())
                                                             .bg(cx.theme().primary)
                                                             .text_size(px(9.))
                                                             .font_weight(gpui::FontWeight::BOLD)
@@ -374,7 +374,7 @@ impl AgentCockpitApp {
                                                         .flex_1()
                                                         .min_w_0()
                                                         .px_1()
-                                                        .rounded_sm()
+                                                        .rounded(crate::theme::radius::micro())
                                                         .when(left.as_ref().is_some_and(|(_, _, k)| *k == 2), |d| d.bg(del_bg))
                                                 .child(match left {
                                                     Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_left, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
@@ -387,7 +387,7 @@ impl AgentCockpitApp {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .px_1()
-                                                .rounded_sm()
+                                                .rounded(crate::theme::radius::micro())
                                                 .when(right.as_ref().is_some_and(|(_, _, k)| *k == 1), |d| d.bg(add_bg))
                                                 .child(match right {
                                                     Some((_, t, k)) => render_syntax_diff_line(&sel_for_lines, &t, k, &mut hl_right, is_dark, hc_mode, add_col, del_col, hunk_col, base_fg, muted, 10.0),
@@ -405,7 +405,7 @@ impl AgentCockpitApp {
                                                 .mt_2()
                                                 .p_2()
                                                 .gap_1p5()
-                                                .rounded_lg()
+                                                .rounded(crate::theme::radius::control())
                                                 .border_1()
                                                 .border_color(cx.theme().primary)
                                                 .bg(cx.theme().sidebar)
@@ -472,7 +472,7 @@ impl AgentCockpitApp {
                                                 .mt_2()
                                                 .p_2()
                                                 .gap_1()
-                                                .rounded_lg()
+                                                .rounded(crate::theme::radius::control())
                                                 .border_1()
                                                 .border_color(border)
                                                 .bg(card_bg)

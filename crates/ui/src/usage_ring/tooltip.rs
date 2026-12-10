@@ -244,7 +244,8 @@ pub fn tooltip(
                     }),
             )
     })
-    .rounded(px(14.))
+    .rounded(crate::theme::radius::surface())
+    .rounded_smoothing_ios()
     .p(px(4.))
     .bg(shell_bg)
     .border_1()

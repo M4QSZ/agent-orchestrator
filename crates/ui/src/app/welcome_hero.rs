@@ -195,7 +195,7 @@ impl AgentCockpitApp {
                                 .min_w(px(290.))
                                 .px_3p5()
                                 .py_3()
-                                .rounded_xl()
+                                .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                 .cursor_pointer()
                                 .border_1()
                                 .border_color(card_border)

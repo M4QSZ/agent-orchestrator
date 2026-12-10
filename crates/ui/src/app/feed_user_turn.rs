@@ -93,7 +93,8 @@ impl AgentCockpitApp {
                                                 .px_4()
                                                 .py_2p5()
                                                 .gap_2()
-                                                .rounded_2xl()
+                                                .rounded(crate::theme::radius::surface())
+                                                .rounded_smoothing_ios()
                                                 .border_1()
                                                 .border_color(bubble_border)
                                                 .bg(bubble_bg)
@@ -128,7 +129,7 @@ impl AgentCockpitApp {
                                                                 .w(px(220.))
                                                                 .max_w_full()
                                                                 .p_1p5()
-                                                                .rounded_lg()
+                                                                .rounded(crate::theme::radius::control())
                                                                 .border_1()
                                                                 .border_color(if is_fav {
                                                                     star_gold_border
@@ -142,7 +143,7 @@ impl AgentCockpitApp {
                                                                         .id(("sent-att-img", turn.id * 100 + index))
                                                                         .w_full()
                                                                         .cursor_pointer()
-                                                                        .rounded_lg()
+                                                                        .rounded(crate::theme::radius::control())
                                                                         .overflow_hidden()
                                                                         .tooltip(|window, cx| {
                                                                             make_wrapped_tooltip(
@@ -164,7 +165,7 @@ impl AgentCockpitApp {
                                                                             gpui::img(att.path.clone())
                                                                                 .w_full()
                                                                                 .h(px(124.))
-                                                                                .rounded_lg(),
+                                                                                .rounded(crate::theme::radius::control()),
                                                                         ),
                                                                 ))
                                                                 .when(att.is_image && !img_exists, |card| card.child(
@@ -174,7 +175,7 @@ impl AgentCockpitApp {
                                                                         .px_2()
                                                                         .gap_1p5()
                                                                         .items_center()
-                                                                        .rounded_md()
+                                                                        .rounded(crate::theme::radius::compact())
                                                                         .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
                                                                         .child(Icon::new(LucideIconName::Image).size(px(12.)).text_color(muted))
                                                                         .child(
@@ -479,7 +480,7 @@ impl AgentCockpitApp {
                                                         .items_center()
                                                         .pl_2()
                                                         .pr_0p5()
-                                                        .rounded_lg()
+                                                        .rounded(crate::theme::radius::control())
                                                         .border_1()
                                                         .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) })
                                                         .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })

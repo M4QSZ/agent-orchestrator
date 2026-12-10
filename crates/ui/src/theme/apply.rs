@@ -2,7 +2,7 @@
 
 use std::sync::{LazyLock, RwLock};
 
-use gpui::{Hsla, Rgba, WindowBackgroundAppearance, hsla, px, rgb, rgba};
+use gpui::{Hsla, Rgba, WindowBackgroundAppearance, hsla, rgb, rgba};
 use gpui_kit::component::{Theme, ThemeMode};
 
 /// Opacidad por defecto (%) del modo vidrio/transparencia (0.82 = 82%).
@@ -459,7 +459,8 @@ pub(crate) fn apply_theme_preset_full(
 
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
-        theme.radius = px(10.);
+        theme.radius = crate::theme::radius::control();
+        theme.radius_lg = crate::theme::radius::surface();
         theme.colors.background = hex_hsla(s.bg, bg_alpha);
         theme.colors.foreground = hex(s.fg);
         theme.colors.title_bar = hex_hsla(s.bg, bg_alpha);
@@ -544,7 +545,8 @@ pub(crate) fn apply_codex_dark_theme(cx: &mut gpui::App) {
 fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha: f32) {
     Theme::update(cx, |theme| {
         let hex = |v: u32| -> Hsla { hex_hsla(v, 1.0) };
-        theme.radius = px(10.);
+        theme.radius = crate::theme::radius::control();
+        theme.radius_lg = crate::theme::radius::surface();
         theme.colors.background = hex_hsla(0x18181c, bg_alpha);
         theme.colors.foreground = hex(0xececf1);
         theme.colors.title_bar = hex_hsla(0x18181c, bg_alpha);

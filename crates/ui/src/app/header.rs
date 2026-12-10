@@ -180,7 +180,7 @@ impl AgentCockpitApp {
                                             .max_w(px(130.))
                                             .px_1p5()
                                             .py(px(2.))
-                                            .rounded(px(5.))
+                                            .rounded(crate::theme::radius::compact())
                                             .truncate()
                                             .text_color(if hub_active {
                                                 cx.theme().foreground

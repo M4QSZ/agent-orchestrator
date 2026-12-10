@@ -302,7 +302,7 @@ impl AgentCockpitApp {
             .pr_1p5()
             .py(px(3.5))
             .gap_1()
-            .rounded(px(6.))
+            .rounded(crate::theme::radius::compact())
             .items_center()
             .cursor_pointer()
             .hover(move |s| s.bg(row_hover))
@@ -329,7 +329,7 @@ impl AgentCockpitApp {
                     .justify_center()
                     .flex_shrink_0()
                     .when(can_expand, |d| {
-                        d.rounded_sm()
+                        d.rounded(crate::theme::radius::micro())
                             .hover(move |s| s.bg(badge_bg))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -397,7 +397,7 @@ impl AgentCockpitApp {
                 div()
                     .px_1()
                     .py(px(1.))
-                    .rounded_sm()
+                    .rounded(crate::theme::radius::micro())
                     .bg(badge_bg)
                     .text_size(px(9.))
                     .text_color(muted)
@@ -408,7 +408,7 @@ impl AgentCockpitApp {
                 div()
                     .id(("rbx-node-eye", row_ix))
                     .p(px(2.))
-                    .rounded_sm()
+                    .rounded(crate::theme::radius::micro())
                     .flex_shrink_0()
                     .hover(move |s| s.bg(badge_bg))
                     .on_click(cx.listener(move |this, _, _, cx| {

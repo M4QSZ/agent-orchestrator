@@ -87,7 +87,7 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
         .w_full()
         .px_2()
         .py(px(5.5))
-        .rounded(px(8.5))
+        .rounded(crate::theme::radius::control())
         .border_1()
         .border_color(if is_sel { sel_border } else { transparent })
         .bg(if is_sel { sel_bg } else { transparent })
