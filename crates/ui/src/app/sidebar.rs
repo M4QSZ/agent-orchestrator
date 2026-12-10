@@ -7,16 +7,23 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
 
-        let pinned_threads: Vec<&ChatThread> = self.threads.iter().filter(|t| t.pinned).collect();
+        let pinned_threads: Vec<&ChatThread> = self
+            .threads
+            .iter()
+            .filter(|t| t.pinned && !t.is_assistant_bot)
+            .collect();
         let cur_folder_expanded = !self.simple_mode
             && !is_general_chat_dir(&self.working_dir)
             && !self.collapsed_folders.contains(&self.working_dir);
         // Avoid duplicating threads already shown under the currently expanded project folder
+        // and keep the single personal assistant chat exclusively in the top-left assistant card.
         let recent_threads: Vec<&ChatThread> = self
             .threads
             .iter()
             .filter(|t| {
-                !t.pinned && !(cur_folder_expanded && t.working_dir == self.working_dir)
+                !t.is_assistant_bot
+                    && !t.pinned
+                    && !(cur_folder_expanded && t.working_dir == self.working_dir)
             })
             .collect();
 
@@ -30,7 +37,10 @@ impl AgentCockpitApp {
             project_folders.push(self.working_dir.clone());
         }
         for t in &self.threads {
-            if !is_general_chat_dir(&t.working_dir) && !project_folders.contains(&t.working_dir) {
+            if !t.is_assistant_bot
+                && !is_general_chat_dir(&t.working_dir)
+                && !project_folders.contains(&t.working_dir)
+            {
                 project_folders.push(t.working_dir.clone());
             }
         }
@@ -286,19 +296,40 @@ impl AgentCockpitApp {
                                             ),
                                     )
                                     .child(
-                                        Button::new("sidebar-edit-personal-bot")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::Pencil)
-                                            .tooltip(crate::i18n::tr(
-                                                lang,
-                                                "Customize personal bot",
-                                                "Personalizar asistente (nombre y personaje)",
-                                            ))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.open_assistant_bot_modal(window, cx);
-                                            })),
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(px(1.))
+                                            .child(
+                                                Button::new("sidebar-clear-personal-bot")
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(LucideIconName::RefreshCw)
+                                                    .tooltip(crate::i18n::tr(
+                                                        lang,
+                                                        "Clear assistant chat (keep memory)",
+                                                        "Vaciar chat del asistente (conserva memoria)",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.clear_personal_bot_chat(window, cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("sidebar-edit-personal-bot")
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(LucideIconName::Pencil)
+                                                    .tooltip(crate::i18n::tr(
+                                                        lang,
+                                                        "Customize personal bot",
+                                                        "Personalizar asistente (nombre y personaje)",
+                                                    ))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.open_assistant_bot_modal(window, cx);
+                                                    })),
+                                            ),
                                     ),
                             )
                     })
@@ -527,10 +558,13 @@ impl AgentCockpitApp {
                                         let mut section_blocks: Vec<(usize, Vec<(usize, PathBuf)>)> = Vec::new();
                                         for (s_ix, sec) in self.project_sections.iter().enumerate() {
                                             let mut matched = Vec::new();
-                                            for (f_ix, folder) in project_folders.iter().enumerate() {
-                                                let key = folder.display().to_string();
-                                                if sec.projects.iter().any(|p| p == &key) {
-                                                    assigned_paths.insert(key);
+                                            for p_key in &sec.projects {
+                                                if let Some((f_ix, folder)) = project_folders
+                                                    .iter()
+                                                    .enumerate()
+                                                    .find(|(_, f)| f.display().to_string() == *p_key)
+                                                    && assigned_paths.insert(p_key.clone())
+                                                {
                                                     matched.push((f_ix, folder.clone()));
                                                 }
                                             }
@@ -542,6 +576,7 @@ impl AgentCockpitApp {
                                             .filter(|(_, folder)| !assigned_paths.contains(&folder.display().to_string()))
                                             .map(|(f_ix, folder)| (f_ix, folder.clone()))
                                             .collect();
+                                        let unassigned_len = unassigned_folders.len();
                                         let total_sections = self.project_sections.len();
 
                                         col.child(
@@ -647,13 +682,24 @@ impl AgentCockpitApp {
                                                         cx,
                                                     )
                                                 }))
-                                                .children(unassigned_folders.into_iter().map(|(f_ix, folder)| {
-                                                    self.render_sidebar_project_folder(f_ix, folder, can_close_project, is_dark, row_hover_bg, muted, cx)
+                                                .children(unassigned_folders.into_iter().enumerate().map(|(u_ix, (f_ix, folder))| {
+                                                    self.render_sidebar_project_folder(
+                                                        f_ix,
+                                                        folder,
+                                                        None,
+                                                        u_ix,
+                                                        unassigned_len,
+                                                        can_close_project,
+                                                        is_dark,
+                                                        row_hover_bg,
+                                                        muted,
+                                                        cx,
+                                                    )
                                                 })),
                                         )
                                     })
                                     // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
-                                    .when(!recent_threads.is_empty() || !self.threads.is_empty(), |col| {
+                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let show_all_rec = self.show_all_recents;

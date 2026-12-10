@@ -51,6 +51,50 @@ fn detect_workspace_cargo_packages(cwd: &Path, files: &[String]) -> Vec<String> 
     pkgs.into_iter().collect()
 }
 
+fn resolve_manifest_root(
+    cwd: &Path,
+    files: &[String],
+    manifest_name: &str,
+    exts: &[&str],
+    prefer_workspace_header: bool,
+) -> Option<PathBuf> {
+    if cwd.join(manifest_name).is_file() {
+        return Some(cwd.to_path_buf());
+    }
+    let mut fallback: Option<PathBuf> = None;
+    for f in files {
+        let lower = f.to_ascii_lowercase();
+        if !exts.iter().any(|ext| lower.ends_with(ext)) {
+            continue;
+        }
+        let abs = if Path::new(f).is_absolute() {
+            PathBuf::from(f)
+        } else {
+            cwd.join(f)
+        };
+        let mut cur = abs.parent().map(Path::to_path_buf);
+        for _ in 0..12 {
+            let Some(dir) = cur.take() else { break };
+            let manifest = dir.join(manifest_name);
+            if manifest.is_file() {
+                if !prefer_workspace_header {
+                    return Some(dir);
+                }
+                if fallback.is_none() {
+                    fallback = Some(dir.clone());
+                }
+                if let Ok(raw) = std::fs::read_to_string(&manifest)
+                    && raw.lines().any(|l| l.trim() == "[workspace]")
+                {
+                    return Some(dir);
+                }
+            }
+            cur = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    fallback
+}
+
 pub(in crate::app) fn has_verifiable_code_files(files: &[String]) -> bool {
     files.iter().any(|f| {
         let l = f.to_ascii_lowercase();
@@ -113,8 +157,32 @@ impl AgentCockpitApp {
                         }
                     }
 
+                    let has_rs = files.iter().any(|f| f.ends_with(".rs"));
+                    let has_ts = files.iter().any(|f| f.ends_with(".ts") || f.ends_with(".tsx"));
+                    let py_files: Vec<String> = files
+                        .iter()
+                        .filter(|f| f.ends_with(".py"))
+                        .cloned()
+                        .collect();
+                    let rust_root = if has_rs {
+                        resolve_manifest_root(&cwd, &files, "Cargo.toml", &[".rs"], true)
+                    } else {
+                        None
+                    };
+                    let ts_root = if has_ts {
+                        resolve_manifest_root(&cwd, &files, "tsconfig.json", &[".ts", ".tsx"], false)
+                    } else {
+                        None
+                    };
+                    let effective_cwd = rust_root
+                        .as_ref()
+                        .or(ts_root.as_ref())
+                        .cloned()
+                        .unwrap_or_else(|| cwd.clone());
+
                     // 2. Auditoría anti-reward-hacking (`$0` sobre `git diff`).
-                    let tampering = orchestrator_runtime::hooks::audit_diff_reward_hacking(&cwd);
+                    let tampering =
+                        orchestrator_runtime::hooks::audit_diff_reward_hacking(&effective_cwd);
                     if !tampering.is_empty() {
                         return (
                             TurnCheckState::Failed(format!(
@@ -125,13 +193,6 @@ impl AgentCockpitApp {
                         );
                     }
 
-                    let has_rs = files.iter().any(|f| f.ends_with(".rs"));
-                    let has_ts = files.iter().any(|f| f.ends_with(".ts") || f.ends_with(".tsx"));
-                    let py_files: Vec<String> = files
-                        .iter()
-                        .filter(|f| f.ends_with(".py"))
-                        .cloned()
-                        .collect();
                     let has_json_only = !has_rs
                         && !has_ts
                         && py_files.is_empty()
@@ -141,56 +202,62 @@ impl AgentCockpitApp {
                     }
 
                     let custom_verify_cmd =
-                        orchestrator_runtime::project_config::load_project_config(&cwd)
+                        orchestrator_runtime::project_config::load_project_config(&effective_cwd)
                             .verify_command;
-                    let (prog, args, hint, needs_heavy_lock): (&str, Vec<String>, String, bool) =
-                        if let Some(custom_cmd) = custom_verify_cmd {
-                            #[cfg(windows)]
-                            let (shell, shell_args) = (
-                                "powershell",
-                                vec![
-                                    "-NoProfile".into(),
-                                    "-NonInteractive".into(),
-                                    "-Command".into(),
-                                    custom_cmd.clone(),
-                                ],
-                            );
-                            #[cfg(not(windows))]
-                            let (shell, shell_args) = ("sh", vec!["-c".into(), custom_cmd.clone()]);
-                            (shell, shell_args, custom_cmd, true)
-                        } else if has_rs && cwd.join("Cargo.toml").is_file() {
-                            let pkgs = detect_workspace_cargo_packages(&cwd, &files);
-                            let mut a = vec!["check".into()];
-                            if !pkgs.is_empty() && pkgs.len() <= 3 {
-                                for p in &pkgs {
-                                    a.push("-p".into());
-                                    a.push(p.clone());
-                                }
+                    let (prog, args, hint, needs_heavy_lock, run_cwd): (
+                        &str,
+                        Vec<String>,
+                        String,
+                        bool,
+                        PathBuf,
+                    ) = if let Some(custom_cmd) = custom_verify_cmd {
+                        #[cfg(windows)]
+                        let (shell, shell_args) = (
+                            "powershell",
+                            vec![
+                                "-NoProfile".into(),
+                                "-NonInteractive".into(),
+                                "-Command".into(),
+                                custom_cmd.clone(),
+                            ],
+                        );
+                        #[cfg(not(windows))]
+                        let (shell, shell_args) = ("sh", vec!["-c".into(), custom_cmd.clone()]);
+                        (shell, shell_args, custom_cmd, true, effective_cwd.clone())
+                    } else if let Some(cargo_root) = rust_root {
+                        let pkgs = detect_workspace_cargo_packages(&cargo_root, &files);
+                        let mut a = vec!["check".into()];
+                        if !pkgs.is_empty() && pkgs.len() <= 3 {
+                            for p in &pkgs {
+                                a.push("-p".into());
+                                a.push(p.clone());
                             }
-                            a.extend(["-q".into(), "-j".into(), "2".into()]);
-                            ("cargo", a, "cargo check".into(), true)
-                        } else if has_ts && cwd.join("tsconfig.json").is_file() {
-                            (
-                                if cfg!(windows) { "npx.cmd" } else { "npx" },
-                                vec!["--no-install".into(), "tsc".into(), "--noEmit".into()],
-                                "tsc --noEmit".into(),
-                                true,
-                            )
-                        } else if !py_files.is_empty() {
-                            let mut a = vec!["-m".into(), "py_compile".into()];
-                            a.extend(py_files);
-                            ("python", a, "python -m py_compile".into(), false)
-                        } else {
-                            return (
-                                TurnCheckState::Failed(
-                                    "No se detectó verificador (Cargo.toml, tsconfig.json o .py).".into(),
-                                ),
-                                false,
-                            );
-                        };
+                        }
+                        a.extend(["-q".into(), "-j".into(), "2".into()]);
+                        ("cargo", a, "cargo check".into(), true, cargo_root)
+                    } else if let Some(tsconfig_root) = ts_root {
+                        (
+                            if cfg!(windows) { "npx.cmd" } else { "npx" },
+                            vec!["--no-install".into(), "tsc".into(), "--noEmit".into()],
+                            "tsc --noEmit".into(),
+                            true,
+                            tsconfig_root,
+                        )
+                    } else if !py_files.is_empty() {
+                        let mut a = vec!["-m".into(), "py_compile".into()];
+                        a.extend(py_files);
+                        ("python", a, "python -m py_compile".into(), false, cwd.clone())
+                    } else {
+                        return (
+                            TurnCheckState::Failed(
+                                "No se detectó verificador (Cargo.toml, tsconfig.json o .py).".into(),
+                            ),
+                            false,
+                        );
+                    };
 
                     let _permit = if needs_heavy_lock {
-                        match orchestrator_runtime::resource_guard::try_permit(&cwd) {
+                        match orchestrator_runtime::resource_guard::try_permit(&run_cwd) {
                             Some(p) => Some(p),
                             None => {
                                 return (
@@ -206,7 +273,7 @@ impl AgentCockpitApp {
                     };
 
                     let mut cmd = std::process::Command::new(prog);
-                    cmd.args(&args).current_dir(&cwd);
+                    cmd.args(&args).current_dir(&run_cwd);
                     #[cfg(windows)]
                     {
                         use std::os::windows::process::CommandExt;
@@ -220,7 +287,7 @@ impl AgentCockpitApp {
                                 String::from_utf8_lossy(&out.stderr),
                             );
                             let ok = out.status.success();
-                            orchestrator_runtime::cli_filter::record_compiler_outcome(&cwd, &combined, ok);
+                            orchestrator_runtime::cli_filter::record_compiler_outcome(&run_cwd, &combined, ok);
                             if ok {
                                 (TurnCheckState::Passed, false)
                             } else {
@@ -380,5 +447,59 @@ impl AgentCockpitApp {
         let parsed = std::sync::Arc::new(extract_copy_parts(text));
         cache.insert(key, std::sync::Arc::clone(&parsed));
         parsed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_manifest_root_walks_up_from_edited_files_outside_cwd() {
+        let base = std::env::temp_dir().join(format!(
+            "cockpit-turn-verify-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let general = base.join("general-chats");
+        let ws = base.join("repo");
+        let crate_src = ws.join("crates").join("ui").join("src");
+        let ts_src = base.join("web").join("src");
+        std::fs::create_dir_all(&general).unwrap();
+        std::fs::create_dir_all(&crate_src).unwrap();
+        std::fs::create_dir_all(&ts_src).unwrap();
+
+        std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"crates/ui\"]\n").unwrap();
+        std::fs::write(
+            ws.join("crates").join("ui").join("Cargo.toml"),
+            "[package]\nname = \"orchestrator-ui\"\n",
+        )
+        .unwrap();
+        let rs_file = crate_src.join("lib.rs");
+        std::fs::write(&rs_file, "pub fn ok() {}\n").unwrap();
+
+        std::fs::write(base.join("web").join("tsconfig.json"), "{}").unwrap();
+        let ts_file = ts_src.join("index.ts");
+        std::fs::write(&ts_file, "export const x = 1;\n").unwrap();
+
+        let rust_root = resolve_manifest_root(
+            &general,
+            &[rs_file.to_string_lossy().into_owned()],
+            "Cargo.toml",
+            &[".rs"],
+            true,
+        );
+        assert_eq!(rust_root.as_deref(), Some(ws.as_path()));
+
+        let ts_root = resolve_manifest_root(
+            &general,
+            &[ts_file.to_string_lossy().into_owned()],
+            "tsconfig.json",
+            &[".ts", ".tsx"],
+            false,
+        );
+        assert_eq!(ts_root.as_deref(), Some(base.join("web").as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

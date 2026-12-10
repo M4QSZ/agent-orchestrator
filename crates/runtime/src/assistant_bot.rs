@@ -27,6 +27,9 @@ pub struct PersonalBotConfig {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_thread_id: Option<String>,
+    /// Memoria persistente del asistente: se conserva aunque el usuario vacíe el chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_notes: Vec<String>,
 }
 
 /// Plantilla de personaje editable con 1 clic.
@@ -120,6 +123,7 @@ impl Default for PersonalBotConfig {
             persona_prompt: default_bot_persona(),
             enabled: true,
             bot_thread_id: None,
+            memory_notes: Vec::new(),
         }
     }
 }
@@ -157,7 +161,47 @@ impl PersonalBotConfig {
         self.enabled = true;
     }
 
-    /// Construye el bloque de instrucciones de personaje para inyectar en chats del bot.
+    /// Archiva el contexto clave de turnos antes de vaciar el chat para que la memoria
+    /// del asistente personal nunca se pierda al limpiar la conversación.
+    pub fn archive_turns_to_memory(&mut self, exchanges: &[(String, String)]) -> usize {
+        const MAX_MEMORY_NOTES: usize = 32;
+        const MAX_USER_CHARS: usize = 120;
+        const MAX_REPLY_CHARS: usize = 100;
+
+        let normalize = |raw: &str, max_chars: usize| -> String {
+            let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut out: String = compact.chars().take(max_chars).collect();
+            if compact.chars().count() > max_chars {
+                out.push('…');
+            }
+            out
+        };
+
+        let mut added = 0usize;
+        for (user_msg, reply_msg) in exchanges {
+            let u = normalize(user_msg, MAX_USER_CHARS);
+            if u.is_empty() {
+                continue;
+            }
+            let r = normalize(reply_msg, MAX_REPLY_CHARS);
+            let entry = if r.is_empty() {
+                format!("Usuario: {u}")
+            } else {
+                format!("Usuario: {u} → Respuesta: {r}")
+            };
+            if !self.memory_notes.iter().any(|existing| existing == &entry) {
+                self.memory_notes.push(entry);
+                added += 1;
+            }
+        }
+        if self.memory_notes.len() > MAX_MEMORY_NOTES {
+            let excess = self.memory_notes.len() - MAX_MEMORY_NOTES;
+            self.memory_notes.drain(0..excess);
+        }
+        added
+    }
+
+    /// Construye el bloque de instrucciones de personaje y memoria persistente para el chat del bot.
     pub fn build_system_block(&self) -> Option<String> {
         if !self.enabled {
             return None;
@@ -172,8 +216,14 @@ impl PersonalBotConfig {
         if !persona.is_empty() {
             out.push_str(&format!("Personaje e instrucciones: {persona}\n"));
         }
+        if !self.memory_notes.is_empty() {
+            out.push_str("Memoria persistente (conservada entre limpiezas del chat):\n");
+            for note in &self.memory_notes {
+                out.push_str(&format!("- {note}\n"));
+            }
+        }
         out.push_str(&format!(
-            "Responde siempre en personaje como {name}, manteniendo este tono y estilo de forma consistente."
+            "Responde siempre en personaje como {name}, manteniendo este tono, estilo y recordando la memoria persistente."
         ));
         Some(out)
     }
@@ -229,9 +279,30 @@ mod tests {
         assert!(block.contains("[Personal Assistant Bot · Nova]"));
         assert!(block.contains("directora creativa"));
 
-        let mut disabled = loaded;
+        let mut disabled = loaded.clone();
         disabled.enabled = false;
         assert!(disabled.build_system_block().is_none());
+
+        // Persistent memory survives chat clears and is injected into system block
+        let mut with_mem = loaded;
+        let added = with_mem.archive_turns_to_memory(&[
+            (
+                "Me llamo Emelie y prefiero respuestas breves".into(),
+                "Anotado Emelie, responderé de forma breve y directa.".into(),
+            ),
+            (
+                "Me llamo Emelie y prefiero respuestas breves".into(),
+                "Anotado Emelie, responderé de forma breve y directa.".into(),
+            ),
+        ]);
+        assert_eq!(added, 1);
+        assert_eq!(with_mem.memory_notes.len(), 1);
+        save_personal_bot_in(&dir, &with_mem).unwrap();
+        let reloaded = load_personal_bot_in(&dir);
+        assert_eq!(reloaded.memory_notes.len(), 1);
+        let mem_block = reloaded.build_system_block().unwrap();
+        assert!(mem_block.contains("Memoria persistente"));
+        assert!(mem_block.contains("Me llamo Emelie"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
