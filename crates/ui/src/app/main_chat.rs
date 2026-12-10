@@ -41,6 +41,7 @@ impl AgentCockpitApp {
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: t.tools.clone(),
+                process_logs: Vec::new(),
                 show_tools: false,
                 usage: t.usage.clone(),
                 error_text: t.error_text.clone(),

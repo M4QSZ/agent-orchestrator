@@ -80,7 +80,8 @@ impl AgentCockpitApp {
                         } else {
                             let real_tool_count = turn.tools.iter().filter(|(k, _)| k != STEER_TOOL_KEY).count();
                             let has_steers = turn.tools.iter().any(|(k, _)| k == STEER_TOOL_KEY);
-                            let has_activity_entries = !turn.tools.is_empty();
+                            let has_activity_entries =
+                                !turn.tools.is_empty() || !turn.process_logs.is_empty();
                             let analyzed_count = turn.analyzed_files.len();
                             let modified_count = turn.modified_files.len();
                             let has_thought = !turn.thinking_text.trim().is_empty();
@@ -297,19 +298,7 @@ impl AgentCockpitApp {
                                         && turn.status.is_active()
                                         && !has_activity_entries,
                                     |col| {
-                                        let status_heading = turn
-                                            .status_reason
-                                            .as_deref()
-                                            .map(str::trim)
-                                            .filter(|s| !s.is_empty())
-                                            .map(|s| {
-                                                if s.starts_with("Pensando") {
-                                                    "Pensando…".to_string()
-                                                } else {
-                                                    clip_chars(s, 72)
-                                                }
-                                            })
-                                            .unwrap_or_else(|| "Pensando…".to_string());
+                                        let status_heading = "Pensando…".to_string();
                                         col.child(
                                             h_flex()
                                                 .id(("live-thinking-pill", turn.id))

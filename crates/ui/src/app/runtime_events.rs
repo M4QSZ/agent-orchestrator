@@ -278,9 +278,14 @@ impl AgentCockpitApp {
                 false
             }
             AgentEvent::AnsiOutput {
-                agent_id, raw_ansi, ..
+                agent_id,
+                channel,
+                raw_ansi,
+                ..
             } => {
+                let mut notify_active = false;
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
                     let segments = turn.ansi_parser.parse_chunk(&raw_ansi);
                     if !segments.is_empty() {
@@ -289,8 +294,23 @@ impl AgentCockpitApp {
                         }
                         turn.ansi_lines.push(segments);
                     }
+                    if channel == orchestrator_core::StreamChannel::Stderr {
+                        let cleaned = AnsiParser::strip_ansi(&raw_ansi);
+                        let trimmed = cleaned.trim();
+                        if !trimmed.is_empty()
+                            && !trimmed.starts_with("Warning: no stdin data")
+                            && !trimmed.starts_with("Reading additional input")
+                            && !trimmed.contains("UV_HANDLE_CLOSING")
+                        {
+                            if turn.process_logs.len() >= 200 {
+                                turn.process_logs.drain(..50);
+                            }
+                            turn.process_logs.push(trimmed.to_string());
+                            notify_active = self.active_thread == Some(t_id);
+                        }
+                    }
                 }
-                false
+                notify_active
             }
             AgentEvent::ToolActivity { agent_id, tool_name, summary, .. } => {
                 self.handle_tool_activity_event(agent_id, tool_name, summary, cx)

@@ -163,17 +163,61 @@ pub(in crate::app) fn render_interrupted_glyph(is_dark: bool) -> impl IntoElemen
         .child(div().w(px(2.)).h(px(6.5)).rounded_full().bg(bar))
 }
 
-/// Strips internal Antigravity CLI idle notices (`> `root agent idle; waiting for ...``)
-/// that leak into assistant text streams when background tasks are awaited.
+fn is_cli_stderr_tracing_noise(trimmed_unquoted: &str) -> bool {
+    if trimmed_unquoted.starts_with("root agent idle;")
+        && trimmed_unquoted.contains("background task")
+    {
+        return true;
+    }
+    // Matches ISO-8601 tracing lines emitted on stderr by Codex / Rust CLIs, e.g.:
+    // `2026-12-10T02:06:38.681973Z ERROR rmcp::transport::worker: ...`
+    // `2026-12-10T02:06:38.682022Z  WARN codex_mcp_startup: ...`
+    let b = trimmed_unquoted.as_bytes();
+    let looks_iso_ts = b.len() > 24
+        && b[0..4].iter().all(|c| c.is_ascii_digit())
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && (trimmed_unquoted.contains(" ERROR ")
+            || trimmed_unquoted.contains(" WARN ")
+            || trimmed_unquoted.contains(" INFO ")
+            || trimmed_unquoted.contains(" DEBUG ")
+            || trimmed_unquoted.contains(" TRACE "));
+    looks_iso_ts
+        || trimmed_unquoted.contains("codex_mcp_startup:")
+        || trimmed_unquoted.contains("rmcp::transport::worker:")
+}
+
+/// Strips internal CLI idle notices (`> `root agent idle; waiting for ...``) and
+/// legacy stderr tracing lines (`> `2026-... ERROR/WARN ...``) that leaked into
+/// assistant text streams.
 pub(in crate::app) fn clean_internal_agent_noise(text: &str) -> (String, bool) {
-    if !text.contains("root agent idle") {
+    let may_have_noise = text.contains("root agent idle")
+        || text.contains("codex_mcp_startup")
+        || text.contains("rmcp::transport::worker")
+        || (text.contains("> `")
+            && (text.contains(" ERROR ") || text.contains(" WARN ")));
+    if !may_have_noise {
         return (text.to_string(), false);
     }
     let mut had_noise = false;
     let mut kept: Vec<&str> = Vec::new();
     for line in text.lines() {
-        let t = line.trim().trim_start_matches('>').trim().trim_matches('`').trim();
-        if t.starts_with("root agent idle;") && t.contains("background task") {
+        let stripped_quote = line.trim().trim_start_matches('>').trim();
+        // Check `` `noise` trailing reply `` first so a reply appended on the same line is preserved.
+        if let Some(after_open) = stripped_quote.strip_prefix('`')
+            && let Some((inside, rest)) = after_open.split_once('`')
+            && is_cli_stderr_tracing_noise(inside.trim())
+        {
+            had_noise = true;
+            let tail = rest.trim();
+            if !tail.is_empty() {
+                kept.push(tail);
+            }
+            continue;
+        }
+        let unquoted = stripped_quote.trim_matches('`').trim();
+        if is_cli_stderr_tracing_noise(unquoted) {
             had_noise = true;
             continue;
         }
@@ -227,4 +271,17 @@ pub(in crate::app) fn parse_steer_entry(summary: &str) -> (bool, &str, Option<&s
 }
 
 pub(in crate::app) type ThreadId = AgentId;
+
+#[cfg(test)]
+mod tests {
+    use super::clean_internal_agent_noise;
+
+    #[test]
+    fn clean_internal_agent_noise_strips_codex_stderr_lines_and_keeps_reply() {
+        let input = "\n> `2026-12-10T02:06:38.681973Z ERROR rmcp::transport::worker: worker quit`\n> `2026-12-10T02:06:38.682022Z  WARN codex_mcp_startup: MCP server unavailable` Voy a abrir el diseño.\n";
+        let (cleaned, had_noise) = clean_internal_agent_noise(input);
+        assert!(had_noise);
+        assert_eq!(cleaned, "Voy a abrir el diseño.");
+    }
+}
 

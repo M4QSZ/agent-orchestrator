@@ -26,6 +26,7 @@ pub(in crate::app) struct ChatTurn {
     pub(in crate::app) ansi_lines: Vec<Vec<StyledSegment>>,
     pub(in crate::app) show_raw: bool,
     pub(in crate::app) tools: Vec<(String, String)>,
+    pub(in crate::app) process_logs: Vec<String>,
     pub(in crate::app) show_tools: bool,
     pub(in crate::app) usage: UsageTotals,
     pub(in crate::app) error_text: Option<String>,
@@ -68,6 +69,7 @@ impl ChatTurn {
             ansi_lines: Vec::new(),
             show_raw: false,
             tools: self.tools.clone(),
+            process_logs: self.process_logs.clone(),
             show_tools: false,
             usage: self.usage.clone(),
             error_text: self.error_text.clone(),
@@ -90,6 +92,7 @@ impl ChatTurn {
         self.user_text.shrink_to_fit();
         self.analyzed_files.shrink_to_fit();
         self.tools.shrink_to_fit();
+        self.process_logs.shrink_to_fit();
         if release_raw_ansi && !self.show_raw && !self.ansi_lines.is_empty() {
             self.ansi_lines.clear();
             self.ansi_lines.shrink_to_fit();

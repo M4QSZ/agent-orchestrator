@@ -27,27 +27,7 @@ impl AgentCockpitApp {
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
 
-        let short_activity = turn
-            .tools
-            .iter()
-            .rev()
-            .find(|(t, _)| t != STEER_TOOL_KEY)
-            .map(|(t, s)| {
-                let raw = orchestrator_core::agent::friendly_activity(t, s);
-                if let Some((verb, rest)) = raw.split_once(" · ") {
-                    let compact_rest = if rest.contains('\\') || rest.contains('/') {
-                        short_file_label(rest)
-                    } else {
-                        clip_chars(rest, 56)
-                    };
-                    format!("{verb} · {compact_rest}")
-                } else {
-                    clip_chars(&raw, 64)
-                }
-            })
-            .or_else(|| turn.status_reason.as_deref().map(|s| clip_chars(s, 64)))
-            .unwrap_or_else(|| "Trabajando…".into());
-
+        let log_count = turn.process_logs.len();
         let mut meta_parts: Vec<String> = Vec::new();
         if real_tool_count > 0 {
             meta_parts.push(format!(
@@ -55,22 +35,28 @@ impl AgentCockpitApp {
                 if real_tool_count == 1 { "" } else { "s" }
             ));
         }
+        if log_count > 0 {
+            meta_parts.push(format!(
+                "{log_count} registro{}",
+                if log_count == 1 { "" } else { "s" }
+            ));
+        }
         if analyzed_count > 0 {
             meta_parts.push(format!("{analyzed_count} arch"));
         }
         let meta_summary = meta_parts.join(" · ");
         let finished_label = if !meta_summary.is_empty() {
-            meta_summary.clone()
+            format!("Procesos · {meta_summary}")
         } else {
-            "Actividad".to_string()
+            "Procesos".to_string()
         };
 
         let last_real_idx = turn.tools.iter().rposition(|(k, _)| k != STEER_TOOL_KEY);
-        let total_entries = turn.tools.len();
-        let compact_start = total_entries.saturating_sub(2);
-        let show_compact_live = is_active && !show_tools && !has_plan;
-        let show_steers_body = !is_active && !show_tools && has_steers;
-        let has_body = show_tools || show_compact_live || show_steers_body;
+        // Keep raw tool steps and process/stderr logs tucked inside the collapsible dropdown
+        // so the chat only displays the task list, a calm "Pensando…" status, and the output.
+        let show_steers_body = !show_tools && has_steers;
+        let has_body = show_tools || show_steers_body;
+        let _ = has_plan;
 
         let step_scroll = self
             .steps_scroll_handles
@@ -101,7 +87,8 @@ impl AgentCockpitApp {
 
         let tools_text = if show_tools {
             let mut copy_num = 0usize;
-            turn.tools
+            let mut lines = turn
+                .tools
                 .iter()
                 .map(|(tool, sum)| {
                     if tool == STEER_TOOL_KEY {
@@ -115,8 +102,15 @@ impl AgentCockpitApp {
                         )
                     }
                 })
-                .collect::<Vec<_>>()
-                .join("\n")
+                .collect::<Vec<_>>();
+            if !turn.process_logs.is_empty() {
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push("--- Registros del proceso ---".to_string());
+                lines.extend(turn.process_logs.iter().cloned());
+            }
+            lines.join("\n")
         } else {
             String::new()
         };
@@ -247,7 +241,7 @@ impl AgentCockpitApp {
                                         gpui::Hsla { alpha: 0.82, ..fg }
                                     })
                                     .child(if is_active {
-                                        short_activity
+                                        "Pensando…".to_string()
                                     } else {
                                         finished_label
                                     }),
@@ -335,21 +329,6 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
-            .when(show_compact_live, |section| {
-                let visible = indexed_entries.iter().filter(|(i, _, k, _)| {
-                    *i >= compact_start || *k == STEER_TOOL_KEY
-                });
-                section.child(
-                    v_flex()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(divider)
-                        .px_2()
-                        .py_1p5()
-                        .gap(px(2.))
-                        .children(visible.map(render_step_item)),
-                )
-            })
             .when(show_steers_body, |section| {
                 section.child(
                     v_flex()
@@ -378,12 +357,50 @@ impl AgentCockpitApp {
                                 .id(("live-steps-scroll", turn.id))
                                 .track_scroll(&step_scroll)
                                 .w_full()
-                                .max_h(px(240.))
+                                .max_h(px(260.))
                                 .overflow_y_scroll()
                                 .p_1p5()
                                 .pr_3()
                                 .gap(px(2.))
-                                .children(indexed_entries.iter().map(render_step_item)),
+                                .children(indexed_entries.iter().map(render_step_item))
+                                .when(!turn.process_logs.is_empty(), |col| {
+                                    col.child(
+                                        v_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .when(!indexed_entries.is_empty(), |c| {
+                                                c.mt_1p5()
+                                                    .pt_1p5()
+                                                    .border_t_1()
+                                                    .border_color(divider)
+                                            })
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(muted)
+                                                    .child(format!(
+                                                        "REGISTROS DEL PROCESO ({})",
+                                                        turn.process_logs.len()
+                                                    )),
+                                            )
+                                            .children(turn.process_logs.iter().map(|line| {
+                                                div()
+                                                    .min_w_0()
+                                                    .text_size(px(10.5))
+                                                    .font_family(
+                                                        cx.theme().mono_font_family.clone(),
+                                                    )
+                                                    .text_color(gpui::Hsla {
+                                                        alpha: 0.78,
+                                                        ..muted
+                                                    })
+                                                    .whitespace_normal()
+                                                    .child(soft_wrap_long_tokens(line))
+                                            })),
+                                    )
+                                }),
                         )
                         .child(
                             Scrollbar::vertical(&step_scroll)
