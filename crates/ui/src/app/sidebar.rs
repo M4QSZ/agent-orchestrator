@@ -702,6 +702,7 @@ impl AgentCockpitApp {
                                     .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
+                                        let recents_collapsed = self.recents_collapsed;
                                         let show_all_rec = self.show_all_recents;
                                         let hidden_recents = if show_all_rec {
                                             0
@@ -729,12 +730,33 @@ impl AgentCockpitApp {
                                                 }))
                                                 .child(
                                                     h_flex()
-                                                        .px_2()
-                                                        .pb(px(2.))
+                                                        .id("recents-section-toggle")
+                                                        .h(px(24.))
+                                                        .px_1p5()
+                                                        .rounded(px(6.))
                                                         .items_center()
-                                                        .justify_between()
+                                                        .gap_1()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(row_hover_bg))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.recents_collapsed = !this.recents_collapsed;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            Icon::new(if recents_collapsed {
+                                                                LucideIconName::ChevronRight
+                                                            } else {
+                                                                LucideIconName::ChevronDown
+                                                            })
+                                                            .size(px(11.))
+                                                            .flex_shrink_0()
+                                                            .text_color(section_label_col),
+                                                        )
                                                         .child(
                                                             div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .truncate()
                                                                 .text_size(px(10.5))
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(section_label_col)
@@ -745,38 +767,40 @@ impl AgentCockpitApp {
                                                                 }),
                                                         ),
                                                 )
-                                                .children(
-                                                    recent_threads
-                                                        .into_iter()
-                                                        .take(take_n)
-                                                        .map(|t| self.render_sidebar_thread_row(t, 2, is_dark, cx)),
-                                                )
-                                                .when(total_recents > RECENT_VISIBLE_LIMIT, |list| {
-                                                    list.child(
-                                                        div()
-                                                            .id("recents-show-more")
-                                                            .h(px(26.))
-                                                            .flex()
-                                                            .items_center()
-                                                            .px_2()
-                                                            .rounded_md()
-                                                            .cursor_pointer()
-                                                            .text_size(px(10.5))
-                                                            .text_color(gpui::Hsla { alpha: 0.65, ..muted })
-                                                            .hover(move |s| s.bg(row_hover_bg))
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                this.show_all_recents = !this.show_all_recents;
-                                                                cx.notify();
-                                                            }))
-                                                            .child(if hidden_recents > 0 {
-                                                                format!(
-                                                                    "{} ({total_recents})",
-                                                                    crate::i18n::tr(lang, "Show all", "Ver todos")
-                                                                )
-                                                            } else {
-                                                                crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
-                                                            }),
+                                                .when(!recents_collapsed, |list| {
+                                                    list.children(
+                                                        recent_threads
+                                                            .into_iter()
+                                                            .take(take_n)
+                                                            .map(|t| self.render_sidebar_thread_row(t, 2, is_dark, cx)),
                                                     )
+                                                    .when(total_recents > RECENT_VISIBLE_LIMIT, |list| {
+                                                        list.child(
+                                                            div()
+                                                                .id("recents-show-more")
+                                                                .h(px(26.))
+                                                                .flex()
+                                                                .items_center()
+                                                                .px_2()
+                                                                .rounded_md()
+                                                                .cursor_pointer()
+                                                                .text_size(px(10.5))
+                                                                .text_color(gpui::Hsla { alpha: 0.65, ..muted })
+                                                                .hover(move |s| s.bg(row_hover_bg))
+                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.show_all_recents = !this.show_all_recents;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child(if hidden_recents > 0 {
+                                                                    format!(
+                                                                        "{} ({total_recents})",
+                                                                        crate::i18n::tr(lang, "Show all", "Ver todos")
+                                                                    )
+                                                                } else {
+                                                                    crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
+                                                                }),
+                                                        )
+                                                    })
                                                 }),
                                         )
                                     }),
