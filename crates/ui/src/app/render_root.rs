@@ -229,8 +229,8 @@ impl Render for AgentCockpitApp {
                         .h_full()
                         .min_h_0()
                         // Match top & bottom background scrim behind the floating right panel card
-                        // in opaque mode; in Liquid Glass mode let the pure glass shine through.
-                        .when(!pal.glass || pal.high_contrast, |col| {
+                        // only when translucent high-contrast glass needs backdrop parity.
+                        .when(pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -241,7 +241,7 @@ impl Render for AgentCockpitApp {
                                     .bg(top_fade),
                             )
                         })
-                        .when(has_chat_bottom_fade && (!pal.glass || pal.high_contrast), |col| {
+                        .when(has_chat_bottom_fade && pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -372,8 +372,8 @@ impl Render for AgentCockpitApp {
                         .min_h_0()
                         .overflow_hidden()
                         // Match top & bottom background scrim behind the floating left sidebar card
-                        // in opaque mode; in Liquid Glass mode avoid double-stacking dark bands.
-                        .when(!pal.glass || pal.high_contrast, |col| {
+                        // only when translucent high-contrast glass needs backdrop parity.
+                        .when(pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -384,7 +384,7 @@ impl Render for AgentCockpitApp {
                                     .bg(top_fade),
                             )
                         })
-                        .when(has_chat_bottom_fade && (!pal.glass || pal.high_contrast), |col| {
+                        .when(has_chat_bottom_fade && pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()

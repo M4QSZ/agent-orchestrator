@@ -569,7 +569,6 @@ impl AgentCockpitApp {
     // Rendering: Right Panel (Floating Monochrome Cards: Accounts, Diff, Media, Subagents)
     // =========================================================================
     pub(in crate::app) fn render_right_panel(&self, top_pad: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let is_dark = cx.theme().is_dark();
         let theme_pal = crate::theme::current_palette();
         let card_bg = theme_pal.glass_panel_bg();
         let card_border = theme_pal.glass_border();
@@ -629,7 +628,6 @@ impl AgentCockpitApp {
                     .bg(card_bg)
                     .border_1()
                     .border_color(card_border)
-                    .when(!theme_pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
                     .overflow_hidden()
                     .child(inner_el),
             )

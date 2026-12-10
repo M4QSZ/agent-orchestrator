@@ -65,7 +65,6 @@ impl AgentCockpitApp {
             .bg(sidebar_card_bg)
             .border_1()
             .border_color(sidebar_card_border)
-            .when(!pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
             .overflow_hidden()
             .child(
                 // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)

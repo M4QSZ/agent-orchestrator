@@ -103,7 +103,7 @@ impl AgentCockpitApp {
                                     snippet: m.snippet,
                                 })
                                 .collect(),
-                            show_diffs: true,
+                            show_diffs: false,
                             frozen_markdown: (!tu.markdown_text.is_empty())
                                 .then(|| gpui::SharedString::from(tu.markdown_text.clone())),
                             markdown_text: tu.markdown_text,
