@@ -108,6 +108,150 @@ pub(in crate::app) fn reorder_project_section(
     true
 }
 
+/// Helper puro para reordenar un proyecto dentro de una sección (`delta = -1` subir, `+1` bajar).
+pub(in crate::app) fn reorder_project_in_section(
+    sections: &mut [ProjectSection],
+    section_id: &str,
+    project_path: &str,
+    delta: isize,
+) -> bool {
+    let Some(sec) = sections.iter_mut().find(|s| s.id == section_id) else {
+        return false;
+    };
+    let Some(pos) = sec.projects.iter().position(|p| p == project_path) else {
+        return false;
+    };
+    let next = pos as isize + delta;
+    if next < 0 || next >= sec.projects.len() as isize {
+        return false;
+    }
+    sec.projects.swap(pos, next as usize);
+    true
+}
+
+/// Helper puro para reordenar un proyecto fuera de secciones (sin asignar) en `open_projects`.
+pub(in crate::app) fn reorder_unassigned_project(
+    sections: &[ProjectSection],
+    open_projects: &mut [PathBuf],
+    project_path: &Path,
+    delta: isize,
+) -> bool {
+    let assigned: HashSet<&str> = sections
+        .iter()
+        .flat_map(|s| s.projects.iter().map(String::as_str))
+        .collect();
+    let unassigned_indices: Vec<usize> = open_projects
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !assigned.contains(p.display().to_string().as_str()))
+        .map(|(ix, _)| ix)
+        .collect();
+    let Some(pos_in_unassigned) = unassigned_indices
+        .iter()
+        .position(|&ix| open_projects[ix] == project_path)
+    else {
+        return false;
+    };
+    let next_in_unassigned = pos_in_unassigned as isize + delta;
+    if next_in_unassigned < 0 || next_in_unassigned >= unassigned_indices.len() as isize {
+        return false;
+    }
+    open_projects.swap(
+        unassigned_indices[pos_in_unassigned],
+        unassigned_indices[next_in_unassigned as usize],
+    );
+    true
+}
+
+/// Helper puro para soltar un proyecto sobre otro proyecto (reordena dentro de su sección,
+/// mueve entre secciones a esa posición exacta, o reordena fuera de secciones).
+pub(in crate::app) fn drop_project_onto_project(
+    sections: &mut [ProjectSection],
+    open_projects: &mut Vec<PathBuf>,
+    dragged_path: &Path,
+    target_path: &Path,
+) -> bool {
+    if dragged_path == target_path {
+        return false;
+    }
+    let dragged_key = dragged_path.display().to_string();
+    let target_key = target_path.display().to_string();
+
+    if let Some(target_sec_ix) = sections
+        .iter()
+        .position(|s| s.projects.iter().any(|p| p == &target_key))
+    {
+        let same_section = sections[target_sec_ix]
+            .projects
+            .iter()
+            .any(|p| p == &dragged_key);
+        if same_section {
+            let Some(from_idx) = sections[target_sec_ix]
+                .projects
+                .iter()
+                .position(|p| p == &dragged_key)
+            else {
+                return false;
+            };
+            let Some(to_idx) = sections[target_sec_ix]
+                .projects
+                .iter()
+                .position(|p| p == &target_key)
+            else {
+                return false;
+            };
+            let item = sections[target_sec_ix].projects.remove(from_idx);
+            sections[target_sec_ix].projects.insert(to_idx, item);
+        } else {
+            for sec in sections.iter_mut() {
+                sec.projects.retain(|p| p != &dragged_key);
+            }
+            let to_idx = sections[target_sec_ix]
+                .projects
+                .iter()
+                .position(|p| p == &target_key)
+                .unwrap_or(sections[target_sec_ix].projects.len());
+            sections[target_sec_ix].projects.insert(to_idx, dragged_key);
+            sections[target_sec_ix].collapsed = false;
+        }
+        return true;
+    }
+
+    // Target está fuera de secciones: quitar `dragged` de cualquier sección y reordenar en `open_projects`.
+    let mut was_in_section = false;
+    for sec in sections.iter_mut() {
+        let before = sec.projects.len();
+        sec.projects.retain(|p| p != &dragged_key);
+        if sec.projects.len() != before {
+            was_in_section = true;
+        }
+    }
+    if !open_projects.iter().any(|p| p == target_path) {
+        open_projects.push(target_path.to_path_buf());
+    }
+    if !open_projects.iter().any(|p| p == dragged_path) {
+        open_projects.push(dragged_path.to_path_buf());
+    }
+    if was_in_section {
+        open_projects.retain(|p| p != dragged_path);
+        let to_idx = open_projects
+            .iter()
+            .position(|p| p == target_path)
+            .unwrap_or(open_projects.len());
+        open_projects.insert(to_idx, dragged_path.to_path_buf());
+    } else {
+        let Some(from_idx) = open_projects.iter().position(|p| p == dragged_path) else {
+            return false;
+        };
+        let Some(to_idx) = open_projects.iter().position(|p| p == target_path) else {
+            return false;
+        };
+        let item = open_projects.remove(from_idx);
+        open_projects.insert(to_idx, item);
+    }
+    true
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn start_new_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.adding_section = true;
@@ -215,16 +359,75 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(in crate::app) fn sync_open_projects_from_threads(&mut self) {
+        if !is_general_chat_dir(&self.working_dir) && !self.open_projects.contains(&self.working_dir)
+        {
+            self.open_projects.push(self.working_dir.clone());
+        }
+        for t in &self.threads {
+            if !t.is_assistant_bot
+                && !is_general_chat_dir(&t.working_dir)
+                && !self.open_projects.contains(&t.working_dir)
+            {
+                self.open_projects.push(t.working_dir.clone());
+            }
+        }
+    }
+
     pub(in crate::app) fn assign_project_to_section(
         &mut self,
         folder: &Path,
         section_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        self.sync_open_projects_from_threads();
         let key = folder.display().to_string();
         assign_project_path_in_sections(&mut self.project_sections, &key, section_id);
         self.save_workspace_snapshot();
         cx.notify();
+    }
+
+    pub(in crate::app) fn move_project_order(
+        &mut self,
+        folder: &Path,
+        section_id: Option<&str>,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_open_projects_from_threads();
+        let moved = if let Some(sec_id) = section_id {
+            let key = folder.display().to_string();
+            reorder_project_in_section(&mut self.project_sections, sec_id, &key, delta)
+        } else {
+            reorder_unassigned_project(
+                &self.project_sections,
+                &mut self.open_projects,
+                folder,
+                delta,
+            )
+        };
+        if moved {
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn drop_project_onto_target(
+        &mut self,
+        dragged: &Path,
+        target: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_open_projects_from_threads();
+        if drop_project_onto_project(
+            &mut self.project_sections,
+            &mut self.open_projects,
+            dragged,
+            target,
+        ) {
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
     }
 
     pub(in crate::app) fn render_sidebar_project_section(
@@ -456,14 +659,18 @@ impl AgentCockpitApp {
                             )),
                     )
                 } else {
+                    let sec_id_for_items = section.id.clone();
                     col.child(
                         v_flex()
                             .pl(px(8.))
                             .gap(px(1.5))
-                            .children(section_folders.into_iter().map(|(f_ix, folder)| {
+                            .children(section_folders.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
                                 self.render_sidebar_project_folder(
                                     f_ix,
                                     folder,
+                                    Some(sec_id_for_items.clone()),
+                                    p_ix,
+                                    proj_count,
                                     can_close_project,
                                     is_dark,
                                     row_hover_bg,
@@ -477,16 +684,21 @@ impl AgentCockpitApp {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn render_sidebar_project_folder(
         &self,
         f_ix: usize,
         folder: PathBuf,
+        section_id: Option<String>,
+        pos_in_group: usize,
+        group_len: usize,
         can_close_project: bool,
         is_dark: bool,
         row_hover_bg: gpui::Rgba,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let lang = self.ui_language;
         let folder_name = folder
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -503,7 +715,7 @@ impl AgentCockpitApp {
         let mut any_error = false;
         let mut any_running = false;
         for t in &self.threads {
-            if t.working_dir == folder {
+            if !t.is_assistant_bot && t.working_dir == folder {
                 total_in_folder += 1;
                 if !t.pinned {
                     if let Some(ref att) = t.needs_attention {
@@ -532,6 +744,11 @@ impl AgentCockpitApp {
         let f_new = folder.clone();
         let f_close = folder.clone();
         let f_drop = folder.clone();
+        let f_drop_proj = folder.clone();
+        let f_up = folder.clone();
+        let f_down = folder.clone();
+        let sec_up = section_id.clone();
+        let sec_down = section_id;
         let drag_folder_payload = DraggedProjectFolder {
             path: folder.clone(),
             name: folder_name.clone(),
@@ -577,6 +794,15 @@ impl AgentCockpitApp {
                         let name = drag.name.clone();
                         cx.new(move |_| DraggedProjectFolderPreview { name })
                     })
+                    .drag_over::<DraggedProjectFolder>(|style, _, _, cx| {
+                        style
+                            .bg(cx.theme().primary.opacity(0.14))
+                            .border_t_2()
+                            .border_color(cx.theme().primary)
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedProjectFolder, _, cx| {
+                        this.drop_project_onto_target(&dragged.path, &f_drop_proj, cx);
+                    }))
                     .drag_over::<DraggedThread>(|style, _, _, cx| {
                         style
                             .bg(cx.theme().primary.opacity(0.18))
@@ -701,6 +927,32 @@ impl AgentCockpitApp {
                             .gap_0p5()
                             .opacity(0.0)
                             .group_hover(grp_name, |s| s.opacity(1.0))
+                            .when(pos_in_group > 0, |r| {
+                                r.child(
+                                    Button::new(("folder-move-up", f_ix))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::ChevronUp)
+                                        .tooltip(crate::i18n::tr(lang, "Move project up", "Subir proyecto"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.move_project_order(&f_up, sec_up.as_deref(), -1, cx);
+                                        })),
+                                )
+                            })
+                            .when(pos_in_group + 1 < group_len, |r| {
+                                r.child(
+                                    Button::new(("folder-move-down", f_ix))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::ChevronDown)
+                                        .tooltip(crate::i18n::tr(lang, "Move project down", "Bajar proyecto"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.move_project_order(&f_down, sec_down.as_deref(), 1, cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new(("folder-new-chat", f_ix))
                                     .xsmall()
@@ -805,5 +1057,75 @@ mod tests {
         assert!(reorder_project_section(&mut sections, "s2", -1));
         assert_eq!(sections[0].id, "s2");
         assert!(!reorder_project_section(&mut sections, "s2", -1));
+    }
+
+    #[test]
+    fn reorder_and_drop_projects_inside_and_outside_sections() {
+        let mut sections = vec![ProjectSection {
+            id: "s1".into(),
+            name: "Clientes".into(),
+            projects: vec!["/repo/a".into(), "/repo/b".into(), "/repo/c".into()],
+            collapsed: false,
+        }];
+        let mut open_projects = vec![
+            PathBuf::from("/repo/a"),
+            PathBuf::from("/repo/x"),
+            PathBuf::from("/repo/b"),
+            PathBuf::from("/repo/y"),
+            PathBuf::from("/repo/z"),
+        ];
+
+        // Reorder inside section
+        assert!(reorder_project_in_section(&mut sections, "s1", "/repo/c", -1));
+        assert_eq!(sections[0].projects, vec!["/repo/a", "/repo/c", "/repo/b"]);
+
+        // Drag-and-drop inside section: move /repo/b onto /repo/a -> moves before /repo/a
+        assert!(drop_project_onto_project(
+            &mut sections,
+            &mut open_projects,
+            Path::new("/repo/b"),
+            Path::new("/repo/a"),
+        ));
+        assert_eq!(sections[0].projects, vec!["/repo/b", "/repo/a", "/repo/c"]);
+
+        // Reorder unassigned projects outside sections (skips assigned entries cleanly)
+        assert!(reorder_unassigned_project(
+            &sections,
+            &mut open_projects,
+            Path::new("/repo/y"),
+            -1,
+        ));
+        let unassigned: Vec<&str> = open_projects
+            .iter()
+            .filter(|p| !sections[0].projects.iter().any(|s| s == &p.display().to_string()))
+            .map(|p| p.to_str().unwrap())
+            .collect();
+        assert_eq!(unassigned, vec!["/repo/y", "/repo/x", "/repo/z"]);
+
+        // Drag-and-drop unassigned /repo/z onto /repo/y -> moves before /repo/y
+        assert!(drop_project_onto_project(
+            &mut sections,
+            &mut open_projects,
+            Path::new("/repo/z"),
+            Path::new("/repo/y"),
+        ));
+        let unassigned_after: Vec<&str> = open_projects
+            .iter()
+            .filter(|p| !sections[0].projects.iter().any(|s| s == &p.display().to_string()))
+            .map(|p| p.to_str().unwrap())
+            .collect();
+        assert_eq!(unassigned_after, vec!["/repo/z", "/repo/y", "/repo/x"]);
+
+        // Drag project from inside section onto an unassigned project -> detaches and places at target
+        assert!(drop_project_onto_project(
+            &mut sections,
+            &mut open_projects,
+            Path::new("/repo/a"),
+            Path::new("/repo/y"),
+        ));
+        assert_eq!(sections[0].projects, vec!["/repo/b", "/repo/c"]);
+        let pos_a = open_projects.iter().position(|p| p == Path::new("/repo/a")).unwrap();
+        let pos_y = open_projects.iter().position(|p| p == Path::new("/repo/y")).unwrap();
+        assert!(pos_a <= pos_y);
     }
 }

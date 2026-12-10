@@ -63,50 +63,135 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    /// Abre el hilo persistente del asistente personal o crea uno nuevo si aún no existe.
+    /// Garantiza que exista un único hilo dedicado al asistente personal (reutiliza el existente
+    /// o crea uno solo si aún no existe, y consolida duplicados si quedara alguno antiguo).
+    pub(in crate::app) fn ensure_single_personal_bot_thread(&mut self) -> ThreadId {
+        let mut target_id = self
+            .assistant_bot
+            .bot_thread_id
+            .as_deref()
+            .and_then(AgentId::from_uuid_str)
+            .filter(|tid| self.threads.iter().any(|t| t.id == *tid));
+
+        if target_id.is_none() {
+            target_id = self
+                .threads
+                .iter()
+                .find(|t| t.is_assistant_bot)
+                .map(|t| t.id);
+        }
+
+        let id = if let Some(existing_id) = target_id {
+            if let Some(th) = self.threads.iter_mut().find(|t| t.id == existing_id) {
+                th.is_assistant_bot = true;
+                th.pinned = false;
+                if th.turns.is_empty() {
+                    th.title = format!("{} · Asistente", self.assistant_bot.display_name());
+                }
+            }
+            // Mantener estrictamente un solo chat del asistente personal.
+            self.threads
+                .retain(|t| t.id == existing_id || !t.is_assistant_bot);
+            existing_id
+        } else {
+            let new_id = ThreadId::new();
+            let model = self.current_model();
+            let dir = general_chat_dir();
+            let title = format!("{} · Asistente", self.assistant_bot.display_name());
+            let mut thread =
+                ChatThread::blank(new_id, title, dir, model.kind, model.label.clone());
+            thread.is_assistant_bot = true;
+            thread.pinned = false;
+            thread.permission_profile = PermissionProfile::AcceptEdits;
+            thread.model_selection = Some(SavedModelSelection {
+                kind: model.kind,
+                id: model.id.clone(),
+                label: model.label.clone(),
+                automatic: self.auto_mode,
+                coordinator: self.coordinator_mode,
+                effort: self.effort_choice.map(str::to_owned),
+            });
+            self.threads.push(thread);
+            new_id
+        };
+
+        if self.assistant_bot.bot_thread_id.as_deref() != Some(&id.to_string()) {
+            self.assistant_bot.bot_thread_id = Some(id.to_string());
+            let _ = save_personal_bot(&self.assistant_bot);
+        }
+        id
+    }
+
+    /// Abre el único hilo persistente del asistente personal.
     pub(in crate::app) fn open_or_create_personal_bot_chat(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ref tid_s) = self.assistant_bot.bot_thread_id
-            && let Some(tid) = AgentId::from_uuid_str(tid_s)
-            && self.threads.iter().any(|t| t.id == tid)
-        {
-            self.active_modal = None;
-            self.switch_to_thread(tid, window, cx);
-            return;
-        }
-        self.create_fresh_personal_bot_chat(window, cx);
+        let id = self.ensure_single_personal_bot_thread();
+        self.active_modal = None;
+        self.switch_to_thread(id, window, cx);
+        self.save_workspace_snapshot();
+        cx.notify();
     }
 
-    /// Crea un chat nuevo dedicado al asistente personal con su identidad y personaje activos.
-    pub(in crate::app) fn create_fresh_personal_bot_chat(
+    /// Vacía los mensajes visibles del único chat del asistente personal SIN borrar su memoria persistente.
+    pub(in crate::app) fn clear_personal_bot_chat(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = ThreadId::new();
-        let model = self.current_model();
-        let dir = general_chat_dir();
-        let title = format!("{} · Asistente", self.assistant_bot.display_name());
-        let mut thread = ChatThread::blank(id, title, dir.clone(), model.kind, model.label.clone());
-        thread.is_assistant_bot = true;
-        thread.permission_profile = PermissionProfile::AcceptEdits;
-        thread.model_selection = Some(SavedModelSelection {
-            kind: model.kind,
-            id: model.id.clone(),
-            label: model.label.clone(),
-            automatic: self.auto_mode,
-            coordinator: self.coordinator_mode,
-            effort: self.effort_choice.map(str::to_owned),
+        let id = self.ensure_single_personal_bot_thread();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if let Some(th) = self.threads.iter().find(|t| t.id == id) {
+            let mut pending_user: Option<String> = None;
+            for turn in &th.turns {
+                if turn.is_user {
+                    if let Some(prev_u) = pending_user.take() {
+                        pairs.push((prev_u, String::new()));
+                    }
+                    let u = turn.user_text.trim().to_string();
+                    if !u.is_empty() {
+                        pending_user = Some(u);
+                    }
+                } else {
+                    let reply = turn.markdown_text.trim().to_string();
+                    if let Some(u) = pending_user.take() {
+                        pairs.push((u, reply));
+                    }
+                }
+            }
+            if let Some(last_u) = pending_user {
+                pairs.push((last_u, String::new()));
+            }
+        }
+
+        if !pairs.is_empty() {
+            self.assistant_bot.archive_turns_to_memory(&pairs);
+            let _ = save_personal_bot(&self.assistant_bot);
+        }
+
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == id) {
+            th.turns.clear();
+            th.cli_sessions = [None, None, None, None];
+            th.cli_synced_turns = [0, 0, 0, 0];
+            th.cli_epoch_start = [0, 0, 0, 0];
+            th.compaction_anchor = None;
+            th.compact_pending = false;
+            th.needs_attention = None;
+            th.action_plan = None;
+            th.queued_prompts.clear();
+            th.title = format!("{} · Asistente", self.assistant_bot.display_name());
+        }
+
+        let mem_count = self.assistant_bot.memory_notes.len();
+        self.bot_notice = Some(if mem_count > 0 {
+            format!("Chat vaciado · memoria conservada ({mem_count} recuerdos).")
+        } else {
+            "Chat vaciado · listo para continuar.".to_string()
         });
-        self.threads.insert(0, thread);
-        self.active_thread = Some(id);
-        self.working_dir = dir;
-        self.assistant_bot.bot_thread_id = Some(id.to_string());
-        let _ = save_personal_bot(&self.assistant_bot);
         self.active_modal = None;
+        self.switch_to_thread(id, window, cx);
         self.prompt_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -400,6 +485,34 @@ impl AgentCockpitApp {
                     )
                     .child(Textarea::new(&self.bot_persona_input)),
             )
+            // Memory status note
+            .child(
+                h_flex()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(8.))
+                    .bg(pal.pill_bg)
+                    .border_1()
+                    .border_color(pal.hairline)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!(
+                                "{}: {} · {}",
+                                crate::i18n::tr(lang, "Persistent memory", "Memoria persistente"),
+                                self.assistant_bot.memory_notes.len(),
+                                crate::i18n::tr(
+                                    lang,
+                                    "preserved when clearing chat",
+                                    "se conserva al vaciar el chat",
+                                ),
+                            )),
+                    ),
+            )
             .when_some(self.bot_notice.clone(), |col, note| {
                 col.child(
                     div()
@@ -416,14 +529,18 @@ impl AgentCockpitApp {
                     .justify_between()
                     .gap_2()
                     .child(
-                        Button::new("bot-new-chat-btn")
+                        Button::new("bot-clear-chat-btn")
                             .small()
                             .outline()
-                            .icon(LucideIconName::Plus)
-                            .label(crate::i18n::tr(lang, "New chat with bot", "Nuevo chat con el bot"))
+                            .icon(LucideIconName::RefreshCw)
+                            .label(crate::i18n::tr(
+                                lang,
+                                "Clear chat (keep memory)",
+                                "Vaciar chat (conservar memoria)",
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_assistant_bot_form(cx);
-                                this.create_fresh_personal_bot_chat(window, cx);
+                                this.clear_personal_bot_chat(window, cx);
                             })),
                     )
                     .child(

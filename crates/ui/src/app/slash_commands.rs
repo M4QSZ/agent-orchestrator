@@ -11,7 +11,13 @@ impl AgentCockpitApp {
         self.autocomplete = None;
         match command {
             "help" => self.command_result(orchestrator_runtime::slash::help(), cx),
-            "clear" => self.new_chat(window, cx),
+            "clear" => {
+                if self.active_thread_ref().is_some_and(|t| t.is_assistant_bot) {
+                    self.clear_personal_bot_chat(window, cx);
+                } else {
+                    self.new_chat(window, cx);
+                }
+            }
             "diff" => self.open_changes_diff(cx),
             "radar" => {
                 let dir = self
