@@ -1,0 +1,92 @@
+name: Auto Version
+
+# Cada push a main = una versión nueva publicada:
+#   1. sube el patch en Cargo.toml (0.2.12 -> 0.2.13)
+#   2. commit "chore(release): vX.Y.Z [skip ci]" + tag anotado
+#   3. push de main y del tag
+#   4. dispatch de "Build & Release Multi-OS" sobre el tag (los pushes hechos
+#      con GITHUB_TOKEN no disparan otros workflows, por eso el dispatch)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-version
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    # Evita bucle: no versionar sus propios commits de release ni pushes marcados.
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.head_commit != null &&
+       !contains(github.event.head_commit.message, 'chore(release)') &&
+       !contains(github.event.head_commit.message, '[skip version]'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute next patch version
+        id: ver
+        run: |
+          set -euo pipefail
+          CUR=$(python3 -c "import re;s=open('Cargo.toml').read();print(re.search(r'^\[workspace\.package\][^\[]*?^version = \"([^\"]+)\"',s,re.M|re.S).group(1))")
+          MAJ=${CUR%%.*}
+          REST=${CUR#*.}
+          MIN=${REST%%.*}
+          PAT=${REST#*.}
+          NEXT="$MAJ.$MIN.$((PAT + 1))"
+          echo "cur=$CUR" >> "$GITHUB_OUTPUT"
+          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "Bumping $CUR -> $NEXT"
+
+      - name: Bump Cargo.toml workspace version
+        env:
+          NEXT: ${{ steps.ver.outputs.next }}
+        run: |
+          set -euo pipefail
+          python3 -c "
+          import os, re, pathlib
+          p = pathlib.Path('Cargo.toml')
+          s = p.read_text()
+          out = re.sub(r'(\[workspace\.package\][^\[]*?)^version = \"[^\"]+\"',
+                       lambda m: m.group(1) + 'version = \"' + os.environ['NEXT'] + '\"',
+                       s, count=1, flags=re.M | re.S)
+          assert out != s, 'version not found in [workspace.package]'
+          p.write_text(out)
+          "
+          grep -n '^version = ' Cargo.toml | head -3
+
+      - name: Commit, tag and push
+        env:
+          NEXT: ${{ steps.ver.outputs.next }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml
+          git commit -m "chore(release): v$NEXT [skip ci]"
+          git tag -a "v$NEXT" -m "Cockpit v$NEXT"
+          git push origin HEAD:main
+          git push origin "v$NEXT"
+
+      - name: Trigger multi-OS release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ steps.ver.outputs.next }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/dispatches" \
+            -f ref="v$NEXT"
+          echo "Dispatched Build & Release Multi-OS on v$NEXT"
