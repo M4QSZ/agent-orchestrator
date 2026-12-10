@@ -31,6 +31,16 @@ pub(crate) struct GlassPanelLayout {
     pub(crate) sidebar: Option<GlassPanelRect>,
     pub(crate) chat: Option<GlassPanelRect>,
     pub(crate) right_panel: Option<GlassPanelRect>,
+    /// Width of docked left sidebar gutter (`0.0` when closed/overlay).
+    pub(crate) left_gutter_w: f64,
+    /// Width of docked right panel gutter (`0.0` when closed).
+    pub(crate) right_gutter_w: f64,
+    /// Height of top dark frosted header scrim (`0.0` if disabled).
+    pub(crate) top_scrim_h: f64,
+    /// Height of bottom composer fade (`0.0` when welcome hero / no turns).
+    pub(crate) bottom_scrim_h: f64,
+    /// Max bottom alpha (`0.0..=1.0`) matching the chat composer scrim.
+    pub(crate) bottom_scrim_alpha: f64,
 }
 
 /// Returns `true` when running on macOS 26+ with native `NSGlassEffectView` available.
@@ -149,6 +159,13 @@ mod imp {
         h: f64,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGColorCreateSRGB(red: f64, green: f64, blue: f64, alpha: f64) -> *mut c_void;
@@ -184,6 +201,10 @@ mod imp {
         bg_tint_view: usize,
         /// Retained `CAShapeLayer` mask attached to `bg_view.layer`.
         bg_mask_layer: usize,
+        /// Retained `CAGradientLayer` sublayers inside `bg_tint_view.layer` (already masked out of
+        /// floating glass panels by `bg_mask_layer`) so top & bottom chat scrims continue seamlessly
+        /// across the 8pt/4pt outer gutters around sidebar & right panel with zero vertical seam.
+        gutter_scrims: [usize; 4],
         /// `NSGlassEffectContainerView` coordinating sibling Liquid Glass panels.
         container_view: usize,
         /// Plain `NSView` assigned as `container_view.contentView` hosting sidebar & right glass.
@@ -334,11 +355,202 @@ mod imp {
         }
     }
 
+    unsafe fn update_gutter_scrims(
+        bg_tint_view: *mut c_void,
+        gutter_scrims: [usize; 4],
+        layout: Option<GlassPanelLayout>,
+        bg_hex: u32,
+        is_fullscreen: bool,
+    ) {
+        unsafe {
+            let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_point: unsafe extern "C" fn(*mut c_void, *mut c_void, CGPoint) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_array: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                usize,
+            ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+            let send_num: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let set_hidden_sel = sel_registerName(c"setHidden:".as_ptr());
+            if is_fullscreen || bg_tint_view.is_null() {
+                for ptr in gutter_scrims {
+                    if ptr != 0 {
+                        send_set_bool(ptr as *mut c_void, set_hidden_sel, 1);
+                    }
+                }
+                return;
+            }
+            let Some(layout) = layout else {
+                for ptr in gutter_scrims {
+                    if ptr != 0 {
+                        send_set_bool(ptr as *mut c_void, set_hidden_sel, 1);
+                    }
+                }
+                return;
+            };
+
+            let ns_array_cls = objc_getClass(c"NSArray".as_ptr());
+            let ns_num_cls = objc_getClass(c"NSNumber".as_ptr());
+            if ns_array_cls.is_null() || ns_num_cls.is_null() {
+                return;
+            }
+
+            let flipped = send_is_flipped(bg_tint_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
+            let start_pt = if flipped {
+                CGPoint { x: 0.5, y: 0.0 }
+            } else {
+                CGPoint { x: 0.5, y: 1.0 }
+            };
+            let end_pt = if flipped {
+                CGPoint { x: 0.5, y: 1.0 }
+            } else {
+                CGPoint { x: 0.5, y: 0.0 }
+            };
+
+            let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
+            let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
+            let b = f64::from(bg_hex & 0xff) / 255.0;
+
+            let arr_sel = sel_registerName(c"arrayWithObjects:count:".as_ptr());
+            let num_sel = sel_registerName(c"numberWithDouble:".as_ptr());
+            let set_frame_sel = sel_registerName(c"setFrame:".as_ptr());
+            let set_colors_sel = sel_registerName(c"setColors:".as_ptr());
+            let set_locs_sel = sel_registerName(c"setLocations:".as_ptr());
+            let set_start_sel = sel_registerName(c"setStartPoint:".as_ptr());
+            let set_end_sel = sel_registerName(c"setEndPoint:".as_ptr());
+
+            let top_h = layout.top_scrim_h.max(0.0);
+            let bot_h = layout.bottom_scrim_h.max(0.0);
+            let bot_a = layout.bottom_scrim_alpha.clamp(0.0, 1.0);
+            let vp_w = layout.viewport_w.max(1.0);
+            let vp_h = layout.viewport_h.max(1.0);
+
+            // Top dark frosted gradient stops: matches render_root.rs 3-band piecewise fade exactly.
+            let top_compact = top_h <= 46.0;
+            let top_alphas = if top_compact {
+                [0.92, 0.80, 0.36, 0.0]
+            } else {
+                [0.92, 0.78, 0.28, 0.0]
+            };
+            let top_loc_vals = if top_compact {
+                [0.0, 0.55, 0.80, 1.0]
+            } else {
+                [0.0, 0.50, 0.75, 1.0]
+            };
+            let top_cg = [
+                CGColorCreateSRGB(r, g, b, top_alphas[0]),
+                CGColorCreateSRGB(r, g, b, top_alphas[1]),
+                CGColorCreateSRGB(r, g, b, top_alphas[2]),
+                CGColorCreateSRGB(r, g, b, top_alphas[3]),
+            ];
+            let top_colors_arr = send_array(ns_array_cls, arr_sel, top_cg.as_ptr(), 4);
+            let top_nums = [
+                send_num(ns_num_cls, num_sel, top_loc_vals[0]),
+                send_num(ns_num_cls, num_sel, top_loc_vals[1]),
+                send_num(ns_num_cls, num_sel, top_loc_vals[2]),
+                send_num(ns_num_cls, num_sel, top_loc_vals[3]),
+            ];
+            let top_locs_arr = send_array(ns_array_cls, arr_sel, top_nums.as_ptr(), 4);
+
+            // Bottom composer fade stops: matches main_chat.rs `bottom_fade` exactly.
+            let bot_cg = [
+                CGColorCreateSRGB(r, g, b, 0.0),
+                CGColorCreateSRGB(r, g, b, bot_a),
+            ];
+            let bot_colors_arr = send_array(ns_array_cls, arr_sel, bot_cg.as_ptr(), 2);
+            let bot_nums = [
+                send_num(ns_num_cls, num_sel, 0.0),
+                send_num(ns_num_cls, num_sel, 1.0),
+            ];
+            let bot_locs_arr = send_array(ns_array_cls, arr_sel, bot_nums.as_ptr(), 2);
+
+            let top_y = if flipped { 0.0 } else { (vp_h - top_h).max(0.0) };
+            let bot_y = if flipped { (vp_h - bot_h).max(0.0) } else { 0.0 };
+
+            let left_w = layout.left_gutter_w.clamp(0.0, vp_w);
+            let right_w = layout.right_gutter_w.clamp(0.0, vp_w);
+
+            let apply_one = |ptr: usize,
+                             show: bool,
+                             rect: NSRect,
+                             colors: *mut c_void,
+                             locs: *mut c_void| {
+                if ptr == 0 {
+                    return;
+                }
+                let layer = ptr as *mut c_void;
+                if show && rect.w >= 1.0 && rect.h >= 1.0 {
+                    send_set_frame(layer, set_frame_sel, rect);
+                    send_set_point(layer, set_start_sel, start_pt);
+                    send_set_point(layer, set_end_sel, end_pt);
+                    send_set_ptr(layer, set_colors_sel, colors);
+                    send_set_ptr(layer, set_locs_sel, locs);
+                    send_set_bool(layer, set_hidden_sel, 0);
+                } else {
+                    send_set_bool(layer, set_hidden_sel, 1);
+                }
+            };
+
+            apply_one(
+                gutter_scrims[0],
+                left_w >= 1.0 && top_h >= 1.0,
+                NSRect { x: 0.0, y: top_y, w: left_w, h: top_h },
+                top_colors_arr,
+                top_locs_arr,
+            );
+            apply_one(
+                gutter_scrims[1],
+                left_w >= 1.0 && bot_h >= 1.0 && bot_a > 0.001,
+                NSRect { x: 0.0, y: bot_y, w: left_w, h: bot_h },
+                bot_colors_arr,
+                bot_locs_arr,
+            );
+            apply_one(
+                gutter_scrims[2],
+                right_w >= 1.0 && top_h >= 1.0,
+                NSRect { x: (vp_w - right_w).max(0.0), y: top_y, w: right_w, h: top_h },
+                top_colors_arr,
+                top_locs_arr,
+            );
+            apply_one(
+                gutter_scrims[3],
+                right_w >= 1.0 && bot_h >= 1.0 && bot_a > 0.001,
+                NSRect { x: (vp_w - right_w).max(0.0), y: bot_y, w: right_w, h: bot_h },
+                bot_colors_arr,
+                bot_locs_arr,
+            );
+
+            for cg in top_cg {
+                if !cg.is_null() {
+                    CGColorRelease(cg);
+                }
+            }
+            for cg in bot_cg {
+                if !cg.is_null() {
+                    CGColorRelease(cg);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     unsafe fn apply_glass_appearance_params(
         bg_view: *mut c_void,
         bg_blur_view: *mut c_void,
         bg_tint_view: *mut c_void,
         bg_mask_layer: *mut c_void,
+        gutter_scrims: [usize; 4],
         container_host: *mut c_void,
         sidebar_glass: *mut c_void,
         right_glass: *mut c_void,
@@ -372,6 +584,7 @@ mod imp {
                 collapse_and_hide_view(right_glass);
                 set_bg_mask_attached(bg_view, bg_mask_layer, false);
                 set_bg_view_color(bg_tint_view, bg_hex, 1.0);
+                update_gutter_scrims(bg_tint_view, gutter_scrims, last_layout, bg_hex, true);
             } else {
                 // Windowed Liquid Glass: main chat canvas uses behind-window frosted blur with
                 // translucent theme tint tracking Clear (20%) -> Tinted (90%), while floating
@@ -439,6 +652,7 @@ mod imp {
                     set_panel_rect(sidebar_glass, layout.sidebar, layout.viewport_h, host_flipped);
                     set_panel_rect(right_glass, layout.right_panel, layout.viewport_h, host_flipped);
                 }
+                update_gutter_scrims(bg_tint_view, gutter_scrims, last_layout, bg_hex, false);
             }
         }
     }
@@ -695,6 +909,7 @@ mod imp {
                 bg_blur_view,
                 bg_tint_view,
                 bg_mask_layer,
+                gutter_scrims,
                 container_host,
                 sidebar_glass,
                 right_glass,
@@ -709,6 +924,7 @@ mod imp {
                         existing.bg_blur_view as *mut c_void,
                         existing.bg_tint_view as *mut c_void,
                         existing.bg_mask_layer as *mut c_void,
+                        existing.gutter_scrims,
                         existing.container_host as *mut c_void,
                         existing.sidebar_glass as *mut c_void,
                         existing.right_glass as *mut c_void,
@@ -793,6 +1009,26 @@ mod imp {
                         sel_registerName(c"addSubview:".as_ptr()),
                         bg_tint,
                     );
+
+                    // 1c. Four lightweight `CAGradientLayer` sublayers inside `bg_tint.layer`
+                    //     extending the top/bottom chat scrims seamlessly across the left/right
+                    //     panel gutters (automatically masked out of the glass cards by `mask_layer`).
+                    let mut gutter_scrims = [0usize; 4];
+                    let grad_cls = objc_getClass(c"CAGradientLayer".as_ptr());
+                    let tint_layer = send_0(bg_tint, sel_registerName(c"layer".as_ptr()));
+                    if !grad_cls.is_null() && !tint_layer.is_null() {
+                        let add_sublayer_sel = sel_registerName(c"addSublayer:".as_ptr());
+                        let hidden_sel = sel_registerName(c"setHidden:".as_ptr());
+                        for slot in &mut gutter_scrims {
+                            let ga = send_0(grad_cls, sel_registerName(c"alloc".as_ptr()));
+                            let gl = send_0(ga, sel_registerName(c"init".as_ptr()));
+                            if !gl.is_null() {
+                                send_set_bool(gl, hidden_sel, 1);
+                                send_add_subview_simple(tint_layer, add_sublayer_sel, gl);
+                                *slot = gl as usize;
+                            }
+                        }
+                    }
 
                     let mask_alloc = send_0(shape_layer_cls, sel_registerName(c"alloc".as_ptr()));
                     let mask_layer = send_0(mask_alloc, sel_registerName(c"init".as_ptr()));
@@ -902,6 +1138,7 @@ mod imp {
                             bg_blur_view: bg_blur as usize,
                             bg_tint_view: bg_tint as usize,
                             bg_mask_layer: mask_layer as usize,
+                            gutter_scrims,
                             container_view: container as usize,
                             container_host: host as usize,
                             sidebar_glass: sb as usize,
@@ -912,7 +1149,7 @@ mod imp {
                             last_layout: None,
                         },
                     );
-                    (bg_v, bg_blur, bg_tint, mask_layer, host, sb, rp, None)
+                    (bg_v, bg_blur, bg_tint, mask_layer, gutter_scrims, host, sb, rp, None)
                 }
             };
 
@@ -930,6 +1167,7 @@ mod imp {
                 bg_blur_view,
                 bg_tint_view,
                 bg_mask_layer,
+                gutter_scrims,
                 container_host,
                 sidebar_glass,
                 right_glass,
@@ -961,10 +1199,12 @@ mod imp {
                 st.bg_blur_view as *mut c_void,
                 st.bg_tint_view as *mut c_void,
                 st.bg_mask_layer as *mut c_void,
+                st.gutter_scrims,
                 st.container_view as *mut c_void,
                 st.container_host as *mut c_void,
                 st.sidebar_glass as *mut c_void,
                 st.right_glass as *mut c_void,
+                st.last_bg_hex,
                 st.last_window_radius.is_some_and(|r| r <= 0.1),
             )
         };
@@ -975,10 +1215,12 @@ mod imp {
                 bg_blur_view,
                 bg_tint_view,
                 bg_mask_layer,
+                gutter_scrims,
                 container_view,
                 container_host,
                 sidebar_glass,
                 right_glass,
+                bg_hex,
                 is_fullscreen,
             ) = targets;
             let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
@@ -1014,6 +1256,7 @@ mod imp {
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);
                 collapse_and_hide_view(right_glass);
+                update_gutter_scrims(bg_tint_view, gutter_scrims, Some(layout), bg_hex, true);
             } else {
                 if !bg_blur_view.is_null() {
                     send_set_frame(bg_blur_view, set_frame_sel, full);
@@ -1026,6 +1269,7 @@ mod imp {
                     send_is_flipped(container_host, sel_registerName(c"isFlipped".as_ptr())) != 0;
                 set_panel_rect(sidebar_glass, layout.sidebar, layout.viewport_h, host_flipped);
                 set_panel_rect(right_glass, layout.right_panel, layout.viewport_h, host_flipped);
+                update_gutter_scrims(bg_tint_view, gutter_scrims, Some(layout), bg_hex, false);
             }
 
             if !ca_tx_cls.is_null() {
@@ -1053,6 +1297,7 @@ mod imp {
                 st.bg_blur_view as *mut c_void,
                 st.bg_tint_view as *mut c_void,
                 st.bg_mask_layer as *mut c_void,
+                st.gutter_scrims,
                 st.container_host as *mut c_void,
                 st.sidebar_glass as *mut c_void,
                 st.right_glass as *mut c_void,
@@ -1067,6 +1312,7 @@ mod imp {
                 bg_blur,
                 bg_tint,
                 bg_mask,
+                gutter_scrims,
                 container_host,
                 sb,
                 rp,
@@ -1083,6 +1329,7 @@ mod imp {
                     bg_blur,
                     bg_tint,
                     bg_mask,
+                    gutter_scrims,
                     container_host,
                     sb,
                     rp,
@@ -1111,6 +1358,7 @@ mod imp {
             let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
                 std::mem::transmute(objc_msgSend as *const ());
             let remove_sel = sel_registerName(c"removeFromSuperview".as_ptr());
+            let remove_layer_sel = sel_registerName(c"removeFromSuperlayer".as_ptr());
             let release_sel = sel_registerName(c"release".as_ptr());
 
             let container = st.container_view as *mut c_void;
@@ -1121,6 +1369,14 @@ mod imp {
             let bg_blur = st.bg_blur_view as *mut c_void;
             let bg_tint = st.bg_tint_view as *mut c_void;
             let mask = st.bg_mask_layer as *mut c_void;
+
+            for ptr in st.gutter_scrims {
+                if ptr != 0 {
+                    let gl = ptr as *mut c_void;
+                    send_void(gl, remove_layer_sel);
+                    send_void(gl, release_sel);
+                }
+            }
 
             send_void(container, remove_sel);
             send_void(bg, remove_sel);

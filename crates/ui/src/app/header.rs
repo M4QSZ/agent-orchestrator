@@ -72,9 +72,6 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let is_compact = chat_area_w < 540.0;
         let is_tight = chat_area_w < 420.0;
-        let glass_capsules = pal.glass && !pal.high_contrast && !is_fullscreen;
-        let capsule_bg = pal.glass_composer_scrolled_bg();
-        let capsule_border = pal.glass_border();
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
             if pal.glass && !pal.high_contrast {
                 px(74.)
@@ -118,15 +115,7 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_1()
-                                .when(glass_capsules, |pill| {
-                                    pill.h(px(28.))
-                                        .px_2()
-                                        .rounded_full()
-                                        .bg(capsule_bg)
-                                        .border_1()
-                                        .border_color(capsule_border)
-                                })
-                                .when(!glass_capsules && left_traffic_inset, |r| {
+                                .when(left_traffic_inset, |r| {
                                     r.pl_2().border_l_1().border_color(closed_sep_color)
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -182,9 +171,6 @@ impl AgentCockpitApp {
                         } else {
                             (chat_area_w * 0.56).clamp(180.0, 420.0)
                         };
-                        let show_breadcrumb_capsule = glass_capsules
-                            && (!self.simple_mode
-                                || (!hub_active && !is_compact && active_chat_title.is_some()));
                         row.child(
                             h_flex()
                                 .min_w_0()
@@ -193,14 +179,6 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(11.5))
-                                .when(show_breadcrumb_capsule, |pill| {
-                                    pill.h(px(26.))
-                                        .px_2()
-                                        .rounded_full()
-                                        .bg(capsule_bg)
-                                        .border_1()
-                                        .border_color(capsule_border)
-                                })
                                 .when(!self.simple_mode, |row| {
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;
@@ -259,7 +237,7 @@ impl AgentCockpitApp {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_color(gpui::Hsla { alpha: 0.78, ..cx.theme().foreground })
+                                                .text_color(gpui::Hsla { alpha: 0.88, ..cx.theme().foreground })
                                                 .child(title),
                                         )
                                     },
@@ -273,14 +251,6 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_end()
                     .gap(if is_compact { px(4.) } else { px(6.) })
-                    .when(glass_capsules, |pill| {
-                        pill.h(px(28.))
-                            .px_1p5()
-                            .rounded_full()
-                            .bg(capsule_bg)
-                            .border_1()
-                            .border_color(capsule_border)
-                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when_some(self.render_update_banner(0, cx), |row, banner| {
                         row.child(banner)

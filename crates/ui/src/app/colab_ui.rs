@@ -555,16 +555,6 @@ impl AgentCockpitApp {
                 "Google Colab GPU activa ({gpu_lbl} · {rate:.2} CU/hr){idle_note}\nClic para ver detalles o detener en 1 clic (0.00 CU/hr)"
             )
         };
-        let pill_bg = if is_dark {
-            rgba(0xF9AB001c)
-        } else {
-            rgba(0xF9AB0024)
-        };
-        let pill_border = if is_dark {
-            rgba(0xF9AB0055)
-        } else {
-            rgba(0xE8710A66)
-        };
         let row_hover = pal.row_hover;
 
         Some(
@@ -572,14 +562,11 @@ impl AgentCockpitApp {
                 .id("header-colab-gpu-pill")
                 .flex_shrink_0()
                 .h(px(24.))
-                .px_2()
+                .px_1p5()
                 .gap_1p5()
                 .rounded_full()
                 .items_center()
                 .cursor_pointer()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(pill_border)
                 .hover(move |s| s.bg(row_hover))
                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                 .on_click(cx.listener(|this, _, _, cx| {

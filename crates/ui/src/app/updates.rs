@@ -267,11 +267,10 @@ impl AgentCockpitApp {
     ) -> Option<impl IntoElement + use<>> {
         let lang = self.ui_language;
         let pal = crate::theme::current_palette();
-        let primary_bg = cx.theme().button_primary;
-        let primary_hover = cx.theme().button_primary_hover;
-        let primary_fg = cx.theme().button_primary_foreground;
+        let accent_icon = cx.theme().button_primary;
+        let row_hover = pal.row_hover;
 
-        // Caso 1: el binario/app en disco ya fue actualizado -> icono circular compacto de reinicio.
+        // Caso 1: el binario/app en disco ya fue actualizado -> icono limpio sin fondo.
         if self.disk_binary_updated {
             let tip: String = tr(
                 lang,
@@ -285,20 +284,35 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .size(px(24.))
                     .rounded_full()
-                    .bg(primary_bg)
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(primary_hover))
+                    .hover(move |s| s.bg(row_hover))
                     .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.restart_to_apply_disk_update(cx);
                     }))
                     .child(
-                        Icon::new(LucideIconName::RefreshCw)
-                            .size(px(13.))
-                            .text_color(primary_fg),
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(LucideIconName::RefreshCw)
+                                    .size(px(14.))
+                                    .text_color(accent_icon),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(-1.5))
+                                    .right(px(-2.))
+                                    .size(px(4.5))
+                                    .rounded_full()
+                                    .bg(accent_icon),
+                            ),
                     ),
             );
         }
@@ -352,9 +366,7 @@ impl AgentCockpitApp {
             .as_deref()
             .unwrap_or(&update.release_url)
             .to_owned();
-        let installing_bg = pal.pill_active_bg;
-        let installing_fg = cx.theme().foreground;
-        let installing_border = pal.border;
+        let installing_fg = cx.theme().muted_foreground;
 
         Some(
             div()
@@ -365,16 +377,10 @@ impl AgentCockpitApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(installing, |d| {
-                    d.bg(installing_bg)
-                        .border_1()
-                        .border_color(installing_border)
-                        .opacity(0.65)
-                })
+                .when(installing, |d| d.opacity(0.65))
                 .when(!installing, |d| {
-                    d.bg(primary_bg)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(primary_hover))
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(row_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if can_ota {
                                 this.start_update_install(true, cx);
@@ -394,9 +400,27 @@ impl AgentCockpitApp {
                 })
                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                 .child(
-                    Icon::new(icon)
-                        .size(px(13.))
-                        .text_color(if installing { installing_fg } else { primary_fg }),
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(icon)
+                                .size(px(14.))
+                                .text_color(if installing { installing_fg } else { accent_icon }),
+                        )
+                        .when(!installing && is_staged, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-1.5))
+                                    .right(px(-2.))
+                                    .size(px(4.5))
+                                    .rounded_full()
+                                    .bg(accent_icon),
+                            )
+                        }),
                 ),
         )
     }

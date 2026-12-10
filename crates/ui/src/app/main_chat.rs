@@ -339,16 +339,14 @@ impl AgentCockpitApp {
                         let bg_opaque = gpui::Hsla { alpha: 1.0, ..cx.theme().background };
                         let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
+                        let (bottom_fade_h, bottom_fade_alpha) =
+                            self.chat_bottom_fade_params(chat_translucent, scrolled_up, cx);
                         let bottom_fade = gpui::linear_gradient(
                             180.,
                             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
                             gpui::linear_color_stop(
                                 gpui::Hsla {
-                                    alpha: if chat_translucent {
-                                        if scrolled_up { 0.78 } else { 0.58 }
-                                    } else {
-                                        0.98
-                                    },
+                                    alpha: bottom_fade_alpha,
                                     ..bg_opaque
                                 },
                                 1.0,
@@ -480,7 +478,7 @@ impl AgentCockpitApp {
                                         .left_0()
                                         .right_0()
                                         .bottom_0()
-                                        .h(px((bottom_clearance * 0.72).clamp(96., 190.)))
+                                        .h(px(bottom_fade_h))
                                         .bg(bottom_fade),
                                 )
                                 .child(dock_el)
@@ -491,6 +489,23 @@ impl AgentCockpitApp {
                 row.child(self.render_chat_timeline(thread, rail_width, bottom_clearance, cx))
             })
             .into_any_element()
+    }
+
+    /// Shared bottom composer scrim height & max alpha so `main_chat` and the
+    /// sidebar/right-panel outer gutters (`macos_glass` & fallback blur) stay 100% seamless.
+    pub(in crate::app) fn chat_bottom_fade_params(
+        &self,
+        chat_translucent: bool,
+        scrolled_up: bool,
+        cx: &Context<Self>,
+    ) -> (f32, f32) {
+        let h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
+        let alpha = if chat_translucent {
+            if scrolled_up { 0.78 } else { 0.58 }
+        } else {
+            0.98
+        };
+        (h, alpha)
     }
 
     /// True only when the active conversation has scrollable overflow AND the user
