@@ -336,7 +336,29 @@ impl AgentCockpitApp {
                             .min_h_0()
                             .overflow_hidden()
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                self.render_messages_feed(thread, gutter, cx).into_any_element()
+                                let feed = self.render_messages_feed(thread, gutter, cx);
+                                if animate_dock_settle {
+                                    div()
+                                        .size_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(feed)
+                                        .with_spring(
+                                            ("chat-first-feed-in", anim_seq),
+                                            gpui::SpringAnimation::new(dock_settle_spring())
+                                                .to(1.0_f32)
+                                                .from(0.0_f32),
+                                            |el, t| {
+                                                let k = t.clamp(0.0, 1.0);
+                                                el.opacity(k).pt(px(14.0 * (1.0 - k)))
+                                            },
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    feed.into_any_element()
+                                }
                             } else {
                                 // New Chat: barra de chat arriba y todo el contenido centrado y desplazable
                                 // (sin recortes incluso si el texto escrito o adjuntos son muy largos).
@@ -394,13 +416,15 @@ impl AgentCockpitApp {
                                     .pt_1p5()
                                     .child(self.render_composer_dock(false, cx));
                                 let dock_el = if animate_dock_settle {
-                                    dock.with_animation(
+                                    dock.with_spring(
                                         ("composer-dock-settle", anim_seq),
-                                        Animation::new(Duration::from_millis(380))
-                                            .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
-                                        move |el, delta| {
-                                            let lift = (1.0 - delta) * 240.0;
-                                            el.bottom(px(lift))
+                                        gpui::SpringAnimation::new(dock_settle_spring())
+                                            .to(1.0_f32)
+                                            .from(0.0_f32),
+                                        |el, t| {
+                                            let k = t.clamp(0.0, 1.0);
+                                            let lift = (1.0 - k) * 260.0;
+                                            el.bottom(px(lift)).opacity(0.86 + 0.14 * k)
                                         },
                                     )
                                     .into_any_element()

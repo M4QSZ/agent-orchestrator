@@ -593,6 +593,27 @@ impl AgentCockpitApp {
             self.render_account_panel(cx).into_any_element()
         };
 
+        let inner_el = if self.right_panel_tab_seq > 0 {
+            div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(inner)
+                .with_spring(
+                    ("right-panel-tab-swap", self.right_panel_tab_seq),
+                    gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                    |el, t| {
+                        let k = t.clamp(0.0, 1.0);
+                        el.opacity(0.35 + 0.65 * k).mt(px(6.0 * (1.0 - k)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            inner
+        };
+
         div()
             .size_full()
             .min_w_0()
@@ -612,7 +633,7 @@ impl AgentCockpitApp {
                     .border_color(pal.border)
                     .when(!theme_pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
                     .overflow_hidden()
-                    .child(inner),
+                    .child(inner_el),
             )
             .into_any_element()
     }

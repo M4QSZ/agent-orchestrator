@@ -26,6 +26,71 @@ impl Render for AgentCockpitApp {
             self.sync_chat_list_state();
         }
         self.sync_native_browser(window, cx);
+        let right_panel_mode: u8 = if self.subagent_view.is_some() {
+            1
+        } else if self.right_panel_terminal_open {
+            2
+        } else if self.right_panel_preview_open {
+            3
+        } else if self.right_panel_roblox_open {
+            4
+        } else if self.right_panel_changes_open {
+            5
+        } else if self.right_panel_media_open {
+            6
+        } else {
+            7
+        };
+        let cur_view_key = (self.active_thread, self.project_hub_dir.clone());
+        if !self.transitions_seeded {
+            self.transitions_seeded = true;
+            self.prev_sidebar_open = self.sidebar_open;
+            self.prev_right_panel_open = self.right_panel_open;
+            self.prev_right_panel_mode = right_panel_mode;
+            self.prev_sidebar_menu_open = self.sidebar_menu_open;
+            self.prev_active_modal = self.active_modal;
+            self.prev_view_key = cur_view_key;
+        } else {
+            let now = std::time::Instant::now();
+            if self.sidebar_open != self.prev_sidebar_open {
+                self.prev_sidebar_open = self.sidebar_open;
+                self.sidebar_anim_at = Some(now);
+            }
+            if self.right_panel_open != self.prev_right_panel_open {
+                self.prev_right_panel_open = self.right_panel_open;
+                self.right_panel_anim_at = Some(now);
+            }
+            if right_panel_mode != self.prev_right_panel_mode {
+                self.prev_right_panel_mode = right_panel_mode;
+                if self.right_panel_open {
+                    self.right_panel_tab_seq = self.right_panel_tab_seq.wrapping_add(1);
+                }
+            }
+            if self.sidebar_menu_open != self.prev_sidebar_menu_open {
+                self.prev_sidebar_menu_open = self.sidebar_menu_open;
+                self.sidebar_menu_anim_seq = self.sidebar_menu_anim_seq.wrapping_add(1);
+            }
+            if self.active_modal != self.prev_active_modal {
+                self.prev_active_modal = self.active_modal;
+                if self.active_modal.is_some() {
+                    self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
+                }
+            }
+            if cur_view_key != self.prev_view_key {
+                self.prev_view_key = cur_view_key;
+                self.view_anim_seq = self.view_anim_seq.wrapping_add(1);
+            }
+        }
+        let sidebar_closing = !self.sidebar_open
+            && self
+                .sidebar_anim_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
+        let show_sidebar_inner = self.sidebar_open || sidebar_closing;
+        let right_panel_closing = !self.right_panel_open
+            && self
+                .right_panel_anim_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
+        let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
@@ -87,12 +152,31 @@ impl Render for AgentCockpitApp {
         let right_panel_full_height = left_traffic_inset || is_fullscreen;
         let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
 
+        let main_chat_el = if self.view_anim_seq > 0 {
+            div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(self.render_main_chat(chat_area_w, cx))
+                .with_spring(
+                    ("chat-view-swap", self.view_anim_seq),
+                    gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                    |el, t| {
+                        let k = t.clamp(0.0, 1.0);
+                        el.opacity(0.45 + 0.55 * k).pt(px(6.0 * (1.0 - k)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            self.render_main_chat(chat_area_w, cx).into_any_element()
+        };
+
         let chat_pane = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .child(self.render_main_chat(chat_area_w, cx))
+            .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
                     // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
@@ -124,13 +208,71 @@ impl Render for AgentCockpitApp {
                     )
             });
 
+        let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
+        let right_panel_slot = div()
+            .relative()
+            .flex()
+            .justify_start()
+            .flex_shrink_0()
+            .h_full()
+            .min_h_0()
+            .overflow_hidden()
+            .when(show_right_panel_inner, |slot| {
+                slot.child(
+                    div()
+                        .relative()
+                        .w(px(right_panel_w))
+                        .flex_shrink_0()
+                        .h_full()
+                        .min_h_0()
+                        // Match top & bottom background scrim behind the floating right panel card
+                        // so there is zero vertical color seam between the chat and the side panel.
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(52.))
+                                .bg(top_fade),
+                        )
+                        .when(has_chat_bottom_fade, |col| {
+                            col.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(bottom_fade_h))
+                                    .bg(bottom_fade),
+                            )
+                        })
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .min_h_0()
+                                .child(self.render_right_panel(right_panel_top_pad, cx)),
+                        ),
+                )
+            })
+            .with_spring(
+                "right-panel-slide-spring",
+                gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
+                move |slot, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    slot.w(px(right_panel_w * k))
+                        .opacity((k * 1.15).clamp(0.0, 1.0))
+                },
+            );
+
         let right_workspace = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .child(if self.right_panel_open {
-                // Zero-lag right panel split with NO idle vertical line beside the floating card.
+            .child(
+                // Smooth physics-spring right panel split with NO idle vertical line beside the floating card.
                 h_flex()
                     .size_full()
                     .min_w_0()
@@ -142,79 +284,42 @@ impl Render for AgentCockpitApp {
                             .h_full()
                             .child(chat_pane),
                     )
-                    .child(
-                        div()
-                            .id("right-panel-resize-handle")
-                            .w(px(6.))
-                            .ml(px(-3.))
-                            .mr(px(-3.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .cursor_col_resize()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .group("rp-resize")
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                if ev.click_count >= 2 {
-                                    this.right_panel_width = 380.0;
-                                    this.right_panel_drag_preview = None;
-                                } else {
-                                    this.right_panel_drag_preview = Some(ev.position.x.as_f32());
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .w(px(3.))
-                                    .h(px(40.))
-                                    .rounded_full()
-                                    .bg(splitter_hairline)
-                                    .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(right_panel_w))
-                            .flex_shrink_0()
-                            .h_full()
-                            .min_h_0()
-                            // Match top & bottom background scrim behind the floating right panel card
-                            // so there is zero vertical color seam between the chat and the side panel.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(52.))
-                                    .bg(top_fade),
-                            )
-                            .when(has_chat_bottom_fade, |col| {
-                                col.child(
+                    .when(self.right_panel_open, |row| {
+                        row.child(
+                            div()
+                                .id("right-panel-resize-handle")
+                                .w(px(6.))
+                                .ml(px(-3.))
+                                .mr(px(-3.))
+                                .h_full()
+                                .flex_shrink_0()
+                                .cursor_col_resize()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .group("rp-resize")
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    if ev.click_count >= 2 {
+                                        this.right_panel_width = 380.0;
+                                        this.right_panel_drag_preview = None;
+                                    } else {
+                                        this.right_panel_drag_preview = Some(ev.position.x.as_f32());
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
                                     div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(px(bottom_fade_h))
-                                        .bg(bottom_fade),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .relative()
-                                    .size_full()
-                                    .min_h_0()
-                                    .child(self.render_right_panel(right_panel_top_pad, cx)),
-                            ),
-                    )
-                    .into_any_element()
-            } else {
-                chat_pane.into_any_element()
-            })
+                                        .w(px(3.))
+                                        .h(px(40.))
+                                        .rounded_full()
+                                        .bg(splitter_hairline)
+                                        .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
+                                ),
+                        )
+                    })
+                    .child(right_panel_slot),
+            )
             .when(!right_panel_full_height, |ws| {
                 ws.child(
                     div()
@@ -243,17 +348,17 @@ impl Render for AgentCockpitApp {
                 )
             });
 
-        let body = if !self.sidebar_open {
-            div().size_full().bg(bg_solid).child(right_workspace).into_any_element()
-        } else {
-            // Zero-lag floating sidebar layout over unified window background:
-            // displaces the chat area with an 8px floating card margin and soft pill resize handle.
-            h_flex()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .bg(bg_solid)
-                .child(
+        let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
+        let sidebar_slot = div()
+            .relative()
+            .flex()
+            .justify_end()
+            .flex_shrink_0()
+            .h_full()
+            .min_h_0()
+            .overflow_hidden()
+            .when(show_sidebar_inner, |slot| {
+                slot.child(
                     div()
                         .relative()
                         .w(px(sidebar_w))
@@ -295,7 +400,27 @@ impl Render for AgentCockpitApp {
                                 .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
                         ),
                 )
-                .child(
+            })
+            .with_spring(
+                "sidebar-slide-spring",
+                gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
+                move |slot, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    slot.w(px(sidebar_w * k))
+                        .opacity((k * 1.15).clamp(0.0, 1.0))
+                },
+            );
+
+        // Smooth physics-spring floating sidebar layout over unified window background:
+        // glides open/closed from the left edge while seamlessly displacing the chat area.
+        let body = h_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(bg_solid)
+            .child(sidebar_slot)
+            .when(self.sidebar_open, |row| {
+                row.child(
                     div()
                         .id("sidebar-resize-handle")
                         .relative()
@@ -328,32 +453,32 @@ impl Render for AgentCockpitApp {
                                 .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
                         ),
                 )
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .min_h_0()
-                        .child(right_workspace)
-                        .when(self.sidebar_menu_open, |ws| {
-                            ws.child(
-                                div()
-                                    .id("sidebar-menu-dismiss-backdrop")
-                                    .absolute()
-                                    .inset_0()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.sidebar_menu_open = false;
-                                            cx.notify();
-                                        }),
-                                    ),
-                            )
-                        }),
-                )
-                .into_any_element()
-        };
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .min_h_0()
+                    .child(right_workspace)
+                    .when(self.sidebar_menu_open, |ws| {
+                        ws.child(
+                            div()
+                                .id("sidebar-menu-dismiss-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.sidebar_menu_open = false;
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                    }),
+            )
+            .into_any_element();
 
         let drag_overlay = if let Some(preview_x) = self.sidebar_drag_preview {
             let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };

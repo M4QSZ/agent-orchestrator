@@ -193,7 +193,21 @@ impl AgentCockpitApp {
             .when(self.sidebar_menu_open, |sb| {
                 // Cuando se abre el menú de cuenta/ajustes, ocupa directamente la barra lateral existente
                 // y oculta el pie de perfil inferior para no duplicar nombre, correo ni foto.
-                sb.child(self.render_sidebar_menu_panel(is_fullscreen, cx))
+                sb.child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(self.render_sidebar_menu_panel(is_fullscreen, cx))
+                        .with_spring(
+                            ("sidebar-menu-in", self.sidebar_menu_anim_seq),
+                            gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                            |el, t| {
+                                let k = t.clamp(0.0, 1.0);
+                                el.opacity(k).mt(px(14.0 * (1.0 - k)))
+                            },
+                        ),
+                )
             })
             .when(!self.sidebar_menu_open, |sb| {
                 sb.child(
@@ -831,39 +845,51 @@ impl AgentCockpitApp {
                                                         ),
                                                 )
                                                 .when(!recents_collapsed, |list| {
-                                                    list.children(
-                                                        recent_threads
-                                                            .into_iter()
-                                                            .take(take_n)
-                                                            .map(|t| self.render_sidebar_thread_row(t, 2, is_dark, cx)),
+                                                    list.child(
+                                                        v_flex()
+                                                            .gap(px(1.5))
+                                                            .children(
+                                                                recent_threads
+                                                                    .into_iter()
+                                                                    .take(take_n)
+                                                                    .map(|t| self.render_sidebar_thread_row(t, 2, is_dark, cx)),
+                                                            )
+                                                            .when(total_recents > RECENT_VISIBLE_LIMIT, |inner| {
+                                                                inner.child(
+                                                                    div()
+                                                                        .id("recents-show-more")
+                                                                        .h(px(26.))
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .px_2()
+                                                                        .rounded_md()
+                                                                        .cursor_pointer()
+                                                                        .text_size(px(10.5))
+                                                                        .text_color(gpui::Hsla { alpha: 0.65, ..muted })
+                                                                        .hover(move |s| s.bg(row_hover_bg))
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            this.show_all_recents = !this.show_all_recents;
+                                                                            cx.notify();
+                                                                        }))
+                                                                        .child(if hidden_recents > 0 {
+                                                                            format!(
+                                                                                "{} ({total_recents})",
+                                                                                crate::i18n::tr(lang, "Show all", "Ver todos")
+                                                                            )
+                                                                        } else {
+                                                                            crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
+                                                                        }),
+                                                                )
+                                                            })
+                                                            .with_spring(
+                                                                "recents-list-reveal",
+                                                                gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                                                                |el, t| {
+                                                                    let k = t.clamp(0.0, 1.0);
+                                                                    el.opacity(k).mt(px(-6.0 * (1.0 - k)))
+                                                                },
+                                                            ),
                                                     )
-                                                    .when(total_recents > RECENT_VISIBLE_LIMIT, |list| {
-                                                        list.child(
-                                                            div()
-                                                                .id("recents-show-more")
-                                                                .h(px(26.))
-                                                                .flex()
-                                                                .items_center()
-                                                                .px_2()
-                                                                .rounded_md()
-                                                                .cursor_pointer()
-                                                                .text_size(px(10.5))
-                                                                .text_color(gpui::Hsla { alpha: 0.65, ..muted })
-                                                                .hover(move |s| s.bg(row_hover_bg))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.show_all_recents = !this.show_all_recents;
-                                                                    cx.notify();
-                                                                }))
-                                                                .child(if hidden_recents > 0 {
-                                                                    format!(
-                                                                        "{} ({total_recents})",
-                                                                        crate::i18n::tr(lang, "Show all", "Ver todos")
-                                                                    )
-                                                                } else {
-                                                                    crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
-                                                                }),
-                                                        )
-                                                    })
                                                 }),
                                         )
                                     }),

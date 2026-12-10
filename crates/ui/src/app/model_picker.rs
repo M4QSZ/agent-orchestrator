@@ -185,56 +185,73 @@ impl AgentCockpitApp {
 
                 // Stage 1: macOS Control Center style — clean model hero + tactile liquid effort bar
                 let _ = &tint;
-                if !browse_models {
-                    return render_model_picker_stage1(
-                        view.clone(),
-                        view_browse,
-                        cur_m,
-                        auto_mode,
-                        pop_effort,
-                        &telemetry_snap,
-                        is_dark,
-                        muted,
-                        fg,
-                        hairline,
-                        hairline_strong,
-                        surface_subtle,
-                        surface_elevated,
-                        hover_bg,
-                        cc_track_bg,
-                        pop_cx,
-                    );
-                }
-
-                render_model_picker_stage2(
-                    view.clone(),
-                    view_add,
-                    view_cmp,
-                    view_sync,
-                    view_back,
-                    search_input.clone(),
-                    search_q,
-                    models_list,
-                    selected_ix,
-                    model_tips,
-                    telemetry_snap,
-                    active_provider,
-                    active_filter,
-                    auto_mode,
-                    models_syncing,
-                    discovered_count,
-                    is_dark,
-                    muted,
-                    fg,
-                    hairline,
-                    hairline_strong,
-                    surface_subtle,
-                    surface_elevated,
-                    hover_bg,
-                    rail_bg,
-                    |pop, w, cx| pop.dismiss(w, cx),
-                    pop_cx,
-                )
+                let (anim_id, content) = if !browse_models {
+                    (
+                        "model-picker-stage1-in",
+                        render_model_picker_stage1(
+                            view.clone(),
+                            view_browse,
+                            cur_m,
+                            auto_mode,
+                            pop_effort,
+                            &telemetry_snap,
+                            is_dark,
+                            muted,
+                            fg,
+                            hairline,
+                            hairline_strong,
+                            surface_subtle,
+                            surface_elevated,
+                            hover_bg,
+                            cc_track_bg,
+                            pop_cx,
+                        ),
+                    )
+                } else {
+                    (
+                        "model-picker-stage2-in",
+                        render_model_picker_stage2(
+                            view.clone(),
+                            view_add,
+                            view_cmp,
+                            view_sync,
+                            view_back,
+                            search_input.clone(),
+                            search_q,
+                            models_list,
+                            selected_ix,
+                            model_tips,
+                            telemetry_snap,
+                            active_provider,
+                            active_filter,
+                            auto_mode,
+                            models_syncing,
+                            discovered_count,
+                            is_dark,
+                            muted,
+                            fg,
+                            hairline,
+                            hairline_strong,
+                            surface_subtle,
+                            surface_elevated,
+                            hover_bg,
+                            rail_bg,
+                            |pop, w, cx| pop.dismiss(w, cx),
+                            pop_cx,
+                        ),
+                    )
+                };
+                div()
+                    .child(content)
+                    .with_spring(
+                        anim_id,
+                        gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                        |el, t| {
+                            let k = t.clamp(0.0, 1.0);
+                            el.opacity(k).mt(px(5.0 * (1.0 - k)))
+                        },
+                    )
+                    .into_any_element()
             })
     }
 

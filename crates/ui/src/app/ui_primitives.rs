@@ -130,17 +130,35 @@ pub(in crate::app) fn menu_pill_badge(
         .child(text.into())
 }
 
-/// Unified elevated rounded-14px menu surface for all Cockpit popovers (matches web-style floating cards).
+/// Unified elevated rounded-16px menu surface for all Cockpit popovers (matches Tahoe floating cards).
 pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Popover {
     let pal = floating_palette(is_dark);
     popover
         .offset(px(6.))
         .p(px(6.))
-        .rounded(px(14.))
+        .rounded(px(16.))
         .bg(pal.menu_bg)
         .border_1()
         .border_color(pal.border)
         .shadow(floating_card_shadow(is_dark, false))
+}
+
+/// Standard critically-damped macOS-style spring for sliding sidebars & panels (~260ms).
+#[inline]
+pub(in crate::app) fn panel_slide_spring() -> gpui::SpringConfig {
+    gpui::spring(380., 34., 1.)
+}
+
+/// Snappy spring for overlays, menus, view swaps & popovers (~180ms, zero wobble).
+#[inline]
+pub(in crate::app) fn snappy_ui_spring() -> gpui::SpringConfig {
+    gpui::spring(480., 36., 1.)
+}
+
+/// Silky spring for the New Chat -> Active Chat composer dock glide (~340ms).
+#[inline]
+pub(in crate::app) fn dock_settle_spring() -> gpui::SpringConfig {
+    gpui::spring(310., 30., 1.)
 }
 
 /// Crisp 16x16 soft-amber circular pause badge for interrupted responses (replaces hollow `Square`).

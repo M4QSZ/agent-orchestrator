@@ -138,6 +138,14 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.new_chat(window, cx);
                                         })),
+                                )
+                                .with_spring(
+                                    "header-collapsed-sb-controls",
+                                    gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                                    |el, t| {
+                                        let k = t.clamp(0.0, 1.0);
+                                        el.opacity(k).ml(px(-10.0 * (1.0 - k)))
+                                    },
                                 ),
                         )
                     })

@@ -61,6 +61,7 @@ impl AgentCockpitApp {
             ),
         };
 
+        let modal_seq = self.modal_anim_seq;
         div()
             .id("floating-modal-backdrop")
             .occlude()
@@ -89,7 +90,7 @@ impl AgentCockpitApp {
                     .when(!compact_height, |c| c.h_full().max_h(px(780.)))
                     .min_w_0()
                     .min_h_0()
-                    .rounded(px(16.))
+                    .rounded(px(20.))
                     .bg(pal.card_bg)
                     .border_1()
                     .border_color(pal.border)
@@ -101,8 +102,8 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .flex_shrink_0()
-                            .rounded_tl(px(15.))
-                            .rounded_tr(px(15.))
+                            .rounded_tl(px(19.))
+                            .rounded_tr(px(19.))
                             .px_5()
                             .py_3()
                             .items_center()
@@ -243,7 +244,20 @@ impl AgentCockpitApp {
                                 }
                             })
                             .into_any_element()
-                    }),
+                    })
+                    .with_spring(
+                        ("floating-modal-card-in", modal_seq),
+                        gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                        |card, t| {
+                            let k = t.clamp(0.0, 1.0);
+                            card.opacity(k).mt(px(14.0 * (1.0 - k)))
+                        },
+                    ),
+            )
+            .with_animation(
+                ("floating-modal-backdrop-in", modal_seq),
+                Animation::new(Duration::from_millis(160)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                |bg, delta| bg.opacity(delta),
             )
     }
 
