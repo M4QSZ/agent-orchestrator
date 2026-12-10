@@ -208,51 +208,6 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(
-                        // Gemini-style pill "New chat" CTA button
-                        h_flex()
-                            .px_2p5()
-                            .pb_2()
-                            .items_center()
-                            .child(
-                                h_flex()
-                                    .id("new-chat-btn")
-                                    .flex_1()
-                                    .h(px(34.))
-                                    .px_3()
-                                    .rounded_full()
-                                    .bg(new_chat_pill_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(new_chat_pill_hover))
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(Icon::new(LucideIconName::Plus).size(px(14.)).text_color(cx.theme().foreground))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(crate::i18n::tr(lang, "New chat", "Chat nuevo")),
-                                            ),
-                                    )
-                                    .when(!self.simple_mode, |row| {
-                                        row.child(
-                                            div()
-                                                .text_size(px(10.))
-                                                .text_color(muted)
-                                                .child(new_chat_shortcut),
-                                        )
-                                    }),
-                            ),
-                    )
                     .child({
                         let bot_name = self.assistant_bot.display_name().to_string();
                         let bot_emoji = self.assistant_bot.display_emoji().to_string();
@@ -374,6 +329,51 @@ impl AgentCockpitApp {
                                     ),
                             )
                     })
+                    .child(
+                        // Gemini-style pill "New chat" CTA button
+                        h_flex()
+                            .px_2p5()
+                            .pb_2()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .id("new-chat-btn")
+                                    .flex_1()
+                                    .h(px(34.))
+                                    .px_3()
+                                    .rounded_full()
+                                    .bg(new_chat_pill_bg)
+                                    .border_1()
+                                    .border_color(pal.hairline)
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(new_chat_pill_hover))
+                                    .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(Icon::new(LucideIconName::Plus).size(px(14.)).text_color(cx.theme().foreground))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(crate::i18n::tr(lang, "New chat", "Chat nuevo")),
+                                            ),
+                                    )
+                                    .when(!self.simple_mode, |row| {
+                                        row.child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(muted)
+                                                .child(new_chat_shortcut),
+                                        )
+                                    }),
+                            ),
+                    )
                     .child({
                         let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
                         let has_pinned = !pinned_threads.is_empty();
