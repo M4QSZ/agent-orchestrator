@@ -417,6 +417,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) recents_collapsed: bool,
     pub(in crate::app) sidebar_width: f32,
     pub(in crate::app) sidebar_drag_preview: Option<f32>,
+    pub(in crate::app) sidebar_auto_collapsed: bool,
+    pub(in crate::app) last_viewport_w: f32,
     pub(in crate::app) right_panel_width: f32,
     pub(in crate::app) right_panel_drag_preview: Option<f32>,
     pub(in crate::app) tasks_jsonl_mtimes: HashMap<PathBuf, std::time::SystemTime>,

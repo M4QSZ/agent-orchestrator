@@ -267,33 +267,38 @@ impl AgentCockpitApp {
     ) -> Option<impl IntoElement + use<>> {
         let lang = self.ui_language;
         let pal = crate::theme::current_palette();
+        let primary_bg = cx.theme().button_primary;
+        let primary_hover = cx.theme().button_primary_hover;
+        let primary_fg = cx.theme().button_primary_foreground;
 
-        // Caso 1: el binario/app en disco ya fue actualizado -> mostrar siempre botón de reinicio automático.
+        // Caso 1: el binario/app en disco ya fue actualizado -> icono circular compacto de reinicio.
         if self.disk_binary_updated {
+            let tip: String = tr(
+                lang,
+                "Restart to update\nAn updated version of Cockpit is ready — click to restart automatically",
+                "Reiniciar y actualizar\nHay una versión actualizada de Cockpit lista — clic para reiniciar automáticamente",
+            )
+            .into();
             return Some(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .p(px(2.))
+                div()
+                    .id(("update-disk-restart", slot))
+                    .flex_shrink_0()
+                    .size(px(24.))
                     .rounded_full()
-                    .border_1()
-                    .border_color(pal.border)
-                    .bg(pal.pill_active_bg)
+                    .bg(primary_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(primary_hover))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.restart_to_apply_disk_update(cx);
+                    }))
                     .child(
-                        Button::new(("update-disk-restart", slot))
-                            .xsmall()
-                            .rounded_full()
-                            .primary()
-                            .icon(LucideIconName::RefreshCw)
-                            .label(tr(lang, "Restart to update", "Reiniciar y actualizar"))
-                            .tooltip(tr(
-                                lang,
-                                "An updated version of Cockpit is ready — click to restart automatically",
-                                "Hay una versión actualizada de Cockpit lista — clic para reiniciar automáticamente",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.restart_to_apply_disk_update(cx);
-                            })),
+                        Icon::new(LucideIconName::RefreshCw)
+                            .size(px(13.))
+                            .text_color(primary_fg),
                     ),
             );
         }
@@ -311,63 +316,88 @@ impl AgentCockpitApp {
             return None;
         }
         let can_ota = update.install_asset_url.is_some();
+        let ver = update.latest_version.clone();
+        let installing = self.update_installing;
+        let icon = if is_staged || installing {
+            LucideIconName::RefreshCw
+        } else {
+            LucideIconName::Download
+        };
+        let tip: String = if installing {
+            if lang == crate::i18n::UiLanguage::En {
+                format!("Downloading Cockpit v{ver}…")
+            } else {
+                format!("Descargando Cockpit v{ver}…")
+            }
+        } else if is_staged {
+            if lang == crate::i18n::UiLanguage::En {
+                format!("Restart to update to v{ver}\nClick to restart automatically")
+            } else {
+                format!("Reiniciar y actualizar a v{ver}\nClic para reiniciar automáticamente")
+            }
+        } else if can_ota {
+            if lang == crate::i18n::UiLanguage::En {
+                format!("Update available: v{ver}\nClick to download & restart (right-click to dismiss)")
+            } else {
+                format!("Actualización disponible: v{ver}\nClic para descargar y reiniciar (clic derecho para ocultar)")
+            }
+        } else if lang == crate::i18n::UiLanguage::En {
+            format!("Update available: v{ver}\nClick to open release page (right-click to dismiss)")
+        } else {
+            format!("Actualización disponible: v{ver}\nClic para abrir la página de descarga (clic derecho para ocultar)")
+        };
+
+        let web_url = update
+            .asset_url
+            .as_deref()
+            .unwrap_or(&update.release_url)
+            .to_owned();
+        let installing_bg = pal.pill_active_bg;
+        let installing_fg = cx.theme().foreground;
+        let installing_border = pal.border;
 
         Some(
-            h_flex()
-                .items_center()
-                .gap_1()
-                .pl_2()
-                .pr_1()
-                .py(px(1.5))
+            div()
+                .id(("update-banner-circle", slot))
+                .flex_shrink_0()
+                .size(px(24.))
                 .rounded_full()
-                .border_1()
-                .border_color(pal.border)
-                .bg(pal.pill_active_bg)
-                .child(
-                    div()
-                        .id(("update-banner-ver", slot))
-                        .min_w_0()
-                        .max_w(px(90.))
-                        .truncate()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(installing, |d| {
+                    d.bg(installing_bg)
+                        .border_1()
+                        .border_color(installing_border)
+                        .opacity(0.65)
+                })
+                .when(!installing, |d| {
+                    d.bg(primary_bg)
                         .cursor_pointer()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .tooltip(|w, cx| {
-                            make_wrapped_tooltip(
-                                crate::i18n::t("View What's New", "Ver Novedades").into(),
-                                w,
-                                cx,
+                        .hover(move |s| s.bg(primary_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if can_ota {
+                                this.start_update_install(true, cx);
+                            } else {
+                                let _ = orchestrator_runtime::browser_open::open_url(&web_url);
+                            }
+                        }))
+                        .when(!is_staged, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, _, _, cx| {
+                                    this.update_banner_dismissed = true;
+                                    cx.notify();
+                                }),
                             )
                         })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.active_modal = Some(ActiveModal::WhatsNew);
-                            cx.notify();
-                        }))
-                        .child(format!("v{}", update.latest_version)),
-                )
-                .child(if can_ota {
-                    self.update_install_button(("update-banner-install", slot), is_staged, cx)
-                } else {
-                    self.update_download_button(("update-banner-download", slot), update)
                 })
-                .when(!is_staged, |row| {
-                    row.child(
-                        Button::new(("update-banner-dismiss", slot))
-                            .xsmall()
-                            .ghost()
-                            .label("×")
-                            .tooltip(tr(
-                                lang,
-                                "Dismiss update notice",
-                                "Ocultar aviso de actualización",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.update_banner_dismissed = true;
-                                cx.notify();
-                            })),
-                    )
-                }),
+                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                .child(
+                    Icon::new(icon)
+                        .size(px(13.))
+                        .text_color(if installing { installing_fg } else { primary_fg }),
+                ),
         )
     }
 

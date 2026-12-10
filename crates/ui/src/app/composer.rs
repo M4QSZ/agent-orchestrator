@@ -6,9 +6,12 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_composer_card(
         &self,
         has_content_behind: bool,
+        chat_area_w: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
+        let compact = chat_area_w < 560.0;
+        let tight = chat_area_w < 460.0;
         let model = self.current_model();
         let dot = kind_accent(model.kind, is_dark);
         let active_th = self.active_thread_ref();
@@ -41,11 +44,13 @@ impl AgentCockpitApp {
             .relative()
             .occlude()
             .w_full()
-            .px(px(18.))
-            .pt(px(12.))
-            .pb(px(10.))
-            .gap(px(10.))
-            .rounded(px(26.))
+            .min_w_0()
+            .overflow_hidden()
+            .px(px(if compact { 12. } else { 18. }))
+            .pt(px(if compact { 9. } else { 12. }))
+            .pb(px(if compact { 8. } else { 10. }))
+            .gap(px(if compact { 7. } else { 10. }))
+            .rounded(px(if compact { 20. } else { 26. }))
             .rounded_smoothing_ios()
             .border_1()
             .border_color(card_border)
@@ -604,30 +609,34 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .flex_wrap()
+                    .when(!compact, |r| r.flex_wrap())
                     .pt_1()
                     .items_center()
                     .justify_between()
-                    .gap_x_2()
+                    .gap_x(if compact { px(4.) } else { px(8.) })
                     .gap_y_1p5()
                     .child(if self.simple_mode {
                         h_flex()
+                            .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .items_center()
-                            .gap_1p5()
-                            .child(self.render_simple_model_popover(&model, dot, cx))
-                            .child(self.render_skills_popover(cx))
+                            .gap(if compact { px(2.) } else { px(6.) })
+                            .child(self.render_simple_model_popover(&model, dot, compact, tight, cx))
+                            .child(self.render_skills_popover(tight, cx))
                             .into_any_element()
                     } else {
                         // Left: Clean borderless model selector + permissions + user skills selector
                         h_flex()
+                            .flex_1()
                             .min_w_0()
-                            .flex_wrap()
+                            .overflow_hidden()
+                            .when(!compact, |r| r.flex_wrap())
                             .items_center()
-                            .gap_1p5()
-                            .child(self.render_model_popover(&model, dot, cx))
-                            .child(self.render_permissions_popover(cx))
-                            .child(self.render_skills_popover(cx))
+                            .gap(if compact { px(2.) } else { px(6.) })
+                            .child(self.render_model_popover(&model, dot, compact, tight, cx))
+                            .child(self.render_permissions_popover(tight, cx))
+                            .child(self.render_skills_popover(tight, cx))
                             .into_any_element()
                     })
                     .child(

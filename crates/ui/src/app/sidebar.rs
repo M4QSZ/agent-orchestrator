@@ -175,6 +175,7 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sidebar_menu_open = false;
                                         this.sidebar_open = false;
+                                        this.sidebar_auto_collapsed = false;
                                         cx.notify();
                                     })),
                             ),
@@ -207,15 +208,15 @@ impl AgentCockpitApp {
                     .w_full()
                     .flex_shrink_0()
                     .px_3()
-                    .pt_0p5()
-                    .pb_2p5()
+                    .pt_1()
+                    .pb_3()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
                     .window_control_area(gpui::WindowControlArea::Drag)
                     .child(
                         Icon::empty()
                             .data(COCKPIT_LOGO_SVG)
-                            .size(px(16.))
+                            .size(px(22.))
                             .flex_shrink_0()
                             .text_color(cx.theme().foreground),
                     )
@@ -223,8 +224,8 @@ impl AgentCockpitApp {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.5))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(18.5))
+                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(cx.theme().foreground)
                             .child("Cockpit"),
                     ),

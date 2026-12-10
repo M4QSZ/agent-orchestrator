@@ -774,24 +774,44 @@ impl AgentCockpitApp {
                             .justify_between()
                             .gap_x_2()
                             .gap_y_1p5()
-                            .child(if self.simple_mode {
-                                h_flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(self.render_simple_model_popover(&current_model, dot, cx))
-                                    .child(self.render_skills_popover(cx))
-                                    .into_any_element()
-                            } else {
-                                h_flex()
-                                    .min_w_0()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(self.render_model_popover(&current_model, dot, cx))
-                                    .child(self.render_permissions_popover(cx))
-                                    .child(self.render_skills_popover(cx))
-                                    .into_any_element()
+                            .child({
+                                let hub_compact = chat_area_width < 560.0;
+                                let hub_tight = chat_area_width < 460.0;
+                                if self.simple_mode {
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .items_center()
+                                        .gap(if hub_compact { px(2.) } else { px(6.) })
+                                        .child(self.render_simple_model_popover(
+                                            &current_model,
+                                            dot,
+                                            hub_compact,
+                                            hub_tight,
+                                            cx,
+                                        ))
+                                        .child(self.render_skills_popover(hub_tight, cx))
+                                        .into_any_element()
+                                } else {
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .when(!hub_compact, |r| r.flex_wrap())
+                                        .items_center()
+                                        .gap(if hub_compact { px(2.) } else { px(6.) })
+                                        .child(self.render_model_popover(
+                                            &current_model,
+                                            dot,
+                                            hub_compact,
+                                            hub_tight,
+                                            cx,
+                                        ))
+                                        .child(self.render_permissions_popover(hub_tight, cx))
+                                        .child(self.render_skills_popover(hub_tight, cx))
+                                        .into_any_element()
+                                }
                             })
                             .child(
                                 h_flex()

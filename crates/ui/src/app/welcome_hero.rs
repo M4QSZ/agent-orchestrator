@@ -5,9 +5,16 @@ use super::*;
 impl AgentCockpitApp {
     /// Cabecera centrada de bienvenida (titular y contexto de proyecto/modelo)
     /// pensada para mostrarse encima de la barra de chat en New Chat.
-    pub(in crate::app) fn render_welcome_hero_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_welcome_hero_header(&self, chat_area_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let title_px = if chat_area_w < 480.0 {
+            21.0
+        } else if chat_area_w < 640.0 {
+            24.0
+        } else {
+            28.0
+        };
         let project = if is_general_chat_dir(&self.working_dir) {
             crate::i18n::t("No project", "Sin proyecto").to_string()
         } else {
@@ -42,7 +49,7 @@ impl AgentCockpitApp {
                         div()
                             .w_full()
                             .min_w_0()
-                            .text_size(px(28.))
+                            .text_size(px(title_px))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .text_center()
@@ -118,9 +125,10 @@ impl AgentCockpitApp {
     }
 
     /// Tarjetas de accesos rápidos debajo de la barra de chat en Modo Simple.
-    pub(in crate::app) fn render_welcome_hero_cards(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_welcome_hero_cards(&self, chat_area_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let card_min_w = if chat_area_w < 540.0 { px(180.) } else { px(260.) };
 
         let pal = crate::theme::current_palette();
         let card_bg = pal.row_hover;
@@ -192,7 +200,8 @@ impl AgentCockpitApp {
                             div()
                                 .id(("hero-starter", ix))
                                 .flex_1()
-                                .min_w(px(290.))
+                                .min_w(card_min_w)
+                                .max_w_full()
                                 .px_3p5()
                                 .py_3()
                                 .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()

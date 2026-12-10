@@ -2,6 +2,71 @@
 
 use super::*;
 
+pub(in crate::app) const SIDEBAR_MIN_W: f32 = 240.0;
+pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
+pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 860.0;
+pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 920.0;
+const MIN_CHAT_W_DOCKED: f32 = 400.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) struct ResponsiveLayout {
+    pub sidebar_w: f32,
+    pub sidebar_overlay: bool,
+    pub workspace_w: f32,
+    pub min_right_panel_w: f32,
+    pub max_right_panel_w: f32,
+    pub right_panel_w: f32,
+    pub chat_area_w: f32,
+}
+
+pub(in crate::app) fn compute_responsive_layout(
+    vp_w: f32,
+    sidebar_pref: f32,
+    right_panel_pref: f32,
+    sidebar_open: bool,
+    right_panel_open: bool,
+) -> ResponsiveLayout {
+    let vp_w = vp_w.max(480.0);
+    let proportional_sb_cap = if vp_w < 1060.0 {
+        (vp_w * 0.28).clamp(SIDEBAR_MIN_W, 300.0)
+    } else {
+        (vp_w * 0.34).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+    };
+    let sidebar_w = if vp_w < SIDEBAR_COMPACT_BREAKPOINT {
+        sidebar_pref.clamp(SIDEBAR_MIN_W, (vp_w - 48.0).clamp(SIDEBAR_MIN_W, 300.0))
+    } else {
+        sidebar_pref.clamp(SIDEBAR_MIN_W, proportional_sb_cap)
+    };
+    let reserved_right_min = right_panel_pref.clamp(280.0, 360.0);
+    let sidebar_overlay = vp_w < SIDEBAR_COMPACT_BREAKPOINT
+        || (right_panel_open && vp_w - sidebar_w - reserved_right_min < MIN_CHAT_W_DOCKED);
+    let workspace_w = if sidebar_open && !sidebar_overlay {
+        (vp_w - sidebar_w).max(320.0)
+    } else {
+        vp_w
+    };
+    let min_chat_for_right = if workspace_w <= 720.0 { 320.0 } else { 360.0 };
+    let min_right_panel_w = (workspace_w - min_chat_for_right).clamp(200.0, 260.0);
+    let max_right_panel_w = if workspace_w <= 720.0 {
+        (workspace_w * 0.46).clamp(min_right_panel_w, 320.0)
+    } else {
+        (workspace_w - min_chat_for_right)
+            .min(vp_w * 0.68)
+            .max(min_right_panel_w)
+    };
+    let right_panel_w = right_panel_pref.clamp(min_right_panel_w, max_right_panel_w);
+    let chat_area_w = (workspace_w - if right_panel_open { right_panel_w } else { 0.0 }).max(260.0);
+    ResponsiveLayout {
+        sidebar_w,
+        sidebar_overlay,
+        workspace_w,
+        min_right_panel_w,
+        max_right_panel_w,
+        right_panel_w,
+        chat_area_w,
+    }
+}
+
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
@@ -43,6 +108,35 @@ impl Render for AgentCockpitApp {
         } else {
             7
         };
+        let vp = window.viewport_size();
+        let vp_w = vp.width.as_f32().max(480.0);
+        let vp_h = vp.height.as_f32().max(320.0);
+        // Auto-adapt sidebar visibility on window resize with hysteresis so dragging near the
+        // breakpoint never flickers, while explicit user clicks always override auto-collapse.
+        let needs_compact_sidebar = vp_w < SIDEBAR_COMPACT_BREAKPOINT
+            || (self.right_panel_open && vp_w < 1020.0);
+        if self.last_viewport_w <= 0.0 {
+            if vp_w < SIDEBAR_COMPACT_BREAKPOINT && self.sidebar_open {
+                self.sidebar_open = false;
+                self.sidebar_auto_collapsed = true;
+            }
+        } else if needs_compact_sidebar
+            && self.sidebar_open
+            && !self.sidebar_auto_collapsed
+            && vp_w < self.last_viewport_w
+        {
+            self.sidebar_open = false;
+            self.sidebar_auto_collapsed = true;
+        } else if !needs_compact_sidebar
+            && vp_w >= SIDEBAR_RESTORE_BREAKPOINT
+            && self.sidebar_auto_collapsed
+            && !self.sidebar_open
+        {
+            self.sidebar_open = true;
+            self.sidebar_auto_collapsed = false;
+        }
+        self.last_viewport_w = vp_w;
+
         let cur_view_key = (self.active_thread, self.project_hub_dir.clone());
         if !self.transitions_seeded {
             self.transitions_seeded = true;
@@ -114,25 +208,24 @@ impl Render for AgentCockpitApp {
         let left_traffic_inset = has_native_macos_lights || draw_custom_traffic_lights;
         let custom_traffic_lights = draw_custom_traffic_lights
             .then(|| self.render_custom_traffic_lights(window, cx));
-        let vp = window.viewport_size();
-        let vp_w = vp.width.as_f32().max(480.0);
-        let vp_h = vp.height.as_f32().max(320.0);
         let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
         let glass_panels_floating = pal.glass && !pal.high_contrast;
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
-        const SIDEBAR_MIN_W: f32 = 300.0;
-        const SIDEBAR_MAX_W: f32 = 440.0;
-        let sidebar_w = self
-            .sidebar_width
-            .clamp(SIDEBAR_MIN_W, (vp_w * 0.36).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W));
-        let workspace_w = vp_w - if self.sidebar_open { sidebar_w } else { 0. };
-        let min_right_panel_w = (workspace_w - 280.).clamp(200., 260.);
-        let max_right_panel_w = (workspace_w - 280.)
-            .min(vp_w * 0.78)
-            .max(min_right_panel_w);
-        let right_panel_w = self.right_panel_width.clamp(min_right_panel_w, max_right_panel_w);
+        let layout = compute_responsive_layout(
+            vp_w,
+            self.sidebar_width,
+            self.right_panel_width,
+            self.sidebar_open,
+            self.right_panel_open,
+        );
+        let sidebar_w = layout.sidebar_w;
+        let sidebar_overlay = layout.sidebar_overlay;
+        let docked_sidebar_open = self.sidebar_open && !sidebar_overlay;
+        let min_right_panel_w = layout.min_right_panel_w;
+        let max_right_panel_w = layout.max_right_panel_w;
+        let right_panel_w = layout.right_panel_w;
 
         let bg_solid = cx.theme().background;
         let top_fade_max = if glass_panels_floating {
@@ -160,7 +253,7 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_solid }, 1.0),
         );
-        let chat_area_w = workspace_w - if self.right_panel_open { right_panel_w } else { 0. };
+        let chat_area_w = layout.chat_area_w;
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
         // so scope the floating header strictly to the chat pane and let the right floating card
         // rise to the same 8px top margin as the left sidebar card.
@@ -248,6 +341,7 @@ impl Render for AgentCockpitApp {
                                 is_fullscreen,
                                 left_traffic_inset,
                                 draw_custom_traffic_lights,
+                                docked_sidebar_open,
                                 chat_area_w,
                                 cx,
                             )),
@@ -399,6 +493,7 @@ impl Render for AgentCockpitApp {
                             is_fullscreen,
                             left_traffic_inset,
                             draw_custom_traffic_lights,
+                            docked_sidebar_open,
                             chat_area_w,
                             cx,
                         )),
@@ -482,71 +577,128 @@ impl Render for AgentCockpitApp {
         // glides open/closed from the left edge while seamlessly displacing the chat area.
         // In Liquid Glass mode, keep `body` transparent so the native macOS vibrancy shines
         // cleanly into the 8px Tahoe outer margin and sidebars without double-compositing.
-        let body = h_flex()
+        let overlay_scrim = if is_dark {
+            rgba(0x00000048)
+        } else {
+            rgba(0x00000022)
+        };
+        let body = div()
+            .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(!glass_panels_floating, |row| row.bg(bg_solid))
-            .child(sidebar_slot)
-            .when(self.sidebar_open, |row| {
-                row.child(
-                    div()
-                        .id("sidebar-resize-handle")
-                        .relative()
-                        .w(px(6.))
-                        .ml(px(-3.))
-                        .mr(px(-3.))
-                        .h_full()
-                        .flex_shrink_0()
-                        .cursor_col_resize()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .group("sb-resize")
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if ev.click_count >= 2 {
-                                this.sidebar_width = SIDEBAR_MIN_W;
-                                this.sidebar_drag_preview = None;
-                            } else {
-                                this.sidebar_drag_preview = Some(this.sidebar_width);
-                            }
-                            cx.notify();
-                        }))
-                        .child(
+            .when(!glass_panels_floating, |d| d.bg(bg_solid))
+            .child(
+                h_flex()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .when(!sidebar_overlay, |row| row.child(sidebar_slot))
+                    .when(docked_sidebar_open, |row| {
+                        row.child(
                             div()
-                                .w(px(3.))
-                                .h(px(40.))
-                                .rounded_full()
-                                .bg(splitter_hairline)
-                                .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
+                                .id("sidebar-resize-handle")
+                                .relative()
+                                .w(px(6.))
+                                .ml(px(-3.))
+                                .mr(px(-3.))
+                                .h_full()
+                                .flex_shrink_0()
+                                .cursor_col_resize()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .group("sb-resize")
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    if ev.click_count >= 2 {
+                                        this.sidebar_width = 280.0;
+                                        this.sidebar_drag_preview = None;
+                                    } else {
+                                        this.sidebar_drag_preview = Some(this.sidebar_width);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(3.))
+                                        .h(px(40.))
+                                        .rounded_full()
+                                        .bg(splitter_hairline)
+                                        .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .min_h_0()
+                            .child(right_workspace)
+                            .when(self.sidebar_menu_open, |ws| {
+                                ws.child(
+                                    div()
+                                        .id("sidebar-menu-dismiss-backdrop")
+                                        .absolute()
+                                        .inset_0()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.sidebar_menu_open = false;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+            // Compact window overlay drawer: keeps the chat full-width instead of crushing it.
+            .when(sidebar_overlay && self.sidebar_open, |root| {
+                root.child(
+                    div()
+                        .id("sidebar-overlay-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(overlay_scrim)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.sidebar_menu_open = false;
+                                this.sidebar_open = false;
+                                this.sidebar_auto_collapsed = false;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("sidebar-overlay-drawer")
+                        .occlude()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(sidebar_w))
+                        .pt(px(8.))
+                        .pb(px(8.))
+                        .pl(px(8.))
+                        .pr(px(4.))
+                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx))
+                        .with_spring(
+                            "sidebar-overlay-slide",
+                            gpui::SpringAnimation::new(panel_slide_spring())
+                                .to(1.0_f32)
+                                .from(0.0_f32),
+                            move |el, t| {
+                                let k = t.clamp(0.0, 1.0);
+                                el.ml(px(-sidebar_w * 0.25 * (1.0 - k)))
+                                    .opacity((0.4 + 0.6 * k).clamp(0.0, 1.0))
+                            },
                         ),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .min_h_0()
-                    .child(right_workspace)
-                    .when(self.sidebar_menu_open, |ws| {
-                        ws.child(
-                            div()
-                                .id("sidebar-menu-dismiss-backdrop")
-                                .absolute()
-                                .inset_0()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.sidebar_menu_open = false;
-                                        cx.notify();
-                                    }),
-                                ),
-                        )
-                    }),
-            )
             .into_any_element();
 
         let drag_overlay = if let Some(preview_x) = self.sidebar_drag_preview {
@@ -879,6 +1031,52 @@ impl Render for AgentCockpitApp {
             });
         }
         root_el
+    }
+}
+
+#[cfg(test)]
+mod responsive_layout_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_window_uses_overlay_sidebar_and_keeps_full_chat_width() {
+        let lay = compute_responsive_layout(700.0, 300.0, 380.0, true, false);
+        assert!(lay.sidebar_overlay, "sidebar should overlay below 860px");
+        assert!((lay.workspace_w - 700.0).abs() < 0.01);
+        assert!((lay.chat_area_w - 700.0).abs() < 0.01);
+        assert!(lay.sidebar_w >= SIDEBAR_MIN_W && lay.sidebar_w <= 300.0);
+    }
+
+    #[test]
+    fn narrow_window_with_right_panel_preserves_readable_chat() {
+        let lay = compute_responsive_layout(680.0, 300.0, 420.0, true, true);
+        assert!(lay.sidebar_overlay);
+        assert!(lay.chat_area_w >= 340.0, "chat_area_w={} should stay readable", lay.chat_area_w);
+        assert!(lay.right_panel_w <= 320.0);
+    }
+
+    #[test]
+    fn medium_window_scales_sidebar_proportionally() {
+        let lay = compute_responsive_layout(960.0, 340.0, 380.0, true, false);
+        assert!(!lay.sidebar_overlay);
+        assert!(lay.sidebar_w <= 300.0 && lay.sidebar_w >= SIDEBAR_MIN_W);
+        assert!(lay.chat_area_w >= 660.0);
+    }
+
+    #[test]
+    fn medium_window_with_both_panels_switches_sidebar_to_overlay() {
+        let lay = compute_responsive_layout(880.0, 300.0, 380.0, true, true);
+        assert!(lay.sidebar_overlay, "both panels at 880px should overlay sidebar");
+        assert!(lay.chat_area_w >= 380.0);
+    }
+
+    #[test]
+    fn desktop_wide_window_docks_both_panels_comfortably() {
+        let lay = compute_responsive_layout(1440.0, 300.0, 380.0, true, true);
+        assert!(!lay.sidebar_overlay);
+        assert!((lay.sidebar_w - 300.0).abs() < 0.01);
+        assert!((lay.right_panel_w - 380.0).abs() < 0.01);
+        assert!((lay.chat_area_w - 760.0).abs() < 0.01);
     }
 }
 

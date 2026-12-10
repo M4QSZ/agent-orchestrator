@@ -32,9 +32,12 @@ impl AgentCockpitApp {
                                     // Calm minimalist turn header: brand mark + model name + quiet summary triggers
                                     h_flex()
                                         .w_full()
+                                        .min_w_0()
+                                        .flex_wrap()
                                         .items_center()
                                         .justify_between()
-                                        .gap_2()
+                                        .gap_x_2()
+                                        .gap_y_1()
                                         .child(
                                             h_flex()
                                                 .flex_1()

@@ -3,7 +3,11 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_permissions_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_permissions_popover(
+        &self,
+        icon_only: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let access = self.current_access();
         let lang = self.ui_language;
         let view = cx.entity().clone();
@@ -55,8 +59,15 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .child(Icon::new(access_icon).xsmall().text_color(access_color))
-                            .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).child(access_name))
-                            .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
+                            .when(!icon_only, |row| {
+                                row.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(access_name),
+                                )
+                                .child(Icon::new(LucideIconName::ChevronDown).xsmall())
+                            }),
                     ),
             )
             .content(move |_, _, pop_cx| {
@@ -186,7 +197,11 @@ impl AgentCockpitApp {
     }
 
     /// Botón accesible de skills creadas/importadas por el usuario junto a Permisos (`Edit`).
-    pub(in crate::app) fn render_skills_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_skills_popover(
+        &self,
+        icon_only: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let lang = self.ui_language;
         let view = cx.entity().clone();
         let muted_trigger = cx.theme().muted_foreground;
@@ -219,12 +234,14 @@ impl AgentCockpitApp {
                         .items_center()
                         .gap_1()
                         .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted_trigger))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Skills"),
-                        )
+                        .when(!icon_only, |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child("Skills"),
+                            )
+                        })
                         .when(skill_count > 0, |row| {
                             row.child(
                                 div()
@@ -233,7 +250,9 @@ impl AgentCockpitApp {
                                     .child(skill_count.to_string()),
                             )
                         })
-                        .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
+                        .when(!icon_only, |row| {
+                            row.child(Icon::new(LucideIconName::ChevronDown).xsmall())
+                        }),
                 ),
         )
         .content(move |_, _, pop_cx| {

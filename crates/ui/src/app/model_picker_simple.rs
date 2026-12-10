@@ -7,6 +7,8 @@ impl AgentCockpitApp {
         &self,
         current: &ActiveModel,
         _dot: gpui::Rgba,
+        compact: bool,
+        tight: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_dark_trig = cx.theme().is_dark();
@@ -113,18 +115,20 @@ impl AgentCockpitApp {
                         ))
                         .child(
                             div()
-                                .max_w(px(160.))
+                                .max_w(px(if tight { 90. } else if compact { 118. } else { 160. }))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .truncate()
                                 .child(trigger_label),
                         )
-                        .when_some(pace_tag, |row, tag| {
-                            row.child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(muted_trig)
-                                    .child(tag),
-                            )
+                        .when(!compact, |row| {
+                            row.when_some(pace_tag, |row, tag| {
+                                row.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(muted_trig)
+                                        .child(tag),
+                                )
+                            })
                         })
                         .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
                 ),

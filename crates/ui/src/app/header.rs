@@ -8,6 +8,7 @@ impl AgentCockpitApp {
         is_fullscreen: bool,
         left_traffic_inset: bool,
         suppress_titlebar_controls: bool,
+        docked_sidebar_open: bool,
         chat_area_w: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -69,18 +70,20 @@ impl AgentCockpitApp {
             .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
 
         let pal = crate::theme::current_palette();
-        let left_inset = if !self.sidebar_open && left_traffic_inset {
+        let is_compact = chat_area_w < 540.0;
+        let is_tight = chat_area_w < 420.0;
+        let left_inset = if !docked_sidebar_open && left_traffic_inset {
             if pal.glass && !pal.high_contrast {
                 px(74.)
             } else {
                 px(82.)
             }
-        } else if self.sidebar_open {
-            px(16.)
+        } else if docked_sidebar_open {
+            if is_compact { px(10.) } else { px(16.) }
         } else if is_fullscreen && !suppress_titlebar_controls {
             px(2.)
         } else {
-            px(12.)
+            px(10.)
         };
         let closed_sep_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
         let new_chat_tip = if cfg!(target_os = "macos") {
@@ -91,20 +94,22 @@ impl AgentCockpitApp {
 
         let header_content = h_flex()
             .flex_1()
+            .min_w_0()
             .h_full()
             .items_center()
             .justify_between()
             .pl(left_inset)
-            .pr_3()
-            .gap_2()
+            .pr(if is_compact { px(8.) } else { px(12.) })
+            .gap(if is_compact { px(4.) } else { px(8.) })
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .justify_start()
-                    .gap_2()
-                    .when(!self.sidebar_open, |row| {
+                    .gap(if is_compact { px(4.) } else { px(8.) })
+                    .when(!docked_sidebar_open, |row| {
                         row.child(
                             h_flex()
                                 .flex_shrink_0()
@@ -117,7 +122,7 @@ impl AgentCockpitApp {
                                 .child(
                                     Icon::empty()
                                         .data(COCKPIT_LOGO_SVG)
-                                        .size(px(14.))
+                                        .size(px(18.))
                                         .text_color(cx.theme().foreground),
                                 )
                                 .child(
@@ -133,6 +138,7 @@ impl AgentCockpitApp {
                                         )
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.sidebar_open = true;
+                                            this.sidebar_auto_collapsed = false;
                                             cx.notify();
                                         })),
                                 )
@@ -156,21 +162,25 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                        .child({
-                            // Keep breadcrumb strictly inside the left margin outside the centered
-                            // 780px chat column so long titles never collide with chat messages.
-                            let left_gutter = ((chat_area_w - 780.0) * 0.5).max(0.0);
-                            let nav_reserved = if !self.sidebar_open {
-                                if left_traffic_inset { 164.0 } else { 96.0 }
-                            } else {
-                                24.0
-                            };
-                            let breadcrumb_cap = if left_gutter >= 170.0 {
-                                (left_gutter - nav_reserved).clamp(110.0, 260.0)
-                            } else {
-                                (chat_area_w * 0.36).clamp(120.0, 220.0)
-                            };
+                    .when(!is_tight, |row| {
+                        // Keep breadcrumb strictly inside the left margin outside the centered
+                        // 780px chat column so long titles never collide with chat messages or right controls.
+                        let left_gutter = ((chat_area_w - 780.0) * 0.5).max(0.0);
+                        let nav_reserved = if !docked_sidebar_open {
+                            if left_traffic_inset { 164.0 } else { 96.0 }
+                        } else {
+                            24.0
+                        };
+                        let breadcrumb_cap = if is_compact {
+                            (chat_area_w * 0.24).clamp(64.0, 115.0)
+                        } else if left_gutter >= 170.0 {
+                            (left_gutter - nav_reserved).clamp(110.0, 260.0)
+                        } else {
+                            (chat_area_w * 0.34).clamp(96.0, 220.0)
+                        };
+                        row.child(
                             h_flex()
+                                .flex_1()
                                 .min_w_0()
                                 .max_w(px(breadcrumb_cap))
                                 .overflow_hidden()
@@ -183,8 +193,8 @@ impl AgentCockpitApp {
                                     row.child(
                                         div()
                                             .id("header-project-hub-btn")
-                                            .flex_shrink_0()
-                                            .max_w(px(130.))
+                                            .min_w_0()
+                                            .max_w(px(if is_compact { 110. } else { 130. }))
                                             .px_1p5()
                                             .py(px(2.))
                                             .rounded(crate::theme::radius::compact())
@@ -219,36 +229,40 @@ impl AgentCockpitApp {
                                             .child(project_name),
                                     )
                                 })
-                                .when_some(if hub_active { None } else { active_chat_title }, |row, title| {
-                                    row.when(!self.simple_mode, |r| {
-                                        r.child(
+                                .when_some(
+                                    if hub_active || is_compact { None } else { active_chat_title },
+                                    |row, title| {
+                                        row.when(!self.simple_mode, |r| {
+                                            r.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(gpui::Hsla { alpha: 0.35, ..muted })
+                                                    .child("/"),
+                                            )
+                                        })
+                                        .child(
                                             div()
-                                                .flex_shrink_0()
-                                                .text_color(gpui::Hsla { alpha: 0.35, ..muted })
-                                                .child("/"),
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(gpui::Hsla { alpha: 0.78, ..cx.theme().foreground })
+                                                .child(title),
                                         )
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(gpui::Hsla { alpha: 0.78, ..cx.theme().foreground })
-                                            .child(title),
-                                    )
-                                })
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_end()
-                        .gap_1p5()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .when_some(self.render_update_banner(0, cx), |row, banner| {
-                            row.child(banner)
-                        })
+                                    },
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_end()
+                    .gap(if is_compact { px(4.) } else { px(6.) })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when_some(self.render_update_banner(0, cx), |row, banner| {
+                        row.child(banner)
+                    })
                         .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
                             let total_bugs = self.bug_logs.len();
                             let unseen = self.unseen_bug_count;
@@ -335,7 +349,7 @@ impl AgentCockpitApp {
                         })
                         .when(!self.simple_mode, |row| {
                             row.when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
-                                .child(self.render_usage_bubble(cx))
+                                .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
                         })
                         .child({
                             let view_for_open = view.clone();

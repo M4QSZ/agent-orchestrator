@@ -257,11 +257,15 @@ impl AgentCockpitApp {
             })
         };
 
-        let (rail_width, gutter) = if chat_area_width < 520. {
+        let (rail_width, gutter) = if chat_area_width < 460. {
+            (28., 10.)
+        } else if chat_area_width < 560. {
             (30., 12.)
         } else {
             (40., 16.)
         };
+        let dock_px = if chat_area_width < 500. { px(8.) } else { px(16.) };
+        let stack_split = split_peer.is_some() && chat_area_width < 680.0;
         let bottom_clearance = self.bottom_dock_clearance_px(cx);
         let left_gutter = if show_timeline.is_some()
             && (chat_area_width - 780.0) * 0.5 < rail_width + 14.0
@@ -271,11 +275,14 @@ impl AgentCockpitApp {
             gutter
         };
 
-        h_flex()
+        div()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .flex()
+            .when(stack_split, |d| d.flex_col())
+            .when(!stack_split, |d| d.flex_row())
             .when(cx.theme().background.alpha >= 0.999, |d| {
                 d.bg(cx.theme().background)
             })
@@ -389,20 +396,20 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .min_h_full()
                                             .items_center()
-                                            .px_4()
-                                            .pt(px(64.))
-                                            .pb(px(40.))
+                                            .px(dock_px)
+                                            .pt(px(if chat_area_width < 520. { 50. } else { 64. }))
+                                            .pb(px(if chat_area_width < 520. { 24. } else { 40. }))
                                             .child(div().flex_1().min_h(px(8.)))
                                             .child(
                                                 v_flex()
                                                     .w_full()
                                                     .min_w_0()
                                                     .items_center()
-                                                    .gap_6()
-                                                    .child(self.render_welcome_hero_header(cx))
-                                                    .child(self.render_composer_dock(true, false, cx))
+                                                    .gap(if chat_area_width < 520. { px(16.) } else { px(24.) })
+                                                    .child(self.render_welcome_hero_header(chat_area_width, cx))
+                                                    .child(self.render_composer_dock(true, false, chat_area_width, cx))
                                                     .when(self.simple_mode, |col| {
-                                                        col.child(self.render_welcome_hero_cards(cx))
+                                                        col.child(self.render_welcome_hero_cards(chat_area_width, cx))
                                                     }),
                                             )
                                             .child(div().flex_1().min_h(px(16.))),
@@ -425,10 +432,10 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .min_w_0()
                                     .items_center()
-                                    .px_4()
+                                    .px(dock_px)
                                     .pb(px(8.))
                                     .pt_1p5()
-                                    .child(self.render_composer_dock(false, scrolled_up, cx));
+                                    .child(self.render_composer_dock(false, scrolled_up, chat_area_width, cx));
                                 let dock_el = if animate_dock_settle {
                                     dock.with_spring(
                                         ("composer-dock-settle", anim_seq),
@@ -576,6 +583,7 @@ impl AgentCockpitApp {
         &self,
         popup_below: bool,
         scrolled_up: bool,
+        chat_area_w: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()
@@ -597,7 +605,7 @@ impl AgentCockpitApp {
             .when_some(self.render_continuity(cx), |dock, tray| {
                 dock.child(tray)
             })
-            .child(self.render_composer_card(scrolled_up, cx))
+            .child(self.render_composer_card(scrolled_up, chat_area_w, cx))
             .when(popup_below, |dock| {
                 dock.when_some(self.render_autocomplete_popup(cx), |d, popup| {
                     d.child(div().w_full().pt_2().occlude().child(popup))
