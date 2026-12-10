@@ -97,6 +97,7 @@ impl AgentCockpitApp {
         self.preview_snapshot_path = None;
         self.preview_notice = None;
         self.native_browser.hide_all();
+        self.native_browser.focus_parent();
         self.native_browser_poll_task = None;
         self.stop_cdp_session();
         cx.notify();

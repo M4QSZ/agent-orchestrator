@@ -741,6 +741,7 @@ impl AgentCockpitApp {
         };
         let f_more = folder.clone();
         let f_toggle = folder.clone();
+        let f_dbl = folder.clone();
         let f_hub = folder.clone();
         let f_new = folder.clone();
         let f_close = folder.clone();
@@ -818,11 +819,11 @@ impl AgentCockpitApp {
                     .on_drop(cx.listener(move |this, dragged: &DraggedThread, _, cx| {
                         this.move_thread_to_dir(dragged.thread_id, f_drop.clone(), cx);
                     }))
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _window, cx| {
+                        // Double-click is handled on `on_mouse_down` (before `.on_drag` can
+                        // swallow `ClickEvent::click_count`); ignore the 2nd click here so it
+                        // does not collapse the folder right after opening Project Hub.
                         if ev.click_count() >= 2 {
-                            this.collapsed_folders.remove(&f_toggle);
-                            this.open_project_hub(f_toggle.clone(), window, cx);
-                            this.save_workspace_snapshot();
                             return;
                         }
                         if this.working_dir != f_toggle {
@@ -841,6 +842,17 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                                    if ev.click_count >= 2 {
+                                        cx.stop_propagation();
+                                        this.collapsed_folders.remove(&f_dbl);
+                                        this.open_project_hub(f_dbl.clone(), window, cx);
+                                        this.save_workspace_snapshot();
+                                    }
+                                }),
+                            )
                             .child(
                                 gpui::svg()
                                     .data(if is_expanded {

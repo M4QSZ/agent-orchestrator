@@ -280,7 +280,9 @@ mod imp {
                 return;
             }
             let removed = self.tabs.remove(ix);
+            let _ = removed.webview.focus_parent();
             let _ = removed.webview.set_visible(false);
+            let _ = removed.webview.focus_parent();
             drop(removed);
             if self.tabs.is_empty() {
                 self.active_tab = 0;
@@ -355,11 +357,28 @@ mod imp {
             false
         }
 
+        pub fn focus_parent(&self) {
+            if let Some(tab) = self.tabs.get(self.active_tab).or_else(|| self.tabs.first()) {
+                let _ = tab.webview.focus_parent();
+            }
+        }
+
         pub fn hide_all(&mut self) {
+            let mut hid_any = false;
             for tab in &mut self.tabs {
                 if tab.visible {
+                    // Restore native OS firstResponder / HWND focus back to the host GPUI
+                    // view so keyboard input keeps working after closing/hiding the browser.
+                    let _ = tab.webview.focus_parent();
                     let _ = tab.webview.set_visible(false);
+                    let _ = tab.webview.focus_parent();
                     tab.visible = false;
+                    hid_any = true;
+                }
+            }
+            if hid_any {
+                if let Some(tab) = self.tabs.first() {
+                    let _ = tab.webview.focus_parent();
                 }
             }
         }
@@ -595,6 +614,7 @@ mod imp {
         pub fn has_pending_updates(&self) -> bool {
             false
         }
+        pub fn focus_parent(&self) {}
         pub fn hide_all(&mut self) {}
         pub fn sync(
             &mut self,
