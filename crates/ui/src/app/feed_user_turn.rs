@@ -97,7 +97,6 @@ impl AgentCockpitApp {
                                                 .border_1()
                                                 .border_color(bubble_border)
                                                 .bg(bubble_bg)
-                                                .shadow(user_bubble_shadow(is_dark))
                                                 .text_sm()
                                                 .when(!turn.attachments.is_empty(), |bubble| {
                                                     let total_atts = turn.attachments.len();

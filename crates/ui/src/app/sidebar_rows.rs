@@ -227,6 +227,7 @@ impl AgentCockpitApp {
         let has_status_dot = !is_running && attention.is_some();
 
         let lang = self.ui_language;
+        let is_glass = pal.glass && !pal.high_contrast;
         let action_hover_bg = pal.row_active;
         let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
@@ -421,7 +422,7 @@ impl AgentCockpitApp {
                                 .pl_1p5()
                                 .pr(px(1.))
                                 .rounded(px(6.))
-                                .bg(actions_mask_bg)
+                                .when(!is_glass, |el| el.bg(actions_mask_bg))
                                 .items_center()
                                 .gap(px(2.))
                                 .opacity(0.0)

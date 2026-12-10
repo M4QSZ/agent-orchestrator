@@ -151,16 +151,3 @@ pub(in crate::app) fn docked_tray_shadow(is_dark: bool) -> Vec<gpui::BoxShadow> 
             .spread_radius(px(-3.)),
     ]
 }
-
-/// Subtle elevation shadow for user message bubbles (calmer than floating chrome).
-pub(in crate::app) fn user_bubble_shadow(is_dark: bool) -> Vec<gpui::BoxShadow> {
-    let (primary_a, contact_a) = if is_dark { (0.36, 0.22) } else { (0.09, 0.05) };
-    vec![
-        gpui::BoxShadow::new(px(0.), px(8.), gpui::hsla(0., 0., 0., primary_a))
-            .blur_radius(px(18.))
-            .spread_radius(px(-3.)),
-        gpui::BoxShadow::new(px(0.), px(2.), gpui::hsla(0., 0., 0., contact_a))
-            .blur_radius(px(5.))
-            .spread_radius(px(-1.)),
-    ]
-}

@@ -43,7 +43,6 @@ impl AgentCockpitApp {
             .border_1()
             .border_color(card_border)
             .bg(card_bg)
-            .shadow(floating_card_shadow(is_dark, false))
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_external_paths(paths, cx);

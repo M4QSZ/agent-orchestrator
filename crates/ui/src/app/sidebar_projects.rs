@@ -456,6 +456,10 @@ impl AgentCockpitApp {
         let is_renaming = self.renaming_section.as_deref() == Some(section.id.as_str());
         let proj_count = section_folders.len();
         let grp_name: gpui::SharedString = format!("sb-proj-sec-{s_ix}").into();
+        let is_glass = {
+            let p = crate::theme::current_palette();
+            p.glass && !p.high_contrast
+        };
         let actions_mask_bg = cx.theme().sidebar;
         let section_label_col = gpui::Hsla { alpha: 0.78, ..muted };
 
@@ -570,7 +574,7 @@ impl AgentCockpitApp {
                                 .bottom(px(2.))
                                 .pl_1()
                                 .rounded(px(5.))
-                                .bg(actions_mask_bg)
+                                .when(!is_glass, |el| el.bg(actions_mask_bg))
                                 .items_center()
                                 .gap(px(1.))
                                 .opacity(0.0)
@@ -757,6 +761,7 @@ impl AgentCockpitApp {
         };
 
         let pal = crate::theme::current_palette();
+        let is_glass = pal.glass && !pal.high_contrast;
         let active_folder_bg = pal.row_active;
         let actions_mask_bg = if is_cur_folder {
             cx.theme().sidebar_accent
@@ -946,7 +951,7 @@ impl AgentCockpitApp {
                             .bottom(px(3.))
                             .pl_1()
                             .rounded(px(6.))
-                            .bg(actions_mask_bg)
+                            .when(!is_glass, |el| el.bg(actions_mask_bg))
                             .items_center()
                             .gap_0p5()
                             .opacity(0.0)
