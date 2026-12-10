@@ -174,17 +174,18 @@ impl AgentCockpitApp {
                         .flex_wrap()
                         .children(self.attachments.iter().enumerate().map(|(ix, att)| {
                             let path = att.path.clone();
+                            let chip_bg = crate::theme::current_palette().pill_bg;
                             h_flex()
                                 .px_2()
                                 .py_1()
                                 .gap_1()
-                                .rounded(crate::theme::radius::compact())
-                                .bg(cx.theme().background)
+                                .rounded(crate::theme::radius::control())
+                                .bg(chip_bg)
                                 .border_1()
-                                .border_color(cx.theme().border)
+                                .border_color(hairline)
                                 .items_center()
                                 .when(att.is_image, |chip| chip.child(
-                                    gpui::img(att.path.clone())
+                                    crate::thumb_cache::thumbnail_img(att.path.clone(), 48.0)
                                         .w(px(36.))
                                         .h(px(30.))
                                         .rounded(crate::theme::radius::compact()),
@@ -257,8 +258,12 @@ impl AgentCockpitApp {
                                 .py_0p5()
                                 .rounded(crate::theme::radius::control())
                                 .border_1()
-                                .when(stale, |d| d.border_color(rgba(0xf59e0b99)).bg(rgba(0xf59e0b18)))
-                                .when(!stale, |d| d.border_color(hairline).bg(cx.theme().sidebar))
+                                .when(stale, |d| {
+                                    let warn_hex = crate::theme::current_palette().warn_hex;
+                                    d.border_color(crate::theme::rgba_with_alpha(warn_hex, 0.60))
+                                        .bg(crate::theme::rgba_with_alpha(warn_hex, 0.12))
+                                })
+                                .when(!stale, |d| d.border_color(hairline).bg(crate::theme::current_palette().pill_bg))
                                 .child(
                                     div()
                                         .text_size(px(11.))

@@ -297,3 +297,54 @@ fn cockpit_settings_manages_project_config_and_rules() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_read_only_profile_blocks_mutations_and_hides_mutating_tools() {
+    let _guard = compact_status_tests::loop_guard_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    with_permission_profile_for_test(orchestrator_core::PermissionProfile::SafeReadOnly, || {
+        let listed = handle_request(json!(10), "tools/list", &json!({}), true);
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names.contains(&"fs_read_range"));
+        assert!(names.contains(&"fs_tree"));
+        assert!(!names.contains(&"fs_patch"));
+        assert!(!names.contains(&"pc_act"));
+        assert!(!names.contains(&"pc_screenshot"));
+        assert!(!names.contains(&"pc_run_command_queued"));
+        assert!(!names.contains(&"cockpit_self_rebuild"));
+        assert!(!names.contains(&"cockpit_open_chat"));
+
+        let blocked_patch = call_tool(
+            "fs_patch",
+            &json!({ "path": "x.txt", "target": "a", "replacement": "b" }),
+            true,
+        );
+        assert_eq!(blocked_patch["isError"], true);
+        assert!(
+            blocked_patch["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Read-only mode")
+        );
+
+        let blocked_pc = call_tool("pc_act", &json!({ "target": "OK" }), true);
+        assert_eq!(blocked_pc["isError"], true);
+
+        let blocked_set = call_tool(
+            "cockpit_settings",
+            &json!({ "action": "set", "caveman_mode": false }),
+            true,
+        );
+        assert_eq!(blocked_set["isError"], true);
+
+        // Read-only settings query still works in SafeReadOnly.
+        let allowed_get = call_tool("cockpit_settings", &json!({ "action": "get" }), true);
+        assert!(allowed_get["isError"].is_null());
+    });
+}

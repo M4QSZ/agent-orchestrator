@@ -21,8 +21,8 @@ pub(in crate::app) struct ChatTurn {
     pub(in crate::app) markdown_text: String,
     /// O(1)-clone `SharedString` (`Arc<str>` / SSO) frozen once the turn closes to cut GPUI frame allocations.
     pub(in crate::app) frozen_markdown: Option<gpui::SharedString>,
-    pub(in crate::app) markdown_state: Entity<TextViewState>,
-    pub(in crate::app) ansi_parser: AnsiParser,
+    pub(in crate::app) markdown_state: Option<Entity<TextViewState>>,
+    pub(in crate::app) ansi_parser: Option<AnsiParser>,
     pub(in crate::app) ansi_lines: Vec<Vec<StyledSegment>>,
     pub(in crate::app) show_raw: bool,
     pub(in crate::app) tools: Vec<(String, String)>,
@@ -37,7 +37,39 @@ pub(in crate::app) struct ChatTurn {
 }
 
 impl ChatTurn {
-    pub(in crate::app) fn clone_for_fork(&self, cx: &mut Context<AgentCockpitApp>) -> Self {
+    pub(in crate::app) fn ensure_markdown_state(
+        &mut self,
+        cx: &mut Context<AgentCockpitApp>,
+    ) -> Entity<TextViewState> {
+        if let Some(ref existing) = self.markdown_state {
+            return existing.clone();
+        }
+        let src = if self.is_user {
+            attachments::split_attachment_summary(&self.user_text)
+                .map_or(self.user_text.as_str(), |(msg, _)| msg)
+        } else {
+            self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text)
+        };
+        let entity = cx.new(|cx| TextViewState::markdown(src, cx));
+        self.markdown_state = Some(entity.clone());
+        entity
+    }
+
+    /// Drops heavy GPUI markdown entities and ANSI parsers for off-screen / inactive turns
+    /// so hundreds of historical turns don't pin tens of thousands of mutexes & AST nodes in RAM.
+    pub(in crate::app) fn evict_heavy_ui_state(&mut self) {
+        if self.status.is_active() {
+            return;
+        }
+        self.markdown_state = None;
+        self.ansi_parser = None;
+        if !self.show_raw && !self.ansi_lines.is_empty() {
+            self.ansi_lines.clear();
+            self.ansi_lines.shrink_to_fit();
+        }
+    }
+
+    pub(in crate::app) fn clone_for_fork(&self, _cx: &mut Context<AgentCockpitApp>) -> Self {
         Self {
             id: self.id,
             is_user: self.is_user,
@@ -56,16 +88,8 @@ impl ChatTurn {
             show_diffs: false,
             markdown_text: self.markdown_text.clone(),
             frozen_markdown: self.frozen_markdown.clone(),
-            markdown_state: cx.new(|cx| {
-                let src = if self.is_user {
-                    attachments::split_attachment_summary(&self.user_text)
-                        .map_or(self.user_text.as_str(), |(msg, _)| msg)
-                } else {
-                    self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text)
-                };
-                TextViewState::markdown(src, cx)
-            }),
-            ansi_parser: AnsiParser::new(),
+            markdown_state: None,
+            ansi_parser: None,
             ansi_lines: Vec::new(),
             show_raw: false,
             tools: self.tools.clone(),
@@ -93,6 +117,7 @@ impl ChatTurn {
         self.analyzed_files.shrink_to_fit();
         self.tools.shrink_to_fit();
         self.process_logs.shrink_to_fit();
+        self.ansi_parser = None;
         if release_raw_ansi && !self.show_raw && !self.ansi_lines.is_empty() {
             self.ansi_lines.clear();
             self.ansi_lines.shrink_to_fit();

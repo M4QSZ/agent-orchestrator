@@ -633,6 +633,7 @@ impl AgentCockpitApp {
                                                     this.pc_control = !this.pc_control;
                                                     let _ = bridges::save_state_with_pc(&this.bridge_state, this.pc_control);
                                                     let pc_now = this.pc_control;
+                                                    this.save_workspace_snapshot();
                                                     cx.background_spawn(async move {
                                                         let _ = bridges::sync_to_antigravity(pc_now);
                                                     })
@@ -727,6 +728,7 @@ impl AgentCockpitApp {
                                                             std::rc::Rc::new(move |_, cx| {
                                                                 v_cav.update(cx, |this, cx| {
                                                                     this.caveman_mode = !this.caveman_mode;
+                                                                    this.save_workspace_snapshot();
                                                                     cx.notify();
                                                                 });
                                                             }),
@@ -745,6 +747,7 @@ impl AgentCockpitApp {
                                                             std::rc::Rc::new(move |_, cx| {
                                                                 v_lean.update(cx, |this, cx| {
                                                                     this.lean_mcp = !this.lean_mcp;
+                                                                    this.save_workspace_snapshot();
                                                                     cx.notify();
                                                                 });
                                                             }),
@@ -763,6 +766,7 @@ impl AgentCockpitApp {
                                                             std::rc::Rc::new(move |_, cx| {
                                                                 v_wt.update(cx, |this, cx| {
                                                                     this.isolate_next_chat_worktree = !this.isolate_next_chat_worktree;
+                                                                    this.save_workspace_snapshot();
                                                                     cx.notify();
                                                                 });
                                                             }),
@@ -787,6 +791,7 @@ impl AgentCockpitApp {
                                                                     } else {
                                                                         this.game_mode = !this.game_mode;
                                                                         let _ = orchestrator_runtime::offload::set_game_mode(this.game_mode);
+                                                                        this.save_workspace_snapshot();
                                                                         this.prompt_opt_notice = Some(if this.game_mode {
                                                                             if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                                                 format!("Game Mode ON: prompts run on {peer_for_click}.")
@@ -820,6 +825,7 @@ impl AgentCockpitApp {
                                                                 std::rc::Rc::new(move |_, cx| {
                                                                     v_browser.update(cx, |this, cx| {
                                                                         this.browser = !this.browser;
+                                                                        this.save_workspace_snapshot();
                                                                         cx.notify();
                                                                     });
                                                                 }),

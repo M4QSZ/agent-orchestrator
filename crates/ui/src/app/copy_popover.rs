@@ -109,7 +109,7 @@ pub(in crate::app) fn render_copy_parts_popover(
             let pal = floating_palette(dark_now);
             let pop_fg = pop_cx.theme().foreground;
             let pop_muted = pop_cx.theme().muted_foreground;
-            let card_bg = if dark_now { rgba(0xffffff06) } else { rgba(0x00000004) };
+            let card_bg = modal_surface_bg(dark_now);
             let row_hover = pal.row_hover;
             v_flex()
                 .w(px(380.))

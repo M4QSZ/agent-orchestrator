@@ -6,12 +6,14 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_autocomplete_popup(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let ac = self.autocomplete.as_ref()?;
+        let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let row_hover = pal.row_hover;
-        let row_selected = if is_dark { rgba(0xffffff16) } else { rgba(0x0000000f) };
+        let row_selected = pal.row_active;
+        let kbd_pill_bg = pal.pill_active_bg;
         let kbd_hint = "↑↓ · Tab/Enter · Esc";
 
         match ac {
@@ -28,7 +30,7 @@ impl AgentCockpitApp {
                         .rounded_smoothing_ios()
                         .border_1()
                         .border_color(pal.border)
-                        .bg(pal.card_bg)
+                        .bg(pal.menu_bg)
                         .shadow(floating_card_shadow(is_dark, false))
                         .child(
                             h_flex()
@@ -38,9 +40,18 @@ impl AgentCockpitApp {
                                 .pr_2()
                                 .child(menu_section_header(
                                     if list.is_empty() {
-                                        format!("SIN COINCIDENCIAS EN {}", self.working_dir.display())
+                                        format!(
+                                            "{} {}",
+                                            crate::i18n::tr(lang, "NO MATCHES IN", "SIN COINCIDENCIAS EN"),
+                                            self.working_dir.display()
+                                        )
                                     } else {
-                                        "ADJUNTAR ARCHIVO O CONTEXTO".to_string()
+                                        crate::i18n::tr(
+                                            lang,
+                                            "ATTACH FILE OR CONTEXT",
+                                            "ADJUNTAR ARCHIVO O CONTEXTO",
+                                        )
+                                        .to_string()
                                     },
                                     muted,
                                 ))
@@ -60,10 +71,10 @@ impl AgentCockpitApp {
                             let is_sel = ix == sel;
                             let (icon, badge) = match rel.as_str() {
                                 "diff" => (LucideIconName::GitCompare, "git diff"),
-                                "errors" => (LucideIconName::Bug, "errores"),
-                                "last" => (LucideIconName::Sparkles, "último turno"),
-                                _ if entry.is_dir => (LucideIconName::Folder, "carpeta"),
-                                _ => (LucideIconName::FileText, "archivo"),
+                                "errors" => (LucideIconName::Bug, crate::i18n::tr(lang, "errors", "errores")),
+                                "last" => (LucideIconName::Sparkles, crate::i18n::tr(lang, "last turn", "último turno")),
+                                _ if entry.is_dir => (LucideIconName::Folder, crate::i18n::tr(lang, "folder", "carpeta")),
+                                _ => (LucideIconName::FileText, crate::i18n::tr(lang, "file", "archivo")),
                             };
                             div()
                                 .id(("ac-at", ix))
@@ -127,7 +138,7 @@ impl AgentCockpitApp {
                                                             .px_1p5()
                                                             .py(px(1.))
                                                             .rounded(crate::theme::radius::compact())
-                                                            .bg(if is_dark { rgba(0xffffff16) } else { rgba(0x00000010) })
+                                                            .bg(kbd_pill_bg)
                                                             .font_family(crate::theme::MONO_FONT)
                                                             .text_size(px(9.5))
                                                             .text_color(fg)
@@ -161,7 +172,7 @@ impl AgentCockpitApp {
                         .rounded_smoothing_ios()
                         .border_1()
                         .border_color(pal.border)
-                        .bg(pal.card_bg)
+                        .bg(pal.menu_bg)
                         .shadow(floating_card_shadow(is_dark, false))
                         .child(
                             h_flex()
@@ -171,9 +182,13 @@ impl AgentCockpitApp {
                                 .pr_2()
                                 .child(menu_section_header(
                                     if list.is_empty() {
-                                        "SIN COMANDOS NI SKILLS CON ESE NOMBRE"
+                                        crate::i18n::tr(
+                                            lang,
+                                            "NO MATCHING COMMANDS OR SKILLS",
+                                            "SIN COMANDOS NI SKILLS CON ESE NOMBRE",
+                                        )
                                     } else {
-                                        "COMANDOS Y SKILLS"
+                                        crate::i18n::tr(lang, "COMMANDS & SKILLS", "COMANDOS Y SKILLS")
                                     },
                                     muted,
                                 ))
@@ -255,7 +270,7 @@ impl AgentCockpitApp {
                                                             .px_1p5()
                                                             .py(px(1.))
                                                             .rounded(crate::theme::radius::compact())
-                                                            .bg(if is_dark { rgba(0xffffff16) } else { rgba(0x00000010) })
+                                                            .bg(kbd_pill_bg)
                                                             .font_family(crate::theme::MONO_FONT)
                                                             .text_size(px(9.5))
                                                             .text_color(fg)

@@ -885,7 +885,6 @@ impl AgentCockpitApp {
             } else {
                 (String::new(), t.text)
             };
-            let md = cx.new(|cx| TextViewState::markdown(&markdown_text, cx));
             turns.push(ChatTurn {
                 id: tid,
                 is_user: t.is_user,
@@ -904,8 +903,8 @@ impl AgentCockpitApp {
                 show_diffs: false,
                 frozen_markdown: (!markdown_text.is_empty()).then(|| gpui::SharedString::from(markdown_text.clone())),
                 markdown_text,
-                markdown_state: md,
-                ansi_parser: AnsiParser::new(),
+                markdown_state: None,
+                ansi_parser: None,
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: Vec::new(),
@@ -925,7 +924,6 @@ impl AgentCockpitApp {
                 "*Conversación de Antigravity lista para continuar (`{}`). Escribe abajo tu siguiente mensaje.*",
                 &item.session_id.chars().take(8).collect::<String>()
             );
-            let md = cx.new(|cx| TextViewState::markdown(&note, cx));
             turns.push(ChatTurn {
                 id: tid,
                 is_user: false,
@@ -944,8 +942,8 @@ impl AgentCockpitApp {
                 show_diffs: false,
                 frozen_markdown: Some(gpui::SharedString::from(note.clone())),
                 markdown_text: note,
-                markdown_state: md,
-                ansi_parser: AnsiParser::new(),
+                markdown_state: None,
+                ansi_parser: None,
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: Vec::new(),

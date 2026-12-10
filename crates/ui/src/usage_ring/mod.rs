@@ -14,7 +14,7 @@ mod tooltip;
 #[cfg(test)]
 mod tests;
 
-pub use animations::{mini_ring, orbital_arc, thinking_ripple};
+pub use animations::{mini_ring, orbital_arc, sidebar_eq_bars, thinking_ripple};
 pub use branding::{
     brand_accent_for_model, provider_brand_key, provider_mark, provider_mark_by_slug,
     provider_mark_for_model,

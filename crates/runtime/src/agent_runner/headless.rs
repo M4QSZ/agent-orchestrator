@@ -510,16 +510,44 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
         } else {
             crate::bridges::active_servers_filtered(
                 true,
-                spec.pc_control,
+                spec.pc_control && spec.permission_profile != PermissionProfile::SafeReadOnly,
                 spec.lean_mcp,
                 spec.allowed_bridges.as_deref(),
             )
         };
-        if !servers.is_empty() {
-            cmd.env(
-                "OPENCODE_CONFIG_CONTENT",
-                crate::bridges::servers_to_opencode_json(&servers),
-            );
+        let mut cfg: serde_json::Value = if servers.is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&crate::bridges::servers_to_opencode_json(&servers))
+                .unwrap_or_else(|_| serde_json::json!({}))
+        };
+        match spec.permission_profile {
+            PermissionProfile::SafeReadOnly => {
+                cfg["permission"] = serde_json::json!({
+                    "edit": "deny",
+                    "bash": "deny"
+                });
+            }
+            PermissionProfile::AcceptEdits => {
+                cfg["permission"] = serde_json::json!({
+                    "edit": "allow",
+                    "bash": {
+                        "*": "allow",
+                        "rm -rf*": "deny",
+                        "rm -fr*": "deny",
+                        "sudo *": "deny",
+                        "git push --force*": "deny",
+                        "git push -f*": "deny",
+                        "git reset --hard*": "deny",
+                        "git clean -f*": "deny",
+                        "chmod 777*": "deny"
+                    }
+                });
+            }
+            PermissionProfile::FullAutoBypass => {}
+        }
+        if cfg.as_object().is_some_and(|o| !o.is_empty()) {
+            cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
     }
     for (k, v) in crate::colab_runner::active_llm_env_for_model(spec.kind, spec.model.as_deref()) {

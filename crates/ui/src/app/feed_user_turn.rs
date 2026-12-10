@@ -10,6 +10,7 @@ impl AgentCockpitApp {
         _turn_ix: usize,
         is_last_user_turn: bool,
         turn: &ChatTurn,
+        md_state: Option<&Entity<TextViewState>>,
         is_dark: bool,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -132,10 +133,8 @@ impl AgentCockpitApp {
                                                                 .border_1()
                                                                 .border_color(if is_fav {
                                                                     star_gold_border
-                                                                } else if is_dark {
-                                                                    crate::hex_hsla(0xffffff, 0.10)
                                                                 } else {
-                                                                    crate::hex_hsla(0x000000, 0.08)
+                                                                    gpui::rgb_to_hsla(pal.hairline)
                                                                 })
                                                                 .when(att.is_image && img_exists, |card| card.child(
                                                                     div()
@@ -161,7 +160,7 @@ impl AgentCockpitApp {
                                                                             }
                                                                         })
                                                                         .child(
-                                                                            gpui::img(att.path.clone())
+                                                                            crate::thumb_cache::thumbnail_img(att.path.clone(), 160.0)
                                                                                 .w_full()
                                                                                 .h(px(124.))
                                                                                 .rounded(crate::theme::radius::control()),
@@ -175,7 +174,7 @@ impl AgentCockpitApp {
                                                                         .gap_1p5()
                                                                         .items_center()
                                                                         .rounded(crate::theme::radius::compact())
-                                                                        .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                                        .bg(pal.pill_bg)
                                                                         .child(Icon::new(LucideIconName::Image).size(px(12.)).text_color(muted))
                                                                         .child(
                                                                             div()
@@ -330,14 +329,16 @@ impl AgentCockpitApp {
                                                                         )),
                                                                 ),
                                                         )
-                                                    } else if preview.is_none() || expanded {
+                                                    } else if (preview.is_none() || expanded)
+                                                        && let Some(md_state) = md_state
+                                                    {
                                                         bubble.child(
                                                             div()
                                                                 .w_full()
                                                                 .min_w_0()
                                                                 .overflow_x_hidden()
                                                                 .child(
-                                                                    Self::chat_markdown_view(&turn.markdown_state, cx)
+                                                                    Self::chat_markdown_view(md_state, cx)
                                                                         .w_full()
                                                                         .min_w_0()
                                                                         .overflow_x_hidden()
@@ -481,8 +482,8 @@ impl AgentCockpitApp {
                                                         .pr_0p5()
                                                         .rounded(crate::theme::radius::control())
                                                         .border_1()
-                                                        .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) })
-                                                        .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                        .border_color(pal.hairline)
+                                                        .bg(pal.pill_bg)
                                                         .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).text_color(muted).child(part.label.clone()))
                                                         .child(
                                                             Clipboard::new(("user-part-single", turn.id))

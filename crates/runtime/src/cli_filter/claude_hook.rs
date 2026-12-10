@@ -71,6 +71,7 @@ pub fn rewrite_bash_command_for_filter(cmd: &str, exe_path: &str) -> Option<Stri
     let (prog, rest) = tokens.split_first()?;
     if prog.contains('=')
         || prog.to_ascii_lowercase().contains("orchestrator-ui")
+        || prog.eq_ignore_ascii_case("cockpit")
         || !should_filter_cli_command(prog, rest)
     {
         return None;
@@ -123,7 +124,7 @@ pub fn build_claude_pre_tool_deny_response(reason: &str) -> serde_json::Value {
 pub fn ensure_claude_settings_hook() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
-    if !stem.contains("orchestrator-ui") || !exe.is_file() {
+    if !(stem.contains("orchestrator-ui") || stem == "cockpit") || !exe.is_file() {
         return None;
     }
     let path = crate::skills::app_data_dir().join("claude-hooks.json");

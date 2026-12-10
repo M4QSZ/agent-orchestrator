@@ -425,6 +425,8 @@ pub fn load_snapshot() -> AppSettingsSnapshot {
             coordinator_mode: ws.coordinator_mode,
             auto_include_go: ws.auto_include_go,
             game_mode: crate::offload::is_game_mode(),
+            caveman_mode: true,
+            pc_control: true,
             theme_preset: if ws.theme_preset.trim().is_empty() {
                 default_theme()
             } else {

@@ -246,6 +246,7 @@ impl AgentCockpitApp {
                 if prev_th.active_run_id.is_none() {
                     for turn in &mut prev_th.turns {
                         turn.freeze_closed_turn(true);
+                        turn.evict_heavy_ui_state();
                     }
                 }
             }

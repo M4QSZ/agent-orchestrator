@@ -231,6 +231,7 @@ impl AgentCockpitApp {
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.lean_mcp = !this.lean_mcp;
+                                        this.save_workspace_snapshot();
                                         cx.notify();
                                     })),
                             )

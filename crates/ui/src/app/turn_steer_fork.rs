@@ -133,7 +133,6 @@ impl AgentCockpitApp {
         // inside the assistant's collapsed steps/tools list), with hover "Enviar de una vez".
         let uid = self.alloc_turn_id();
         let prefix = if is_remote { "Guiar remoto" } else { "Guiar" };
-        let md = cx.new(|cx| TextViewState::markdown(&text, cx));
         if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
             let kind = th.last_kind;
             let model_label = th.last_model_label.clone();
@@ -158,8 +157,8 @@ impl AgentCockpitApp {
                 show_diffs: false,
                 frozen_markdown: None,
                 markdown_text: String::new(),
-                markdown_state: md,
-                ansi_parser: AnsiParser::new(),
+                markdown_state: None,
+                ansi_parser: None,
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: Vec::new(),
@@ -340,7 +339,6 @@ impl AgentCockpitApp {
         let mut forked_turns = Vec::with_capacity(snapshots.len());
         for (is_user, user_text, markdown_text, kind, model_label, working_dir, modified_files) in snapshots {
             let tid = self.alloc_turn_id();
-            let md = cx.new(|cx| TextViewState::markdown(&markdown_text, cx));
             let frozen = (!markdown_text.is_empty()).then(|| gpui::SharedString::from(markdown_text.clone()));
             forked_turns.push(ChatTurn {
                 id: tid,
@@ -360,8 +358,8 @@ impl AgentCockpitApp {
                 show_diffs: false,
                 frozen_markdown: frozen,
                 markdown_text,
-                markdown_state: md,
-                ansi_parser: AnsiParser::new(),
+                markdown_state: None,
+                ansi_parser: None,
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: Vec::new(),

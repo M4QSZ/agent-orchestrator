@@ -322,6 +322,33 @@ pub fn set_allow_all_forever(allow_all: bool) -> Result<(), String> {
     set_allow_all_forever_in(&app_data_dir(), allow_all)
 }
 
+/// Devuelve `(allow_all_forever, num_forever_prefixes)` en el directorio dado.
+pub fn permanent_approvals_summary_in(dir: &Path) -> (bool, usize) {
+    let perm = load_permanent_store_in(dir);
+    (perm.allow_all_forever, perm.forever_allow_prefixes.len())
+}
+
+/// Devuelve `(allow_all_forever, num_forever_prefixes)` en `app_data_dir()`.
+pub fn permanent_approvals_summary() -> (bool, usize) {
+    permanent_approvals_summary_in(&app_data_dir())
+}
+
+/// Limpia todas las aprobaciones permanentes (`allow_all_forever` y prefijos guardados) y de sesión.
+pub fn clear_all_approvals_in(dir: &Path) -> Result<(), String> {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut perm = PermanentApprovalStore::default();
+    save_permanent_store_in(dir, &mut perm)?;
+    let mut store = load_store_in(dir);
+    store.session_allow_prefixes.clear();
+    let _ = save_store_in(dir, &mut store);
+    Ok(())
+}
+
+/// Limpia todas las aprobaciones permanentes y de sesión en `app_data_dir()`.
+pub fn clear_all_approvals() -> Result<(), String> {
+    clear_all_approvals_in(&app_data_dir())
+}
+
 /// Limpia la lista de prefijos autorizados en la sesión.
 pub fn clear_session_allowlist_in(dir: &Path) {
     let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -559,6 +586,12 @@ mod tests {
         clear_session_allowlist_in(&dir);
         assert!(is_session_allowed_in(&dir, "rm -rf /tmp/anything"));
         assert!(is_session_allowed_in(&dir, "sudo reboot"));
+        assert_eq!(permanent_approvals_summary_in(&dir), (true, 1));
+
+        clear_all_approvals_in(&dir).unwrap();
+        assert_eq!(permanent_approvals_summary_in(&dir), (false, 0));
+        assert!(!is_session_allowed_in(&dir, "git push origin feature"));
+        assert!(!is_session_allowed_in(&dir, "rm -rf /tmp/anything"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

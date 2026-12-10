@@ -26,6 +26,7 @@ mod pairing;
 mod probe;
 mod stream_viewer;
 mod theme;
+mod thumb_cache;
 mod tray;
 mod usage_ring;
 mod vpn_badge;
@@ -196,7 +197,7 @@ fn main() {
                 && !orchestrator_runtime::offload::is_game_mode();
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(680.), px(480.))),
+                window_min_size: Some(size(px(680.), px(500.))),
                 ..TitleBar::window_options()
             };
             if let Some(tb) = options.titlebar.as_mut() {
@@ -392,6 +393,22 @@ fn apply_macos_rounded_window_chrome(window: &gpui::Window) {
             // NSTitlebarSeparatorStyleNone = 1 -> no hairline under titlebar
             send_set_isize(ns_window, set_sep_style, 1);
         }
+
+        // Enforce OS-level minimum window size so macOS never lets the window collapse
+        // below coherent adaptive layout bounds.
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct NSSize {
+            w: f64,
+            h: f64,
+        }
+        let send_set_size: unsafe extern "C" fn(*mut c_void, *mut c_void, NSSize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        send_set_size(
+            ns_window,
+            sel_registerName(c"setMinSize:".as_ptr()),
+            NSSize { w: 680.0, h: 500.0 },
+        );
 
         send_void(ns_window, sel_registerName(c"layoutIfNeeded".as_ptr()));
     }

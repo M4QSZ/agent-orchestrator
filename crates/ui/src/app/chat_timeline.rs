@@ -30,53 +30,23 @@ struct TimelineBarsSpec {
 
 struct TimelineAudioBarsView {
     spec: Rc<RefCell<TimelineBarsSpec>>,
-    _audio_task: Task<()>,
 }
 
 impl TimelineAudioBarsView {
-    fn new(spec: Rc<RefCell<TimelineBarsSpec>>, cx: &mut Context<Self>) -> Self {
-        let _audio_task = cx.spawn(async move |weak, cx| {
-            let mut was_active = false;
-            loop {
-                let hidden = crate::tray::is_hidden_in_tray();
-                let (_, _, raw_active) = if hidden {
-                    ([0.0; orchestrator_runtime::system_audio::BAND_COUNT], 0.0, false)
-                } else {
-                    orchestrator_runtime::system_audio::snapshot()
-                };
-                if raw_active || was_active {
-                    let keep = weak
-                        .update(cx, |this, cx| {
-                            if !this.spec.borrow().game_mode {
-                                cx.notify();
-                            }
-                        })
-                        .is_ok();
-                    if !keep {
-                        break;
-                    }
-                } else if weak.upgrade().is_none() {
-                    break;
-                }
-                was_active = raw_active;
-                let delay = if raw_active {
-                    Duration::from_millis(50)
-                } else {
-                    Duration::from_millis(380)
-                };
-                cx.background_executor().timer(delay).await;
-            }
-        });
-        Self { spec, _audio_task }
+    fn new(spec: Rc<RefCell<TimelineBarsSpec>>, _cx: &mut Context<Self>) -> Self {
+        Self { spec }
     }
 }
 
 impl Render for TimelineAudioBarsView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spec = self.spec.borrow();
         let slot_count = spec.bars.len().max(1);
+        let window_active = window.is_window_active()
+            && !cx.reduce_motion()
+            && !crate::tray::is_hidden_in_tray();
         let (audio_bands, _audio_energy, audio_active) =
-            if spec.game_mode || crate::tray::is_hidden_in_tray() {
+            if !window_active || spec.game_mode {
                 (
                     [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
                     0.0_f32,
@@ -142,7 +112,7 @@ impl Render for TimelineAudioBarsView {
                     .items_center()
                     .justify_start()
                     .pl(px(tick_inset))
-                    .child(if bar.is_running {
+                    .child(if bar.is_running && window_active {
                         div()
                             .flex()
                             .items_center()
@@ -151,7 +121,7 @@ impl Render for TimelineAudioBarsView {
                                 ("chat-timeline-pulse", bar.slot_key),
                                 Animation::new(Duration::from_millis(1600))
                                     .repeat_synced()
-                                    .with_max_fps(5.)
+                                    .with_max_fps(3.)
                                     .with_easing(gpui::pulsating_between(0.48, 1.0)),
                                 |el, op| el.opacity(op),
                             )

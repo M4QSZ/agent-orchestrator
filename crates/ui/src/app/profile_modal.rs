@@ -27,7 +27,7 @@ pub(in crate::app) fn render_user_avatar_circle(
         .justify_center()
         .when_some(avatar_path, |box_d, img_path| {
             box_d.child(
-                gpui::img(img_path)
+                crate::thumb_cache::thumbnail_img(img_path, size_px.max(48.0))
                     .id((id_prefix, rev))
                     .size(px(size_px))
                     .rounded_full()

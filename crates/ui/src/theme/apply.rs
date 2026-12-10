@@ -181,17 +181,36 @@ impl ActivePalette {
         }
     }
 
-    /// Marco fino y afilado para paneles flotantes principales (sidebar, chat/hub, panel derecho).
-    /// En macOS 26 Tahoe deja atravesar el bisel óptico reactivo al color de `NSGlassEffectView`
-    /// mientras define un contorno nítido de 1px.
+    /// Borde especular estilo Gemini/macOS Tahoe para el composer: refleja sutilmente la luz
+    /// y el acento del tema alrededor de la barra de entrada.
+    pub(crate) fn glass_composer_border(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let p = self.primary;
+            if self.is_dark {
+                Rgba::new(
+                    (0.74 + p.red * 0.26).min(1.0),
+                    (0.76 + p.green * 0.24).min(1.0),
+                    (0.82 + p.blue * 0.18).min(1.0),
+                    0.20,
+                )
+            } else {
+                Rgba::new(1.0, 1.0, 1.0, 0.84)
+            }
+        } else {
+            self.border
+        }
+    }
+
+    /// Marco fino y afilado para paneles flotantes principales (sidebar, panel derecho).
+    /// En macOS 26 Tahoe deja 100% libre el bisel óptico reactivo al color de `NSGlassEffectView`
+    /// para no tapar el reflejo del fondo de pantalla con un borde gris plano.
     pub(crate) fn glass_panel_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let native = crate::macos_glass::has_native_liquid_glass();
             match (self.is_dark, native) {
-                (true, true) => rgba(0xffffff3a),
-                (true, false) => rgba(0xffffff52),
-                (false, true) => rgba(0xffffffaa),
-                (false, false) => rgba(0xffffffd6),
+                (true, true) | (false, true) => rgba(0x00000000),
+                (true, false) => rgba(0xffffff42),
+                (false, false) => rgba(0xffffffcc),
             }
         } else {
             self.border
@@ -204,16 +223,27 @@ impl ActivePalette {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
+            if native {
+                // Keep GPUI overlay completely sheer through Clear/Balanced so Apple's native
+                // `NSGlassEffectView` drives the living wallpaper color reflection (like System
+                // Settings & Gemini Tahoe), adding only gentle tint as the slider approaches Tinted.
+                let overlay_a = if self.is_dark {
+                    ((t - 0.30).max(0.0) / 0.70) * 0.18
+                } else {
+                    0.04 + 0.18 * t
+                };
+                return Rgba { alpha: overlay_a, ..self.card }.into();
+            }
             let (top, bot) = if self.is_dark {
-                let top_a = if native { 0.08 + 0.18 * t } else { 0.26 + 0.26 * t };
-                let bot_a = if native { 0.03 + 0.15 * t } else { 0.16 + 0.24 * t };
+                let top_a = 0.26 + 0.26 * t;
+                let bot_a = 0.16 + 0.24 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
                     Rgba { alpha: bot_a, ..self.card },
                 )
             } else {
-                let top_a = if native { 0.22 + 0.24 * t } else { 0.38 + 0.26 * t };
-                let bot_a = if native { 0.10 + 0.22 * t } else { 0.24 + 0.24 * t };
+                let top_a = 0.38 + 0.26 * t;
+                let bot_a = 0.24 + 0.24 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.80) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
@@ -235,16 +265,24 @@ impl ActivePalette {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
+            if native {
+                let overlay_a = if self.is_dark {
+                    ((t - 0.22).max(0.0) / 0.78) * 0.22
+                } else {
+                    0.06 + 0.20 * t
+                };
+                return Rgba { alpha: overlay_a, ..self.card }.into();
+            }
             let (top, bot) = if self.is_dark {
-                let top_a = if native { 0.14 + 0.22 * t } else { 0.32 + 0.26 * t };
-                let bot_a = if native { 0.08 + 0.20 * t } else { 0.22 + 0.24 * t };
+                let top_a = 0.32 + 0.26 * t;
+                let bot_a = 0.22 + 0.24 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                     Rgba { alpha: bot_a, ..self.card },
                 )
             } else {
-                let top_a = if native { 0.28 + 0.26 * t } else { 0.44 + 0.26 * t };
-                let bot_a = if native { 0.16 + 0.24 * t } else { 0.30 + 0.24 * t };
+                let top_a = 0.44 + 0.26 * t;
+                let bot_a = 0.30 + 0.24 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
@@ -326,13 +364,12 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante en reposo (cápsula Liquid Glass nítida sobre el chat).
+    /// Capa 2: Composer flotante en reposo (cápsula estilo Gemini limpia y legible sobre el chat).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let native = crate::macos_glass::has_native_liquid_glass();
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.08 } else { 0.34 });
-            let alpha = if native { 0.36 + 0.30 * t } else { 0.48 + 0.26 * t };
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.34 });
+            let alpha = if self.is_dark { 0.56 + 0.24 * t } else { 0.68 + 0.20 * t };
             Rgba { alpha, ..lifted }
         } else {
             self.card
@@ -571,7 +608,7 @@ pub(crate) fn apply_theme_preset_full(
         && !monochrome_accent
         && !high_contrast
     {
-        0x0d0d10
+        0x18181c
     } else {
         resolve_theme_spec(base, monochrome_accent, high_contrast).bg
     };

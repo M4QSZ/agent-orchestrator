@@ -163,9 +163,11 @@ impl AgentCockpitApp {
                 }
                 to_push.push_str(&cleaned);
                 turn.markdown_text.push_str(&to_push);
-                turn.markdown_state.update(cx, |state, cx| {
-                    state.push_str(&to_push, cx);
-                });
+                if let Some(ref md) = turn.markdown_state {
+                    md.update(cx, |state, cx| {
+                        state.push_str(&to_push, cx);
+                    });
+                }
                 if self.active_thread == Some(t_id) {
                     touched_active = true;
                     should_notify = true;
@@ -270,9 +272,11 @@ impl AgentCockpitApp {
                     }
                     to_push.push_str(&cleaned);
                     turn.markdown_text.push_str(&to_push);
-                    turn.markdown_state.update(cx, |state, cx| {
-                        state.push_str(&to_push, cx);
-                    });
+                    if let Some(ref md) = turn.markdown_state {
+                        md.update(cx, |state, cx| {
+                            state.push_str(&to_push, cx);
+                        });
+                    }
                     return self.active_thread == Some(t_id);
                 }
                 false
@@ -287,10 +291,13 @@ impl AgentCockpitApp {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
-                    let segments = turn.ansi_parser.parse_chunk(&raw_ansi);
+                    let segments = turn
+                        .ansi_parser
+                        .get_or_insert_with(AnsiParser::new)
+                        .parse_chunk(&raw_ansi);
                     if !segments.is_empty() {
-                        if turn.ansi_lines.len() >= 1500 {
-                            turn.ansi_lines.drain(..400);
+                        if turn.ansi_lines.len() >= 600 {
+                            turn.ansi_lines.drain(..200);
                         }
                         turn.ansi_lines.push(segments);
                     }

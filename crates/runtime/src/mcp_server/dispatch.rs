@@ -39,6 +39,150 @@ pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: b
 #[cfg(test)]
 std::thread_local! {
     static TEST_REMOTE_RUN_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_PERM_PROFILE_OVERRIDE: std::cell::Cell<Option<orchestrator_core::PermissionProfile>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Returns the active chat permission profile (`COCKPIT_PERMISSION_PROFILE`), defaulting to
+/// `AcceptEdits` when unset (and isolated via thread-local in unit tests so ambient env
+/// from a parent agent cannot break deterministic tests).
+pub(super) fn current_permission_profile() -> orchestrator_core::PermissionProfile {
+    #[cfg(test)]
+    {
+        if let Some(ov) = TEST_PERM_PROFILE_OVERRIDE.with(std::cell::Cell::get) {
+            return ov;
+        }
+        orchestrator_core::PermissionProfile::AcceptEdits
+    }
+    #[cfg(not(test))]
+    {
+        match std::env::var("COCKPIT_PERMISSION_PROFILE")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "read_only" | "readonly" | "safe" | "plan" => {
+                orchestrator_core::PermissionProfile::SafeReadOnly
+            }
+            "full" | "full_access" | "turbo" | "bypass" => {
+                orchestrator_core::PermissionProfile::FullAutoBypass
+            }
+            _ => orchestrator_core::PermissionProfile::AcceptEdits,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_permission_profile_for_test<T>(
+    profile: orchestrator_core::PermissionProfile,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<orchestrator_core::PermissionProfile>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_PERM_PROFILE_OVERRIDE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = TEST_PERM_PROFILE_OVERRIDE.with(|c| c.replace(Some(profile)));
+    let _reset = Reset(prev);
+    f()
+}
+
+/// Tools that are unconditionally blocked in `SafeReadOnly` (Read) mode.
+pub(super) fn is_readonly_blocked_tool(name: &str, args: &Value) -> bool {
+    match name {
+        "fs_patch"
+        | "cockpit_self_rebuild"
+        | "cockpit_add_connection"
+        | "cockpit_toggle_bridge"
+        | "cockpit_remove_connection"
+        | "cockpit_save_skill"
+        | "cockpit_sync_antigravity"
+        | "cockpit_add_model"
+        | "cockpit_video_edit"
+        | "cockpit_debug_probes"
+        | "cockpit_compiled_flow"
+        | "cockpit_skills_sync"
+        | "cockpit_media_studio"
+        | "cockpit_generate_image"
+        | "cockpit_git_bisect"
+        | "cockpit_colab"
+        | "cockpit_open_chat"
+        | "cockpit_canva_studio"
+        | "cockpit_whatsapp"
+        | "cockpit_preset"
+        | "pc_act"
+        | "pc_ui_tree"
+        | "pc_screenshot"
+        | "pc_list_windows"
+        | "pc_focus_window"
+        | "pc_mouse"
+        | "pc_keyboard"
+        | "pc_launch_app"
+        | "pc_run_command_queued" => true,
+        "cockpit_settings" => {
+            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
+            !matches!(act, "get" | "list_themes" | "project_get" | "rule_list")
+        }
+        "cockpit_offload" => {
+            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
+            !matches!(act, "chats" | "status")
+        }
+        "cockpit_memory" => {
+            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
+            matches!(act, "save" | "delete" | "clear" | "prune" | "add")
+        }
+        _ => false,
+    }
+}
+
+/// Builds a human-readable approval label for tools that require interactive user confirmation
+/// in `AcceptEdits` (`Edit`) mode (PC/app control, queued shell commands, self-rebuild restart).
+fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
+    match name {
+        "pc_act" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("UI control");
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("click");
+            Some(format!("pc_act {action} {target}"))
+        }
+        "pc_mouse" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("click");
+            Some(format!("pc_mouse {action}"))
+        }
+        "pc_keyboard" => Some("pc_keyboard input".into()),
+        "pc_launch_app" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("app");
+            Some(format!("pc_launch_app {target}"))
+        }
+        "pc_focus_window" => {
+            let title = args.get("title").and_then(Value::as_str).unwrap_or("window");
+            Some(format!("pc_focus_window {title}"))
+        }
+        "pc_run_command_queued" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            if action == "submit" {
+                let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
+                let (risk, _) = crate::approvals::classify_command_risk(cmd);
+                if risk != crate::approvals::CommandRisk::Safe {
+                    return Some(cmd.to_string());
+                }
+            }
+            None
+        }
+        "cockpit_self_rebuild" => {
+            if args
+                .get("apply_and_restart")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                Some("cockpit_self_rebuild apply_and_restart".into())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Returns true when the MCP server is running inside a restricted mobile/remote turn.
@@ -76,6 +220,33 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         )
     {
         return err_text("Herramienta no autorizada para un turno remoto.".into());
+    }
+    let perm_profile = current_permission_profile();
+    if perm_profile == orchestrator_core::PermissionProfile::SafeReadOnly
+        && is_readonly_blocked_tool(name, args)
+    {
+        return err_text(format!(
+            "Permission denied (`{name}`): this chat is in Read-only mode. Switch Chat Permissions to Edit or Turbo to modify files, settings, or control apps/PC."
+        ));
+    }
+    if perm_profile == orchestrator_core::PermissionProfile::AcceptEdits
+        && std::env::var("COCKPIT_INTERACTIVE_APPROVAL").ok().as_deref() != Some("0")
+        && let Some(approval_cmd) = edit_mode_approval_command(name, args)
+    {
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let dec = crate::approvals::request_and_wait_approval(
+            &approval_cmd,
+            &cwd,
+            "Cockpit",
+            std::time::Duration::from_secs(90),
+        );
+        if !dec.is_allowed() {
+            return err_text(format!(
+                "Action denied (`{name}`): requires user approval in Edit mode (or switch Chat Permissions to Turbo for unrestricted terminal, apps & PC control)."
+            ));
+        }
     }
     let cwd_hint = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let path_hint = args.get("path").and_then(Value::as_str).map(std::path::Path::new);

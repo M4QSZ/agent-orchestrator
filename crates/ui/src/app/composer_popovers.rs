@@ -78,6 +78,11 @@ impl AgentCockpitApp {
                 let muted = pop_cx.theme().muted_foreground;
                 let primary = pop_cx.theme().primary;
                 let row_hover = pal.row_hover;
+                let hairline = pal.hairline;
+                let (allow_all_forever, saved_prefixes) =
+                    orchestrator_runtime::approvals::permanent_approvals_summary();
+                let has_saved_approvals = allow_all_forever || saved_prefixes > 0;
+                let v_reset = view.clone();
                 let sel_bg = gpui::Hsla {
                     alpha: if theme_pal.high_contrast { 0.22 } else if dark_now { 0.13 } else { 0.10 },
                     ..primary
@@ -98,7 +103,7 @@ impl AgentCockpitApp {
                         PermissionProfile::AcceptEdits,
                         LucideIconName::ShieldCheck,
                         crate::i18n::tr(lang, "Edit", "Editar"),
-                        crate::i18n::tr(lang, "Edits project files directly", "Edita archivos del proyecto directamente"),
+                        crate::i18n::tr(lang, "Edits project files directly · asks for PC & risky cmds", "Edita archivos del proyecto · pide permiso para PC y riesgos"),
                     ),
                     (
                         PermissionProfile::FullAutoBypass,
@@ -185,6 +190,62 @@ impl AgentCockpitApp {
                                 )
                             })
                     }))
+                    .when(has_saved_approvals, |col| {
+                        let summary = if allow_all_forever {
+                            crate::i18n::tr(
+                                lang,
+                                "Auto-approve all is ON",
+                                "Permitir todo siempre: ON",
+                            )
+                            .to_string()
+                        } else if lang == crate::i18n::UiLanguage::En {
+                            format!("{saved_prefixes} saved command approval(s)")
+                        } else {
+                            format!("{saved_prefixes} aprobación(es) guardada(s)")
+                        };
+                        col.child(
+                            div()
+                                .w_full()
+                                .pt_1p5()
+                                .mt_1()
+                                .border_t_1()
+                                .border_color(hairline)
+                                .child(
+                                    h_flex()
+                                        .id("reset-saved-approvals-btn")
+                                        .w_full()
+                                        .px_2()
+                                        .py(px(5.5))
+                                        .rounded(crate::theme::radius::control())
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(row_hover))
+                                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                            let _ = orchestrator_runtime::approvals::clear_all_approvals();
+                                            v_reset.update(cx, |_this, cx| {
+                                                cx.notify();
+                                            });
+                                            pop.dismiss(window, cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(muted)
+                                                .truncate()
+                                                .child(summary),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(primary)
+                                                .child(crate::i18n::tr(lang, "Reset", "Restablecer")),
+                                        ),
+                                ),
+                        )
+                    })
                     .with_spring(
                         "permissions-popover-in",
                         gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),

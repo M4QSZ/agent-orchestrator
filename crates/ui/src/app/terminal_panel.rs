@@ -416,7 +416,8 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .bg(cx.theme().background)
+                    .when(!pal.glass || pal.high_contrast, |d| d.bg(cx.theme().background))
+                    .when(pal.glass && !pal.high_contrast, |d| d.bg(pal.glass_card_bg()))
                     .child(
                         div()
                             .id("embedded-terminal-scroll")

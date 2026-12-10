@@ -65,7 +65,7 @@ impl AgentCockpitApp {
                                             .justify_center()
                                             .when_some(avatar_path.clone(), |box_d, img_path| {
                                                 box_d.child(
-                                                    gpui::img(img_path)
+                                                    crate::thumb_cache::thumbnail_img(img_path, 48.0)
                                                         .id(("sb-footer-avatar", avatar_rev))
                                                         .size(px(28.))
                                                         .rounded_full()

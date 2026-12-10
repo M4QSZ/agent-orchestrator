@@ -85,7 +85,7 @@ impl AgentCockpitApp {
         } else {
             px(10.)
         };
-        let closed_sep_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
+        let closed_sep_color = pal.hairline;
         let new_chat_tip = if cfg!(target_os = "macos") {
             crate::i18n::t("New chat (⌘N)", "Nuevo chat (⌘N)")
         } else {
@@ -195,9 +195,9 @@ impl AgentCockpitApp {
                                             .id("header-project-hub-btn")
                                             .min_w_0()
                                             .max_w(px(if is_compact { 110. } else { 130. }))
-                                            .px_1p5()
+                                            .px_2()
                                             .py(px(2.))
-                                            .rounded(crate::theme::radius::compact())
+                                            .rounded_full()
                                             .truncate()
                                             .text_color(if hub_active {
                                                 cx.theme().foreground

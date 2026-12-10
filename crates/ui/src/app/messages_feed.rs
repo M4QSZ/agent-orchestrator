@@ -15,32 +15,59 @@ impl AgentCockpitApp {
 
         gpui::list(self.chat_list_state.clone(), move |turn_ix, _window, cx| {
             view.update(cx, |this, cx| {
-                this.render_single_chat_turn(thread_id, turn_ix, cx)
+                this.render_single_chat_turn(thread_id, turn_ix, left_gutter, right_gutter, cx)
             })
         })
         .w_full()
         .min_w_0()
         .flex_1()
         .min_h_0()
-        .pl(px(left_gutter))
-        .pr(px(right_gutter))
-        .pt(px(50.))
-        .pb_5()
         .overflow_x_hidden()
     }
 
     pub(in crate::app) fn render_single_chat_turn(
-        &self,
+        &mut self,
         thread_id: ThreadId,
         turn_ix: usize,
+        left_gutter: f32,
+        right_gutter: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(thread) = self.threads.iter().find(|t| t.id == thread_id) else {
+        let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
             return div().into_any_element();
         };
-        let Some(turn) = thread.turns.get(turn_ix) else {
+        if turn_ix >= self.threads[t_ix].turns.len() {
             return div().into_any_element();
+        }
+        // Lazily hydrate markdown TextViewState ONLY for the turn actually being rendered by GPUI's
+        // virtualized list, and evict distant off-screen turns to keep RAM & mutex count bounded.
+        let needs_md = {
+            let t = &self.threads[t_ix].turns[turn_ix];
+            if t.is_user {
+                !t.user_text.is_empty()
+            } else {
+                !t.show_raw && !t.markdown_text.is_empty()
+            }
         };
+        let hydrated_md = if needs_md {
+            Some(self.threads[t_ix].turns[turn_ix].ensure_markdown_state(cx))
+        } else {
+            None
+        };
+        let hydrated_count = self.threads[t_ix]
+            .turns
+            .iter()
+            .filter(|t| t.markdown_state.is_some())
+            .count();
+        if hydrated_count > 20 {
+            for (ix, t) in self.threads[t_ix].turns.iter_mut().enumerate() {
+                if ix.abs_diff(turn_ix) > 10 {
+                    t.evict_heavy_ui_state();
+                }
+            }
+        }
+        let thread = &self.threads[t_ix];
+        let turn = &thread.turns[turn_ix];
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
         let thread_id_str = thread_id.to_string();
@@ -59,6 +86,9 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .justify_center()
+            .pl(px(left_gutter))
+            .pr(px(right_gutter))
+            .when(turn_ix == 0, |row| row.pt(px(62.)))
             .when(turn_ix + 1 < total_turns, |row| row.pb_5())
             .when(turn_ix + 1 == total_turns, |row| row.pb(px(last_turn_pb)))
             .child(
@@ -75,6 +105,7 @@ impl AgentCockpitApp {
                                 turn_ix,
                                 is_last_user_turn,
                                 turn,
+                                hydrated_md.as_ref(),
                                 is_dark,
                                 muted,
                                 cx,
@@ -250,44 +281,49 @@ impl AgentCockpitApp {
                                     col.child(render_ansi_lines(&turn.ansi_lines, cx))
                                 })
                                 .when(!show_raw && !turn.markdown_text.is_empty(), |col| {
-                                    col.child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .overflow_x_hidden()
-                                            .child(
-                                                Self::chat_markdown_view(&turn.markdown_state, cx)
-                                                    .w_full()
-                                                    .min_w_0()
-                                                    .overflow_x_hidden()
-                                                    .style(Self::markdown_view_style(is_dark))
-                                                    .markdown_block_parser(crate::markdown_table::parse_cockpit_table)
-                                                    .markdown_block_renderer("cockpit-table", move |node, _, cx| {
-                                                        crate::markdown_table::render_cockpit_table(
-                                                            node,
-                                                            cx,
-                                                            open_table_link.clone(),
-                                                        )
-                                                    })
-                                                    .selectable(true)
-                                                    .stream_fade(is_active && turn.markdown_text.len() < 12_000)
-                                                    // One-click copy in the corner of every ``` block (prompts, commands, code).
-                                                    .code_block_actions(|block, _, cx| {
-                                                        let code = block.code();
-                                                        div()
-                                                            .rounded(crate::theme::radius::compact())
-                                                            .bg(cx.theme().popover)
-                                                            .border_1()
-                                                            .border_color(cx.theme().border)
-                                                            .child(
-                                                                Clipboard::new(remote_view::element_key("md-code-copy", &code))
-                                                                    .xsmall()
-                                                                    .tooltip(crate::i18n::t("Copy block", "Copiar bloque"))
-                                                                    .value(code),
+                                    if let Some(ref md_state) = hydrated_md {
+                                        col.child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .overflow_x_hidden()
+                                                .child(
+                                                    Self::chat_markdown_view(md_state, cx)
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .overflow_x_hidden()
+                                                        .style(Self::markdown_view_style(is_dark))
+                                                        .markdown_block_parser(crate::markdown_table::parse_cockpit_table)
+                                                        .markdown_block_renderer("cockpit-table", move |node, _, cx| {
+                                                            crate::markdown_table::render_cockpit_table(
+                                                                node,
+                                                                cx,
+                                                                open_table_link.clone(),
                                                             )
-                                                    }),
+                                                        })
+                                                        .selectable(true)
+                                                        .stream_fade(is_active && turn.markdown_text.len() < 12_000)
+                                                        // One-click copy in the corner of every ``` block (prompts, commands, code).
+                                                        .code_block_actions(|block, _, _| {
+                                                            let code = block.code();
+                                                            let pal = crate::theme::current_palette();
+                                                            div()
+                                                                .rounded(crate::theme::radius::control())
+                                                                .bg(pal.glass_surface(pal.popover, 0.90))
+                                                                .border_1()
+                                                                .border_color(pal.glass_border())
+                                                                .child(
+                                                                    Clipboard::new(remote_view::element_key("md-code-copy", &code))
+                                                                        .xsmall()
+                                                                        .tooltip(crate::i18n::t("Copy block", "Copiar bloque"))
+                                                                        .value(code),
+                                                                )
+                                                        }),
                                             ),
-                                    )
+                                        )
+                                    } else {
+                                        col
+                                    }
                                 })
                                 .when(!show_raw && !is_active && !turn.markdown_text.trim().is_empty(), |col| {
                                     col.child(self.render_copy_bar(turn, cx))
@@ -438,7 +474,7 @@ impl AgentCockpitApp {
                                                                 open_path_in_system(&open_path);
                                                             })
                                                             .child(
-                                                                gpui::img(path)
+                                                                crate::thumb_cache::thumbnail_img(path, 160.0)
                                                                     .w_full()
                                                                     .h(px(116.))
                                                                     .rounded(crate::theme::radius::compact()),

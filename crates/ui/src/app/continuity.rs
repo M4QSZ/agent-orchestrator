@@ -54,14 +54,14 @@ impl AgentCockpitApp {
         }
 
         let pal = crate::theme::current_palette();
-        let tray_bg: gpui::Hsla = cx.theme().sidebar;
-        let tray_border = pal.border;
+        let tray_bg = pal.glass_composer_bg();
+        let tray_border = pal.glass_composer_border();
         let hairline = pal.hairline;
         let live_strip_bg = pal.row_hover;
         let badge_bg = pal.pill_bg;
-        let badge_border = pal.border;
+        let badge_border = pal.hairline;
         let stop_hover_bg = pal.pill_active_bg;
-        let stop_glyph_col = if is_dark { rgba(0xffffff84) } else { rgba(0x0000006e) };
+        let stop_glyph_col = gpui::Rgba { alpha: 0.62, ..pal.fg };
 
         let mut tray = v_flex()
             .mx(px(16.))
@@ -74,8 +74,7 @@ impl AgentCockpitApp {
             .border_l_1()
             .border_r_1()
             .border_color(tray_border)
-            .bg(tray_bg)
-            .shadow(docked_tray_shadow(is_dark));
+            .bg(tray_bg);
 
         let mut section_count = 0usize;
 

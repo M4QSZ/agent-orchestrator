@@ -143,6 +143,7 @@ pub(in crate::app) fn floating_card_shadow(is_dark: bool, deep: bool) -> Vec<gpu
 }
 
 /// Soft ambient shadow for the docked upper tray attached flush to the composer.
+#[allow(dead_code)]
 pub(in crate::app) fn docked_tray_shadow(is_dark: bool) -> Vec<gpui::BoxShadow> {
     let alpha = if is_dark { 0.34 } else { 0.09 };
     vec![

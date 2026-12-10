@@ -1703,7 +1703,7 @@ impl AgentCockpitApp {
                                         ),
                                 )
                                 .child(
-                                    gpui::img(snap_path)
+                                    crate::thumb_cache::thumbnail_img(snap_path, 360.0)
                                         .w_full()
                                         .max_h(px(360.))
                                         .object_fit(gpui::ObjectFit::Contain)

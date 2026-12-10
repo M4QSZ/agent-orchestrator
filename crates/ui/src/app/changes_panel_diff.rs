@@ -408,7 +408,7 @@ impl AgentCockpitApp {
                                                 .rounded(crate::theme::radius::control())
                                                 .border_1()
                                                 .border_color(cx.theme().primary)
-                                                .bg(cx.theme().sidebar)
+                                                .bg(crate::theme::current_palette().glass_card_bg())
                                                 .child(
                                                     div()
                                                         .text_size(px(10.5))

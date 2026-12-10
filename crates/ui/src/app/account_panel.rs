@@ -259,8 +259,10 @@ impl AgentCockpitApp {
                                         col.child(
                                             div()
                                                 .p_1p5()
-                                                .rounded(crate::theme::radius::compact())
-                                                .bg(cx.theme().sidebar)
+                                                .rounded(crate::theme::radius::control())
+                                                .bg(pal.pill_bg)
+                                                .border_1()
+                                                .border_color(pal.hairline)
                                                 .text_size(px(11.))
                                                 .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                     format!("Live limit: {q}")

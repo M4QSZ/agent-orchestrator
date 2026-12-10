@@ -36,7 +36,7 @@ impl AgentCockpitApp {
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
-            gpui::rgb_to_hsla(active_palette.glass_border())
+            gpui::rgb_to_hsla(active_palette.glass_composer_border())
         };
 
         v_flex()

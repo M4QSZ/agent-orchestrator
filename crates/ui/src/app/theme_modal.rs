@@ -57,6 +57,8 @@ impl AgentCockpitApp {
         self.theme_glass_opacity_pct = glass_opacity_pct;
         let eff_glass = self.effective_glass_active();
         self.applied_window_glass = Some((eff_glass, glass_opacity_pct));
+        self.applied_glass_fullscreen = None;
+        self.applied_glass_layout = None;
         crate::theme::apply_theme_preset_full(
             preset,
             monochrome_accent,
@@ -165,9 +167,9 @@ impl AgentCockpitApp {
                     .gap_3()
                     .p_3()
                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
-                    .bg(cx.theme().secondary)
+                    .bg(modal_surface_bg(pal.is_dark))
                     .border_1()
-                    .border_color(pal.border)
+                    .border_color(pal.hairline)
                     .child(
                         v_flex()
                             .gap_0p5()
@@ -205,22 +207,27 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child("El cambio se aplica al instante en toda la interfaz y se guarda automáticamente."),
+                                    .child(crate::i18n::tr(
+                                        lang,
+                                        "Changes apply instantly across the entire interface and save automatically.",
+                                        "El cambio se aplica al instante en toda la interfaz y se guarda automáticamente.",
+                                    )),
                             ),
                     )
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 h_flex()
                                     .id("theme-mono-toggle")
-                                    .px_2p5()
+                                    .px_3()
                                     .py_1p5()
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded_full()
                                     .bg(if mono_now { pal.pill_active_bg } else { pal.pill_bg })
                                     .border_1()
-                                    .border_color(if mono_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .border_color(if mono_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.hairline) })
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
@@ -263,12 +270,12 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("theme-hc-toggle")
-                                    .px_2p5()
+                                    .px_3()
                                     .py_1p5()
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded_full()
                                     .bg(if hc_now { pal.pill_active_bg } else { pal.pill_bg })
                                     .border_1()
-                                    .border_color(if hc_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .border_color(if hc_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.hairline) })
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
@@ -312,12 +319,12 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("theme-glass-toggle")
-                                    .px_2p5()
+                                    .px_3()
                                     .py_1p5()
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded_full()
                                     .bg(if glass_now { pal.pill_active_bg } else { pal.pill_bg })
                                     .border_1()
-                                    .border_color(if glass_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .border_color(if glass_now { cx.theme().primary } else { gpui::rgb_to_hsla(pal.hairline) })
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
@@ -353,7 +360,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(menu_pill_badge(
                                         if glass_paused_by_game {
-                                            "JUEGO"
+                                            crate::i18n::tr(lang, "GAME", "JUEGO")
                                         } else if glass_now {
                                             "BLUR"
                                         } else {
@@ -371,12 +378,12 @@ impl AgentCockpitApp {
                                 let is_en = lang_now == crate::i18n::UiLanguage::En;
                                 h_flex()
                                     .id("theme-lang-toggle")
-                                    .px_2p5()
+                                    .px_3()
                                     .py_1p5()
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded_full()
                                     .bg(if is_en { pal.pill_active_bg } else { pal.pill_bg })
                                     .border_1()
-                                    .border_color(if is_en { cx.theme().primary } else { gpui::rgb_to_hsla(pal.border) })
+                                    .border_color(if is_en { cx.theme().primary } else { gpui::rgb_to_hsla(pal.hairline) })
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
@@ -468,7 +475,7 @@ impl AgentCockpitApp {
                         .px_3p5()
                         .py_2p5()
                         .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
-                        .bg(cx.theme().secondary)
+                        .bg(modal_surface_bg(pal.is_dark))
                         .border_1()
                         .border_color(pal.hairline)
                         .child(

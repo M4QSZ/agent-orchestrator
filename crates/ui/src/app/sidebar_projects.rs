@@ -894,30 +894,13 @@ impl AgentCockpitApp {
                             )
                             .when(!is_expanded && any_running, |r| {
                                 r.child(
-                                    h_flex()
+                                    div()
                                         .flex_shrink_0()
-                                        .h(px(12.))
-                                        .items_center()
-                                        .gap(px(1.5))
                                         .group_hover(grp_name.clone(), |s| s.opacity(0.0))
-                                        .with_animation(
+                                        .child(crate::usage_ring::sidebar_eq_bars(
                                             ("sb-folder-eq", f_ix),
-                                            Animation::new(Duration::from_millis(1200))
-                                                .repeat_synced()
-                                                .with_max_fps(6.),
-                                            move |eq, delta| {
-                                                eq.children([0usize, 1, 2].into_iter().map(move |b_ix| {
-                                                    let t = (delta + b_ix as f32 * 0.33) * std::f32::consts::TAU;
-                                                    let wave = 0.5 + 0.5 * t.sin();
-                                                    div()
-                                                        .w(px(2.))
-                                                        .h(px(3.5 + 7.5 * wave))
-                                                        .rounded_full()
-                                                        .bg(eq_bar_col)
-                                                        .opacity(0.4 + 0.6 * wave)
-                                                }))
-                                            },
-                                        ),
+                                            gpui::rgb_to_hsla(eq_bar_col),
+                                        )),
                                 )
                             })
                             .when(!is_expanded && any_error, |r| {

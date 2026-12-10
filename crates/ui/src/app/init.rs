@@ -658,6 +658,12 @@ impl AgentCockpitApp {
             },
         );
 
+        let saved_settings = orchestrator_runtime::app_settings::load_snapshot();
+        let saved_access = match saved_settings.permission_profile.as_str() {
+            "read_only" => PermissionProfile::SafeReadOnly,
+            "full_access" => PermissionProfile::FullAutoBypass,
+            _ => PermissionProfile::AcceptEdits,
+        };
         let mut app = Self {
             orchestrator,
             threads: restored_threads,
@@ -788,20 +794,21 @@ impl AgentCockpitApp {
             cached_git_diff_stat: HashMap::new(),
             last_cumulative_usage: HashMap::new(),
             turn_model_ids: HashMap::new(),
-            effort_choice: None,
-            access: match orchestrator_runtime::app_settings::load_snapshot()
-                .permission_profile
-                .as_str()
-            {
-                "read_only" => PermissionProfile::SafeReadOnly,
-                "full_access" => PermissionProfile::FullAutoBypass,
-                _ => PermissionProfile::AcceptEdits,
+            effort_choice: match saved_settings.effort.as_str() {
+                "low" => Some("low"),
+                "medium" => Some("medium"),
+                "high" => Some("high"),
+                "xhigh" => Some("xhigh"),
+                "max" => Some("max"),
+                "ultra" => Some("ultra"),
+                _ => None,
             },
-            browser: false,
-            pc_control: true,
-            lean_mcp: false,
-            caveman_mode: true,
-            isolate_next_chat_worktree: false,
+            access: saved_access,
+            browser: saved_settings.browser,
+            pc_control: saved_settings.pc_control,
+            lean_mcp: saved_settings.lean_mcp,
+            caveman_mode: saved_settings.caveman_mode,
+            isolate_next_chat_worktree: saved_settings.isolate_next_chat_worktree,
             worktree_diff_open: false,
             worktree_diff_summary: None,
             worktree_status_msg: None,
@@ -1154,7 +1161,9 @@ impl AgentCockpitApp {
         if !crate::showcase_mode() {
             app.refresh_all_accounts_telemetry(cx);
             app.sync_discovered_models_async(cx);
-            orchestrator_runtime::system_audio::ensure_started();
+            // Note: Do NOT auto-start macOS CoreAudio system-audio tap (`timeline-tap`) at
+            // launch — keeping an aggregate HAL tap alive holds `PreventUserIdleSystemSleep`
+            // and burns ~6% `coreaudiod` CPU + continuous GPU wakeups on battery.
         }
         app.check_for_updates(false, cx);
         app

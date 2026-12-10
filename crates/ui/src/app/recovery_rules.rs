@@ -71,12 +71,6 @@ impl AgentCockpitApp {
                     let mut turns = Vec::with_capacity(turn_count);
                     for tu in st.turns {
                         let uid = this.alloc_turn_id();
-                        let md_src = if tu.is_user {
-                            tu.user_text.clone()
-                        } else {
-                            tu.markdown_text.clone()
-                        };
-                        let md = cx.new(|cx| TextViewState::markdown(&md_src, cx));
                         turns.push(ChatTurn {
                             id: uid,
                             is_user: tu.is_user,
@@ -107,8 +101,8 @@ impl AgentCockpitApp {
                             frozen_markdown: (!tu.markdown_text.is_empty())
                                 .then(|| gpui::SharedString::from(tu.markdown_text.clone())),
                             markdown_text: tu.markdown_text,
-                            markdown_state: md,
-                            ansi_parser: AnsiParser::new(),
+                            markdown_state: None,
+                            ansi_parser: None,
                             ansi_lines: Vec::new(),
                             show_raw: false,
                             tools: tu.tools,

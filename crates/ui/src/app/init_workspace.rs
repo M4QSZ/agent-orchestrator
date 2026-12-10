@@ -93,14 +93,6 @@ pub(in crate::app) fn restore_saved_workspace(
                     } else {
                         clean_internal_agent_noise(&tu.markdown_text).0
                     };
-                    let md_src = if tu.is_user {
-                        attachments::split_attachment_summary(&tu.user_text)
-                            .map_or(tu.user_text.as_str(), |(msg, _)| msg)
-                            .to_owned()
-                    } else {
-                        cleaned_md.clone()
-                    };
-                    let md = cx.new(|cx| TextViewState::markdown(&md_src, cx));
                     let interrupted = tu.was_active && tu.error_text.is_none();
                     if interrupted {
                         unclean_shutdown_turns += 1;
@@ -151,8 +143,8 @@ pub(in crate::app) fn restore_saved_workspace(
                         show_diffs: false,
                         frozen_markdown: (!cleaned_md.is_empty()).then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
-                        markdown_state: md,
-                        ansi_parser: AnsiParser::new(),
+                        markdown_state: None,
+                        ansi_parser: None,
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools,

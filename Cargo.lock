@@ -6397,6 +6397,7 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_kit",
  "gpui_ce_platform",
+ "image",
  "orchestrator-core",
  "orchestrator-runtime",
  "qrcode",

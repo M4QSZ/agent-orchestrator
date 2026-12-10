@@ -31,6 +31,7 @@ fn anim_epoch() -> Instant {
 enum AnimKind {
     OrbitalArc { size: f32, color: Hsla, is_dark: bool },
     ThinkingRipple { color: Hsla },
+    SidebarEqBars { color: Hsla },
 }
 
 struct IsolatedAnimView {
@@ -39,18 +40,20 @@ struct IsolatedAnimView {
 }
 
 impl Render for IsolatedAnimView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let reduce = cx.reduce_motion() || crate::tray::is_hidden_in_tray();
-        let elapsed_secs = if reduce {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paused = !window.is_window_active()
+            || cx.reduce_motion()
+            || crate::tray::is_hidden_in_tray();
+        let elapsed_secs = if paused {
             0.0
         } else {
-            // Cap spinner/ripple redraws to ~24 FPS (42ms) instead of saturating 120Hz ProMotion
-            // CAMetalLayer + macOS Liquid Glass compositing on every display refresh.
+            // Cap micro-animations to ~12 FPS (84ms) and pause completely when unfocused/tray
+            // so macOS CAMetalLayer + Liquid Glass don't burn battery compositing full windows.
             if !self.tick_scheduled {
                 self.tick_scheduled = true;
                 cx.spawn(async move |weak, cx| {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_millis(42))
+                        .timer(std::time::Duration::from_millis(84))
                         .await;
                     let _ = weak.update(cx, |this, cx| {
                         this.tick_scheduled = false;
@@ -147,6 +150,31 @@ impl Render for IsolatedAnimView {
                                 ))),
                         ),
                     )
+                    .into_any_element()
+            }
+            AnimKind::SidebarEqBars { color } => {
+                let delta = ((elapsed_secs / 1.2) % 1.0) as f32;
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .h(px(12.))
+                    .items_center()
+                    .gap(px(1.5))
+                    .children([0usize, 1, 2].into_iter().map(move |b_ix| {
+                        let wave = if paused {
+                            [0.45_f32, 0.85, 0.60][b_ix]
+                        } else {
+                            let t = (delta + b_ix as f32 * 0.33) * std::f32::consts::TAU;
+                            0.5 + 0.5 * t.sin()
+                        };
+                        div()
+                            .w(px(2.))
+                            .h(px(3.5 + 7.5 * wave))
+                            .rounded_full()
+                            .bg(color)
+                            .opacity(0.4 + 0.6 * wave)
+                    }))
                     .into_any_element()
             }
         }
@@ -270,6 +298,15 @@ pub fn thinking_ripple(id_seed: usize, color: Hsla) -> AnyElement {
     IsolatedAnimElement {
         id: ("think-rip", id_seed).into(),
         spec: AnimKind::ThinkingRipple { color },
+    }
+    .into_any_element()
+}
+
+/// Ecualizador de 3 barras aislado para hilos/carpetas en ejecución (pausa automáticamente sin foco).
+pub fn sidebar_eq_bars(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
+    IsolatedAnimElement {
+        id: id.into(),
+        spec: AnimKind::SidebarEqBars { color },
     }
     .into_any_element()
 }

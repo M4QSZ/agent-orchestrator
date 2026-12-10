@@ -87,6 +87,8 @@ impl AgentCockpitApp {
 
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let drawer_bg = crate::theme::current_palette().glass_hub_modal_bg();
+        let row_hover = pal.row_hover;
 
         Some(
             div()
@@ -97,9 +99,10 @@ impl AgentCockpitApp {
                 .right(px(16.))
                 .bottom(px(16.))
                 .w(px(460.))
+                .max_w(px(460.))
                 .rounded(crate::theme::radius::panel())
                 .rounded_smoothing_ios()
-                .bg(pal.card_bg)
+                .bg(drawer_bg)
                 .border_1()
                 .border_color(pal.border)
                 .shadow(floating_card_shadow(is_dark, true))
@@ -130,14 +133,27 @@ impl AgentCockpitApp {
                                 ),
                         )
                         .child(
-                            Button::new("wt-drawer-close")
-                                .xsmall()
-                                .ghost()
-                                .label(crate::i18n::t("Close", "Cerrar"))
+                            div()
+                                .id("wt-drawer-close")
+                                .size(px(26.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(row_hover))
+                                .tooltip(|w, cx| {
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t("Close", "Cerrar").into(),
+                                        w,
+                                        cx,
+                                    )
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.worktree_diff_open = false;
                                     cx.notify();
-                                })),
+                                }))
+                                .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
                         ),
                 )
                 .child(
@@ -252,11 +268,12 @@ impl AgentCockpitApp {
                 .when_some(notice, |d, msg| {
                     d.child(
                         div()
-                            .px_2()
-                            .py_1()
-                            .rounded(crate::theme::radius::micro())
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded(crate::theme::radius::control())
+                            .bg(pal.pill_bg)
                             .border_1()
-                            .border_color(border)
+                            .border_color(pal.hairline)
                             .text_xs()
                             .text_color(fg)
                             .child(msg),
@@ -275,10 +292,11 @@ impl AgentCockpitApp {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .p_2()
-                        .rounded(crate::theme::radius::compact())
+                        .p_2p5()
+                        .rounded(crate::theme::radius::control())
+                        .bg(modal_surface_bg(is_dark))
                         .border_1()
-                        .border_color(border)
+                        .border_color(pal.hairline)
                         .text_size(px(11.))
                         .font_family(crate::theme::MONO_FONT)
                         .text_color(muted)

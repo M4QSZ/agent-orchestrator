@@ -18,8 +18,8 @@ impl AgentCockpitApp {
         let divider = pal.hairline;
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
-        let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
-        let selected_row_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000c) };
+        let header_hover = pal.row_hover;
+        let selected_row_bg = pal.row_active;
 
         let stack_expanded = self.expanded_subagent_stacks.contains(&turn_id);
         let sub_total = delegated.len();
@@ -147,7 +147,7 @@ impl AgentCockpitApp {
                 card.rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                     .border_1()
                     .border_color(pal.border)
-                    .bg(cx.theme().sidebar)
+                    .bg(pal.glass_card_bg())
             })
             .child(
                 // Minimal frameless header matching `render_turn_activity_section`

@@ -3,9 +3,40 @@
 use super::*;
 
 pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> Vec<Value> {
-    let mut tools = tool_definitions_for_depth_full(allow_pc_control, depth);
+    let read_only =
+        current_permission_profile() == orchestrator_core::PermissionProfile::SafeReadOnly;
+    let effective_pc = allow_pc_control && !read_only;
+    let mut tools = tool_definitions_for_depth_full(effective_pc, depth);
+    if read_only {
+        tools.retain(|tool| {
+            let name = tool["name"].as_str().unwrap_or("");
+            !matches!(
+                name,
+                "fs_patch"
+                    | "cockpit_self_rebuild"
+                    | "cockpit_add_connection"
+                    | "cockpit_toggle_bridge"
+                    | "cockpit_remove_connection"
+                    | "cockpit_save_skill"
+                    | "cockpit_sync_antigravity"
+                    | "cockpit_add_model"
+                    | "cockpit_video_edit"
+                    | "cockpit_debug_probes"
+                    | "cockpit_compiled_flow"
+                    | "cockpit_skills_sync"
+                    | "cockpit_media_studio"
+                    | "cockpit_generate_image"
+                    | "cockpit_git_bisect"
+                    | "cockpit_colab"
+                    | "cockpit_open_chat"
+                    | "cockpit_canva_studio"
+                    | "cockpit_whatsapp"
+                    | "cockpit_preset"
+            )
+        });
+    }
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
-        let ro = std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
+        let ro = read_only || std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
         tools.retain(|tool| match tool["name"].as_str() {
             Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch") => true,
             Some("fs_patch") => !ro,

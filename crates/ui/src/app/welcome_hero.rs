@@ -23,7 +23,7 @@ impl AgentCockpitApp {
 
         let pal = crate::theme::current_palette();
         let pill_bg = pal.pill_bg;
-        let pill_border = pal.border;
+        let pill_border = pal.hairline;
 
         let simple = self.simple_mode;
         let mode_badge = if self.game_mode {
@@ -131,9 +131,9 @@ impl AgentCockpitApp {
         let card_min_w = if chat_area_w < 540.0 { px(180.) } else { px(260.) };
 
         let pal = crate::theme::current_palette();
-        let card_bg = pal.row_hover;
+        let card_bg = pal.glass_card_bg();
         let card_hover_bg = pal.row_active;
-        let card_border = pal.border;
+        let card_border = pal.glass_border();
         let card_selected_border = pal.row_active_border;
 
         let any_ready = self

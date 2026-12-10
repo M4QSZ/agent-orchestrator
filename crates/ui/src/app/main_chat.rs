@@ -36,8 +36,8 @@ impl AgentCockpitApp {
                 show_diffs: false,
                 markdown_text: t.markdown_text.clone(),
                 frozen_markdown: t.frozen_markdown.clone(),
-                markdown_state: t.markdown_state.clone(),
-                ansi_parser: AnsiParser::new(),
+                markdown_state: None,
+                ansi_parser: None,
                 ansi_lines: Vec::new(),
                 show_raw: false,
                 tools: t.tools.clone(),
@@ -106,8 +106,9 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn render_split_companion_pane(&self, thread: &ChatThread, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = crate::theme::current_palette();
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
+        let border = pal.hairline;
         let peer_id = thread.id;
         let title = thread.title.clone();
         let model_lbl = format!("{} · {}", kind_short(thread.last_kind), thread.last_model_label);
@@ -126,7 +127,7 @@ impl AgentCockpitApp {
                     t.error_text.clone().unwrap_or_default()
                 };
                 let label = if t.is_user {
-                    "Tú".to_string()
+                    crate::i18n::t("You", "Tú").to_string()
                 } else {
                     format!("{} · {}", kind_short(t.kind), t.model_label)
                 };
@@ -147,7 +148,7 @@ impl AgentCockpitApp {
                     .py_1p5()
                     .border_b_1()
                     .border_color(border)
-                    .bg(cx.theme().sidebar)
+                    .bg(pal.glass_card_bg())
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -158,9 +159,12 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(format!("Ventana 1 · {title}")),
+                                    .child(format!(
+                                        "{} · {title}",
+                                        crate::i18n::t("Pane 1", "Ventana 1")
+                                    )),
                             )
                             .child(div().text_size(px(10.)).text_color(muted).truncate().child(model_lbl)),
                     )
@@ -172,7 +176,7 @@ impl AgentCockpitApp {
                                 Button::new("split-focus-left-btn")
                                     .xsmall()
                                     .primary()
-                                    .label("Escribir aquí")
+                                    .label(crate::i18n::t("Write here", "Escribir aquí"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         let prev = this.active_thread;
                                         this.active_thread = Some(peer_id);
@@ -185,7 +189,10 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar vista dividida (los 2 chats siguen guardados)")
+                                    .tooltip(crate::i18n::t(
+                                        "Close split view (both chats stay saved)",
+                                        "Cerrar vista dividida (los 2 chats siguen guardados)",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.split_thread = None;
                                         cx.notify();
@@ -207,10 +214,11 @@ impl AgentCockpitApp {
                                 v_flex()
                                     .p_2p5()
                                     .gap_1()
-                                    .rounded(crate::theme::radius::control())
+                                    .rounded(crate::theme::radius::surface())
+                                    .rounded_smoothing_ios()
                                     .border_1()
-                                    .border_color(border)
-                                    .bg(if is_user { cx.theme().accent } else { cx.theme().sidebar })
+                                    .border_color(pal.border)
+                                    .bg(if is_user { pal.row_active } else { pal.glass_card_bg() })
                                     .child(
                                         div()
                                             .text_size(px(10.))
@@ -248,7 +256,7 @@ impl AgentCockpitApp {
             .filter(|&sid| Some(sid) != self.active_thread)
             .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
 
-        let show_timeline = if split_peer.is_some() {
+        let show_timeline = if split_peer.is_some() || chat_area_width < 600.0 {
             None
         } else {
             active.filter(|thread| {
@@ -257,20 +265,20 @@ impl AgentCockpitApp {
             })
         };
 
-        let (rail_width, gutter) = if chat_area_width < 460. {
-            (28., 10.)
-        } else if chat_area_width < 560. {
-            (30., 12.)
+        // Consistent outer window safe margins (Discord/Gemini style) so messages, cards,
+        // and the floating composer never touch or clip against the window edges at any size.
+        let (rail_width, gutter) = if chat_area_width < 640. {
+            (32., 20.)
         } else {
-            (40., 16.)
+            (40., 24.)
         };
-        let dock_px = if chat_area_width < 500. { px(8.) } else { px(16.) };
+        let dock_px = px(gutter);
         let stack_split = split_peer.is_some() && chat_area_width < 680.0;
         let bottom_clearance = self.bottom_dock_clearance_px(cx);
         let left_gutter = if show_timeline.is_some()
-            && (chat_area_width - 780.0) * 0.5 < rail_width + 14.0
+            && (chat_area_width - 780.0) * 0.5 < rail_width + 20.0
         {
-            rail_width + 14.0
+            rail_width + 20.0
         } else {
             gutter
         };
@@ -298,44 +306,40 @@ impl AgentCockpitApp {
                     .min_h_0()
                     .h_full()
                     .when(split_peer.is_some(), |col| {
-                        let active_title = active.map(|t| t.title.clone()).unwrap_or_else(|| "Chat activo".into());
+                        let pal = crate::theme::current_palette();
+                        let active_title = active
+                            .map(|t| t.title.clone())
+                            .unwrap_or_else(|| crate::i18n::t("Active chat", "Chat activo").into());
                         col.child(
                             h_flex()
                                 .px_3()
                                 .py_1p5()
                                 .border_b_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().sidebar)
+                                .border_color(pal.hairline)
+                                .bg(pal.glass_card_bg())
                                 .items_center()
                                 .justify_between()
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .truncate()
-                                        .child(format!("Ventana 2 (Activa) · {active_title}")),
+                                        .child(format!(
+                                            "{} · {active_title}",
+                                            crate::i18n::t("Pane 2 (Active)", "Ventana 2 (Activa)")
+                                        )),
                                 ),
                         )
                     })
                     .child({
-                        let bg_solid = cx.theme().background;
-                        let pal = crate::theme::current_palette();
+                        let bg_opaque = gpui::Hsla { alpha: 1.0, ..cx.theme().background };
                         let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
-                        let bottom_fade_max = if pal.glass && !pal.high_contrast {
-                            if scrolled_up {
-                                0.68 * bg_solid.alpha
-                            } else {
-                                0.36 * bg_solid.alpha
-                            }
-                        } else {
-                            0.94 * bg_solid.alpha
-                        };
                         let bottom_fade = gpui::linear_gradient(
                             180.,
-                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
+                            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
                             gpui::linear_color_stop(
-                                gpui::Hsla { alpha: bottom_fade_max, ..bg_solid },
+                                gpui::Hsla { alpha: 0.98, ..bg_opaque },
                                 1.0,
                             ),
                         );
@@ -520,11 +524,7 @@ impl AgentCockpitApp {
             )
         };
         let btn_border = active_palette.glass_border();
-        let btn_hover_border = if is_dark {
-            rgba(0xffffff54)
-        } else {
-            rgba(0x00000038)
-        };
+        let btn_hover_border = active_palette.row_active_border;
         let fg = cx.theme().foreground;
 
         h_flex()

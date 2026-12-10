@@ -197,6 +197,14 @@ impl AgentCockpitApp {
         self.project_hub_editing_instr = false;
         self.project_hub_desc_expanded = false;
         self.project_hub_adding_cloud_link = false;
+        if let Some(prev) = self.active_thread
+            && let Some(prev_th) = self.threads.iter_mut().find(|x| x.id == prev)
+            && prev_th.active_run_id.is_none()
+        {
+            for turn in &mut prev_th.turns {
+                turn.evict_heavy_ui_state();
+            }
+        }
         self.project_hub_dir = Some(dir.clone());
         self.refresh_project_hub_files(&dir);
         self.save_workspace_snapshot();
@@ -370,18 +378,12 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
-        let card_bg = if pal.glass && !pal.high_contrast {
-            gpui::rgb_to_hsla(pal.glass_hub_card_bg())
-        } else if is_dark {
-            gpui::Hsla { alpha: 0.52, ..cx.theme().sidebar }
-        } else {
-            gpui::Hsla { alpha: 0.72, ..cx.theme().sidebar }
-        };
+        let card_bg = gpui::rgb_to_hsla(pal.glass_hub_card_bg());
         let card_border = pal.glass_border();
         let row_hover = pal.row_hover;
         let pill_bg = pal.pill_active_bg;
-        let ok_col = gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) });
-        let accent_blue = gpui::rgb_to_hsla(if is_dark { rgb(0x38bdf8) } else { rgb(0x0284c7) });
+        let ok_col = gpui::rgb_to_hsla(pal.ok);
+        let accent_blue = gpui::rgb_to_hsla(pal.sel);
 
         let project_name = dir
             .file_name()
@@ -476,11 +478,12 @@ impl AgentCockpitApp {
             .trim()
             .is_empty()
             || !self.attachments.is_empty();
+        let hub_compact = chat_area_width < 560.0;
         let hub_composer_bg = pal.glass_composer_bg();
         let hub_composer_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
-            gpui::rgb_to_hsla(pal.glass_border())
+            gpui::rgb_to_hsla(pal.glass_composer_border())
         };
         let has_active_chat = self.active_thread.is_some();
 
@@ -703,16 +706,16 @@ impl AgentCockpitApp {
                             .into_any_element()
                     }),
             )
-            // 2. Quick-start Composer card (visual parity with main chat composer)
+            // 2. Quick-start Composer card (100% visual parity with main chat Gemini composer)
             .child(
                 v_flex()
                     .id("hub-composer-drop-zone")
                     .relative()
-                    .px(px(18.))
-                    .pt_3p5()
-                    .pb_2p5()
-                    .gap_2p5()
-                    .rounded(crate::theme::radius::panel())
+                    .px(px(if hub_compact { 12. } else { 18. }))
+                    .pt(px(if hub_compact { 9. } else { 12. }))
+                    .pb(px(if hub_compact { 8. } else { 10. }))
+                    .gap(px(if hub_compact { 7. } else { 10. }))
+                    .rounded(px(if hub_compact { 20. } else { 26. }))
                     .rounded_smoothing_ios()
                     .bg(hub_composer_bg)
                     .border_1()
@@ -1801,7 +1804,7 @@ impl AgentCockpitApp {
                                                             open_path_in_system(&p_open);
                                                         }))
                                                         .child(
-                                                            gpui::img(item.path.clone())
+                                                            crate::thumb_cache::thumbnail_img(item.path.clone(), 160.0)
                                                                 .size_full()
                                                                 .object_fit(gpui::ObjectFit::Cover),
                                                         )
@@ -1950,9 +1953,9 @@ impl AgentCockpitApp {
                     .w_full()
                     .max_w(px(1160.))
                     .mx_auto()
-                    .pt(px(48.))
+                    .pt(px(58.))
                     .pb(px(56.))
-                    .px_6()
+                    .px(px(if chat_area_width < 640.0 { 20. } else { 24. }))
                     .gap_5()
                     // Breadcrumb row: Projects / <Name> + Back to chat
                     .child(
@@ -1962,7 +1965,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .pb_2()
                             .border_b_1()
-                            .border_color(card_border)
+                            .border_color(pal.hairline)
                             .child(
                                 h_flex()
                                     .items_center()

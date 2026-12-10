@@ -507,7 +507,7 @@ impl AgentCockpitApp {
                                         .rounded(crate::theme::radius::control())
                                         .border_1()
                                         .border_color(if is_sel { cx.theme().primary } else { border })
-                                        .when(is_sel, |d| d.bg(cx.theme().accent))
+                                        .when(is_sel, |d| d.bg(pal.row_active))
                                         .when(!is_sel, |d| d.bg(card_bg))
                                         .cursor_pointer()
                                         .items_center()
@@ -635,7 +635,7 @@ impl AgentCockpitApp {
                                                 .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                                 .border_1()
                                                 .border_color(border)
-                                                .bg(cx.theme().background)
+                                                .bg(crate::theme::current_palette().glass_card_bg())
                                                 .child(
                                                     h_flex()
                                                         .pb_1()

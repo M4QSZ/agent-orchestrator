@@ -833,12 +833,6 @@ impl AgentCockpitApp {
                     } else {
                         clean_internal_agent_noise(&tu.markdown_text).0
                     };
-                    let md_src = if tu.is_user {
-                        tu.user_text.clone()
-                    } else {
-                        cleaned_md.clone()
-                    };
-                    let md = cx.new(|cx| TextViewState::markdown(&md_src, cx));
                     turns.push(ChatTurn {
                         id: uid,
                         is_user: tu.is_user,
@@ -870,8 +864,8 @@ impl AgentCockpitApp {
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
-                        markdown_state: md,
-                        ansi_parser: AnsiParser::new(),
+                        markdown_state: None,
+                        ansi_parser: None,
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools.clone(),
@@ -952,12 +946,6 @@ impl AgentCockpitApp {
                     } else {
                         clean_internal_agent_noise(&tu.markdown_text).0
                     };
-                    let md_src = if tu.is_user {
-                        tu.user_text.clone()
-                    } else {
-                        cleaned_md.clone()
-                    };
-                    let md = cx.new(|cx| TextViewState::markdown(&md_src, cx));
                     appended.push(ChatTurn {
                         id: uid,
                         is_user: tu.is_user,
@@ -984,8 +972,8 @@ impl AgentCockpitApp {
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
-                        markdown_state: md,
-                        ansi_parser: AnsiParser::new(),
+                        markdown_state: None,
+                        ansi_parser: None,
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools,

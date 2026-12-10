@@ -524,7 +524,7 @@ impl AgentCockpitApp {
                                             open_path_in_system(&open_path);
                                         })
                                         .child(
-                                            gpui::img(meta.path.clone())
+                                            crate::thumb_cache::thumbnail_img(meta.path.clone(), 360.0)
                                                 .w_full()
                                                 .max_h(px(320.))
                                                 .rounded(crate::theme::radius::control()),
@@ -736,7 +736,7 @@ impl AgentCockpitApp {
                                                 } else {
                                                     border
                                                 })
-                                                .when(is_sel, |d| d.bg(cx.theme().accent))
+                                                .when(is_sel, |d| d.bg(crate::theme::current_palette().row_active))
                                                 .when(!is_sel, |d| d.bg(card_bg))
                                                 .cursor_pointer()
                                                 .tooltip(move |window, cx| make_wrapped_tooltip(tip.clone(), window, cx))
@@ -745,7 +745,7 @@ impl AgentCockpitApp {
                                                     cx.notify();
                                                 }))
                                                 .child(
-                                                    gpui::img(item.path)
+                                                    crate::thumb_cache::thumbnail_img(item.path, 160.0)
                                                         .w_full()
                                                         .h(px(74.))
                                                         .rounded(crate::theme::radius::compact()),

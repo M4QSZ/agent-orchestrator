@@ -6,7 +6,7 @@ pub(in crate::app) const SIDEBAR_MIN_W: f32 = 240.0;
 pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
 pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 860.0;
 pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 920.0;
-const MIN_CHAT_W_DOCKED: f32 = 400.0;
+const MIN_CHAT_W_DOCKED: f32 = 440.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::app) struct ResponsiveLayout {
@@ -70,6 +70,7 @@ pub(in crate::app) fn compute_responsive_layout(
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
+        crate::thumb_cache::drain_gpu_drops(window);
         let eff_glass = self.effective_glass_active();
         let eff_glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
         if self.applied_window_glass != Some((eff_glass, eff_glass_pct)) {
@@ -211,8 +212,8 @@ impl Render for AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
         let glass_panels_floating = pal.glass && !pal.high_contrast;
-        let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
-        let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
+        let splitter_hairline = pal.hairline;
+        let splitter_pill_hover = pal.row_active_border;
         let layout = compute_responsive_layout(
             vp_w,
             self.sidebar_width,
@@ -227,31 +228,24 @@ impl Render for AgentCockpitApp {
         let max_right_panel_w = layout.max_right_panel_w;
         let right_panel_w = layout.right_panel_w;
 
+        let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
         let bg_solid = cx.theme().background;
-        let top_fade_max = if glass_panels_floating {
-            0.52 * bg_solid.alpha
-        } else {
-            0.90 * bg_solid.alpha
-        };
+        let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
         let top_fade = gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(gpui::Hsla { alpha: top_fade_max, ..bg_solid }, 0.0),
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
+            gpui::linear_color_stop(bg_opaque, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
         );
         let has_chat_bottom_fade = self.project_hub_dir.is_none()
             && self
                 .active_thread_ref()
                 .is_some_and(|t| !t.turns.is_empty());
         let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
-        let bottom_fade_max = if glass_panels_floating {
-            0.52 * bg_solid.alpha
-        } else {
-            0.94 * bg_solid.alpha
-        };
+        let bottom_fade_max = if glass_panels_floating { 0.92 } else { 0.94 };
         let bottom_fade = gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
-            gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_solid }, 1.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_opaque }, 1.0),
         );
         let chat_area_w = layout.chat_area_w;
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
@@ -264,7 +258,7 @@ impl Render for AgentCockpitApp {
             let next_layout = crate::macos_glass::GlassPanelLayout {
                 viewport_w: f64::from(vp_w),
                 viewport_h: f64::from(vp_h),
-                sidebar: self.sidebar_open.then(|| crate::macos_glass::GlassPanelRect {
+                sidebar: (self.sidebar_open && !sidebar_overlay).then(|| crate::macos_glass::GlassPanelRect {
                     x: 8.0,
                     y_top: 8.0,
                     w: (f64::from(sidebar_w) - 12.0).max(0.0),
@@ -314,18 +308,31 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(glass_panels_floating, |pane| pane.bg(bg_solid))
+            // Native macOS Tahoe glass uses a single unified `bg_view` behind the whole window
+            // (chat + panel gutters) with holes punched ONLY behind floating panels, so `chat_pane`
+            // stays transparent to avoid any two-tone seam.
+            .when(glass_panels_floating && !native_glass, |pane| pane.bg(bg_opaque))
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
-                    // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
+                    // Solid titlebar safe band + smooth lower fade so scrolled chat prose never
+                    // collides with traffic lights, breadcrumb, or header buttons.
                     .child(
                         div()
                             .absolute()
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(52.))
+                            .h(px(42.))
+                            .bg(bg_opaque),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(42.))
+                            .left_0()
+                            .right_0()
+                            .h(px(22.))
                             .bg(top_fade),
                     )
                     // Floating transparent titlebar overlay scoped to the chat column.
@@ -478,7 +485,16 @@ impl Render for AgentCockpitApp {
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(52.))
+                        .h(px(40.))
+                        .bg(bg_opaque),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(40.))
+                        .left_0()
+                        .right_0()
+                        .h(px(22.))
                         .bg(top_fade),
                 )
                 .child(
@@ -551,7 +567,7 @@ impl Render for AgentCockpitApp {
                                 .pb(px(8.))
                                 .pl(px(8.))
                                 .pr(px(4.))
-                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
+                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
                         ),
                 )
             });
@@ -587,7 +603,7 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(!glass_panels_floating, |d| d.bg(bg_solid))
+            .when(!native_glass, |d| d.bg(if glass_panels_floating { bg_opaque } else { bg_solid }))
             .child(
                 h_flex()
                     .size_full()
@@ -685,7 +701,7 @@ impl Render for AgentCockpitApp {
                         .pb(px(8.))
                         .pl(px(8.))
                         .pr(px(4.))
-                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx))
+                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, true, cx))
                         .with_spring(
                             "sidebar-overlay-slide",
                             gpui::SpringAnimation::new(panel_slide_spring())
@@ -702,7 +718,7 @@ impl Render for AgentCockpitApp {
             .into_any_element();
 
         let drag_overlay = if let Some(preview_x) = self.sidebar_drag_preview {
-            let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
+            let guide_col = pal.row_active_border;
             let pal = floating_palette(is_dark);
             let fg = cx.theme().foreground;
             Some(
@@ -779,7 +795,7 @@ impl Render for AgentCockpitApp {
                     .into_any_element(),
             )
         } else if let Some(preview_x) = self.right_panel_drag_preview {
-            let guide_col = if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) };
+            let guide_col = pal.row_active_border;
             let min_x = vp_w - max_right_panel_w;
             let max_x = vp_w - min_right_panel_w;
             let clamped_x = preview_x.clamp(min_x, max_x);

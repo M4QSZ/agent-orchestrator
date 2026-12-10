@@ -609,6 +609,8 @@ impl AgentCockpitApp {
             inner
         };
 
+        let native_glass =
+            theme_pal.glass && !theme_pal.high_contrast && crate::macos_glass::has_native_liquid_glass();
         div()
             .size_full()
             .min_w_0()
@@ -626,8 +628,12 @@ impl AgentCockpitApp {
                     .rounded(crate::theme::radius::panel())
                     .rounded_smoothing_ios()
                     .bg(card_bg)
-                    .border_1()
-                    .border_color(card_border)
+                    .when(!native_glass, |card| {
+                        card.border_1().border_color(card_border)
+                    })
+                    .when(theme_pal.glass && !theme_pal.high_contrast && !native_glass, |card| {
+                        card.shadow(floating_card_shadow(cx.theme().is_dark(), false))
+                    })
                     .overflow_hidden()
                     .child(inner_el),
             )

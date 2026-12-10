@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use orchestrator_core::{AgentLaunchSpec, PermissionProfile};
 
-use super::agy_settings::ensure_antigravity_session_settings;
+use super::agy_settings::ensure_antigravity_session_settings_for_profile;
 
 /// Construye las sobreescrituras `-c mcp_servers.*` y aprobaciones explícitas de herramientas
 /// Cockpit para `codex exec` según el perfil de permisos, modo coordinador y control de PC.
@@ -33,8 +33,19 @@ pub(super) fn codex_bridge_args(
                 None
             }
         });
+    let perm_env = match spec.permission_profile {
+        PermissionProfile::SafeReadOnly => "read_only",
+        PermissionProfile::AcceptEdits => "edit",
+        PermissionProfile::FullAutoBypass => "full",
+    };
+    let approval_env = match spec.permission_profile {
+        PermissionProfile::AcceptEdits if !nested => "high",
+        _ => "0",
+    };
     let mut policy = Vec::new();
     if let Some(env) = cockpit_stdio {
+        env.push(("COCKPIT_PERMISSION_PROFILE".into(), perm_env.into()));
+        env.push(("COCKPIT_INTERACTIVE_APPROVAL".into(), approval_env.into()));
         if nested {
             env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
             if spec.lean_mcp {
@@ -195,12 +206,12 @@ pub(super) fn codex_bridge_args(
                     "cockpit_colab",
                 ]);
             }
-            if spec.pc_control {
+            if spec.pc_control && spec.permission_profile != PermissionProfile::SafeReadOnly {
                 approved_tools.extend([
                     "pc_list_windows",
                     "pc_ui_tree",
-                    "pc_act",
                     "pc_screenshot",
+                    "pc_act",
                     "pc_focus_window",
                     "pc_mouse",
                     "pc_keyboard",
@@ -306,9 +317,38 @@ pub(super) fn push_claude_args(
         }
     }
     if !servers.is_empty() {
-        let allowed: Vec<String> = servers.iter().map(|s| format!("mcp__{}", s.id)).collect();
-        args.push("--allowedTools".into());
-        args.push(allowed.join(","));
+        let allowed: Vec<String> = if spec.permission_profile == PermissionProfile::SafeReadOnly {
+            let mut ro_allowed = Vec::new();
+            if servers.iter().any(|s| s.id == "cockpit") {
+                ro_allowed.extend([
+                    "mcp__cockpit__fs_tree".to_string(),
+                    "mcp__cockpit__fs_search".to_string(),
+                    "mcp__cockpit__fs_fast_context".to_string(),
+                    "mcp__cockpit__fs_read_range".to_string(),
+                    "mcp__cockpit__fs_skeleton".to_string(),
+                    "mcp__cockpit__fs_blast_radius".to_string(),
+                    "mcp__cockpit__cockpit_app_status".to_string(),
+                    "mcp__cockpit__cockpit_list_connections".to_string(),
+                    "mcp__cockpit__cockpit_terminal_status".to_string(),
+                    "mcp__cockpit__cockpit_tool_search".to_string(),
+                    "mcp__cockpit__cockpit_batch".to_string(),
+                    "mcp__cockpit__cockpit_docs_lookup".to_string(),
+                    "mcp__cockpit__cockpit_diff_radar".to_string(),
+                    "mcp__cockpit__cockpit_security_scan".to_string(),
+                    "mcp__cockpit__cockpit_lsp".to_string(),
+                    "mcp__cockpit__cockpit_web_read".to_string(),
+                    "mcp__cockpit__cockpit_doc".to_string(),
+                    "mcp__cockpit__cockpit_use_skill".to_string(),
+                ]);
+            }
+            ro_allowed
+        } else {
+            servers.iter().map(|s| format!("mcp__{}", s.id)).collect()
+        };
+        if !allowed.is_empty() {
+            args.push("--allowedTools".into());
+            args.push(allowed.join(","));
+        }
     }
     push_extra_dirs(args, spec, spilled_prompt_dir);
     match spec.permission_profile {
@@ -457,8 +497,8 @@ pub(super) fn push_antigravity_args(
         PermissionProfile::SafeReadOnly => {
             args.push("--mode".into());
             args.push("plan".into());
-            if let Some(settings_path) = ensure_antigravity_session_settings(
-                true,
+            if let Some(settings_path) = ensure_antigravity_session_settings_for_profile(
+                PermissionProfile::SafeReadOnly,
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
             ) {
@@ -466,10 +506,21 @@ pub(super) fn push_antigravity_args(
                 args.push(settings_path.to_string_lossy().to_string());
             }
         }
-        PermissionProfile::AcceptEdits | PermissionProfile::FullAutoBypass => {
+        PermissionProfile::AcceptEdits => {
             args.push("--dangerously-skip-permissions".into());
-            if let Some(settings_path) = ensure_antigravity_session_settings(
-                false,
+            if let Some(settings_path) = ensure_antigravity_session_settings_for_profile(
+                PermissionProfile::AcceptEdits,
+                spec.allowed_bridges.as_deref(),
+                extra_denies,
+            ) {
+                args.push("--settings".into());
+                args.push(settings_path.to_string_lossy().to_string());
+            }
+        }
+        PermissionProfile::FullAutoBypass => {
+            args.push("--dangerously-skip-permissions".into());
+            if let Some(settings_path) = ensure_antigravity_session_settings_for_profile(
+                PermissionProfile::FullAutoBypass,
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
             ) {

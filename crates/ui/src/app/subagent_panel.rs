@@ -510,8 +510,8 @@ impl AgentCockpitApp {
                                     .py_2()
                                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                     .border_1()
-                                    .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x0000000e) })
-                                    .bg(if is_dark { rgba(0xffffff05) } else { rgba(0x00000003) })
+                                    .border_color(pal.hairline)
+                                    .bg(crate::theme::current_palette().glass_card_bg())
                                     .child(row(crate::i18n::t("Engine", "Motor"), format!("{} · {}", session.engine, session.model)))
                                     .child(row(
                                         "Tokens",
@@ -539,8 +539,8 @@ impl AgentCockpitApp {
                                         .gap(px(2.))
                                         .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                         .border_1()
-                                        .border_color(if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) })
-                                        .bg(cx.theme().sidebar)
+                                        .border_color(pal.hairline)
+                                        .bg(crate::theme::current_palette().glass_card_bg())
                                         .children(session.activity.iter().skip(step_skip).enumerate().map(|(idx, a)| {
                                             let is_last = idx + 1 == step_total;
                                             let (label, summary) = Self::split_activity_step(a);
@@ -567,8 +567,8 @@ impl AgentCockpitApp {
                                         .py_2()
                                         .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                         .border_1()
-                                        .border_color(if is_dark { rgba(0xffffff12) } else { rgba(0x00000010) })
-                                        .bg(cx.theme().sidebar)
+                                        .border_color(pal.hairline)
+                                        .bg(crate::theme::current_palette().glass_card_bg())
                                         .text_xs()
                                         .text_color(gpui::Hsla { alpha: 0.88, ..theme_fg })
                                         .whitespace_normal()

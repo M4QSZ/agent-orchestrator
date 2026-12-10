@@ -3,7 +3,13 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_sidebar(&self, left_traffic_inset: bool, is_fullscreen: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_sidebar(
+        &self,
+        left_traffic_inset: bool,
+        is_fullscreen: bool,
+        is_overlay: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
 
@@ -57,14 +63,35 @@ impl AgentCockpitApp {
         let new_chat_shortcut = if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" };
         let search_shortcut = if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" };
 
+        let native_glass = !is_overlay
+            && pal.glass
+            && !pal.high_contrast
+            && crate::macos_glass::has_native_liquid_glass();
+        let effective_bg: gpui::Background = if is_overlay {
+            pal.glass_surface(pal.popover, 0.94).into()
+        } else {
+            sidebar_card_bg
+        };
+        let effective_border = if is_overlay {
+            pal.glass_border()
+        } else {
+            sidebar_card_border
+        };
         v_flex()
             .relative()
             .size_full()
             .rounded(crate::theme::radius::panel())
             .rounded_smoothing_ios()
-            .bg(sidebar_card_bg)
-            .border_1()
-            .border_color(sidebar_card_border)
+            .bg(effective_bg)
+            .when(!native_glass, |card| {
+                card.border_1().border_color(effective_border)
+            })
+            .when(is_overlay, |card| {
+                card.shadow(floating_card_shadow(is_dark, true))
+            })
+            .when(!is_overlay && pal.glass && !pal.high_contrast && !native_glass, |card| {
+                card.shadow(floating_card_shadow(is_dark, false))
+            })
             .overflow_hidden()
             .child(
                 // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)
@@ -265,7 +292,14 @@ impl AgentCockpitApp {
                                     .when(!bot_active, |d| d.hover(move |s| s.bg(row_hover_bg)))
                                     .tooltip({
                                         let tip = if bot_tagline.is_empty() {
-                                            format!("{bot_name} · Asistente personal editable")
+                                            format!(
+                                                "{bot_name} · {}",
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Editable personal assistant",
+                                                    "Asistente personal editable",
+                                                )
+                                            )
                                         } else {
                                             format!("{bot_name} · {bot_tagline}")
                                         };

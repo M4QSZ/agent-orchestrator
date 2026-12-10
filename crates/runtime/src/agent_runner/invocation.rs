@@ -332,6 +332,19 @@ fn prepare_expanded_prompt(
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&rules_block);
     }
+    match spec.permission_profile {
+        orchestrator_core::PermissionProfile::SafeReadOnly => {
+            expanded_prompt.push_str(
+                "\n\n[Permissions: READ-ONLY] Read & plan only. Never edit or create files, run mutating terminal commands, change settings, or control desktop apps/PC.",
+            );
+        }
+        orchestrator_core::PermissionProfile::AcceptEdits => {
+            expanded_prompt.push_str(
+                "\n\n[Permissions: EDIT] You may edit project files directly. Destructive terminal commands and desktop/PC control actions are restricted or require explicit user approval (switch to Turbo for full control).",
+            );
+        }
+        orchestrator_core::PermissionProfile::FullAutoBypass => {}
+    }
 
     // Limpiar bytes NUL (fatales en CreateProcessW / exec POSIX) y volcar prompts largos en Windows
     // para no superar el límite de 32.767 caracteres de CreateProcessW (os error 206).

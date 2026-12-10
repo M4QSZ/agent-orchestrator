@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use orchestrator_core::PermissionProfile;
+
 /// Normaliza una ruta del sistema al formato POSIX sin unidad usado por las reglas de `agy`.
 pub(super) fn normalize_agy_permission_path(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
@@ -71,13 +73,34 @@ pub(super) fn antigravity_session_settings_payload_with_denies(
     allowed_bridges: Option<&[String]>,
     extra_denied_bridges: &[&str],
 ) -> Option<serde_json::Value> {
+    let profile = if read_only {
+        PermissionProfile::SafeReadOnly
+    } else {
+        PermissionProfile::FullAutoBypass
+    };
+    antigravity_session_settings_payload_for_profile(
+        home_dir,
+        profile,
+        allowed_bridges,
+        extra_denied_bridges,
+    )
+}
+
+pub(super) fn antigravity_session_settings_payload_for_profile(
+    home_dir: Option<&Path>,
+    profile: PermissionProfile,
+    allowed_bridges: Option<&[String]>,
+    extra_denied_bridges: &[&str],
+) -> Option<serde_json::Value> {
+    let read_only = profile == PermissionProfile::SafeReadOnly;
+    let edit_mode = profile == PermissionProfile::AcceptEdits;
     let normalized_bridges: Vec<String> = allowed_bridges
         .unwrap_or(&[])
         .iter()
         .map(|s| crate::bridges::normalize_bridge_id(s))
         .filter(|s| !s.is_empty())
         .collect();
-    if !read_only && normalized_bridges.is_empty() && extra_denied_bridges.is_empty() {
+    if !read_only && !edit_mode && normalized_bridges.is_empty() && extra_denied_bridges.is_empty() {
         return None;
     }
 
@@ -86,6 +109,8 @@ pub(super) fn antigravity_session_settings_payload_with_denies(
 
     if read_only {
         append_readonly_rules(home_dir, &normalized_bridges, &mut allow, &mut deny);
+    } else if edit_mode {
+        append_edit_mode_deny_rules(home_dir, &mut deny);
     }
 
     if !normalized_bridges.is_empty() {
@@ -197,10 +222,27 @@ fn append_readonly_rules(
         "command(git checkout)",
         "command(git push)",
         "command(git commit)",
+        "command(git add)",
+        "command(git clean)",
+        "command(git stash)",
+        "command(git merge)",
+        "command(git rebase)",
+        "command(mv)",
+        "command(cp)",
+        "command(mkdir)",
+        "command(touch)",
+        "command(tee)",
+        "command(chmod)",
+        "command(chown)",
+        "command(sudo)",
+        "command(curl)",
+        "command(wget)",
+        "command(npm install)",
+        "command(pip install)",
         "command(regex:.*>.*)",
         "unsandboxed(regex:.*>.*)",
-        "command(regex:(?i).*(Remove-Item|Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|\\brm\\b|\\bdel\\b|git\\s+(reset|checkout|push|commit|clean)).*)",
-        "unsandboxed(regex:(?i).*(Remove-Item|Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|\\brm\\b|\\bdel\\b|git\\s+(reset|checkout|push|commit|clean)).*)",
+        "command(regex:(?i).*(Remove-Item|Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bcp\\b|\\bmkdir\\b|\\btouch\\b|\\btee\\b|\\bchmod\\b|\\bchown\\b|\\bsudo\\b|git\\s+(reset|checkout|push|commit|clean|add|stash|merge|rebase)).*)",
+        "unsandboxed(regex:(?i).*(Remove-Item|Set-Content|Add-Content|Out-File|Move-Item|Copy-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bcp\\b|\\bmkdir\\b|\\btouch\\b|\\btee\\b|\\bchmod\\b|\\bchown\\b|\\bsudo\\b|git\\s+(reset|checkout|push|commit|clean|add|stash|merge|rebase)).*)",
         // Herramientas mutantes de Cockpit MCP
         "mcp(cockpit/fs_patch)",
         "mcp(cockpit/cockpit_self_rebuild)",
@@ -218,9 +260,18 @@ fn append_readonly_rules(
         "mcp(cockpit/cockpit_media_studio)",
         "mcp(cockpit/cockpit_generate_image)",
         "mcp(cockpit/cockpit_git_bisect)",
+        "mcp(cockpit/cockpit_colab)",
+        "mcp(cockpit/cockpit_open_chat)",
+        "mcp(cockpit/cockpit_canva_studio)",
+        "mcp(cockpit/cockpit_whatsapp)",
+        "mcp(cockpit/cockpit_preset)",
         "mcp(cockpit/cockpit_offload)",
         "mcp(cockpit/cockpit_delegate_agent)",
         "mcp(cockpit/pc_act)",
+        "mcp(cockpit/pc_ui_tree)",
+        "mcp(cockpit/pc_screenshot)",
+        "mcp(cockpit/pc_list_windows)",
+        "mcp(cockpit/pc_focus_window)",
         "mcp(cockpit/pc_mouse)",
         "mcp(cockpit/pc_keyboard)",
         "mcp(cockpit/pc_launch_app)",
@@ -281,18 +332,55 @@ fn append_readonly_rules(
     deny.extend(RO_DENY.iter().map(|s| (*s).to_string()));
 }
 
+/// Reglas de seguridad para modo `Edit` (`AcceptEdits`): permite editar archivos del proyecto
+/// y ejecutar builds/tests normales, pero bloquea comandos destructivos de alto riesgo y
+/// escrituras en rutas sensibles del sistema (requieren modo `Turbo`).
+fn append_edit_mode_deny_rules(home_dir: Option<&Path>, deny: &mut Vec<String>) {
+    const EDIT_HIGH_RISK_DENY: &[&str] = &[
+        "command(rm -rf)",
+        "command(rm -fr)",
+        "command(sudo)",
+        "command(git push --force)",
+        "command(git push -f)",
+        "command(git reset --hard)",
+        "command(git clean -f)",
+        "command(chmod 777)",
+        "command(chown -R)",
+        "command(dd)",
+        "command(mkfs)",
+        "command(shutdown)",
+        "command(reboot)",
+        "command(format-volume)",
+        "command(reg delete)",
+        "command(regex:(?i).*(rm\\s+-[a-z]*r[a-z]*f|rm\\s+-[a-z]*f[a-z]*r|\\bsudo\\s+|git\\s+push\\s+(--force|-f\\b)|git\\s+reset\\s+--hard|git\\s+clean\\s+-[a-z]*f|chmod\\s+777|chown\\s+-R|\\|\\s*(sh|bash|iex)\\b|Invoke-Expression|DROP\\s+(TABLE|DATABASE)|TRUNCATE\\s+TABLE|dd\\s+if=|mkfs\\.|\\bshutdown\\b|del\\s+/f|rmdir\\s+/s).*)",
+        "unsandboxed(regex:(?i).*(rm\\s+-[a-z]*r[a-z]*f|rm\\s+-[a-z]*f[a-z]*r|\\bsudo\\s+|git\\s+push\\s+(--force|-f\\b)|git\\s+reset\\s+--hard|git\\s+clean\\s+-[a-z]*f|chmod\\s+777|chown\\s+-R|\\|\\s*(sh|bash|iex)\\b|Invoke-Expression|DROP\\s+(TABLE|DATABASE)|TRUNCATE\\s+TABLE|dd\\s+if=|mkfs\\.|\\bshutdown\\b|del\\s+/f|rmdir\\s+/s).*)",
+        "write_file(/etc)",
+        "write_file(/System)",
+        "write_file(/usr)",
+    ];
+    deny.extend(EDIT_HIGH_RISK_DENY.iter().map(|s| (*s).to_string()));
+    if let Some(home) = home_dir {
+        for sensitive in [".ssh", ".aws", ".gnupg"] {
+            let p = normalize_agy_permission_path(&home.join(sensitive));
+            if !p.is_empty() {
+                deny.push(format!("write_file({p})"));
+            }
+        }
+    }
+}
+
 /// Garantiza que exista en disco el archivo `--settings` correspondiente y devuelve su ruta.
-pub(super) fn ensure_antigravity_session_settings(
-    read_only: bool,
+pub(super) fn ensure_antigravity_session_settings_for_profile(
+    profile: PermissionProfile,
     allowed_bridges: Option<&[String]>,
     extra_denied_bridges: &[&str],
 ) -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from);
-    let payload = antigravity_session_settings_payload_with_denies(
+    let payload = antigravity_session_settings_payload_for_profile(
         home.as_deref(),
-        read_only,
+        profile,
         allowed_bridges,
         extra_denied_bridges,
     )?;
@@ -315,9 +403,14 @@ pub(super) fn ensure_antigravity_session_settings(
         d.dedup();
         format!("-no-{}", d.join("_"))
     };
-    let filename = match (read_only, allowed_bridges.filter(|b| !b.is_empty())) {
-        (true, None) => format!("agy-readonly{deny_suffix}-settings.json"),
-        (ro, Some(bridges)) => {
+    let filename = match (profile, allowed_bridges.filter(|b| !b.is_empty())) {
+        (PermissionProfile::SafeReadOnly, None) => {
+            format!("agy-readonly{deny_suffix}-settings.json")
+        }
+        (PermissionProfile::AcceptEdits, None) => {
+            format!("agy-edit{deny_suffix}-settings.json")
+        }
+        (prof, Some(bridges)) => {
             let mut slugs: Vec<String> = bridges
                 .iter()
                 .map(|b| {
@@ -330,11 +423,17 @@ pub(super) fn ensure_antigravity_session_settings(
                 .collect();
             slugs.sort();
             slugs.dedup();
-            let prefix = if ro { "agy-ro" } else { "agy-bridges" };
+            let prefix = match prof {
+                PermissionProfile::SafeReadOnly => "agy-ro",
+                PermissionProfile::AcceptEdits => "agy-edit-bridges",
+                PermissionProfile::FullAutoBypass => "agy-bridges",
+            };
             format!("{prefix}-{}{deny_suffix}.json", slugs.join("_"))
         }
-        (false, None) if !deny_suffix.is_empty() => format!("agy-edit{deny_suffix}.json"),
-        (false, None) => return None,
+        (PermissionProfile::FullAutoBypass, None) if !deny_suffix.is_empty() => {
+            format!("agy-turbo{deny_suffix}.json")
+        }
+        (PermissionProfile::FullAutoBypass, None) => return None,
     };
     let path = dir.join(filename);
     let bytes = serde_json::to_vec_pretty(&payload).ok()?;

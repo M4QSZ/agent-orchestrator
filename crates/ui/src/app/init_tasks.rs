@@ -60,13 +60,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
                 let delay = if agy_active {
-                    std::time::Duration::from_millis(750)
+                    std::time::Duration::from_millis(1000)
                 } else if fast_tick {
-                    std::time::Duration::from_millis(1500)
+                    std::time::Duration::from_millis(2500)
                 } else if hidden_now {
-                    std::time::Duration::from_secs(6)
+                    std::time::Duration::from_secs(15)
                 } else {
-                    std::time::Duration::from_secs(4)
+                    std::time::Duration::from_secs(8)
                 };
                 cx.background_executor().timer(delay).await;
                 let hidden_after = crate::tray::is_hidden_in_tray();
@@ -114,11 +114,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     last_roblox_probe = std::time::Instant::now();
                 }
                 let proc_interval = if has_running_threads || terminal_open {
-                    std::time::Duration::from_secs(5)
+                    std::time::Duration::from_secs(8)
                 } else {
-                    std::time::Duration::from_secs(15)
+                    std::time::Duration::from_secs(45)
                 };
-                let poll_procs = !hidden_after && last_proc_poll.elapsed() >= proc_interval;
+                let poll_procs = !hidden_after
+                    && (has_running_threads || terminal_open)
+                    && last_proc_poll.elapsed() >= proc_interval;
                 if poll_procs {
                     last_proc_poll = std::time::Instant::now();
                 }
@@ -229,7 +231,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 }
                 let should_check_disk_exe = !crate::showcase_mode()
                     && !hidden_after
-                    && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(15);
+                    && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(45);
                 if should_check_disk_exe {
                     last_disk_exe_check = std::time::Instant::now();
                 }

@@ -185,7 +185,7 @@ pub fn ensure_cli_shim_dir() -> Option<PathBuf> {
     {
         let exe = std::env::current_exe().ok()?;
         let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
-        if !stem.contains("orchestrator-ui") || !exe.is_file() {
+        if !(stem.contains("orchestrator-ui") || stem == "cockpit") || !exe.is_file() {
             return None;
         }
         let dir = cli_shims_dir();

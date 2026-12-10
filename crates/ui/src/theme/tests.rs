@@ -224,10 +224,21 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
         "expected scrolled composer to be darker and more opaque than resting glass composer"
     );
     assert!(
-        active.glass_border().alpha > active.border.alpha
-            && active.glass_panel_border().alpha > active.border.alpha,
-        "expected Liquid Glass border rims to be sharper/more luminous than opaque border"
+        active.glass_border().alpha > active.border.alpha,
+        "expected Liquid Glass card border rim to be sharper/more luminous than opaque border"
     );
+    if crate::macos_glass::has_native_liquid_glass() {
+        assert_eq!(
+            active.glass_panel_border().alpha,
+            0.0,
+            "expected native Tahoe Liquid Glass panel border to stay transparent so NSGlassEffectView's color-reactive rim shines unobstructed"
+        );
+    } else {
+        assert!(
+            active.glass_panel_border().alpha > active.border.alpha,
+            "expected fallback Liquid Glass panel border rim to be sharper/more luminous than opaque border"
+        );
+    }
 
     let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 50);
     assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);

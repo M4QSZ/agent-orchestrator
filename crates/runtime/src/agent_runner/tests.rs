@@ -556,3 +556,68 @@ fn codex_stderr_mcp_logs_do_not_leak_into_markdown_delta() {
         }
     }
 }
+
+#[test]
+fn permission_profiles_produce_distinct_flags_across_agy_claude_and_codex() {
+    use crate::bridges::{ServerSpec, ServerTransport};
+
+    // Antigravity: Read vs Edit vs Turbo must be distinct.
+    let mut agy = AgentLaunchSpec::new(AgentKind::Antigravity, "check repo", PathBuf::from("."));
+    agy.permission_profile = PermissionProfile::SafeReadOnly;
+    let (_, _, ro_cmd) = build_headless_invocation(&agy).unwrap();
+    assert!(ro_cmd.contains("--mode plan"));
+    assert!(ro_cmd.contains("agy-readonly-settings.json"));
+    assert!(ro_cmd.contains("[Permissions: READ-ONLY]"));
+
+    agy.permission_profile = PermissionProfile::AcceptEdits;
+    let (_, _, edit_cmd) = build_headless_invocation(&agy).unwrap();
+    assert!(edit_cmd.contains("agy-edit-settings.json"), "EDIT={edit_cmd}");
+    assert!(edit_cmd.contains("[Permissions: EDIT]"));
+
+    let edit_payload = super::agy_settings::antigravity_session_settings_payload_for_profile(
+        Some(Path::new("/Users/demo")),
+        PermissionProfile::AcceptEdits,
+        None,
+        &[],
+    )
+    .unwrap();
+    let edit_deny = edit_payload["permissions"]["deny"].as_array().unwrap();
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("command(rm -rf)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("command(sudo)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("write_file(/etc)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("write_file(/Users/demo/.ssh)")));
+    assert!(!edit_deny.iter().any(|v| v.as_str() == Some("write_file(*)")));
+
+    agy.permission_profile = PermissionProfile::FullAutoBypass;
+    let (_, _, turbo_cmd) = build_headless_invocation(&agy).unwrap();
+    assert!(turbo_cmd.contains("--dangerously-skip-permissions"));
+    assert!(!turbo_cmd.contains("agy-edit-settings.json"));
+    assert!(!turbo_cmd.contains("[Permissions: EDIT]"));
+
+    // Claude Code in SafeReadOnly must use plan mode and never blanket-allow mutating MCP tools.
+    let mut claude = AgentLaunchSpec::new(AgentKind::ClaudeCode, "inspect", PathBuf::from("."));
+    claude.permission_profile = PermissionProfile::SafeReadOnly;
+    let (_, _, claude_ro) = build_headless_invocation(&claude).unwrap();
+    assert!(claude_ro.contains("--permission-mode plan"));
+    assert!(claude_ro.contains("[Permissions: READ-ONLY]"));
+    assert!(!claude_ro.contains("--allowedTools mcp__cockpit "));
+    assert!(!claude_ro.contains("mcp__cockpit__fs_patch"));
+
+    // Codex in SafeReadOnly must never approve pc_* tools even if pc_control=true,
+    // and must forward COCKPIT_PERMISSION_PROFILE="read_only".
+    let mut servers = [ServerSpec {
+        id: "cockpit".into(),
+        transport: ServerTransport::Stdio {
+            command: "orchestrator-ui".into(),
+            args: vec!["--mcp-bridge".into()],
+            env: Vec::new(),
+        },
+    }];
+    let mut codex = AgentLaunchSpec::new(AgentKind::CodexCli, "audit", std::env::temp_dir());
+    codex.permission_profile = PermissionProfile::SafeReadOnly;
+    codex.pc_control = true;
+    let codex_args = codex_bridge_args(&codex, &mut servers);
+    assert!(codex_args.iter().any(|a| a.contains("COCKPIT_PERMISSION_PROFILE=\"read_only\"")));
+    assert!(!codex_args.iter().any(|a| a.contains("pc_act.approval_mode")));
+    assert!(!codex_args.iter().any(|a| a.contains("pc_run_command_queued.approval_mode")));
+}

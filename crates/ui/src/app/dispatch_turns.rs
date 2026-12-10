@@ -49,7 +49,6 @@ impl AgentCockpitApp {
                     &thread.pinned_rules,
                 );
             }
-            self.access = PermissionProfile::AcceptEdits;
             thread.model_selection = Some(SavedModelSelection {
                 kind: model.kind,
                 id: model.id.clone(),
@@ -65,8 +64,6 @@ impl AgentCockpitApp {
 
         let user_turn_id = self.alloc_turn_id();
         let assistant_turn_id = self.alloc_turn_id();
-        let empty_md = cx.new(|cx| TextViewState::markdown("", cx));
-        let user_md = cx.new(|cx| TextViewState::markdown(&user_prompt, cx));
 
         let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
             return;
@@ -348,8 +345,8 @@ impl AgentCockpitApp {
             show_diffs: false,
             markdown_text: String::new(),
             frozen_markdown: None,
-            markdown_state: user_md,
-            ansi_parser: AnsiParser::new(),
+            markdown_state: None,
+            ansi_parser: None,
             ansi_lines: Vec::new(),
             show_raw: false,
             tools: Vec::new(),
@@ -410,8 +407,8 @@ impl AgentCockpitApp {
             show_diffs: false,
             markdown_text: String::new(),
             frozen_markdown: None,
-            markdown_state: empty_md,
-            ansi_parser: AnsiParser::new(),
+            markdown_state: None,
+            ansi_parser: None,
             ansi_lines: Vec::new(),
             show_raw: false,
             tools: Vec::new(),
@@ -463,7 +460,9 @@ impl AgentCockpitApp {
             orchestrator_runtime::project_config::load_project_config(&cwd)
         };
         let browser = self.browser && !from_remote;
-        let pc_control = self.pc_control && !from_remote;
+        let pc_control = self.pc_control
+            && !from_remote
+            && permission_profile != PermissionProfile::SafeReadOnly;
         let caveman_mode = proj_cfg.caveman_mode.unwrap_or(self.caveman_mode);
         let proj_lean_override = proj_cfg.lean_mcp;
         let proj_allowed_bridges = if proj_cfg.enabled_bridges.is_empty() {

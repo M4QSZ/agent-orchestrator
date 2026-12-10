@@ -26,33 +26,25 @@ impl AgentCockpitApp {
             ),
         };
         let pal = floating_palette(is_dark);
-        let bg = pal.card_bg;
+        let theme_pal = crate::theme::current_palette();
+        let bg = pal.menu_bg;
         let border = if blocked {
-            rgba(0xef444455)
+            crate::theme::rgba_with_alpha(theme_pal.err_hex, 0.45)
         } else {
             pal.border
         };
         let (icon_name, icon_color): (LucideIconName, gpui::Hsla) = if blocked {
-            (
-                LucideIconName::ShieldAlert,
-                gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) }),
-            )
+            (LucideIconName::ShieldAlert, gpui::rgb_to_hsla(theme_pal.err))
         } else if ok {
-            (
-                LucideIconName::ShieldCheck,
-                gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) }),
-            )
+            (LucideIconName::ShieldCheck, gpui::rgb_to_hsla(theme_pal.ok))
         } else {
-            (
-                LucideIconName::ShieldAlert,
-                cx.theme().muted_foreground,
-            )
+            (LucideIconName::ShieldAlert, cx.theme().muted_foreground)
         };
         let text_color: gpui::Hsla = if blocked {
-            gpui::rgb_to_hsla(if is_dark { rgb(0xfecaca) } else { rgb(0x991b1b) })
+            gpui::rgb_to_hsla(theme_pal.err)
         } else {
             gpui::Hsla {
-                alpha: 0.86,
+                alpha: 0.88,
                 ..cx.theme().foreground
             }
         };
@@ -341,32 +333,15 @@ impl AgentCockpitApp {
                                 )
                             })
                             .when(is_running && !is_renaming, |row| {
-                                let bar_col = pal.primary;
+                                let bar_col = gpui::rgb_to_hsla(pal.primary);
                                 row.child(
-                                    h_flex()
+                                    div()
                                         .flex_shrink_0()
-                                        .h(px(12.))
-                                        .items_center()
-                                        .gap(px(1.5))
                                         .group_hover(row_grp.clone(), |s| s.opacity(0.0))
-                                        .with_animation(
+                                        .child(crate::usage_ring::sidebar_eq_bars(
                                             ("sb-eq", row_id_key),
-                                            Animation::new(Duration::from_millis(1200))
-                                                .repeat_synced()
-                                                .with_max_fps(6.),
-                                            move |eq, delta| {
-                                                eq.children([0usize, 1, 2].into_iter().map(move |b_ix| {
-                                                    let t = (delta + b_ix as f32 * 0.33) * std::f32::consts::TAU;
-                                                    let wave = 0.5 + 0.5 * t.sin();
-                                                    div()
-                                                        .w(px(2.))
-                                                        .h(px(3.5 + 7.5 * wave))
-                                                        .rounded_full()
-                                                        .bg(bar_col)
-                                                        .opacity(0.4 + 0.6 * wave)
-                                                }))
-                                            },
-                                        ),
+                                            bar_col,
+                                        )),
                                 )
                             }),
                     )
