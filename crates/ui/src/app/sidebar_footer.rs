@@ -5,7 +5,9 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_sidebar_footer(&self, _is_fullscreen: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let is_dark = cx.theme().is_dark();
         let (identity, subtitle, initial, avatar_path) = self.resolved_user_identity();
+        let plan_tier = self.license_state.effective_tier();
         let has_avatar = avatar_path.is_some();
         let simple_mode_now = self.simple_mode;
         let pal = crate::theme::current_palette();
@@ -86,12 +88,24 @@ impl AgentCockpitApp {
                                     .flex_1()
                                     .min_w_0()
                                     .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(cx.theme().foreground)
-                                            .child(identity.clone()),
+                                        h_flex()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(identity.clone()),
+                                            )
+                                            .child(render_cockpit_plan_badge(
+                                                plan_tier,
+                                                is_dark,
+                                                muted,
+                                            )),
                                     )
                                     .child(
                                         div()
@@ -115,6 +129,48 @@ impl AgentCockpitApp {
     }
 }
 
+/// Etiqueta compacta del plan activo de Cockpit (`Free`, `Cloud`, `Pro`, `Teams`) mostrada junto al nombre.
+pub(in crate::app) fn cockpit_plan_short_label(
+    tier: orchestrator_runtime::license::LicenseTier,
+) -> &'static str {
+    match tier {
+        orchestrator_runtime::license::LicenseTier::Free => "Free",
+        orchestrator_runtime::license::LicenseTier::Cloud => "Cloud",
+        orchestrator_runtime::license::LicenseTier::Pro => "Pro",
+        orchestrator_runtime::license::LicenseTier::Teams => "Teams",
+    }
+}
+
+pub(in crate::app) fn render_cockpit_plan_badge(
+    tier: orchestrator_runtime::license::LicenseTier,
+    dark_now: bool,
+    muted: gpui::Hsla,
+) -> impl IntoElement {
+    let pal = floating_palette(dark_now);
+    let is_paid = tier.is_paid();
+    let ok_col = gpui::rgb_to_hsla(crate::theme::current_palette().ok);
+    div()
+        .flex_shrink_0()
+        .px_1p5()
+        .py(px(0.5))
+        .rounded_full()
+        .bg(if is_paid {
+            ok_col.opacity(if dark_now { 0.18 } else { 0.14 })
+        } else {
+            gpui::rgb_to_hsla(pal.pill_bg)
+        })
+        .border_1()
+        .border_color(if is_paid {
+            ok_col.opacity(0.42)
+        } else {
+            gpui::rgb_to_hsla(pal.hairline)
+        })
+        .text_size(px(9.5))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(if is_paid { ok_col } else { muted })
+        .child(cockpit_plan_short_label(tier))
+}
+
 /// Tarjeta compacta de perfil e indicador inferior de desplazamiento para el menú del pie lateral.
 pub(in crate::app) fn render_footer_menu_chrome_top(
     avatar_id: &'static str,
@@ -123,6 +179,7 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
     initial: String,
     name: String,
     subtitle: String,
+    plan_tier: orchestrator_runtime::license::LicenseTier,
     active: bool,
     dark_now: bool,
     pfg: gpui::Hsla,
@@ -163,12 +220,20 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(pfg)
-                                .child(name),
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(pfg)
+                                        .child(name),
+                                )
+                                .child(render_cockpit_plan_badge(plan_tier, dark_now, pm)),
                         )
                         .child(
                             div()

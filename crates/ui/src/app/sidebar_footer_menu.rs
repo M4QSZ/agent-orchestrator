@@ -32,6 +32,7 @@ impl AgentCockpitApp {
         };
         let (profile_name, profile_subtitle, profile_initial, profile_avatar_path) =
             self.resolved_user_identity();
+        let profile_plan_tier = self.license_state.effective_tier();
         let avatar_rev = self.avatar_revision as usize;
 
         let pm = cx.theme().muted_foreground;
@@ -419,6 +420,7 @@ impl AgentCockpitApp {
                         profile_initial.clone(),
                         profile_name.clone(),
                         profile_subtitle.clone(),
+                        profile_plan_tier,
                         profile_active,
                         dark_now,
                         pfg,
@@ -719,8 +721,10 @@ impl AgentCockpitApp {
                                         crate::i18n::tr(ui_language, "Personal Assistant", "Asistente Personal").into(),
                                         "".into(),
                                         true,
-                                        std::rc::Rc::new(move |_, cx| {
+                                        std::rc::Rc::new(move |window, cx| {
                                             v_bot.update(cx, |this, cx| {
+                                                this.sync_assistant_bot_inputs(window, cx);
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::AssistantBot);
                                                 cx.notify();
                                             });
@@ -854,6 +858,7 @@ impl AgentCockpitApp {
                                         std::rc::Rc::new(move |_, cx| {
                                             v_todo.update(cx, |this, cx| {
                                                 this.todo_link_picker_for = None;
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::TodoList);
                                                 cx.notify();
                                             });
@@ -872,6 +877,7 @@ impl AgentCockpitApp {
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_star.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::StarredOutputs);
                                                 cx.notify();
                                             });
@@ -890,6 +896,7 @@ impl AgentCockpitApp {
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_trash.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::Trash);
                                                 cx.notify();
                                             });

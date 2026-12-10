@@ -173,7 +173,8 @@ impl Render for AgentCockpitApp {
                 let prev = self.prev_active_modal;
                 self.prev_active_modal = self.active_modal;
                 if let Some(next) = self.active_modal {
-                    let staying_in_hub = prev.is_some_and(extras_overlay::is_menu_hub_modal)
+                    let staying_in_hub = !self.modal_standalone
+                        && prev.is_some_and(extras_overlay::is_menu_hub_modal)
                         && extras_overlay::is_menu_hub_modal(next);
                     if !staying_in_hub {
                         self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
@@ -181,6 +182,8 @@ impl Render for AgentCockpitApp {
                     if let Some(grp) = extras_overlay::menu_group_for_modal(next) {
                         self.sidebar_menu_section = Some(grp);
                     }
+                } else {
+                    self.modal_standalone = false;
                 }
             }
             if cur_view_key != self.prev_view_key {

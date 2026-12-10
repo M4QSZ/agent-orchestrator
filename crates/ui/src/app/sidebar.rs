@@ -530,6 +530,7 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.todo_link_picker_for = None;
                                         this.todo_selected_chat = None;
+                                        this.modal_standalone = true;
                                         this.active_modal = Some(ActiveModal::TodoList);
                                         this.todo_title_input.update(cx, |s, cx| {
                                             s.focus(window, cx);
@@ -1240,6 +1241,7 @@ impl AgentCockpitApp {
                                                                 .cursor_pointer()
                                                                 .hover(move |s| s.bg(row_hover_bg))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.modal_standalone = true;
                                                                     this.active_modal = Some(ActiveModal::StarredOutputs);
                                                                     cx.notify();
                                                                 }))
@@ -1296,6 +1298,7 @@ impl AgentCockpitApp {
                                                                 .cursor_pointer()
                                                                 .hover(move |s| s.bg(row_hover_bg))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.modal_standalone = true;
                                                                     this.active_modal = Some(ActiveModal::Trash);
                                                                     cx.notify();
                                                                 }))

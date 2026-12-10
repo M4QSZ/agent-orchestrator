@@ -14,6 +14,13 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
     )
 }
 
+/// Returns `true` when the modal overlay should display the persistent left settings sidebar.
+/// Standalone invocations (e.g., sidebar To-Do, Personal Assistant edit button, Starred, Trash)
+/// keep the modal focused without the full settings navigation column.
+pub(in crate::app) fn should_show_hub_sidebar(modal: ActiveModal, standalone: bool) -> bool {
+    !standalone && is_menu_hub_modal(modal)
+}
+
 /// Maps a modal belonging to a collapsible dropdown section in the settings sidebar.
 /// Core navigation items are always visible under clear headers (`ACCOUNT`, `AI & TOOLS`,
 /// `WORKSPACE`, `PREFERENCES`), so no submenu requires auto-expanding a hidden folder.
@@ -254,7 +261,7 @@ impl AgentCockpitApp {
         };
 
         let modal_seq = self.modal_anim_seq;
-        let show_hub_sidebar = is_menu_hub_modal(modal);
+        let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
         let modal_max_w = if show_hub_sidebar {
             MODAL_HUB_MAX_W
         } else {
@@ -780,6 +787,14 @@ mod modal_hub_tests {
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
+        assert!(!should_show_hub_sidebar(ActiveModal::TodoList, true));
+        assert!(!should_show_hub_sidebar(ActiveModal::AssistantBot, true));
+        assert!(!should_show_hub_sidebar(ActiveModal::StarredOutputs, true));
+        assert!(!should_show_hub_sidebar(ActiveModal::Trash, true));
+        assert!(should_show_hub_sidebar(ActiveModal::TodoList, false));
+        assert!(should_show_hub_sidebar(ActiveModal::AssistantBot, false));
+        assert!(should_show_hub_sidebar(ActiveModal::Profile, false));
+        assert!(!should_show_hub_sidebar(ActiveModal::ProjectSettings, false));
         assert_eq!(menu_group_for_modal(ActiveModal::Skills), None);
         assert_eq!(menu_group_for_modal(ActiveModal::Accounts), None);
     }

@@ -1087,6 +1087,7 @@ impl AgentCockpitApp {
             sidebar_menu_anim_seq: 0,
             prev_active_modal: None,
             modal_anim_seq: 0,
+            modal_standalone: false,
             prev_view_key: (None, None),
             view_anim_seq: 0,
             view_anim_at: None,

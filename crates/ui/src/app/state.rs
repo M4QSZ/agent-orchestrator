@@ -318,6 +318,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) sidebar_menu_anim_seq: u64,
     pub(in crate::app) prev_active_modal: Option<ActiveModal>,
     pub(in crate::app) modal_anim_seq: u64,
+    /// When `true`, the current modal was opened from a dedicated standalone button
+    /// (e.g. sidebar To-Do, Personal Assistant edit, Starred, Trash) and omits the
+    /// left settings hub sidebar.
+    pub(in crate::app) modal_standalone: bool,
     pub(in crate::app) prev_view_key: (Option<ThreadId>, Option<PathBuf>),
     pub(in crate::app) view_anim_seq: u64,
     pub(in crate::app) view_anim_at: Option<std::time::Instant>,

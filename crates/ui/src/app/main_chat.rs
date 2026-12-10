@@ -842,7 +842,6 @@ impl AgentCockpitApp {
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
                     .rounded_smoothing_ios()
-                    .bg(gpui::rgb_to_hsla(pal.glass_hub_card_bg()))
                     .border_1()
                     .border_color(if all_done && !is_archived {
                         ok_col.opacity(0.45)

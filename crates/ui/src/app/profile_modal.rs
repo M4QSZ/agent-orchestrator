@@ -137,6 +137,7 @@ impl AgentCockpitApp {
         self.cloud_sb_key_input
             .update(cx, |i, cx| i.set_value(&sb_key, window, cx));
         self.profile_notice = None;
+        self.modal_standalone = false;
         self.active_modal = Some(ActiveModal::Profile);
         cx.notify();
     }
@@ -381,12 +382,26 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .gap_0p5()
                                             .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_sm()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(display.clone()),
+                                                h_flex()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_sm()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .child(display.clone()),
+                                                    )
+                                                    .child(
+                                                        sidebar_footer::render_cockpit_plan_badge(
+                                                            tier,
+                                                            is_dark,
+                                                            muted,
+                                                        ),
+                                                    ),
                                             )
                                             .child(
                                                 div()

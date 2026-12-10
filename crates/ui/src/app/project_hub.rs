@@ -2238,6 +2238,7 @@ impl AgentCockpitApp {
                                     this.todo_selected_project = Some(proj_dir.clone());
                                     this.todo_selected_chat = None;
                                     this.todo_link_picker_for = None;
+                                    this.modal_standalone = true;
                                     this.active_modal = Some(ActiveModal::TodoList);
                                     this.todo_title_input.update(cx, |s, cx| s.focus(window, cx));
                                     cx.notify();

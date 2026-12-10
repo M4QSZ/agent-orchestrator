@@ -8,8 +8,8 @@ use orchestrator_runtime::assistant_bot::{
 use super::*;
 
 impl AgentCockpitApp {
-    /// Abre el editor de asistente personal cargando los valores actuales en los campos.
-    pub(in crate::app) fn open_assistant_bot_modal(
+    /// Sincroniza los inputs del formulario del asistente personal con la configuración actual.
+    pub(in crate::app) fn sync_assistant_bot_inputs(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -20,6 +20,17 @@ impl AgentCockpitApp {
         self.bot_tagline_input.update(cx, |i, cx| i.set_value(&cfg.role_tagline, window, cx));
         self.bot_persona_input.update(cx, |i, cx| i.set_value(&cfg.persona_prompt, window, cx));
         self.bot_notice = None;
+    }
+
+    /// Abre el editor de asistente personal cargando los valores actuales en los campos
+    /// como modal independiente (sin la barra lateral de ajustes).
+    pub(in crate::app) fn open_assistant_bot_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_assistant_bot_inputs(window, cx);
+        self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::AssistantBot);
         cx.notify();
     }
