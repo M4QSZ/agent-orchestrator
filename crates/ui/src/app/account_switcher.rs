@@ -575,12 +575,13 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
-        let card_bg: gpui::Background = if is_fullscreen {
+        let solid_fallback = is_fullscreen || !self.window_active;
+        let card_bg: gpui::Background = if solid_fallback {
             theme_pal.card.into()
         } else {
             theme_pal.glass_panel_bg()
         };
-        let card_border = if is_fullscreen {
+        let card_border = if solid_fallback {
             theme_pal.glass_border()
         } else {
             theme_pal.glass_panel_border()
@@ -623,6 +624,7 @@ impl AgentCockpitApp {
         };
 
         let native_glass = !is_fullscreen
+            && self.window_active
             && theme_pal.glass
             && !theme_pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();

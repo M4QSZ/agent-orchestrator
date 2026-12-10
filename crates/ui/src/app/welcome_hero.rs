@@ -173,7 +173,11 @@ impl AgentCockpitApp {
                                     "Clear emails, letters, messages, or reports",
                                     "Correos, cartas, mensajes o informes claros",
                                 ),
-                                "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
+                                crate::i18n::tr(
+                                    self.ui_language,
+                                    "Help me write or polish a text. Ask me who it is for and what I need to say.",
+                                    "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
+                                ),
                             ),
                             (
                                 LucideIconName::FileText,
@@ -191,7 +195,11 @@ impl AgentCockpitApp {
                                     "See my screen and help me with my work",
                                     "Ve mi pantalla y me ayuda con mi trabajo",
                                 ),
-                                "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
+                                crate::i18n::tr(
+                                    self.ui_language,
+                                    "Help me with a task on my computer. Look at what I have open and tell me how to proceed.",
+                                    "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
+                                ),
                             ),
                         ]
                         .into_iter()

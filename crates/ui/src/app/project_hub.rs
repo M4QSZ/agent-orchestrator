@@ -403,7 +403,7 @@ impl AgentCockpitApp {
         let mut project_threads: Vec<&ChatThread> = self
             .threads
             .iter()
-            .filter(|t| !t.is_assistant_bot && t.working_dir == dir)
+            .filter(|t| !t.is_assistant_bot && !t.archived && t.working_dir == dir)
             .filter(|t| {
                 if chat_filter.is_empty() {
                     true
@@ -419,7 +419,7 @@ impl AgentCockpitApp {
         let total_project_chats = self
             .threads
             .iter()
-            .filter(|t| !t.is_assistant_bot && t.working_dir == dir)
+            .filter(|t| !t.is_assistant_bot && !t.archived && t.working_dir == dir)
             .count();
 
         // Memory & learned rules for this project.

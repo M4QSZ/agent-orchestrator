@@ -59,11 +59,17 @@ pub(in crate::app) fn spawn_app_background_tasks(
             loop {
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
+                let unfocused_idle_now = weak_self
+                    .read_with(cx, |this, _| {
+                        !this.window_active
+                            && !this.threads.iter().any(|t| t.active_run_id.is_some())
+                    })
+                    .unwrap_or(false);
                 let delay = if agy_active {
                     std::time::Duration::from_millis(1000)
                 } else if fast_tick {
                     std::time::Duration::from_millis(2500)
-                } else if hidden_now {
+                } else if hidden_now || unfocused_idle_now {
                     std::time::Duration::from_secs(15)
                 } else {
                     std::time::Duration::from_secs(8)
@@ -78,11 +84,23 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     terminal_open,
                     rbx_focus,
                     wants_quota_tick,
+                    unfocused_idle,
                 ) = weak_self
                     .read_with(cx, |this, _| {
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
-                        if hidden_after {
-                            return (None, None, false, running, false, false, false);
+                        let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
+                        let unfocused_idle = !this.window_active && !running;
+                        if hidden_after || unfocused_idle {
+                            return (
+                                None,
+                                None,
+                                waiting_resume,
+                                running,
+                                false,
+                                false,
+                                false,
+                                unfocused_idle,
+                            );
                         }
                         let ws = this
                             .active_thread_ref()
@@ -90,7 +108,6 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             .unwrap_or_else(|| this.working_dir.clone());
                         let tid = this.active_thread.map(|id| id.to_string());
                         let scoped_ws = (!is_general_chat_dir(&ws)).then_some(ws);
-                        let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
                         let term_vis = this.right_panel_open && this.right_panel_terminal_open;
                         let rbx_focus = this.right_panel_roblox_open
                             || this.roblox_explorer.is_roblox_workspace;
@@ -99,15 +116,25 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 this.active_modal,
                                 Some(ActiveModal::Usage | ActiveModal::Accounts)
                             );
-                        (scoped_ws, tid, waiting_resume, running, term_vis, rbx_focus, wants_quota)
+                        (
+                            scoped_ws,
+                            tid,
+                            waiting_resume,
+                            running,
+                            term_vis,
+                            rbx_focus,
+                            wants_quota,
+                            false,
+                        )
                     })
-                    .unwrap_or((None, None, false, false, false, false, false));
+                    .unwrap_or((None, None, false, false, false, false, false, false));
+                let bg_throttled = hidden_after || unfocused_idle;
                 let rbx_interval = if rbx_focus {
                     std::time::Duration::from_secs(8)
                 } else {
                     std::time::Duration::from_secs(60)
                 };
-                let probe_roblox = !hidden_after
+                let probe_roblox = !bg_throttled
                     && (rbx_focus || active_ws.is_some())
                     && last_roblox_probe.elapsed() >= rbx_interval;
                 if probe_roblox {
@@ -118,7 +145,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 } else {
                     std::time::Duration::from_secs(45)
                 };
-                let poll_procs = !hidden_after
+                let poll_procs = !bg_throttled
                     && (has_running_threads || terminal_open)
                     && last_proc_poll.elapsed() >= proc_interval;
                 if poll_procs {
@@ -157,7 +184,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let dispatches = orchestrator_runtime::offload::drain_local_dispatches(6);
                         let patches = orchestrator_runtime::app_settings::drain_patches(12);
                         let approvals = orchestrator_runtime::approvals::list_pending_approvals();
-                        if hidden_after {
+                        if bg_throttled {
                             return (
                                 None,
                                 due,
@@ -212,14 +239,14 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     || has_running_threads
                     || !active_timers.is_empty()
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
-                let should_refresh_quotas = !crate::showcase_mode() && !hidden_after
+                let should_refresh_quotas = !crate::showcase_mode() && !bg_throttled
                     && wants_quota_tick
                     && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(600);
                 if should_refresh_quotas {
                     last_quota_refresh = std::time::Instant::now();
                 }
                 let should_refresh_models = !crate::showcase_mode()
-                    && !hidden_after
+                    && !bg_throttled
                     && last_models_refresh.elapsed() >= std::time::Duration::from_secs(1800);
                 if should_refresh_models {
                     last_models_refresh = std::time::Instant::now();
@@ -230,7 +257,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     last_update_check = std::time::Instant::now();
                 }
                 let should_check_disk_exe = !crate::showcase_mode()
-                    && !hidden_after
+                    && !bg_throttled
                     && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(45);
                 if should_check_disk_exe {
                     last_disk_exe_check = std::time::Instant::now();
@@ -266,7 +293,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         this.tick_cloud_and_telemetry(cx);
                         this.poll_steer_receipts(cx);
                         let agy_changed = this.tick_agy_login(cx);
-                        let hidden = crate::tray::is_hidden_in_tray();
+                        let suppress_notify = crate::tray::is_hidden_in_tray()
+                            || (!this.window_active
+                                && !this.threads.iter().any(|t| t.active_run_id.is_some()));
                         let timers_changed = this.agent_timers != active_timers;
                         this.agent_timers = active_timers;
                         for timer in due_timers {
@@ -344,7 +373,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let active_has_timer = active_tid_str
                             .as_deref()
                             .is_some_and(|tid| this.agent_timers.iter().any(|t| t.thread_id == tid));
-                        if !hidden
+                        if !suppress_notify
                             && (delegated_changed
                                 || roblox_changed
                                 || colab_changed

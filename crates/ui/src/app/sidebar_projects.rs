@@ -720,7 +720,7 @@ impl AgentCockpitApp {
         let mut any_error = false;
         let mut any_running = false;
         for t in &self.threads {
-            if !t.is_assistant_bot && t.working_dir == folder {
+            if !t.is_assistant_bot && !t.archived && t.working_dir == folder {
                 total_in_folder += 1;
                 if !t.pinned {
                     if let Some(ref att) = t.needs_attention {

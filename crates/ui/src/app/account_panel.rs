@@ -33,10 +33,9 @@ impl AgentCockpitApp {
         });
         let _ = (all_cost, has_cost);
 
-        let rp_card_bg = if is_dark { rgba(0xffffff06) } else { rgba(0x00000004) };
-        let rp_card_border = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
-
-        let pal = floating_palette(is_dark);
+        let pal = crate::theme::current_palette();
+        let rp_card_bg = pal.glass_card_bg();
+        let rp_card_border = pal.glass_border();
 
         v_flex()
             .size_full()

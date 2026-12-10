@@ -44,7 +44,7 @@ impl AgentCockpitApp {
                         }
                     );
                     let badge_text = if is_queued {
-                        "En cola".to_string()
+                        crate::i18n::t("Queued", "En cola").to_string()
                     } else {
                         fmt_dur(now.saturating_sub(proc_item.started_at))
                     };
@@ -118,7 +118,11 @@ impl AgentCockpitApp {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(stop_hover_bg))
                                 .tooltip(|window, cx| {
-                                    make_wrapped_tooltip("Detener este proceso".into(), window, cx)
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t("Stop this process", "Detener este proceso").into(),
+                                        window,
+                                        cx,
+                                    )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let src = proc_source.clone();
@@ -156,7 +160,12 @@ impl AgentCockpitApp {
                 |ix: usize, timer: orchestrator_runtime::timers::AgentTimer, compact: bool, cx: &mut Context<Self>| {
                     let rem_str = fmt_dur(timer.fire_at - now);
                     let tid_cancel = timer.id.clone();
-                    let tip_prompt = format!("Timer: {}\n{}", timer.label, timer.prompt);
+                    let tip_prompt = format!(
+                        "{}: {}\n{}",
+                        crate::i18n::t("Timer", "Temporizador"),
+                        timer.label,
+                        timer.prompt
+                    );
                     h_flex()
                         .when(!compact, |r| r.flex_1())
                         .when(compact, |r| r.flex_shrink_0().max_w(px(230.)))

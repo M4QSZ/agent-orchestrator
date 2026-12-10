@@ -305,7 +305,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-git-publish",
                                             LucideIconName::FileText,
-                                            "Git Publish (Commit / PR)".into(),
+                                            crate::i18n::t("Git Publish (Commit / PR)", "Publicar en Git (Commit / PR)").into(),
                                             None,
                                             false,
                                             std::rc::Rc::new(move |window, cx| {

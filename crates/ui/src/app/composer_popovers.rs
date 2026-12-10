@@ -488,7 +488,11 @@ impl AgentCockpitApp {
                 .map(|r| format!("• {}", clip_chars(r, 72)))
                 .collect();
             if total_rules > 4 {
-                preview.push(format!("… +{} más", total_rules - 4));
+                preview.push(format!(
+                    "… +{} {}",
+                    total_rules - 4,
+                    crate::i18n::tr(lang, "more", "más")
+                ));
             }
             format!(
                 "{} ({total_rules})\n{}\n{}",
@@ -676,8 +680,17 @@ impl AgentCockpitApp {
                                 .cursor_pointer()
                                 .text_color(muted)
                                 .hover(move |s| s.bg(row_hover).text_color(fg))
-                                .tooltip(|w, cx| {
-                                    make_wrapped_tooltip("Agregar regla fija (Enter)".into(), w, cx)
+                                .tooltip(move |w, cx| {
+                                    make_wrapped_tooltip(
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Add pinned rule (Enter)",
+                                            "Agregar regla fija (Enter)",
+                                        )
+                                        .into(),
+                                        w,
+                                        cx,
+                                    )
                                 })
                                 .on_click(pop_cx.listener(move |_, _, window, cx| {
                                     v_add.update(cx, |this, cx| {
@@ -755,9 +768,14 @@ impl AgentCockpitApp {
                                                         .cursor_pointer()
                                                         .text_color(muted)
                                                         .hover(move |s| s.text_color(fg))
-                                                        .tooltip(|w, cx| {
+                                                        .tooltip(move |w, cx| {
                                                             make_wrapped_tooltip(
-                                                                "Mover a todo el proyecto (.cockpit/rules/learned.md)".into(),
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Move to whole project (.cockpit/rules/learned.md)",
+                                                                    "Mover a todo el proyecto (.cockpit/rules/learned.md)",
+                                                                )
+                                                                .into(),
                                                                 w,
                                                                 cx,
                                                             )

@@ -22,6 +22,7 @@ fn sample_turn(id: usize, is_user: bool, txt: &str, kind: AgentKind, model: &str
         usage: SavedUsageTotals::default(),
         error_text: None,
         task_plan: None,
+        starred: false,
     }
 }
 
@@ -46,6 +47,7 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         auto_resume_prompt: None,
         usage: SavedUsageTotals::default(),
         pinned: false,
+        archived: false,
         is_assistant_bot: false,
         pinned_rules: Vec::new(),
         worktree: None,
@@ -81,6 +83,7 @@ fn split_workspace_index_and_append_only_session_jsonl_roundtrip() {
         usage: SavedUsageTotals::default(),
         error_text: None,
         task_plan: None,
+        starred: false,
     };
 
     let mut st = SavedWorkspaceState {
@@ -134,6 +137,7 @@ fn corrupt_workspace_index_recovers_from_bak_and_orphan_sessions_without_data_lo
         usage: SavedUsageTotals::default(),
         error_text: None,
         task_plan: None,
+        starred: false,
     };
 
     let st1 = SavedWorkspaceState {

@@ -169,6 +169,7 @@ pub(super) fn parse_agy_transcript_turns(
                 usage: std::mem::take(usage),
                 error_text: None,
                 task_plan: None,
+                starred: false,
             });
         }
     };
@@ -218,6 +219,7 @@ pub(super) fn parse_agy_transcript_turns(
                 usage: SavedUsageTotals::default(),
                 error_text: None,
                 task_plan: None,
+                starred: false,
             });
         } else if ty == "PLANNER_RESPONSE" {
             if let Some(m) = v.get("model").and_then(|x| x.as_str()) {

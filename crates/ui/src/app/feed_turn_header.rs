@@ -76,7 +76,7 @@ impl AgentCockpitApp {
                                                             .px_1p5()
                                                             .py(px(1.))
                                                             .rounded(crate::theme::radius::compact())
-                                                            .bg(if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) })
+                                                            .bg(crate::theme::current_palette().pill_bg)
                                                             .text_size(px(10.))
                                                             .text_color(muted)
                                                             .tooltip({

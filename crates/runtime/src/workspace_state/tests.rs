@@ -120,6 +120,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: true,
+            archived: false,
             is_assistant_bot: false,
             pinned_rules: vec!["Usar materiales realistas, nunca low poly".into()],
             worktree: None,
@@ -151,6 +152,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
                 usage: SavedUsageTotals::default(),
                 error_text: Some(error.into()),
                 task_plan: None,
+                starred: false,
             })
             .collect(),
         }],
@@ -224,6 +226,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
         usage: SavedUsageTotals::default(),
         error_text: None,
         task_plan: None,
+        starred: false,
     };
     let mut st = SavedWorkspaceState {
         threads: vec![SavedThread {
@@ -246,6 +249,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             auto_resume_prompt: None,
             usage: SavedUsageTotals::default(),
             pinned: false,
+            archived: false,
             is_assistant_bot: false,
             pinned_rules: Vec::new(),
             worktree: None,

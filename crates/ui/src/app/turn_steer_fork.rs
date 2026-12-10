@@ -170,6 +170,7 @@ impl AgentCockpitApp {
                 show_tasks: false,
                 task_plan: None,
                 compacted_note: None,
+                starred: false,
             });
             self.save_workspace_snapshot();
             if self.active_thread == Some(tid) {
@@ -371,6 +372,7 @@ impl AgentCockpitApp {
                 task_plan: None,
                 show_tasks: false,
                 compacted_note: None,
+                starred: false,
             });
         }
 
@@ -411,6 +413,7 @@ impl AgentCockpitApp {
                 usage: UsageTotals::default(),
                 quota: None,
                 pinned: false,
+                archived: false,
                 is_assistant_bot: false,
                 pinned_rules: pinned_rules.clone(),
                 worktree: None,

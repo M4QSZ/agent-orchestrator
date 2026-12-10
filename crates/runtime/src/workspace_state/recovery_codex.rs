@@ -81,6 +81,7 @@ pub(super) fn parse_codex_transcript_thread(
                     usage: SavedUsageTotals::default(),
                     error_text: None,
                     task_plan: None,
+                    starred: false,
                 });
             } else if role == "assistant" {
                 let text: String = content
@@ -117,6 +118,7 @@ pub(super) fn parse_codex_transcript_thread(
                         usage: SavedUsageTotals::default(),
                         error_text: None,
                         task_plan: None,
+                        starred: false,
                     });
                 }
             }

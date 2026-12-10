@@ -54,7 +54,11 @@ impl AgentCockpitApp {
             LiveVoiceState::Disconnected => (None, muted, false),
         };
 
-        let dot_indicator = if animate_dots {
+        let should_animate_dots = animate_dots
+            && self.window_active
+            && !cx.reduce_motion()
+            && !crate::tray::is_hidden_in_tray();
+        let dot_indicator = if should_animate_dots {
             h_flex()
                 .flex_shrink_0()
                 .h(px(14.))

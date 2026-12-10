@@ -272,6 +272,7 @@ pub(super) fn reconstruct_thread_from_turns(
         auto_resume_prompt: None,
         usage,
         pinned: false,
+        archived: false,
         is_assistant_bot: false,
         pinned_rules: Vec::new(),
         worktree: None,

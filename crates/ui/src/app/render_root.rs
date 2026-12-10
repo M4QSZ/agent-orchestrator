@@ -76,6 +76,7 @@ impl Render for AgentCockpitApp {
         if self.applied_window_glass != Some((eff_glass, eff_glass_pct)) {
             self.applied_window_glass = Some((eff_glass, eff_glass_pct));
             self.applied_glass_fullscreen = None;
+            self.applied_glass_active = None;
             self.applied_glass_layout = None;
             crate::theme::apply_theme_preset_full(
                 self.theme_preset,
@@ -179,17 +180,11 @@ impl Render for AgentCockpitApp {
                 self.view_anim_at = Some(now);
             }
         }
-        let sidebar_animating = self
-            .sidebar_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
         let sidebar_closing = !self.sidebar_open
             && self
                 .sidebar_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_sidebar_inner = self.sidebar_open || sidebar_closing;
-        let right_panel_animating = self
-            .right_panel_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
         let right_panel_closing = !self.right_panel_open
             && self
                 .right_panel_anim_at
@@ -200,6 +195,14 @@ impl Render for AgentCockpitApp {
             self.applied_glass_fullscreen = Some(is_fullscreen);
             if eff_glass {
                 crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
+            }
+        }
+        let is_window_active = window.is_window_active();
+        self.window_active = is_window_active;
+        if self.applied_glass_active != Some(is_window_active) {
+            self.applied_glass_active = Some(is_window_active);
+            if eff_glass {
+                crate::macos_glass::sync_window_glass_active(window, is_window_active);
             }
         }
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
@@ -231,7 +234,8 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
-        let chat_translucent = glass_panels_floating && !is_fullscreen;
+        let native_glass_active = native_glass && is_window_active;
+        let chat_translucent = glass_panels_floating && !is_fullscreen && is_window_active;
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
@@ -351,7 +355,7 @@ impl Render for AgentCockpitApp {
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                     |el, t| {
                         let k = t.clamp(0.0, 1.0);
-                        el.opacity(0.35 + 0.65 * k).pt(px(10.0 * (1.0 - k)))
+                        el.opacity(0.45 + 0.55 * k)
                     },
                 )
                 .into_any_element()
@@ -474,7 +478,7 @@ impl Render for AgentCockpitApp {
                         .min_h_0()
                         // Match top & bottom background scrim behind the floating right panel card
                         // on fallback blur (native macOS Tahoe glass paints masked gutter scrims in `bg_view`).
-                        .when((chat_translucent && !native_glass) || (pal.glass && pal.high_contrast), |col| {
+                        .when((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast), |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -505,7 +509,7 @@ impl Render for AgentCockpitApp {
                         })
                         .when(
                             has_chat_bottom_fade
-                                && ((chat_translucent && !native_glass) || (pal.glass && pal.high_contrast)),
+                                && ((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast)),
                             |col| {
                                 col.child(
                                     div()
@@ -527,23 +531,17 @@ impl Render for AgentCockpitApp {
                         ),
                 )
             });
-        let right_panel_slot = if right_panel_animating {
-            right_panel_slot_base
-                .with_spring(
-                    "right-panel-slide-spring",
-                    gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
-                    move |slot, t| {
-                        let k = t.clamp(0.0, 1.0);
-                        slot.w(px(right_panel_w * k))
-                            .opacity((k * 1.15).clamp(0.0, 1.0))
-                    },
-                )
-                .into_any_element()
-        } else {
-            right_panel_slot_base
-                .w(px(if self.right_panel_open { right_panel_w } else { 0.0 }))
-                .into_any_element()
-        };
+        let right_panel_slot = right_panel_slot_base
+            .with_spring(
+                "right-panel-slide-spring",
+                gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
+                move |slot, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    slot.w(px(right_panel_w * k))
+                        .opacity((k * 1.15).clamp(0.0, 1.0))
+                },
+            )
+            .into_any_element();
 
         let right_workspace = v_flex()
             .relative()
@@ -699,7 +697,7 @@ impl Render for AgentCockpitApp {
                         .overflow_hidden()
                         // Match top & bottom background scrim behind the floating left sidebar card
                         // on fallback blur (native macOS Tahoe glass paints masked gutter scrims in `bg_view`).
-                        .when((chat_translucent && !native_glass) || (pal.glass && pal.high_contrast), |col| {
+                        .when((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast), |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -730,7 +728,7 @@ impl Render for AgentCockpitApp {
                         })
                         .when(
                             has_chat_bottom_fade
-                                && ((chat_translucent && !native_glass) || (pal.glass && pal.high_contrast)),
+                                && ((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast)),
                             |col| {
                                 col.child(
                                     div()
@@ -756,23 +754,17 @@ impl Render for AgentCockpitApp {
                         ),
                 )
             });
-        let sidebar_slot = if sidebar_animating {
-            sidebar_slot_base
-                .with_spring(
-                    "sidebar-slide-spring",
-                    gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
-                    move |slot, t| {
-                        let k = t.clamp(0.0, 1.0);
-                        slot.w(px(sidebar_w * k))
-                            .opacity((k * 1.15).clamp(0.0, 1.0))
-                    },
-                )
-                .into_any_element()
-        } else {
-            sidebar_slot_base
-                .w(px(if self.sidebar_open { sidebar_w } else { 0.0 }))
-                .into_any_element()
-        };
+        let sidebar_slot = sidebar_slot_base
+            .with_spring(
+                "sidebar-slide-spring",
+                gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
+                move |slot, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    slot.w(px(sidebar_w * k))
+                        .opacity((k * 1.15).clamp(0.0, 1.0))
+                },
+            )
+            .into_any_element();
 
         // Smooth physics-spring floating sidebar layout over unified window background:
         // glides open/closed from the left edge while seamlessly displacing the chat area.
@@ -858,7 +850,8 @@ impl Render for AgentCockpitApp {
                     ),
             )
             // Compact window overlay drawer: keeps the chat full-width instead of crushing it.
-            .when(sidebar_overlay && self.sidebar_open, |root| {
+            .when(sidebar_overlay && (self.sidebar_open || sidebar_closing), |root| {
+                let overlay_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
                 root.child(
                     div()
                         .id("sidebar-overlay-backdrop")
@@ -873,6 +866,13 @@ impl Render for AgentCockpitApp {
                                 this.sidebar_auto_collapsed = false;
                                 cx.notify();
                             }),
+                        )
+                        .with_spring(
+                            "sidebar-overlay-scrim-spring",
+                            gpui::SpringAnimation::new(panel_slide_spring())
+                                .to(overlay_target)
+                                .from(0.0_f32),
+                            |el, t| el.opacity(t.clamp(0.0, 1.0)),
                         ),
                 )
                 .child(
@@ -892,12 +892,12 @@ impl Render for AgentCockpitApp {
                         .with_spring(
                             "sidebar-overlay-slide",
                             gpui::SpringAnimation::new(panel_slide_spring())
-                                .to(1.0_f32)
+                                .to(overlay_target)
                                 .from(0.0_f32),
                             move |el, t| {
                                 let k = t.clamp(0.0, 1.0);
-                                el.ml(px(-sidebar_w * 0.25 * (1.0 - k)))
-                                    .opacity((0.4 + 0.6 * k).clamp(0.0, 1.0))
+                                el.ml(px(-sidebar_w * (1.0 - k)))
+                                    .opacity((0.25 + 0.75 * k).clamp(0.0, 1.0))
                             },
                         ),
                 )

@@ -241,8 +241,13 @@ impl AgentCockpitApp {
         );
         let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let quick_search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(format!("Buscar en todos los chats, prompts y respuestas ({mod_key}F)…"))
+            InputState::new(window, cx).placeholder(format!(
+                "{} ({mod_key}F)…",
+                crate::i18n::t(
+                    "Search across all chats, prompts, and responses",
+                    "Buscar en todos los chats, prompts y respuestas",
+                )
+            ))
         });
         let _quick_search_sub = cx.subscribe_in(
             &quick_search_input,
@@ -254,8 +259,13 @@ impl AgentCockpitApp {
             },
         );
         let palette_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(format!("Escribe un comando o nombre de chat ({mod_key}K)…"))
+            InputState::new(window, cx).placeholder(format!(
+                "{} ({mod_key}K)…",
+                crate::i18n::t(
+                    "Type a command or chat name",
+                    "Escribe un comando o nombre de chat",
+                )
+            ))
         });
         let _palette_sub = cx.subscribe_in(
             &palette_input,
@@ -772,7 +782,13 @@ impl AgentCockpitApp {
             theme_glass_opacity_pct,
             applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),
             applied_glass_fullscreen: None,
+            applied_glass_active: None,
             applied_glass_layout: None,
+            window_active: window.is_window_active(),
+            _window_activation_sub: Some(cx.observe_window_activation(window, |this, window, cx| {
+                this.window_active = window.is_window_active();
+                cx.notify();
+            })),
             ui_language,
             onboarding_notice: None,
             onboarding_connecting: None,
@@ -1090,6 +1106,8 @@ impl AgentCockpitApp {
             expanded_folder_all: HashSet::new(),
             show_all_recents: false,
             recents_collapsed: false,
+            sidebar_more_open: false,
+            sidebar_archived_open: false,
             sidebar_width: 280.0,
             sidebar_drag_preview: None,
             sidebar_auto_collapsed: false,

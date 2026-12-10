@@ -130,6 +130,21 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
     }
 }
 
+/// Synchronizes native Tahoe inactive-window solid backdrop mode (frees GPU IOSurfaces when unfocused).
+pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if !has_native_liquid_glass() {
+            return;
+        }
+        update_macos_glass_active(window, is_active);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, is_active);
+    }
+}
+
 /// Removes and releases any attached native glass views before window close.
 pub(crate) fn cleanup_window_glass(window: &gpui::Window) {
     #[cfg(target_os = "macos")]
@@ -218,6 +233,8 @@ mod imp {
         last_bg_hex: u32,
         /// Cached last applied window outer corner radius.
         last_window_radius: Option<f64>,
+        /// Cached last applied window active/focused state (inactive -> Tahoe solid backdrop).
+        last_is_active: bool,
         /// Cached last applied panel layout.
         last_layout: Option<GlassPanelLayout>,
     }
@@ -558,6 +575,7 @@ mod imp {
         glass_opacity_pct: u8,
         bg_hex: u32,
         is_fullscreen: bool,
+        is_active: bool,
         last_layout: Option<GlassPanelLayout>,
     ) {
         unsafe {
@@ -573,12 +591,14 @@ mod imp {
             let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
             let b = f64::from(bg_hex & 0xff) / 255.0;
             let is_light = (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5;
+            let solid_mode = is_fullscreen || !is_active;
 
-            if is_fullscreen {
-                // macOS fullscreen Spaces sit over a pitch-black backdrop (no desktop wallpaper).
-                // Collapse behind-window blur & native NSGlassEffectView panels to 0x0 + hidden
-                // (preventing muddy black-Space refraction AND freeing ~70 MB of Retina IOSurfaces)
-                // and paint an unbroken solid theme canvas while GPUI renders elevated floating cards.
+            if solid_mode {
+                // Fullscreen Spaces (pitch-black backdrop) or inactive Tahoe windows:
+                // collapse behind-window blur & native NSGlassEffectView panels to 0x0 + hidden
+                // (matching native macOS Tahoe inactive windows AND freeing ~50-80 MB GPU IOSurfaces)
+                // and paint an unbroken solid theme canvas while preserving outer corner radius
+                // (26pt windowed, 0pt fullscreen).
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);
                 collapse_and_hide_view(right_glass);
@@ -586,9 +606,9 @@ mod imp {
                 set_bg_view_color(bg_tint_view, bg_hex, 1.0);
                 update_gutter_scrims(bg_tint_view, gutter_scrims, last_layout, bg_hex, true);
             } else {
-                // Windowed Liquid Glass: main chat canvas uses behind-window frosted blur with
+                // Active windowed Liquid Glass: main chat canvas uses behind-window frosted blur with
                 // translucent theme tint tracking Clear (20%) -> Tinted (90%), while floating
-                // sidebars use native Tahoe NSGlassEffectView over cutout holes with specular rims.
+                // sidebars use native Tahoe NSGlassEffectView over cutout holes with beveled specular rims.
                 set_bg_mask_attached(bg_view, bg_mask_layer, true);
                 if !bg_blur_view.is_null() {
                     if let Some(layout) = last_layout {
@@ -609,11 +629,11 @@ mod imp {
                 };
                 set_bg_view_color(bg_tint_view, bg_hex, chat_alpha);
 
-                let sb_style: isize = if t <= 0.28 { 1 } else { 0 };
+                let sb_style: isize = if t <= 0.35 { 1 } else { 0 };
                 let sb_tint_a = if t <= 0.58 {
                     0.0
                 } else {
-                    ((t - 0.58) / 0.42) * 0.26
+                    ((t - 0.58) / 0.42) * 0.22
                 };
                 configure_glass_panel(
                     sidebar_glass,
@@ -626,11 +646,11 @@ mod imp {
                     sb_tint_a,
                 );
 
-                let rp_style: isize = if t <= 0.24 { 1 } else { 0 };
+                let rp_style: isize = if t <= 0.35 { 1 } else { 0 };
                 let rp_tint_a = if t <= 0.54 {
                     0.0
                 } else {
-                    ((t - 0.54) / 0.46) * 0.28
+                    ((t - 0.54) / 0.46) * 0.24
                 };
                 configure_glass_panel(
                     right_glass,
@@ -913,6 +933,7 @@ mod imp {
                 container_host,
                 sidebar_glass,
                 right_glass,
+                last_is_active,
                 last_layout,
             ) = {
                 let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
@@ -928,6 +949,7 @@ mod imp {
                         existing.container_host as *mut c_void,
                         existing.sidebar_glass as *mut c_void,
                         existing.right_glass as *mut c_void,
+                        existing.last_is_active,
                         existing.last_layout,
                     )
                 } else {
@@ -977,10 +999,10 @@ mod imp {
                         );
                         if !b_v.is_null() {
                             send_set_usize(b_v, sel_registerName(c"setAutoresizingMask:".as_ptr()), 18);
-                            // UnderWindowBackground (21), BehindWindow (0), Active (1).
+                            // UnderWindowBackground (21), BehindWindow (0), FollowsWindowActiveState (0).
                             send_set_isize(b_v, sel_registerName(c"setMaterial:".as_ptr()), 21);
                             send_set_isize(b_v, sel_registerName(c"setBlendingMode:".as_ptr()), 0);
-                            send_set_isize(b_v, sel_registerName(c"setState:".as_ptr()), 1);
+                            send_set_isize(b_v, sel_registerName(c"setState:".as_ptr()), 0);
                             send_add_subview_simple(
                                 bg_v,
                                 sel_registerName(c"addSubview:".as_ptr()),
@@ -1146,10 +1168,11 @@ mod imp {
                             last_opacity_pct: glass_opacity_pct,
                             last_bg_hex: bg_hex,
                             last_window_radius: None,
+                            last_is_active: true,
                             last_layout: None,
                         },
                     );
-                    (bg_v, bg_blur, bg_tint, mask_layer, gutter_scrims, host, sb, rp, None)
+                    (bg_v, bg_blur, bg_tint, mask_layer, gutter_scrims, host, sb, rp, true, None)
                 }
             };
 
@@ -1175,6 +1198,7 @@ mod imp {
                 glass_opacity_pct,
                 bg_hex,
                 is_fullscreen,
+                last_is_active,
                 last_layout,
             );
         }
@@ -1206,6 +1230,7 @@ mod imp {
                 st.right_glass as *mut c_void,
                 st.last_bg_hex,
                 st.last_window_radius.is_some_and(|r| r <= 0.1),
+                st.last_is_active,
             )
         };
 
@@ -1222,6 +1247,7 @@ mod imp {
                 right_glass,
                 bg_hex,
                 is_fullscreen,
+                is_active,
             ) = targets;
             let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
                 std::mem::transmute(objc_msgSend as *const ());
@@ -1252,15 +1278,20 @@ mod imp {
             send_set_frame(container_view, set_frame_sel, full);
             send_set_frame(container_host, set_frame_sel, full);
 
-            if is_fullscreen {
+            let solid_mode = is_fullscreen || !is_active;
+            if solid_mode {
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);
                 collapse_and_hide_view(right_glass);
+                set_bg_mask_attached(bg_view, bg_mask_layer, false);
+                set_bg_view_color(bg_tint_view, bg_hex, 1.0);
                 update_gutter_scrims(bg_tint_view, gutter_scrims, Some(layout), bg_hex, true);
             } else {
                 if !bg_blur_view.is_null() {
                     send_set_frame(bg_blur_view, set_frame_sel, full);
+                    send_set_bool(bg_blur_view, sel_registerName(c"setHidden:".as_ptr()), 0);
                 }
+                set_bg_mask_attached(bg_view, bg_mask_layer, true);
                 let bg_flipped =
                     send_is_flipped(bg_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
                 update_bg_cutout_mask(bg_mask_layer, layout, bg_flipped);
@@ -1303,6 +1334,7 @@ mod imp {
                 st.right_glass as *mut c_void,
                 st.last_opacity_pct,
                 st.last_bg_hex,
+                st.last_is_active,
                 st.last_layout,
             )
         };
@@ -1318,6 +1350,7 @@ mod imp {
                 rp,
                 opacity_pct,
                 bg_hex,
+                is_active,
                 last_layout,
             ) = targets;
             apply_layer_corner_radius(bg_view, radius);
@@ -1337,8 +1370,91 @@ mod imp {
                     opacity_pct,
                     bg_hex,
                     is_fullscreen,
+                    is_active,
                     last_layout,
                 );
+            }
+        }
+    }
+
+    pub(super) fn update_macos_glass_active(window: &gpui::Window, is_active: bool) {
+        let Some((_, ns_window)) = resolve_ns_view_and_window(window) else {
+            return;
+        };
+        let win_key = ns_window as usize;
+        let targets = {
+            let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(st) = map.get_mut(&win_key) else {
+                return;
+            };
+            if st.last_is_active == is_active {
+                return;
+            }
+            st.last_is_active = is_active;
+            (
+                st.bg_view as *mut c_void,
+                st.bg_blur_view as *mut c_void,
+                st.bg_tint_view as *mut c_void,
+                st.bg_mask_layer as *mut c_void,
+                st.gutter_scrims,
+                st.container_host as *mut c_void,
+                st.sidebar_glass as *mut c_void,
+                st.right_glass as *mut c_void,
+                st.last_opacity_pct,
+                st.last_bg_hex,
+                st.last_window_radius.is_some_and(|r| r <= 0.1),
+                st.last_layout,
+            )
+        };
+        unsafe {
+            let (
+                bg_view,
+                bg_blur,
+                bg_tint,
+                bg_mask,
+                gutter_scrims,
+                container_host,
+                sb,
+                rp,
+                opacity_pct,
+                bg_hex,
+                is_fullscreen,
+                last_layout,
+            ) = targets;
+            let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let ca_tx_cls = objc_getClass(c"CATransaction".as_ptr());
+            if !ca_tx_cls.is_null() {
+                send_void(ca_tx_cls, sel_registerName(c"begin".as_ptr()));
+                send_set_bool(ca_tx_cls, sel_registerName(c"setDisableActions:".as_ptr()), 1);
+            }
+
+            apply_layer_corner_radius(bg_view, if is_fullscreen { 0.0 } else { 26.0 });
+            let color_cls = objc_getClass(c"NSColor".as_ptr());
+            if !color_cls.is_null() {
+                apply_glass_appearance_params(
+                    bg_view,
+                    bg_blur,
+                    bg_tint,
+                    bg_mask,
+                    gutter_scrims,
+                    container_host,
+                    sb,
+                    rp,
+                    color_cls,
+                    opacity_pct,
+                    bg_hex,
+                    is_fullscreen,
+                    is_active,
+                    last_layout,
+                );
+            }
+
+            if !ca_tx_cls.is_null() {
+                send_void(ca_tx_cls, sel_registerName(c"commit".as_ptr()));
             }
         }
     }
@@ -1399,6 +1515,6 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 use imp::{
-    remove_macos_glass_view, sync_macos_window_appearance, update_macos_glass_corner_radius,
-    update_macos_glass_panels, upsert_macos_glass_view,
+    remove_macos_glass_view, sync_macos_window_appearance, update_macos_glass_active,
+    update_macos_glass_corner_radius, update_macos_glass_panels, upsert_macos_glass_view,
 };

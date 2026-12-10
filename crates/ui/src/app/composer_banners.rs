@@ -98,7 +98,7 @@ impl AgentCockpitApp {
                             .map(|msg| (msg.clone(), is_attach_notice_error(&msg), false))
                     }),
                 |col, (notice, is_err, is_voice)| {
-                    let pill_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000005) };
+                    let pill_bg = crate::theme::current_palette().pill_bg;
                     let icon_name = if is_voice {
                         LucideIconName::MicOff
                     } else if is_err {
@@ -383,7 +383,7 @@ impl AgentCockpitApp {
                 )
             })
             .when_some(self.prompt_opt_notice.clone(), |col, msg| {
-                let pill_bg = if is_dark { rgba(0xffffff0a) } else { rgba(0x00000006) };
+                let pill_bg = crate::theme::current_palette().pill_bg;
                 col.child(
                     h_flex()
                         .w_full()

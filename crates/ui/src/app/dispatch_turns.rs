@@ -358,6 +358,7 @@ impl AgentCockpitApp {
             task_plan: None,
             show_tasks: true,
             compacted_note: None,
+            starred: false,
         });
         if !attach_paths.is_empty() {
             self.threads[t_ix].refresh_cached_images();
@@ -420,6 +421,7 @@ impl AgentCockpitApp {
             task_plan: None,
             show_tasks: true,
             compacted_note,
+            starred: false,
         });
 
         let untrusted_remote = from_remote

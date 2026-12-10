@@ -283,7 +283,7 @@ impl AgentCockpitApp {
                                                             row.child(
                                                                 Button::new(("sent-att-more", turn.id))
                                                                     .xsmall()
-                                                                    .outline()
+                                                                    .ghost()
                                                                     .icon(LucideIconName::Image)
                                                                     .label(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                                         format!("+{hidden_atts} more in Gallery")

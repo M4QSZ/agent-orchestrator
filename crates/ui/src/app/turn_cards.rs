@@ -6,11 +6,20 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_copy_bar(&self, turn: &ChatTurn, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
+        let lang = self.ui_language;
+        let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
         let chip_bg = pal.pill_bg;
         let chip_border = pal.border;
         let hover_bg = pal.row_hover;
         let turn_id = turn.id;
+        let is_starred = turn.starred;
+        let active_tid = self.active_thread;
+        let star_gold = gpui::rgb_to_hsla(if is_dark {
+            rgb(0xfbbf24)
+        } else {
+            rgb(0xd97706)
+        });
         let copied = self.copied_turn.is_some_and(|(id, at)| id == turn_id && at.elapsed() < std::time::Duration::from_secs(2));
         let parts = self.cached_copy_parts(turn_id, &turn.markdown_text);
         let total_parts = parts.len();
@@ -67,6 +76,47 @@ impl AgentCockpitApp {
                         crate::i18n::t("Copy", "Copiar")
                     }),
             )
+            .when_some(active_tid, |row, tid| {
+                row.child(
+                    h_flex()
+                        .id(("star-answer", turn_id))
+                        .px_1p5()
+                        .py(px(2.))
+                        .rounded(crate::theme::radius::compact())
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(if is_starred { star_gold } else { muted })
+                        .hover(move |s| {
+                            s.bg(hover_bg)
+                                .text_color(if is_starred { star_gold } else { fg })
+                        })
+                        .tooltip(move |w, cx| {
+                            make_wrapped_tooltip(
+                                if is_starred {
+                                    crate::i18n::tr(lang, "Remove from starred", "Quitar de favoritos")
+                                } else {
+                                    crate::i18n::tr(lang, "Star output", "Marcar como favorito")
+                                }
+                                .into(),
+                                w,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_star_turn(tid, turn_id, cx);
+                        }))
+                        .child(
+                            Icon::empty()
+                                .data(if is_starred {
+                                    sidebar_rows::STAR_FILLED_ICON_SVG
+                                } else {
+                                    sidebar_rows::STAR_OUTLINE_ICON_SVG
+                                })
+                                .size(px(12.)),
+                        ),
+                )
+            })
             .when(show_parts_popover, |row| {
                 row.child(render_copy_parts_popover(
                     ("copy-parts-pop", turn_id),

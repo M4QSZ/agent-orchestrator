@@ -16,7 +16,7 @@ impl AgentCockpitApp {
         let pinned_threads: Vec<&ChatThread> = self
             .threads
             .iter()
-            .filter(|t| t.pinned && !t.is_assistant_bot)
+            .filter(|t| t.pinned && !t.archived && !t.is_assistant_bot)
             .collect();
         let cur_folder_expanded = !self.simple_mode
             && !is_general_chat_dir(&self.working_dir)
@@ -28,10 +28,23 @@ impl AgentCockpitApp {
             .iter()
             .filter(|t| {
                 !t.is_assistant_bot
+                    && !t.archived
                     && !t.pinned
                     && !(cur_folder_expanded && t.working_dir == self.working_dir)
             })
             .collect();
+        let archived_threads: Vec<&ChatThread> = self
+            .threads
+            .iter()
+            .filter(|t| t.archived && !t.is_assistant_bot)
+            .collect();
+        let archived_count = archived_threads.len();
+        let starred_count: usize = self
+            .threads
+            .iter()
+            .flat_map(|t| t.turns.iter())
+            .filter(|tu| !tu.is_user && tu.starred)
+            .count();
 
         let mut project_folders: Vec<PathBuf> = Vec::new();
         for p in &self.open_projects {
@@ -44,6 +57,7 @@ impl AgentCockpitApp {
         }
         for t in &self.threads {
             if !t.is_assistant_bot
+                && !t.archived
                 && !is_general_chat_dir(&t.working_dir)
                 && !project_folders.contains(&t.working_dir)
             {
@@ -65,17 +79,18 @@ impl AgentCockpitApp {
 
         let native_glass = !is_overlay
             && !is_fullscreen
+            && self.window_active
             && pal.glass
             && !pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();
         let effective_bg: gpui::Background = if is_overlay {
             pal.glass_surface(pal.popover, 0.94).into()
-        } else if is_fullscreen {
+        } else if is_fullscreen || !self.window_active {
             pal.card.into()
         } else {
             sidebar_card_bg
         };
-        let effective_border = if is_overlay || is_fullscreen {
+        let effective_border = if is_overlay || is_fullscreen || !self.window_active {
             pal.glass_border()
         } else {
             sidebar_card_border
@@ -482,6 +497,9 @@ impl AgentCockpitApp {
                         // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
                         let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
                         for th in &self.threads {
+                            if th.archived {
+                                continue;
+                            }
                             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
                             let is_err = last_ai.is_some_and(|t| {
                                 t.status == AgentStatus::Error || t.error_text.is_some()
@@ -834,7 +852,7 @@ impl AgentCockpitApp {
                                         )
                                     })
                                     // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
-                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot), |col| {
+                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot && !t.archived), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let recents_collapsed = self.recents_collapsed;
@@ -950,6 +968,213 @@ impl AgentCockpitApp {
                                                     )
                                                 }),
                                         )
+                                    })
+                                    // Section 4: Más / More (Archivados + Favoritos)
+                                    .child({
+                                        let more_open = self.sidebar_more_open;
+                                        let archived_open = self.sidebar_archived_open;
+                                        let star_accent = gpui::rgb_to_hsla(if is_dark {
+                                            rgb(0xfbbf24)
+                                        } else {
+                                            rgb(0xd97706)
+                                        });
+                                        let row_fg = gpui::Hsla { alpha: 0.84, ..fg_col };
+                                        let count_col = gpui::Hsla { alpha: 0.62, ..muted };
+                                        v_flex()
+                                            .gap(px(1.5))
+                                            .child(
+                                                h_flex()
+                                                    .id("sidebar-more-toggle")
+                                                    .h(px(24.))
+                                                    .px_3()
+                                                    .rounded_full()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .hover(move |s| s.bg(row_hover_bg))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.sidebar_more_open = !this.sidebar_more_open;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        Icon::new(if more_open {
+                                                            LucideIconName::ChevronDown
+                                                        } else {
+                                                            LucideIconName::ChevronRight
+                                                        })
+                                                        .size(px(11.))
+                                                        .flex_shrink_0()
+                                                        .text_color(section_label_col),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(section_label_col)
+                                                            .child(crate::i18n::tr(lang, "More", "Más")),
+                                                    ),
+                                            )
+                                            .when(more_open, |col| {
+                                                col.child(
+                                                    v_flex()
+                                                        .gap(px(1.5))
+                                                        .child(
+                                                            h_flex()
+                                                                .id("sidebar-more-archived-row")
+                                                                .h(px(28.))
+                                                                .px_3()
+                                                                .rounded_full()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap_2()
+                                                                .cursor_pointer()
+                                                                .hover(move |s| s.bg(row_hover_bg))
+                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.sidebar_archived_open = !this.sidebar_archived_open;
+                                                                    cx.notify();
+                                                                }))
+                                                                .child(
+                                                                    h_flex()
+                                                                        .flex_1()
+                                                                        .min_w_0()
+                                                                        .items_center()
+                                                                        .gap_2()
+                                                                        .child(
+                                                                            Icon::empty()
+                                                                                .data(sidebar_rows::ARCHIVE_ICON_SVG)
+                                                                                .size(px(13.))
+                                                                                .flex_shrink_0()
+                                                                                .text_color(gpui::Hsla { alpha: 0.78, ..muted }),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .flex_1()
+                                                                                .min_w_0()
+                                                                                .truncate()
+                                                                                .text_size(px(12.))
+                                                                                .text_color(row_fg)
+                                                                                .child(crate::i18n::tr(lang, "Archived", "Archivados")),
+                                                                        ),
+                                                                )
+                                                                .child(
+                                                                    h_flex()
+                                                                        .flex_shrink_0()
+                                                                        .items_center()
+                                                                        .gap_1()
+                                                                        .when(archived_count > 0, |r| {
+                                                                            r.child(
+                                                                                div()
+                                                                                    .text_size(px(10.))
+                                                                                    .text_color(count_col)
+                                                                                    .child(format!("{archived_count}")),
+                                                                            )
+                                                                        })
+                                                                        .child(
+                                                                            Icon::new(if archived_open {
+                                                                                LucideIconName::ChevronDown
+                                                                            } else {
+                                                                                LucideIconName::ChevronRight
+                                                                            })
+                                                                            .size(px(10.5))
+                                                                            .text_color(count_col),
+                                                                        ),
+                                                                ),
+                                                        )
+                                                        .when(archived_open, |box_v| {
+                                                            if archived_threads.is_empty() {
+                                                                box_v.child(
+                                                                    div()
+                                                                        .pl(px(28.))
+                                                                        .pr_3()
+                                                                        .py(px(4.))
+                                                                        .text_size(px(11.))
+                                                                        .text_color(gpui::Hsla { alpha: 0.58, ..muted })
+                                                                        .child(crate::i18n::tr(
+                                                                            lang,
+                                                                            "No archived chats",
+                                                                            "Sin chats archivados",
+                                                                        )),
+                                                                )
+                                                            } else {
+                                                                box_v.child(
+                                                                    v_flex()
+                                                                        .pl(px(10.))
+                                                                        .gap(px(1.5))
+                                                                        .children(archived_threads.into_iter().map(|t| {
+                                                                            self.render_sidebar_thread_row(t, 3, is_dark, cx)
+                                                                        })),
+                                                                )
+                                                            }
+                                                        })
+                                                        .child(
+                                                            h_flex()
+                                                                .id("sidebar-more-starred-row")
+                                                                .h(px(28.))
+                                                                .px_3()
+                                                                .rounded_full()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap_2()
+                                                                .cursor_pointer()
+                                                                .hover(move |s| s.bg(row_hover_bg))
+                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.active_modal = Some(ActiveModal::StarredOutputs);
+                                                                    cx.notify();
+                                                                }))
+                                                                .child(
+                                                                    h_flex()
+                                                                        .flex_1()
+                                                                        .min_w_0()
+                                                                        .items_center()
+                                                                        .gap_2()
+                                                                        .child(
+                                                                            Icon::empty()
+                                                                                .data(if starred_count > 0 {
+                                                                                    sidebar_rows::STAR_FILLED_ICON_SVG
+                                                                                } else {
+                                                                                    sidebar_rows::STAR_OUTLINE_ICON_SVG
+                                                                                })
+                                                                                .size(px(13.))
+                                                                                .flex_shrink_0()
+                                                                                .text_color(if starred_count > 0 {
+                                                                                    star_accent
+                                                                                } else {
+                                                                                    gpui::Hsla { alpha: 0.78, ..muted }
+                                                                                }),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .flex_1()
+                                                                                .min_w_0()
+                                                                                .truncate()
+                                                                                .text_size(px(12.))
+                                                                                .text_color(row_fg)
+                                                                                .child(crate::i18n::tr(lang, "Starred", "Favoritos")),
+                                                                        ),
+                                                                )
+                                                                .when(starred_count > 0, |row| {
+                                                                    row.child(
+                                                                        div()
+                                                                            .flex_shrink_0()
+                                                                            .text_size(px(10.))
+                                                                            .text_color(count_col)
+                                                                            .child(format!("{starred_count}")),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .with_spring(
+                                                            "sidebar-more-reveal",
+                                                            gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
+                                                            |el, t| {
+                                                                let k = t.clamp(0.0, 1.0);
+                                                                el.opacity(k).mt(px(-4.0 * (1.0 - k)))
+                                                            },
+                                                        ),
+                                                )
+                                            })
                                     }),
                             )
                     }),

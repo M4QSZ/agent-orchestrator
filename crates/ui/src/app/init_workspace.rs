@@ -164,6 +164,7 @@ pub(in crate::app) fn restore_saved_workspace(
                         show_tasks: false,
                         task_plan: tu.task_plan,
                         compacted_note: None,
+                        starred: tu.starred,
                     });
                 }
                 if let Some(last_plan_turn) = turns
@@ -261,6 +262,7 @@ pub(in crate::app) fn restore_saved_workspace(
                     },
                     quota: None,
                     pinned: st.pinned,
+                    archived: st.archived,
                     is_assistant_bot: st.is_assistant_bot,
                     pinned_rules: st.pinned_rules,
                     worktree: st.worktree,

@@ -34,6 +34,7 @@ pub(in crate::app) struct ChatTurn {
     pub(in crate::app) task_plan: Option<orchestrator_core::TaskPlan>,
     pub(in crate::app) show_tasks: bool,
     pub(in crate::app) compacted_note: Option<String>,
+    pub(in crate::app) starred: bool,
 }
 
 impl ChatTurn {
@@ -102,6 +103,7 @@ impl ChatTurn {
             task_plan: self.task_plan.clone(),
             show_tasks: false,
             compacted_note: self.compacted_note.clone(),
+            starred: false,
         }
     }
 
@@ -159,6 +161,7 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) usage: UsageTotals,
     pub(in crate::app) quota: Option<String>,
     pub(in crate::app) pinned: bool,
+    pub(in crate::app) archived: bool,
     pub(in crate::app) is_assistant_bot: bool,
     pub(in crate::app) pinned_rules: Vec<String>,
     pub(in crate::app) worktree: Option<orchestrator_runtime::worktree::WorktreeInfo>,
@@ -200,6 +203,7 @@ impl ChatThread {
             usage: UsageTotals::default(),
             quota: None,
             pinned: false,
+            archived: false,
             is_assistant_bot: false,
             pinned_rules: Vec::new(),
             worktree: None,

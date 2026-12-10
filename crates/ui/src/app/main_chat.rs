@@ -49,6 +49,7 @@ impl AgentCockpitApp {
                 task_plan: t.task_plan.clone(),
                 show_tasks: false,
                 compacted_note: t.compacted_note.clone(),
+                starred: false,
             });
         }
         let orig = &self.threads[orig_ix];
@@ -81,6 +82,7 @@ impl AgentCockpitApp {
             usage: UsageTotals::default(),
             quota: None,
             pinned: false,
+            archived: false,
             is_assistant_bot: orig.is_assistant_bot,
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,

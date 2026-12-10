@@ -18,21 +18,33 @@ pub(crate) enum ThemeCategory {
 impl ThemeCategory {
     pub(crate) const ALL: [Self; 4] = [Self::Neutral, Self::Classic, Self::Warm, Self::Light];
 
-    pub(crate) const fn title(self) -> &'static str {
+    pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Neutral => "Neutros",
-            Self::Classic => "Clásicos Dev",
-            Self::Warm => "Cálidos / Retro",
-            Self::Light => "Claros",
+            Self::Neutral => crate::i18n::t("Neutral", "Neutros"),
+            Self::Classic => crate::i18n::t("Dev Classics", "Clásicos Dev"),
+            Self::Warm => crate::i18n::t("Warm / Retro", "Cálidos / Retro"),
+            Self::Light => crate::i18n::t("Light", "Claros"),
         }
     }
 
-    pub(crate) const fn subtitle(self) -> &'static str {
+    pub(crate) fn subtitle(self) -> &'static str {
         match self {
-            Self::Neutral => "Sin distracción cromática, minimalistas y de alto contraste",
-            Self::Classic => "Los favoritos de IDEs y terminales modernos",
-            Self::Warm => "Menos luz azul; ideales para sesiones largas",
-            Self::Light => "Superficies tipo papel con contraste limpio de día",
+            Self::Neutral => crate::i18n::t(
+                "Zero color distraction, minimalist and high contrast",
+                "Sin distracción cromática, minimalistas y de alto contraste",
+            ),
+            Self::Classic => crate::i18n::t(
+                "Favorites from modern IDEs and terminals",
+                "Los favoritos de IDEs y terminales modernos",
+            ),
+            Self::Warm => crate::i18n::t(
+                "Less blue light; ideal for long sessions",
+                "Menos luz azul; ideales para sesiones largas",
+            ),
+            Self::Light => crate::i18n::t(
+                "Paper-like surfaces with clean daytime contrast",
+                "Superficies tipo papel con contraste limpio de día",
+            ),
         }
     }
 }
@@ -87,6 +99,31 @@ pub(crate) struct ThemeSpec {
     pub(crate) warn: u32,
     pub(crate) err: u32,
     pub(crate) sel: u32,
+}
+
+impl ThemeSpec {
+    pub(crate) fn localized_tag(&self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match self.tag {
+            "OLED" => "OLED",
+            "Suave 8h+" => crate::i18n::tr(lang, "Soft 8h+", "Suave 8h+"),
+            "Original" => "Original",
+            "Cian" => crate::i18n::tr(lang, "Cyan", "Cian"),
+            "Mauve" => "Mauve",
+            "Clásico" => crate::i18n::tr(lang, "Classic", "Clásico"),
+            "Vibrante" => crate::i18n::tr(lang, "Vibrant", "Vibrante"),
+            "Ártico" => crate::i18n::tr(lang, "Arctic", "Ártico"),
+            "Favorito" => crate::i18n::tr(lang, "Favorite", "Favorito"),
+            "Editorial" => "Editorial",
+            "Elegante" => crate::i18n::tr(lang, "Elegant", "Elegante"),
+            "Anti-fatiga" => crate::i18n::tr(lang, "Low-strain", "Anti-fatiga"),
+            "Ámbar" => crate::i18n::tr(lang, "Amber", "Ámbar"),
+            "Retro" => "Retro",
+            "Claro técnico" => crate::i18n::tr(lang, "Tech Light", "Claro técnico"),
+            "Claro pastel" => crate::i18n::tr(lang, "Pastel Light", "Claro pastel"),
+            "Claro base" => crate::i18n::tr(lang, "Base Light", "Claro base"),
+            other => other,
+        }
+    }
 }
 
 pub(crate) const ALL_PRESETS: [ThemePreset; 18] = [

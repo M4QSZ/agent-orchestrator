@@ -153,14 +153,17 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child("El último turno quedó interrumpido."),
+                                    .child(crate::i18n::t(
+                                        "The last turn was interrupted.",
+                                        "El último turno quedó interrumpido.",
+                                    )),
                             ),
                     )
                     .child(
                         Button::new("recover-turn")
                             .xsmall()
-                            .outline()
-                            .label("Continuar turno")
+                            .ghost()
+                            .label(crate::i18n::t("Resume turn", "Continuar turno"))
                             .on_click(cx.listener(|this, _, _, cx| this.recover_interrupted(cx))),
                     ),
             );
@@ -206,7 +209,10 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(muted)
-                                    .child(format!("Se compactará al enviar{delta_txt}")),
+                                    .child(format!(
+                                        "{}{delta_txt}",
+                                        crate::i18n::t("Will compact on send", "Se compactará al enviar")
+                                    )),
                             ),
                     )
                     .child(

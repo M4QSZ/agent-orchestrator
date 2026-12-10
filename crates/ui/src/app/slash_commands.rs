@@ -885,6 +885,7 @@ impl AgentCockpitApp {
                         show_tasks: tu.task_plan.is_some(),
                         task_plan: tu.task_plan.clone(),
                         compacted_note: None,
+                        starred: tu.starred,
                     });
                 }
                 let mut restored = ChatThread {
@@ -922,6 +923,7 @@ impl AgentCockpitApp {
                     },
                     quota: None,
                     pinned: st.pinned,
+                    archived: st.archived,
                     is_assistant_bot: st.is_assistant_bot,
                     pinned_rules: st.pinned_rules.clone(),
                     worktree: None,
@@ -993,6 +995,7 @@ impl AgentCockpitApp {
                         show_tasks: tu.task_plan.is_some(),
                         task_plan: tu.task_plan,
                         compacted_note: None,
+                        starred: tu.starred,
                     });
                 }
                 let thread = &mut self.threads[existing_ix];

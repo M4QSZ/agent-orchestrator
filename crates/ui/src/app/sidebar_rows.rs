@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(in crate::app) const ARCHIVE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.25" width="12.5" height="3.25" rx="1" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M2.75 5.5v7.25c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.25 8.75h3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
+pub(in crate::app) const ARCHIVE_RESTORE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.25" width="12.5" height="3.25" rx="1" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M2.75 5.5v7.25c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11.75V7.75M6.25 9.5L8 7.75 9.75 9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+pub(in crate::app) const STAR_OUTLINE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M8 1.9l1.82 3.69 4.08.59-2.95 2.88.7 4.06L8 11.2l-3.65 1.92.7-4.06-2.95-2.88 4.08-.59L8 1.9z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
+pub(in crate::app) const STAR_FILLED_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M8 1.9l1.82 3.69 4.08.59-2.95 2.88.7 4.06L8 11.2l-3.65 1.92.7-4.06-2.95-2.88 4.08-.59L8 1.9z" fill="currentColor" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_vpn_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // Never nag about `.conf` unless StrictAppOnly is explicitly selected and unprotected.
@@ -204,6 +209,7 @@ impl AgentCockpitApp {
             None
         };
         let is_pinned = t.pinned;
+        let is_archived = t.archived;
         let is_renaming = self.renaming_thread == Some((tid, section));
         let ready_dot_col: gpui::Hsla = if attention_is_err {
             gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) })
@@ -433,9 +439,48 @@ impl AgentCockpitApp {
                                                 .text_color(gpui::Hsla { alpha: 0.80, ..primary_col }),
                                         ),
                                 )
+                                .when(!is_archived, |acts| {
+                                    acts.child(
+                                        div()
+                                            .id(("pin-thread-btn", row_id_key))
+                                            .size(px(20.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(action_hover_bg))
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(
+                                                    if is_pinned {
+                                                        crate::i18n::tr(lang, "Unpin", "Desfijar")
+                                                    } else {
+                                                        crate::i18n::tr(lang, "Pin to top", "Fijar arriba")
+                                                    }
+                                                    .into(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            })
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.toggle_pin_thread(tid, cx);
+                                            }))
+                                            .child(
+                                                Icon::new(LucideIconName::Pin)
+                                                    .size(px(11.))
+                                                    .text_color(if is_pinned {
+                                                        primary_col
+                                                    } else {
+                                                        gpui::Hsla { alpha: 0.72, ..muted }
+                                                    }),
+                                            ),
+                                    )
+                                })
                                 .child(
                                     div()
-                                        .id(("pin-thread-btn", row_id_key))
+                                        .id(("archive-thread-btn", row_id_key))
                                         .size(px(20.))
                                         .rounded_full()
                                         .flex()
@@ -445,10 +490,10 @@ impl AgentCockpitApp {
                                         .hover(move |s| s.bg(action_hover_bg))
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                if is_pinned {
-                                                    crate::i18n::tr(lang, "Unpin", "Desfijar")
+                                                if is_archived {
+                                                    crate::i18n::tr(lang, "Unarchive chat", "Desarchivar chat")
                                                 } else {
-                                                    crate::i18n::tr(lang, "Pin to top", "Fijar arriba")
+                                                    crate::i18n::tr(lang, "Archive chat", "Archivar chat")
                                                 }
                                                 .into(),
                                                 w,
@@ -458,12 +503,17 @@ impl AgentCockpitApp {
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.toggle_pin_thread(tid, cx);
+                                            this.toggle_archive_thread(tid, cx);
                                         }))
                                         .child(
-                                            Icon::new(LucideIconName::Pin)
-                                                .size(px(11.))
-                                                .text_color(if is_pinned {
+                                            Icon::empty()
+                                                .data(if is_archived {
+                                                    ARCHIVE_RESTORE_ICON_SVG
+                                                } else {
+                                                    ARCHIVE_ICON_SVG
+                                                })
+                                                .size(px(11.5))
+                                                .text_color(if is_archived {
                                                     primary_col
                                                 } else {
                                                     gpui::Hsla { alpha: 0.72, ..muted }

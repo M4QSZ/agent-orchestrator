@@ -181,6 +181,7 @@ impl AgentCockpitApp {
                     turns: t.usage.turns,
                 },
                 pinned: t.pinned,
+                archived: t.archived,
                 is_assistant_bot: t.is_assistant_bot,
                 pinned_rules: t.pinned_rules.clone(),
                 worktree: t.worktree.clone(),
@@ -224,6 +225,7 @@ impl AgentCockpitApp {
                         },
                         error_text: tu.error_text.clone(),
                         task_plan: tu.task_plan.clone(),
+                        starred: tu.starred,
                     })
                     .collect(),
             })

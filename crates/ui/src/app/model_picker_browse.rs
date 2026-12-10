@@ -408,7 +408,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         col.child(render_model_picker_col(&col_ctx, "OpenRouter", crate::i18n::t("Free :free / API", "Gratis :free / API"), "openrouter", if pal.monochrome { pal.fg } else if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
                                     })
                                     .when(show_free && !oc_copilot.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", "Free 0x · github-copilot/*", "copilot", if pal.monochrome { pal.sel } else if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", crate::i18n::t("Free 0x · github-copilot/*", "Gratis 0x · github-copilot/*"), "copilot", if pal.monochrome { pal.sel } else if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
                                     })
                                     .when(show_free && !oc_groq.is_empty(), |col| {
                                         col.child(render_model_picker_col(&col_ctx, "Groq", crate::i18n::t("Fast inference · groq/*", "Inferencia rápida · groq/*"), "groq", if pal.monochrome { pal.warn } else if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
@@ -464,7 +464,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .child(if models_syncing {
                                         crate::i18n::t("Syncing…", "Sincronizando…").to_string()
                                     } else {
-                                        format!("Sync ({discovered_count})")
+                                        format!("{} ({discovered_count})", crate::i18n::t("Sync", "Sincronizar"))
                                     }),
                             )
                             .child(

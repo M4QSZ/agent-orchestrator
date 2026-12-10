@@ -109,7 +109,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Create pack", "Crear pack"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Quiero crear un pack nuevo de plantillas editables para Canva. Pregúntame en 1 línea el tema, formato, cuántas plantillas y si es para usar o vender.",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "I want to create a new pack of editable Canva templates. Ask me in 1 line the topic, format, how many templates, and whether it's for personal use or to sell.",
+                                                    "Quiero crear un pack nuevo de plantillas editables para Canva. Pregúntame en 1 línea el tema, formato, cuántas plantillas y si es para usar o vender.",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -173,7 +177,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Size / Brand", "Tamaño / Marca"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Quiero cambiar el tamaño (Magic Resize gratis) o los colores/marca de mi último pack de Canva. Pregúntame qué formato o nueva marca quiero aplicar.",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "I want to resize (free Magic Resize) or change the brand/colors of my latest Canva pack. Ask me which format or new brand to apply.",
+                                                    "Quiero cambiar el tamaño (Magic Resize gratis) o los colores/marca de mi último pack de Canva. Pregúntame qué formato o nueva marca quiero aplicar.",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -186,7 +194,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Open in Canva", "Abrir en Canva"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Lleva mi último pack `.pptx` a Canva usando Canva MCP con enlace efímero si está disponible, o ejecuta `open_for_drag` para abrir Canva y el archivo seleccionado.",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "Bring my latest `.pptx` pack into Canva using Canva MCP with an ephemeral link if available, or run `open_for_drag` to open Canva and the selected file.",
+                                                    "Lleva mi último pack `.pptx` a Canva usando Canva MCP con enlace efímero si está disponible, o ejecuta `open_for_drag` para abrir Canva y el archivo seleccionado.",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -289,7 +301,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Sync inbox", "Sincronizar bandeja"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Sincroniza mi webhook de WhatsApp (`cockpit_whatsapp(action:'sync_webhook')`), transcribe notas de voz pendientes y muéstrame la bandeja resumida (`inbox`).",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "Sync my WhatsApp webhook (`cockpit_whatsapp(action:'sync_webhook')`), transcribe pending voice notes, and show me the summarized inbox (`inbox`).",
+                                                    "Sincroniza mi webhook de WhatsApp (`cockpit_whatsapp(action:'sync_webhook')`), transcribe notas de voz pendientes y muéstrame la bandeja resumida (`inbox`).",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -302,7 +318,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Search chats", "Buscar chats"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Quiero buscar algo en mi historial local de WhatsApp. Pregúntame qué palabra, cliente o pedido busco.",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "I want to search my local WhatsApp history. Ask me which keyword, client, or order I'm looking for.",
+                                                    "Quiero buscar algo en mi historial local de WhatsApp. Pregúntame qué palabra, cliente o pedido busco.",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -315,7 +335,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Drafts", "Borradores"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Muéstrame los borradores de WhatsApp pendientes de confirmación (`cockpit_whatsapp(action:'list_drafts')`) para aprobar o cancelar.",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "Show me the WhatsApp drafts pending confirmation (`cockpit_whatsapp(action:'list_drafts')`) so I can approve or cancel them.",
+                                                    "Muéstrame los borradores de WhatsApp pendientes de confirmación (`cockpit_whatsapp(action:'list_drafts')`) para aprobar o cancelar.",
+                                                ),
                                                 window,
                                                 cx,
                                             );
@@ -328,7 +352,11 @@ impl AgentCockpitApp {
                                         .label(crate::i18n::t("Setup", "Configurar"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
-                                                "Revisa `cockpit_whatsapp(action:'status')` y guíame paso a paso para conectar WhatsApp Business (Cloud API + Relay 24/7) o WhatsApp Personal (Chrome Trabajo).",
+                                                crate::i18n::tr(
+                                                    this.ui_language,
+                                                    "Check `cockpit_whatsapp(action:'status')` and guide me step by step to connect WhatsApp Business (Cloud API + 24/7 Relay) or Personal WhatsApp (Work Chrome).",
+                                                    "Revisa `cockpit_whatsapp(action:'status')` y guíame paso a paso para conectar WhatsApp Business (Cloud API + Relay 24/7) o WhatsApp Personal (Chrome Trabajo).",
+                                                ),
                                                 window,
                                                 cx,
                                             );

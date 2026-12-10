@@ -179,9 +179,10 @@ impl AgentCockpitApp {
                                 .overflow_x_hidden()
                                 .gap_2()
                                 .when_some(if self.simple_mode { None } else { turn.compacted_note.clone() }, |col, note| {
-                                    let line_col = if is_dark { rgba(0xffffff0f) } else { rgba(0x00000010) };
-                                    let pill_bg = if is_dark { rgba(0xffffff06) } else { rgba(0x00000005) };
-                                    let pill_bd = if is_dark { rgba(0xffffff0f) } else { rgba(0x0000000e) };
+                                    let pal = crate::theme::current_palette();
+                                    let line_col = pal.hairline;
+                                    let pill_bg = pal.pill_bg;
+                                    let pill_bd = pal.hairline;
                                     let soft_m = gpui::Hsla { alpha: 0.72, ..muted };
                                     col.child(
                                         h_flex()
@@ -437,21 +438,20 @@ impl AgentCockpitApp {
                                                     .unwrap_or_else(|| {
                                                         format!("{} {}", crate::i18n::t("Image", "Imagen"), ix + 1)
                                                     });
-                                                v_flex()
-                                                    .id(("assistant-img", turn.id * 100 + ix))
-                                                    .w(px(210.))
-                                                    .p_1p5()
-                                                    .gap_1()
-                                                    .rounded(crate::theme::radius::control())
-                                                    .border_1()
-                                                    .border_color(if is_fav {
-                                                        star_gold_border
-                                                    } else if is_dark {
-                                                        crate::hex_hsla(0xffffff, 0.10)
-                                                    } else {
-                                                        crate::hex_hsla(0x000000, 0.08)
-                                                    })
-                                                    .bg(if is_dark { rgba(0xffffff06) } else { rgba(0x00000003) })
+                                                    let img_pal = crate::theme::current_palette();
+                                                    v_flex()
+                                                        .id(("assistant-img", turn.id * 100 + ix))
+                                                        .w(px(210.))
+                                                        .p_1p5()
+                                                        .gap_1()
+                                                        .rounded(crate::theme::radius::control())
+                                                        .border_1()
+                                                        .border_color(if is_fav {
+                                                            star_gold_border
+                                                        } else {
+                                                            gpui::rgb_to_hsla(img_pal.hairline)
+                                                        })
+                                                        .bg(img_pal.pill_bg)
                                                     .child(
                                                         div()
                                                             .id(("assistant-img-open", turn.id * 100 + ix))
@@ -544,7 +544,7 @@ impl AgentCockpitApp {
                                                 row.child(
                                                     Button::new(("assistant-img-more", turn.id))
                                                         .xsmall()
-                                                        .outline()
+                                                        .ghost()
                                                         .icon(LucideIconName::Image)
                                                         .label(if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                                             format!("+{hidden_imgs} more in Gallery")

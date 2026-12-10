@@ -467,12 +467,9 @@ impl AgentCockpitApp {
                                     cx,
                                 )
                             })
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 v_lang.update(cx, |this, cx| {
-                                    this.ui_language = this.ui_language.toggle();
-                                    crate::i18n::set_current(this.ui_language);
-                                    this.save_workspace_snapshot();
-                                    cx.notify();
+                                    this.toggle_ui_language(window, cx);
                                 });
                             })
                             .child(

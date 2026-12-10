@@ -85,6 +85,52 @@ impl AgentCockpitApp {
         self.set_theme_preset(next, self.theme_monochrome_accent, window, cx);
     }
 
+    pub(in crate::app) fn toggle_ui_language(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui_language = self.ui_language.toggle();
+        crate::i18n::set_current(self.ui_language);
+        let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        let quick_ph = match self.ui_language {
+            crate::i18n::UiLanguage::En => {
+                format!("Search all chats, prompts, and replies ({mod_key}F)…")
+            }
+            crate::i18n::UiLanguage::Es => {
+                format!("Buscar en todos los chats, prompts y respuestas ({mod_key}F)…")
+            }
+        };
+        let palette_ph = match self.ui_language {
+            crate::i18n::UiLanguage::En => {
+                format!("Type a command or chat name ({mod_key}K)…")
+            }
+            crate::i18n::UiLanguage::Es => {
+                format!("Escribe un comando o nombre de chat ({mod_key}K)…")
+            }
+        };
+        let prompt_ph = crate::i18n::tr(self.ui_language, "Write a message…", "Escribe un mensaje…");
+        let pin_ph = crate::i18n::tr(
+            self.ui_language,
+            "E.g. Use realistic materials, never low poly",
+            "Ej. Usar materiales realistas, nunca low poly",
+        );
+        self.quick_search_input.update(cx, |s, cx| {
+            s.set_placeholder(quick_ph, window, cx);
+        });
+        self.palette_input.update(cx, |s, cx| {
+            s.set_placeholder(palette_ph, window, cx);
+        });
+        self.prompt_input.update(cx, |s, cx| {
+            s.set_placeholder(prompt_ph, window, cx);
+        });
+        self.pin_rule_input.update(cx, |s, cx| {
+            s.set_placeholder(pin_ph, window, cx);
+        });
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
     pub(in crate::app) fn render_appearance_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
@@ -185,7 +231,11 @@ impl AgentCockpitApp {
                                             .child(active_spec.name),
                                     )
                                     .child(menu_pill_badge(
-                                        if active_spec.is_dark { "DARK" } else { "LIGHT" },
+                                        if active_spec.is_dark {
+                                            crate::i18n::tr(lang, "DARK", "OSCURO")
+                                        } else {
+                                            crate::i18n::tr(lang, "LIGHT", "CLARO")
+                                        },
                                         false,
                                         false,
                                         pal.is_dark,
@@ -399,10 +449,8 @@ impl AgentCockpitApp {
                                             cx,
                                         )
                                     })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ui_language = this.ui_language.toggle();
-                                        this.save_workspace_snapshot();
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_ui_language(window, cx);
                                     }))
                                     .child(
                                         div()
@@ -426,7 +474,11 @@ impl AgentCockpitApp {
                                         .small()
                                         .ghost()
                                         .label("Original")
-                                        .tooltip("Volver a Cockpit Graphite (Original)")
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Reset to Cockpit Graphite (Original)",
+                                            "Volver a Cockpit Graphite (Original)",
+                                        ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.set_theme_full(
                                                 ThemePreset::CockpitGraphite,
@@ -821,6 +873,7 @@ impl AgentCockpitApp {
         let spec_owned = resolve_theme_spec(preset.spec(), mono_now, hc_now);
         let s = &spec_owned;
         let pal = crate::theme::current_palette();
+        let lang = self.ui_language;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let eff_primary = s.primary;
@@ -836,7 +889,7 @@ impl AgentCockpitApp {
             .min_w_0()
             .rounded(crate::theme::radius::control())
             .overflow_hidden()
-            .bg(cx.theme().secondary)
+            .bg(modal_surface_bg(pal.is_dark))
             .border_1()
             .border_color(card_border)
             .cursor_pointer()
@@ -868,7 +921,11 @@ impl AgentCockpitApp {
                                     .child(s.name),
                             )
                             .child(menu_pill_badge(
-                                if selected { "Activo" } else { s.tag },
+                                if selected {
+                                    crate::i18n::tr(lang, "Active", "Activo")
+                                } else {
+                                    s.localized_tag(lang)
+                                },
                                 selected,
                                 selected,
                                 pal.is_dark,

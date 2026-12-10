@@ -122,6 +122,7 @@ impl AgentCockpitApp {
                             show_tasks: tu.task_plan.is_some(),
                             task_plan: tu.task_plan,
                             compacted_note: None,
+                            starred: tu.starred,
                         });
                     }
                     let label_title = st.title.clone();
@@ -165,6 +166,7 @@ impl AgentCockpitApp {
                         },
                         quota: None,
                         pinned: false,
+                        archived: st.archived,
                         is_assistant_bot: st.is_assistant_bot,
                         pinned_rules: st.pinned_rules,
                         worktree: None,

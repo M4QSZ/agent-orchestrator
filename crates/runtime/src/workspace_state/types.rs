@@ -54,6 +54,8 @@ pub struct SavedTurn {
     pub error_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_plan: Option<orchestrator_core::TaskPlan>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starred: bool,
 }
 
 /// Archivo o imagen adjunta serializada dentro de un turno o prompt en cola.
@@ -181,6 +183,8 @@ pub struct SavedThread {
     pub usage: SavedUsageTotals,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_assistant_bot: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

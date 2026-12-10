@@ -49,6 +49,48 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(in crate::app) fn toggle_archive_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        let mut now_archived = None;
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            t.archived = !t.archived;
+            now_archived = Some(t.archived);
+            if t.archived {
+                t.pinned = false;
+                t.needs_attention = None;
+            }
+        }
+        let Some(archived) = now_archived else {
+            return;
+        };
+        if archived {
+            self.sync_tray_attention_badge();
+            if self.active_thread == Some(thread_id) {
+                self.active_thread = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id != thread_id && !t.archived && !t.is_assistant_bot)
+                    .map(|t| t.id);
+            }
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_star_turn(
+        &mut self,
+        thread_id: ThreadId,
+        turn_id: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id)
+            && let Some(tu) = t.turns.iter_mut().find(|tu| tu.id == turn_id)
+        {
+            tu.starred = !tu.starred;
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
     /// Mueve un chat existente dentro de un proyecto específico o fuera de proyectos
     /// (por ejemplo a `general_chat_dir()`), actualizando `working_dir`, estado de `long_run`
     /// y forzando compactación segura de sesión CLI para el nuevo directorio.
@@ -132,6 +174,9 @@ impl AgentCockpitApp {
             self.active_thread = self
                 .threads
                 .get(pos)
+                .filter(|t| !t.archived)
+                .or_else(|| self.threads.iter().find(|t| !t.archived && !t.is_assistant_bot))
+                .or_else(|| self.threads.iter().find(|t| !t.archived))
                 .or_else(|| self.threads.last())
                 .map(|t| t.id);
         }
@@ -916,6 +961,7 @@ impl AgentCockpitApp {
                 task_plan: None,
                 show_tasks: true,
                 compacted_note: None,
+                starred: false,
             });
         }
         if turns.is_empty() {
@@ -955,6 +1001,7 @@ impl AgentCockpitApp {
                 task_plan: None,
                 show_tasks: true,
                 compacted_note: None,
+                starred: false,
             });
         }
 
@@ -994,6 +1041,7 @@ impl AgentCockpitApp {
                 usage: UsageTotals::default(),
                 quota: None,
                 pinned: false,
+                archived: false,
                 is_assistant_bot: false,
                 pinned_rules: Vec::new(),
                 worktree: None,
