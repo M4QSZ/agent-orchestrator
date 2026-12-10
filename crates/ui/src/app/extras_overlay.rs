@@ -14,41 +14,29 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
     )
 }
 
-/// Maps a modal belonging to a collapsible dropdown section in the profile menu so that
-/// opening that submenu automatically expands its owning group in the persistent sidebar.
-pub(in crate::app) fn menu_group_for_modal(modal: ActiveModal) -> Option<&'static str> {
-    match modal {
-        ActiveModal::Skills
-        | ActiveModal::Models
-        | ActiveModal::Benchmarks
-        | ActiveModal::LiveVoice
-        | ActiveModal::AssistantBot
-        | ActiveModal::Presets
-        | ActiveModal::ImportHistory
-        | ActiveModal::Commands => Some("tools"),
-        ActiveModal::Onboarding | ActiveModal::BugReport | ActiveModal::WhatsNew => Some("system"),
-        ActiveModal::TodoList
-        | ActiveModal::StarredOutputs
-        | ActiveModal::Trash
-        | ActiveModal::TriageInbox => Some("lists"),
-        _ => None,
-    }
+/// Maps a modal belonging to a collapsible dropdown section in the settings sidebar.
+/// Core navigation items are always visible under clear headers (`ACCOUNT`, `AI & TOOLS`,
+/// `WORKSPACE`, `PREFERENCES`), so no submenu requires auto-expanding a hidden folder.
+pub(in crate::app) fn menu_group_for_modal(_modal: ActiveModal) -> Option<&'static str> {
+    None
 }
 
 impl AgentCockpitApp {
-    /// Persistent left navigation sidebar rendered inside all hub modals — mirrors the exact
-    /// profile dropdown menu (profile card, quick themes/light-dark/EN-ES/fullscreen strip,
-    /// direct shortcuts, collapsible Session/Tools/System/Lists groups, and Quit) so every
-    /// option is visible and 1 click away from any submenu window.
+    /// Persistent left navigation sidebar rendered inside all hub modals — organized into
+    /// clear, user-friendly groups (`Account`, `AI & Tools`, `Workspace`, `Preferences`) with
+    /// quick theme/light-dark/EN-ES/fullscreen controls and a clean footer `Quit` button.
     fn render_modal_hub_sidebar(
         &self,
         active_modal: ActiveModal,
         is_fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let lang = self.ui_language;
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let row_hover = pal.row_hover;
 
         v_flex()
             .w(px(268.))
@@ -60,14 +48,64 @@ impl AgentCockpitApp {
             .border_color(pal.hairline)
             .child(self.render_account_menu_contents(is_fullscreen, Some(active_modal), cx))
             .child(
-                div()
+                h_flex()
+                    .w_full()
                     .px_3()
-                    .py_1p5()
+                    .py_2()
                     .border_t_1()
                     .border_color(pal.hairline)
-                    .text_size(px(10.))
-                    .text_color(gpui::Hsla { alpha: 0.62, ..muted })
-                    .child(format!("Cockpit v{}", env!("CARGO_PKG_VERSION"))),
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(gpui::Hsla { alpha: 0.62, ..muted })
+                            .child(format!("Cockpit v{}", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(
+                        h_flex()
+                            .id("modal-hub-quit-btn")
+                            .px_2p5()
+                            .py(px(3.))
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(row_hover))
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Quit Cockpit completely",
+                                        "Salir completamente de Cockpit",
+                                    )
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_workspace_snapshot();
+                                #[cfg(target_os = "windows")]
+                                {
+                                    crate::tray::remove_tray_icon();
+                                    crate::tray::exit_completely();
+                                }
+                                cx.quit();
+                            }))
+                            .child(Icon::new(LucideIconName::Close).size(px(10.5)).text_color(muted))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(crate::i18n::tr(lang, "Quit", "Salir")),
+                            ),
+                    ),
             )
     }
 
@@ -742,10 +780,7 @@ mod modal_hub_tests {
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
-        assert_eq!(menu_group_for_modal(ActiveModal::Skills), Some("tools"));
-        assert_eq!(menu_group_for_modal(ActiveModal::Presets), Some("tools"));
-        assert_eq!(menu_group_for_modal(ActiveModal::Onboarding), Some("system"));
-        assert_eq!(menu_group_for_modal(ActiveModal::TodoList), Some("lists"));
+        assert_eq!(menu_group_for_modal(ActiveModal::Skills), None);
         assert_eq!(menu_group_for_modal(ActiveModal::Accounts), None);
     }
 }

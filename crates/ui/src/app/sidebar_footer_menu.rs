@@ -112,11 +112,14 @@ impl AgentCockpitApp {
             )
         };
 
-        let session_on_count = usize::from(caveman_now)
+        let toggles_on_count = usize::from(simple_mode_now)
+            + usize::from(enter_newline_now)
+            + usize::from(caveman_now)
             + usize::from(lean_mcp_now)
             + usize::from(wt_isolate_now)
             + usize::from(game_mode_now)
-            + usize::from(is_claude_now && browser_now);
+            + usize::from(is_claude_now && browser_now)
+            + usize::from(vpn_app_on);
 
         let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
         let starred_count: usize = self
@@ -128,7 +131,17 @@ impl AgentCockpitApp {
             .count();
         let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
             + self.trashed_projects.len();
-        let lists_badge_count = todo_pending_count + starred_count + trash_count;
+
+        let section_hdr = |label: &'static str, first: bool| {
+            div()
+                .px_2p5()
+                .pt(if first { px(4.) } else { px(10.) })
+                .pb(px(3.))
+                .text_size(px(9.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(gpui::Hsla { alpha: 0.56, ..pm })
+                .child(label)
+        };
 
         let v_dismiss_item = view.clone();
         let menu_item = |id: &'static str,
@@ -357,8 +370,7 @@ impl AgentCockpitApp {
         let v_todo = view.clone();
         let v_star = view.clone();
         let v_trash = view.clone();
-        let v_triage = view.clone();
-        let v_quit = view.clone();
+        let _ = sep_col;
 
         let gm_peer_name = peer_name_now.clone();
         let lang_code = if ui_language == crate::i18n::UiLanguage::En {
@@ -640,18 +652,17 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .gap(px(2.))
-                                    // ── ACCESOS DIRECTOS ───────────────────────────────────────
+                                    .gap(px(1.5))
+                                    // ── ACCOUNT ────────────────────────────────────────────────
+                                    .child(section_hdr(
+                                        crate::i18n::tr(ui_language, "ACCOUNT", "CUENTA"),
+                                        true,
+                                    ))
                                     .child(menu_item(
                                         "opt-accounts",
                                         Some(ActiveModal::Accounts),
                                         LucideIconName::LogIn,
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Accounts (Claude, Codex, AGY)",
-                                            "Cuentas (Claude, Codex, AGY)",
-                                        )
-                                        .into(),
+                                        crate::i18n::tr(ui_language, "AI Accounts", "Cuentas de IA").into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
@@ -679,14 +690,51 @@ impl AgentCockpitApp {
                                         }),
                                     ))
                                     .child(menu_item(
+                                        "opt-remote-qr",
+                                        Some(ActiveModal::RemotePairing),
+                                        LucideIconName::Monitor,
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Devices & mobile QR",
+                                            "Equipos y QR móvil",
+                                        )
+                                        .into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_eq.update(cx, |this, cx| {
+                                                this.open_equipos(remote_view::EquiposTab::Local, cx);
+                                            });
+                                        }),
+                                    ))
+                                    // ── AI & TOOLS ─────────────────────────────────────────────
+                                    .child(section_hdr(
+                                        crate::i18n::tr(ui_language, "AI & TOOLS", "IA Y HERRAMIENTAS"),
+                                        false,
+                                    ))
+                                    .child(menu_item(
+                                        "opt-assistant-bot",
+                                        Some(ActiveModal::AssistantBot),
+                                        LucideIconName::Bot,
+                                        crate::i18n::tr(ui_language, "Personal Assistant", "Asistente Personal").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_bot.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::AssistantBot);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
                                         "opt-bridges",
                                         Some(ActiveModal::Bridges),
                                         LucideIconName::Plug,
-                                        crate::i18n::tr(ui_language, "MCP & PC bridges", "Puentes MCP y PC").into(),
+                                        crate::i18n::tr(ui_language, "Connections & MCP", "Conexiones y MCP").into(),
                                         if bridges_on > 0 {
                                             format!("{bridges_on} ON")
                                         } else {
-                                            "OFF".into()
+                                            "".into()
                                         },
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
@@ -695,6 +743,85 @@ impl AgentCockpitApp {
                                                 cx.notify();
                                             });
                                         }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-skills",
+                                        Some(ActiveModal::Skills),
+                                        LucideIconName::Sparkles,
+                                        crate::i18n::tr(ui_language, "Skills & commands", "Skills y comandos").into(),
+                                        if skills_count > 0 {
+                                            format!("{skills_count}")
+                                        } else {
+                                            "".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_sk.update(cx, |this, cx| {
+                                                this.skills = skills::discover_skills(&this.working_dir);
+                                                this.active_modal = Some(ActiveModal::Skills);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-models",
+                                        Some(ActiveModal::Models),
+                                        LucideIconName::SlidersHorizontal,
+                                        crate::i18n::tr(ui_language, "Custom models", "Modelos personalizados").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_md.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Models);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-live-voice",
+                                        Some(ActiveModal::LiveVoice),
+                                        LucideIconName::Mic,
+                                        crate::i18n::tr(ui_language, "Live Voice", "Voz en Vivo").into(),
+                                        if live_voice_active { "ON".into() } else { "".into() },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_live_voice.update(cx, |this, cx| {
+                                                this.open_live_voice_modal(cx);
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-presets",
+                                        Some(ActiveModal::Presets),
+                                        LucideIconName::Sparkles,
+                                        crate::i18n::tr(ui_language, "Presets", "Presets").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_presets.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Presets);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-benchmarks",
+                                        Some(ActiveModal::Benchmarks),
+                                        LucideIconName::Zap,
+                                        crate::i18n::tr(ui_language, "Benchmarks", "Benchmarks").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_bench.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Benchmarks);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    // ── WORKSPACE ──────────────────────────────────────────────
+                                    .child(section_hdr(
+                                        crate::i18n::tr(ui_language, "WORKSPACE", "ESPACIO DE TRABAJO"),
+                                        false,
                                     ))
                                     .child(menu_item(
                                         "opt-projects",
@@ -714,703 +841,474 @@ impl AgentCockpitApp {
                                         }),
                                     ))
                                     .child(menu_item(
-                                        "opt-remote-qr",
-                                        Some(ActiveModal::RemotePairing),
-                                        LucideIconName::Monitor,
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Devices & phone QR",
-                                            "Equipos y QR para teléfono",
-                                        )
-                                        .into(),
-                                        "".into(),
+                                        "opt-todos",
+                                        Some(ActiveModal::TodoList),
+                                        LucideIconName::Check,
+                                        crate::i18n::tr(ui_language, "To-Do List", "Lista de tareas").into(),
+                                        if todo_pending_count > 0 {
+                                            format!("{todo_pending_count}")
+                                        } else {
+                                            "".into()
+                                        },
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
-                                            v_eq.update(cx, |this, cx| {
-                                                this.open_equipos(remote_view::EquiposTab::Local, cx);
+                                            v_todo.update(cx, |this, cx| {
+                                                this.todo_link_picker_for = None;
+                                                this.active_modal = Some(ActiveModal::TodoList);
+                                                cx.notify();
                                             });
                                         }),
                                     ))
-                                    // ── GRUPOS PLEGABLES (MODO SIMPLE Y DESARROLLADOR) ─────────
-                                    .child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
-                                    // Grupo 1: Sesión y ahorro (reemplaza la tuerca del composer)
+                                    .child(menu_item(
+                                        "opt-starred",
+                                        Some(ActiveModal::StarredOutputs),
+                                        LucideIconName::Sparkles,
+                                        crate::i18n::tr(ui_language, "Starred", "Favoritos").into(),
+                                        if starred_count > 0 {
+                                            format!("{starred_count}")
+                                        } else {
+                                            "".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_star.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::StarredOutputs);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-trash",
+                                        Some(ActiveModal::Trash),
+                                        LucideIconName::Delete,
+                                        crate::i18n::tr(ui_language, "Trash", "Papelera").into(),
+                                        if trash_count > 0 {
+                                            format!("{trash_count}")
+                                        } else {
+                                            "".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_trash.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Trash);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-import-chats",
+                                        Some(ActiveModal::ImportHistory),
+                                        LucideIconName::Clock,
+                                        crate::i18n::tr(ui_language, "Import chats", "Importar chats").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_imp.update(cx, |this, cx| this.open_import_history(cx));
+                                        }),
+                                    ))
+                                    .when(!simple_mode_now, |col| {
+                                        col.child(menu_item(
+                                            "opt-cmd-queue",
+                                            Some(ActiveModal::Commands),
+                                            LucideIconName::SquareTerminal,
+                                            crate::i18n::tr(ui_language, "Command queue", "Cola de comandos").into(),
+                                            "".into(),
+                                            true,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v_cmd.update(cx, |this, cx| {
+                                                    this.show_command_queue(cx);
+                                                });
+                                            }),
+                                        ))
+                                    })
+                                    // ── PREFERENCES ────────────────────────────────────────────
+                                    .child(section_hdr(
+                                        crate::i18n::tr(ui_language, "PREFERENCES", "PREFERENCIAS"),
+                                        false,
+                                    ))
                                     .child(group_header(
-                                                "grp-session-hdr",
-                                                "session",
-                                                LucideIconName::Flame,
-                                                crate::i18n::tr(ui_language, "Session & tokens", "Sesión y ahorro").into(),
-                                                if session_on_count > 0 {
-                                                    format!("{session_on_count} ON")
-                                                } else {
-                                                    String::new()
-                                                },
-                                                session_on_count > 0,
-                                            ))
-                                            .when(open_sec == Some("session"), |col| {
-                                                let peer_for_click = gm_peer_name.clone();
-                                                let gm_label = if game_mode_now && has_peer_now {
-                                                    format!(
-                                                        "{} · {gm_peer_name}",
-                                                        crate::i18n::tr(ui_language, "Game Mode", "Modo Juego")
-                                                    )
-                                                } else {
-                                                    crate::i18n::tr(
-                                                        ui_language,
-                                                        "Game Mode (offload)",
-                                                        "Modo Juego (offload)",
-                                                    )
-                                                    .to_string()
-                                                };
-                                                let gm_badge = if has_peer_now {
-                                                    if game_mode_now { "ON".to_string() } else { "OFF".to_string() }
-                                                } else {
-                                                    crate::i18n::tr(ui_language, "Pair", "Emparejar").to_string()
-                                                };
-                                                col.child(
-                                                    inset_group_box()
-                                                        .child(menu_item(
-                                                            "opt-caveman",
-                                                            None,
-                                                            LucideIconName::Flame,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Caveman Mode (token saver)",
-                                                                "Modo Caveman (ahorro tokens)",
-                                                            )
-                                                            .into(),
-                                                            if caveman_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_cav.update(cx, |this, cx| {
-                                                                    this.caveman_mode = !this.caveman_mode;
-                                                                    this.save_workspace_snapshot();
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-lean-mcp",
-                                                            None,
-                                                            LucideIconName::Zap,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Lean MCP (Cockpit only)",
-                                                                "MCP ligero (solo Cockpit)",
-                                                            )
-                                                            .into(),
-                                                            if lean_mcp_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_lean.update(cx, |this, cx| {
-                                                                    this.lean_mcp = !this.lean_mcp;
-                                                                    this.save_workspace_snapshot();
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-worktree",
-                                                            None,
-                                                            LucideIconName::FolderOpen,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Isolate next chat (Worktree)",
-                                                                "Aislar próximo chat (Worktree)",
-                                                            )
-                                                            .into(),
-                                                            if wt_isolate_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_wt.update(cx, |this, cx| {
-                                                                    this.isolate_next_chat_worktree = !this.isolate_next_chat_worktree;
-                                                                    this.save_workspace_snapshot();
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-game-mode",
-                                                            if has_peer_now {
-                                                                None
-                                                            } else {
-                                                                Some(ActiveModal::RemotePairing)
-                                                            },
-                                                            LucideIconName::SlidersHorizontal,
-                                                            gm_label,
-                                                            gm_badge,
-                                                            !has_peer_now,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_gm.update(cx, |this, cx| {
-                                                                    if this.peers.peers.is_empty() {
-                                                                        this.open_equipos(remote_view::EquiposTab::Add, cx);
-                                                                        this.prompt_opt_notice = Some(
-                                                                            crate::i18n::t(
-                                                                                "Pair another device in Devices to enable Game Mode.",
-                                                                                "Empareja otro equipo en Equipos para activar Modo Juego.",
-                                                                            )
-                                                                            .into(),
-                                                                        );
-                                                                    } else {
-                                                                        this.game_mode = !this.game_mode;
-                                                                        let _ = orchestrator_runtime::offload::set_game_mode(this.game_mode);
-                                                                        this.save_workspace_snapshot();
-                                                                        this.prompt_opt_notice = Some(if this.game_mode {
-                                                                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                                                                format!("Game Mode ON: prompts run on {peer_for_click}.")
-                                                                            } else {
-                                                                                format!("Modo Juego ACTIVADO: prompts corren en {peer_for_click}.")
-                                                                            }
-                                                                        } else {
-                                                                            crate::i18n::t(
-                                                                                "Game Mode off: prompts run on this device.",
-                                                                                "Modo Juego desactivado: prompts corren en este equipo.",
-                                                                            )
-                                                                            .into()
-                                                                        });
-                                                                    }
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .when(is_claude_now, |box_c| {
-                                                            box_c.child(menu_item(
-                                                                "opt-claude-chrome",
-                                                                None,
-                                                                LucideIconName::Eye,
-                                                                crate::i18n::tr(
-                                                                    ui_language,
-                                                                    "Chrome browser (Claude)",
-                                                                    "Navegador Chrome (Claude)",
-                                                                )
-                                                                .into(),
-                                                                if browser_now { "ON".into() } else { "OFF".into() },
-                                                                false,
-                                                                std::rc::Rc::new(move |_, cx| {
-                                                                    v_browser.update(cx, |this, cx| {
-                                                                        this.browser = !this.browser;
-                                                                        this.save_workspace_snapshot();
-                                                                        cx.notify();
-                                                                    });
-                                                                }),
-                                                            ))
-                                                        })
-                                                        .child(menu_item(
-                                                            "opt-compact-now",
-                                                            None,
-                                                            LucideIconName::Minimize2,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Compact history now",
-                                                                "Compactar historial ahora",
-                                                            )
-                                                            .into(),
-                                                            "/compact".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_compact.update(cx, |this, cx| {
-                                                                    this.request_compaction(cx);
-                                                                });
-                                                            }),
-                                                        )),
-                                                )
-                                            })
-                                            // Grupo 2: Herramientas y proyecto
-                                            .child(group_header(
-                                                "grp-tools-hdr",
-                                                "tools",
-                                                LucideIconName::Sparkles,
-                                                crate::i18n::tr(ui_language, "Tools & workspace", "Herramientas y proyecto").into(),
-                                                if skills_count > 0 {
-                                                    format!("{skills_count}")
-                                                } else {
-                                                    String::new()
-                                                },
-                                                false,
-                                            ))
-                                            .when(open_sec == Some("tools"), |col| {
-                                                let self_repo_for_menu = self_repo.clone();
-                                                col.child(
-                                                    inset_group_box()
-                                                        .child(menu_item(
-                                                            "opt-skills",
-                                                            Some(ActiveModal::Skills),
-                                                            LucideIconName::Sparkles,
-                                                            crate::i18n::tr(ui_language, "Skills (/commands)", "Skills (/comandos)").into(),
-                                                            format!("{skills_count}"),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_sk.update(cx, |this, cx| {
-                                                                    this.skills = skills::discover_skills(&this.working_dir);
-                                                                    this.active_modal = Some(ActiveModal::Skills);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-models",
-                                                            Some(ActiveModal::Models),
-                                                            LucideIconName::SlidersHorizontal,
-                                                            crate::i18n::tr(ui_language, "Custom models", "Modelos personalizados").into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_md.update(cx, |this, cx| {
-                                                                    this.active_modal = Some(ActiveModal::Models);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-benchmarks",
-                                                            Some(ActiveModal::Benchmarks),
-                                                            LucideIconName::Sparkles,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Benchmarks & comparison",
-                                                                "Benchmarks y comparativa",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_bench.update(cx, |this, cx| {
-                                                                    this.active_modal = Some(ActiveModal::Benchmarks);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-live-voice",
-                                                            Some(ActiveModal::LiveVoice),
-                                                            LucideIconName::Mic,
-                                                            crate::i18n::tr(ui_language, "Live Voice (Gemini Live)", "Voz en Vivo (Gemini Live)").into(),
-                                                            if live_voice_active { "ON".into() } else { "BYOK".into() },
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_live_voice.update(cx, |this, cx| {
-                                                                    this.open_live_voice_modal(cx);
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-assistant-bot",
-                                                            Some(ActiveModal::AssistantBot),
-                                                            LucideIconName::Bot,
-                                                            crate::i18n::tr(ui_language, "Personal Assistant", "Asistente Personal").into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_bot.update(cx, |this, cx| {
-                                                                    this.active_modal = Some(ActiveModal::AssistantBot);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-presets",
-                                                            Some(ActiveModal::Presets),
-                                                            LucideIconName::Sparkles,
-                                                            crate::i18n::tr(ui_language, "1-Click Presets", "Presets 1-clic").into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_presets.update(cx, |this, cx| {
-                                                                    this.active_modal = Some(ActiveModal::Presets);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-import-chats",
-                                                            Some(ActiveModal::ImportHistory),
-                                                            LucideIconName::Clock,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Import existing chats",
-                                                                "Traer chats existentes",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_imp.update(cx, |this, cx| this.open_import_history(cx));
-                                                            }),
-                                                        ))
-                                                        .when(!simple_mode_now, |box_c| {
-                                                            box_c.child(menu_item(
-                                                                "opt-cmd-queue",
-                                                                Some(ActiveModal::Commands),
-                                                                LucideIconName::SquareTerminal,
-                                                                crate::i18n::tr(
-                                                                    ui_language,
-                                                                    "Command queue",
-                                                                    "Cola de comandos",
-                                                                )
-                                                                .into(),
-                                                                "".into(),
-                                                                true,
-                                                                std::rc::Rc::new(move |_, cx| {
-                                                                    v_cmd.update(cx, |this, cx| {
-                                                                        this.show_command_queue(cx);
-                                                                    });
-                                                                }),
-                                                            ))
-                                                        })
-                                                        .child(menu_item(
-                                                            "opt-workdir",
-                                                            None,
-                                                            LucideIconName::FolderOpen,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Change working folder",
-                                                                "Cambiar carpeta de trabajo",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_dir.update(cx, |this, cx| this.pick_working_dir(cx));
-                                                            }),
-                                                        ))
-                                                        .when_some(self_repo_for_menu, |box_c, repo| {
-                                                            box_c.child(menu_item(
-                                                                "opt-self-repo",
-                                                                None,
-                                                                LucideIconName::Wrench,
-                                                                crate::i18n::tr(
-                                                                    ui_language,
-                                                                    "Edit this app (Cockpit)",
-                                                                    "Editar esta app (Cockpit)",
-                                                                )
-                                                                .into(),
-                                                                if in_self_repo {
-                                                                    crate::i18n::tr(ui_language, "Active", "Activa").into()
-                                                                } else {
-                                                                    crate::i18n::tr(ui_language, "Open", "Abrir").into()
-                                                                },
-                                                                true,
-                                                                std::rc::Rc::new(move |_, cx| {
-                                                                    let target = repo.clone();
-                                                                    v_self_dir.update(cx, |this, cx| {
-                                                                        this.ensure_project_open(&target);
-                                                                        this.working_dir = target.clone();
-                                                                        if let Some(t) = this.active_thread_mut() {
-                                                                            let old_dir = t.working_dir.clone();
-                                                                            let tid_s = t.id.to_string();
-                                                                            if old_dir != target {
-                                                                                let _ = orchestrator_runtime::long_run::move_run(&old_dir, &target, &tid_s);
-                                                                            }
-                                                                            t.working_dir = target;
-                                                                        }
-                                                                        this.refresh_workspace_entries(cx);
-                                                                        this.save_workspace_snapshot();
-                                                                        cx.notify();
-                                                                    });
-                                                                }),
-                                                            ))
-                                                        }),
-                                                )
-                                            })
-                                            // Grupo 3: Sistema y preferencias
-                                            .child(group_header(
-                                                "grp-system-hdr",
-                                                "system",
-                                                LucideIconName::Wrench,
-                                                crate::i18n::tr(ui_language, "System & preferences", "Sistema y preferencias").into(),
-                                                if vpn_app_on {
-                                                    "VPN".into()
-                                                } else if bug_count > 0 {
-                                                    format!("{bug_count}")
-                                                } else {
-                                                    String::new()
-                                                },
-                                                vpn_app_on,
-                                            ))
-                                            .when(open_sec == Some("system"), |col| {
-                                                col.child(
-                                                    inset_group_box()
-                                                        .child(menu_item(
-                                                            "opt-simple-mode",
-                                                            None,
-                                                            LucideIconName::Sparkles,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Simple mode (hide terminal)",
-                                                                "Modo simple (ocultar terminal)",
-                                                            )
-                                                            .into(),
-                                                            if simple_mode_now { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_simple.update(cx, |this, cx| {
-                                                                    this.set_simple_mode(!this.simple_mode, cx);
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-enter-behavior",
-                                                            None,
-                                                            LucideIconName::Send,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Press Enter to…",
-                                                                "Al pulsar Enter…",
-                                                            )
-                                                            .into(),
-                                                            if enter_newline_now {
-                                                                if cfg!(target_os = "macos") {
-                                                                    "⌘↵".into()
-                                                                } else {
-                                                                    "Ctrl+↵".into()
-                                                                }
-                                                            } else {
-                                                                crate::i18n::tr(ui_language, "Send", "Enviar").into()
-                                                            },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_enter.update(cx, |this, cx| {
-                                                                    this.set_enter_starts_new_line(
-                                                                        !this.enter_starts_new_line,
-                                                                        cx,
-                                                                    );
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-onboarding",
-                                                            Some(ActiveModal::Onboarding),
-                                                            LucideIconName::SlidersHorizontal,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Setup wizard (connect AI)",
-                                                                "Asistente inicial (conectar IA)",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_onboard.update(cx, |this, cx| {
-                                                                    this.onboarding_notice = None;
-                                                                    this.active_modal = Some(ActiveModal::Onboarding);
-                                                                    this.refresh_all_accounts_telemetry(cx);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-vpn",
-                                                            None,
-                                                            if vpn_app_on {
-                                                                LucideIconName::ShieldCheck
-                                                            } else {
-                                                                LucideIconName::ShieldOff
-                                                            },
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Proton VPN App-Only",
-                                                                "Proton VPN Solo App",
-                                                            )
-                                                            .into(),
-                                                            if vpn_app_on { "ON".into() } else { "OFF".into() },
-                                                            false,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_vpn.update(cx, |this, _| {
-                                                                    if vpn_app_on {
-                                                                        this.orchestrator.vpn_disconnect();
-                                                                    } else {
-                                                                        this.orchestrator.vpn_connect(None);
-                                                                    }
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-bug-report",
-                                                            Some(ActiveModal::BugReport),
-                                                            LucideIconName::Bug,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Technical errors",
-                                                                "Errores técnicos",
-                                                            )
-                                                            .into(),
-                                                            format!("{bug_count}"),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_bug.update(cx, |this, cx| {
-                                                                    this.open_bug_detector(cx);
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-whats-new",
-                                                            Some(ActiveModal::WhatsNew),
-                                                            LucideIconName::Sparkles,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "What's new",
-                                                                "Novedades",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_news.update(cx, |this, cx| {
-                                                                    this.active_modal = Some(ActiveModal::WhatsNew);
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .child(menu_item(
-                                                            "opt-help",
-                                                            None,
-                                                            LucideIconName::Wrench,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Cockpit help",
-                                                                "Ayuda de Cockpit",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_help.update(cx, |this, cx| {
-                                                                    this.command_result(orchestrator_runtime::slash::help(), cx);
-                                                                });
-                                                            }),
-                                                        ))
-                                                        .when(has_threads, |box_c| {
-                                                            box_c.child(menu_item(
-                                                                "opt-clear-threads",
-                                                                None,
-                                                                LucideIconName::Delete,
-                                                                crate::i18n::tr(
-                                                                    ui_language,
-                                                                    "Clear all chats",
-                                                                    "Borrar todos los chats",
-                                                                )
-                                                                .into(),
-                                                                "".into(),
-                                                                true,
-                                                                std::rc::Rc::new(move |_, cx| {
-                                                                    v_clr.update(cx, |this, cx| this.clear_all_threads(cx));
-                                                                }),
-                                                            ))
-                                                        }),
-                                                )
-                                            })
-                                    // Grupo 4: Listas y archivos (To-Do, Favoritos, Papelera, Triage)
-                                    .child(group_header(
-                                        "grp-lists-hdr",
-                                        "lists",
-                                        LucideIconName::List,
-                                        crate::i18n::tr(ui_language, "Lists & archive", "Listas y archivo").into(),
-                                        if lists_badge_count > 0 {
-                                            format!("{lists_badge_count}")
+                                        "grp-toggles-hdr",
+                                        "toggles",
+                                        LucideIconName::SlidersHorizontal,
+                                        crate::i18n::tr(ui_language, "Quick toggles", "Ajustes rápidos").into(),
+                                        if toggles_on_count > 0 {
+                                            format!("{toggles_on_count} ON")
                                         } else {
                                             String::new()
                                         },
-                                        false,
+                                        toggles_on_count > 0,
                                     ))
-                                    .when(open_sec == Some("lists"), |col| {
+                                    .when(open_sec == Some("toggles"), |col| {
+                                        let peer_for_click = gm_peer_name.clone();
+                                        let gm_label = if game_mode_now && has_peer_now {
+                                            format!(
+                                                "{} · {gm_peer_name}",
+                                                crate::i18n::tr(ui_language, "Game Mode", "Modo Juego")
+                                            )
+                                        } else {
+                                            crate::i18n::tr(ui_language, "Game Mode", "Modo Juego").to_string()
+                                        };
+                                        let gm_badge = if has_peer_now {
+                                            if game_mode_now { "ON".to_string() } else { "OFF".to_string() }
+                                        } else {
+                                            crate::i18n::tr(ui_language, "Pair", "Emparejar").to_string()
+                                        };
                                         col.child(
                                             inset_group_box()
                                                 .child(menu_item(
-                                                    "opt-todos",
-                                                    Some(ActiveModal::TodoList),
-                                                    LucideIconName::Check,
-                                                    crate::i18n::tr(ui_language, "To-Do List", "Lista de tareas").into(),
-                                                    if todo_pending_count > 0 {
-                                                        format!("{todo_pending_count}")
-                                                    } else {
-                                                        "".into()
-                                                    },
-                                                    true,
-                                                    std::rc::Rc::new(move |_, cx| {
-                                                        v_todo.update(cx, |this, cx| {
-                                                            this.todo_link_picker_for = None;
-                                                            this.active_modal = Some(ActiveModal::TodoList);
-                                                            cx.notify();
-                                                        });
-                                                    }),
-                                                ))
-                                                .child(menu_item(
-                                                    "opt-starred",
-                                                    Some(ActiveModal::StarredOutputs),
+                                                    "opt-simple-mode",
+                                                    None,
                                                     LucideIconName::Sparkles,
-                                                    crate::i18n::tr(ui_language, "Starred outputs", "Favoritos").into(),
-                                                    if starred_count > 0 {
-                                                        format!("{starred_count}")
-                                                    } else {
-                                                        "".into()
-                                                    },
-                                                    true,
+                                                    crate::i18n::tr(ui_language, "Simple mode", "Modo simple").into(),
+                                                    if simple_mode_now { "ON".into() } else { "OFF".into() },
+                                                    false,
                                                     std::rc::Rc::new(move |_, cx| {
-                                                        v_star.update(cx, |this, cx| {
-                                                            this.active_modal = Some(ActiveModal::StarredOutputs);
+                                                        v_simple.update(cx, |this, cx| {
+                                                            this.set_simple_mode(!this.simple_mode, cx);
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-enter-behavior",
+                                                    None,
+                                                    LucideIconName::Send,
+                                                    crate::i18n::tr(ui_language, "Enter key", "Tecla Enter").into(),
+                                                    if enter_newline_now {
+                                                        if cfg!(target_os = "macos") {
+                                                            "⌘↵".into()
+                                                        } else {
+                                                            "Ctrl+↵".into()
+                                                        }
+                                                    } else {
+                                                        crate::i18n::tr(ui_language, "Send", "Enviar").into()
+                                                    },
+                                                    false,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_enter.update(cx, |this, cx| {
+                                                            this.set_enter_starts_new_line(
+                                                                !this.enter_starts_new_line,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-caveman",
+                                                    None,
+                                                    LucideIconName::Flame,
+                                                    crate::i18n::tr(ui_language, "Caveman mode", "Modo Caveman").into(),
+                                                    if caveman_now { "ON".into() } else { "OFF".into() },
+                                                    false,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_cav.update(cx, |this, cx| {
+                                                            this.caveman_mode = !this.caveman_mode;
+                                                            this.save_workspace_snapshot();
                                                             cx.notify();
                                                         });
                                                     }),
                                                 ))
                                                 .child(menu_item(
-                                                    "opt-trash",
-                                                    Some(ActiveModal::Trash),
-                                                    LucideIconName::Delete,
-                                                    crate::i18n::tr(ui_language, "Trash", "Papelera").into(),
-                                                    if trash_count > 0 {
-                                                        format!("{trash_count}")
-                                                    } else {
-                                                        "".into()
-                                                    },
-                                                    true,
+                                                    "opt-lean-mcp",
+                                                    None,
+                                                    LucideIconName::Zap,
+                                                    crate::i18n::tr(ui_language, "Lean MCP", "MCP ligero").into(),
+                                                    if lean_mcp_now { "ON".into() } else { "OFF".into() },
+                                                    false,
                                                     std::rc::Rc::new(move |_, cx| {
-                                                        v_trash.update(cx, |this, cx| {
-                                                            this.active_modal = Some(ActiveModal::Trash);
+                                                        v_lean.update(cx, |this, cx| {
+                                                            this.lean_mcp = !this.lean_mcp;
+                                                            this.save_workspace_snapshot();
                                                             cx.notify();
                                                         });
                                                     }),
                                                 ))
                                                 .child(menu_item(
-                                                    "opt-triage",
-                                                    Some(ActiveModal::TriageInbox),
-                                                    LucideIconName::List,
-                                                    crate::i18n::tr(ui_language, "Triage inbox", "Bandeja Triage").into(),
-                                                    "".into(),
-                                                    true,
+                                                    "opt-worktree",
+                                                    None,
+                                                    LucideIconName::FolderOpen,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Isolate next chat",
+                                                        "Aislar próximo chat",
+                                                    )
+                                                    .into(),
+                                                    if wt_isolate_now { "ON".into() } else { "OFF".into() },
+                                                    false,
                                                     std::rc::Rc::new(move |_, cx| {
-                                                        v_triage.update(cx, |this, cx| {
-                                                            this.active_modal = Some(ActiveModal::TriageInbox);
+                                                        v_wt.update(cx, |this, cx| {
+                                                            this.isolate_next_chat_worktree =
+                                                                !this.isolate_next_chat_worktree;
+                                                            this.save_workspace_snapshot();
                                                             cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-game-mode",
+                                                    if has_peer_now {
+                                                        None
+                                                    } else {
+                                                        Some(ActiveModal::RemotePairing)
+                                                    },
+                                                    LucideIconName::Monitor,
+                                                    gm_label,
+                                                    gm_badge,
+                                                    !has_peer_now,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_gm.update(cx, |this, cx| {
+                                                            if this.peers.peers.is_empty() {
+                                                                this.open_equipos(remote_view::EquiposTab::Add, cx);
+                                                                this.prompt_opt_notice = Some(
+                                                                    crate::i18n::t(
+                                                                        "Pair another device in Devices to enable Game Mode.",
+                                                                        "Empareja otro equipo en Equipos para activar Modo Juego.",
+                                                                    )
+                                                                    .into(),
+                                                                );
+                                                            } else {
+                                                                this.game_mode = !this.game_mode;
+                                                                let _ = orchestrator_runtime::offload::set_game_mode(
+                                                                    this.game_mode,
+                                                                );
+                                                                this.save_workspace_snapshot();
+                                                                this.prompt_opt_notice = Some(if this.game_mode {
+                                                                    if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                        format!("Game Mode ON: prompts run on {peer_for_click}.")
+                                                                    } else {
+                                                                        format!("Modo Juego ACTIVADO: prompts corren en {peer_for_click}.")
+                                                                    }
+                                                                } else {
+                                                                    crate::i18n::t(
+                                                                        "Game Mode off: prompts run on this device.",
+                                                                        "Modo Juego desactivado: prompts corren en este equipo.",
+                                                                    )
+                                                                    .into()
+                                                                });
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                                .when(is_claude_now, |box_c| {
+                                                    box_c.child(menu_item(
+                                                        "opt-claude-chrome",
+                                                        None,
+                                                        LucideIconName::Eye,
+                                                        crate::i18n::tr(
+                                                            ui_language,
+                                                            "Chrome (Claude)",
+                                                            "Chrome (Claude)",
+                                                        )
+                                                        .into(),
+                                                        if browser_now { "ON".into() } else { "OFF".into() },
+                                                        false,
+                                                        std::rc::Rc::new(move |_, cx| {
+                                                            v_browser.update(cx, |this, cx| {
+                                                                this.browser = !this.browser;
+                                                                this.save_workspace_snapshot();
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                    ))
+                                                })
+                                                .child(menu_item(
+                                                    "opt-vpn",
+                                                    None,
+                                                    if vpn_app_on {
+                                                        LucideIconName::ShieldCheck
+                                                    } else {
+                                                        LucideIconName::ShieldOff
+                                                    },
+                                                    crate::i18n::tr(ui_language, "Proton VPN", "Proton VPN").into(),
+                                                    if vpn_app_on { "ON".into() } else { "OFF".into() },
+                                                    false,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_vpn.update(cx, |this, _| {
+                                                            if vpn_app_on {
+                                                                this.orchestrator.vpn_disconnect();
+                                                            } else {
+                                                                this.orchestrator.vpn_connect(None);
+                                                            }
                                                         });
                                                     }),
                                                 )),
                                         )
                                     })
-                                    // ── SALIR ──────────────────────────────────────────────────
-                                    .child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
                                     .child(menu_item(
-                                        "opt-quit-app",
-                                        None,
-                                        LucideIconName::Close,
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Quit Cockpit completely",
-                                            "Salir completamente de Cockpit",
-                                        )
-                                        .into(),
-                                        crate::i18n::tr(ui_language, "Quit", "Cerrar").into(),
+                                        "opt-onboarding",
+                                        Some(ActiveModal::Onboarding),
+                                        LucideIconName::Sparkles,
+                                        crate::i18n::tr(ui_language, "Setup wizard", "Asistente inicial").into(),
+                                        "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
-                                            v_quit.update(cx, |this, cx| {
-                                                this.save_workspace_snapshot();
-                                                #[cfg(target_os = "windows")]
-                                                {
-                                                    crate::tray::remove_tray_icon();
-                                                    crate::tray::exit_completely();
-                                                }
-                                                cx.quit();
+                                            v_onboard.update(cx, |this, cx| {
+                                                this.onboarding_notice = None;
+                                                this.active_modal = Some(ActiveModal::Onboarding);
+                                                this.refresh_all_accounts_telemetry(cx);
+                                                cx.notify();
                                             });
                                         }),
-                                    )),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-whats-new",
+                                        Some(ActiveModal::WhatsNew),
+                                        LucideIconName::Sparkles,
+                                        crate::i18n::tr(ui_language, "What's new", "Novedades").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_news.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::WhatsNew);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-bug-report",
+                                        Some(ActiveModal::BugReport),
+                                        LucideIconName::Bug,
+                                        crate::i18n::tr(ui_language, "Error log", "Registro de errores").into(),
+                                        if bug_count > 0 {
+                                            format!("{bug_count}")
+                                        } else {
+                                            "".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_bug.update(cx, |this, cx| {
+                                                this.open_bug_detector(cx);
+                                            });
+                                        }),
+                                    ))
+                                    .child(group_header(
+                                        "grp-actions-hdr",
+                                        "actions",
+                                        LucideIconName::Wrench,
+                                        crate::i18n::tr(ui_language, "More actions", "Más acciones").into(),
+                                        String::new(),
+                                        false,
+                                    ))
+                                    .when(open_sec == Some("actions"), |col| {
+                                        let self_repo_for_menu = self_repo.clone();
+                                        col.child(
+                                            inset_group_box()
+                                                .child(menu_item(
+                                                    "opt-compact-now",
+                                                    None,
+                                                    LucideIconName::Minimize2,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Compact history",
+                                                        "Compactar historial",
+                                                    )
+                                                    .into(),
+                                                    "/compact".into(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_compact.update(cx, |this, cx| {
+                                                            this.request_compaction(cx);
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-workdir",
+                                                    None,
+                                                    LucideIconName::FolderOpen,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Change working folder",
+                                                        "Cambiar carpeta",
+                                                    )
+                                                    .into(),
+                                                    "".into(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_dir.update(cx, |this, cx| this.pick_working_dir(cx));
+                                                    }),
+                                                ))
+                                                .when_some(self_repo_for_menu, |box_c, repo| {
+                                                    box_c.child(menu_item(
+                                                        "opt-self-repo",
+                                                        None,
+                                                        LucideIconName::Wrench,
+                                                        crate::i18n::tr(
+                                                            ui_language,
+                                                            "Edit Cockpit",
+                                                            "Editar Cockpit",
+                                                        )
+                                                        .into(),
+                                                        if in_self_repo {
+                                                            crate::i18n::tr(ui_language, "Active", "Activa").into()
+                                                        } else {
+                                                            crate::i18n::tr(ui_language, "Open", "Abrir").into()
+                                                        },
+                                                        true,
+                                                        std::rc::Rc::new(move |_, cx| {
+                                                            let target = repo.clone();
+                                                            v_self_dir.update(cx, |this, cx| {
+                                                                this.ensure_project_open(&target);
+                                                                this.working_dir = target.clone();
+                                                                if let Some(t) = this.active_thread_mut() {
+                                                                    let old_dir = t.working_dir.clone();
+                                                                    let tid_s = t.id.to_string();
+                                                                    if old_dir != target {
+                                                                        let _ = orchestrator_runtime::long_run::move_run(
+                                                                            &old_dir, &target, &tid_s,
+                                                                        );
+                                                                    }
+                                                                    t.working_dir = target;
+                                                                }
+                                                                this.refresh_workspace_entries(cx);
+                                                                this.save_workspace_snapshot();
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                    ))
+                                                })
+                                                .child(menu_item(
+                                                    "opt-help",
+                                                    None,
+                                                    LucideIconName::Wrench,
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Help & shortcuts",
+                                                        "Ayuda y atajos",
+                                                    )
+                                                    .into(),
+                                                    "".into(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_help.update(cx, |this, cx| {
+                                                            this.command_result(
+                                                                orchestrator_runtime::slash::help(),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                ))
+                                                .when(has_threads, |box_c| {
+                                                    box_c.child(menu_item(
+                                                        "opt-clear-threads",
+                                                        None,
+                                                        LucideIconName::Delete,
+                                                        crate::i18n::tr(
+                                                            ui_language,
+                                                            "Clear all chats",
+                                                            "Borrar todos los chats",
+                                                        )
+                                                        .into(),
+                                                        "".into(),
+                                                        true,
+                                                        std::rc::Rc::new(move |_, cx| {
+                                                            v_clr.update(cx, |this, cx| {
+                                                                this.clear_all_threads(cx)
+                                                            });
+                                                        }),
+                                                    ))
+                                                }),
+                                        )
+                                    }),
                             ),
                     )
                     .child(

@@ -752,130 +752,16 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let tab = self.preview_tab;
-        let native_ok = NativeBrowserHost::is_supported();
+        let tab = if NativeBrowserHost::is_supported() {
+            PreviewTab::NativeBrowser
+        } else {
+            PreviewTab::ChromeCdp
+        };
 
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(36.))
-                    .flex_shrink_0()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(pal.hairline)
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .when(native_ok, |row| {
-                                row.child(
-                                    Button::new("preview-tab-native")
-                                        .xsmall()
-                                        .map(|b| {
-                                            if tab == PreviewTab::NativeBrowser {
-                                                b.primary()
-                                            } else {
-                                                b.ghost()
-                                            }
-                                        })
-                                        .label(crate::i18n::t("Browser", "Navegador"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.preview_tab = PreviewTab::NativeBrowser;
-                                            this.stop_cdp_session();
-                                            this.native_browser.retry_initial_tab();
-                                            this.start_native_browser_poll(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("preview-tab-local")
-                                    .xsmall()
-                                    .map(|b| {
-                                        if tab == PreviewTab::LocalApps {
-                                            b.primary()
-                                        } else {
-                                            b.ghost()
-                                        }
-                                    })
-                                    .label("Local / Apps")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.preview_tab = PreviewTab::LocalApps;
-                                        this.native_browser.hide_all();
-                                        this.stop_cdp_session();
-                                        this.refresh_preview_targets(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("preview-tab-cdp")
-                                    .xsmall()
-                                    .map(|b| {
-                                        if tab == PreviewTab::ChromeCdp {
-                                            b.primary()
-                                        } else {
-                                            b.ghost()
-                                        }
-                                    })
-                                    .label(if cfg!(target_os = "linux") {
-                                        crate::i18n::t("Browser", "Navegador")
-                                    } else {
-                                        "Chrome CDP"
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.preview_tab = PreviewTab::ChromeCdp;
-                                        this.native_browser.hide_all();
-                                        this.refresh_cdp_pages(cfg!(target_os = "linux"), cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .when(tab != PreviewTab::NativeBrowser, |row| {
-                                row.child(
-                                    Button::new("preview-refresh-btn")
-                                        .xsmall()
-                                        .ghost()
-                                        .label(if self.preview_busy {
-                                            "…"
-                                        } else {
-                                            crate::i18n::t("Refresh", "Refrescar")
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            match this.preview_tab {
-                                                PreviewTab::ChromeCdp => {
-                                                    this.refresh_cdp_pages(false, cx);
-                                                }
-                                                PreviewTab::LocalApps => {
-                                                    this.refresh_preview_targets(cx);
-                                                }
-                                                PreviewTab::NativeBrowser => {
-                                                    this.native_browser.reload();
-                                                }
-                                            }
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("preview-close-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Close)
-                                    .tooltip(crate::i18n::t("Close built-in browser", "Cerrar navegador interno"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_preview_panel(cx);
-                                    })),
-                            ),
-                    ),
-            )
             .when_some(self.preview_notice.clone(), |col, note| {
                 col.child(
                     div()
@@ -1027,30 +913,49 @@ impl AgentCockpitApp {
             .pt_1p5()
             .pb_2p5()
             .gap_1p5()
-            // Single-row minimalist tab strip (never wraps onto two lines)
-            .when(!tab_pills.is_empty(), |col| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .h(px(26.))
-                        .items_center()
-                        .gap_1()
-                        .overflow_hidden()
-                        .children(tab_pills)
-                        .child(
-                            Button::new("nb-new-tab-btn")
-                                .xsmall()
-                                .ghost()
-                                .icon(LucideIconName::Plus)
-                                .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.native_browser
-                                        .queue_new_tab(DEFAULT_HOME_URL.to_owned());
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
+            // Single-row minimalist tab strip + close button (never wraps onto two lines)
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(28.))
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .overflow_hidden()
+                            .children(tab_pills)
+                            .child(
+                                Button::new("nb-new-tab-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Plus)
+                                    .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.native_browser
+                                            .queue_new_tab(DEFAULT_HOME_URL.to_owned());
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Button::new("preview-close-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(LucideIconName::Close)
+                            .tooltip(crate::i18n::t(
+                                "Close built-in browser",
+                                "Cerrar navegador interno",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_preview_panel(cx);
+                            })),
+                    ),
+            )
             .child(
                 // Minimalist Cockpit omnibox bar (← → ↻ pill URL bar · DevTools · External)
                 h_flex()
@@ -1469,6 +1374,19 @@ impl AgentCockpitApp {
                                             let _ = orchestrator_runtime::live_preview::focus_desktop_window("Chrome");
                                             this.close_preview_panel(cx);
                                         }
+                                    })),
+                            )
+                            .child(
+                                Button::new("cdp-close-preview-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Close)
+                                    .tooltip(crate::i18n::t(
+                                        "Close built-in browser",
+                                        "Cerrar navegador interno",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_preview_panel(cx);
                                     })),
                             ),
                     ),

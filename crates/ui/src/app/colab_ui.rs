@@ -1103,27 +1103,60 @@ impl AgentCockpitApp {
                         )
                     }),
             )
-            // ── Aviso vivo o último error ──
-            .when_some(
-                self.colab_notice
-                    .clone()
-                    .or_else(|| snap.state.last_error.clone()),
-                |col, notice| {
-                    col.child(
-                        div()
-                            .w_full()
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded(crate::theme::radius::control())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .text_size(px(11.))
-                            .text_color(fg)
-                            .child(notice),
+            // ── Aviso vivo limpio (solo acciones activas de esta sesión; nunca errores crudos persistidos) ──
+            .when_some(self.colab_notice.clone(), |col, raw_notice| {
+                let low = raw_notice.to_ascii_lowercase();
+                let clean_notice = if low.contains("http 503")
+                    || low.contains("colab new")
+                    || low.contains("while allocating")
+                {
+                    crate::i18n::t(
+                        "Google Colab GPU is temporarily unavailable. Try again in a moment or pick another GPU size.",
+                        "La GPU de Google Colab no está disponible en este momento. Intenta de nuevo en unos minutos o elige otro tamaño.",
                     )
-                },
-            )
+                    .to_string()
+                } else {
+                    raw_notice
+                };
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .px_2p5()
+                        .py_1p5()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .rounded(crate::theme::radius::control())
+                        .bg(tile_bg)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.))
+                                .text_color(fg)
+                                .child(clean_notice),
+                        )
+                        .child(
+                            div()
+                                .id("colab-notice-dismiss")
+                                .flex_shrink_0()
+                                .size(px(18.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(row_hover))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.colab_notice = None;
+                                    cx.notify();
+                                }))
+                                .child(Icon::new(LucideIconName::Close).size(px(10.)).text_color(muted)),
+                        ),
+                )
+            })
             // ── Guía explicativa clara ("¿Cómo funciona?") ──
             .when(show_guide, |col| {
                 col.child(
