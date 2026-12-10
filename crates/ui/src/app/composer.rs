@@ -406,7 +406,6 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .px_0p5()
                     .pb_0p5()
-                    .when(!self.draft_was_empty, |d| d.pr_8())
                     .child(
                         Textarea::new(&self.prompt_input).appearance(false).on_paste({
                             let view = cx.weak_entity();
@@ -592,16 +591,7 @@ impl AgentCockpitApp {
                                     ),
                             )
                         },
-                    )
-                    .when(!self.draft_was_empty || self.structuring_prompt_ai, |box_div| {
-                        box_div.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .child(self.render_prompt_structure_popover(cx)),
-                        )
-                    }),
+                    ),
             )
             .child(
                 h_flex()

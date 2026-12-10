@@ -858,8 +858,6 @@ impl AgentCockpitApp {
             turn_verify_auto_retries: HashMap::new(),
             expanded_user_turns: HashSet::new(),
             expanded_subagent_stacks: HashSet::new(),
-            structuring_prompt_ai: false,
-            prompt_opt_seq: 0,
             prompt_opt_notice: None,
             delegated: Vec::new(),
             agent_timers: orchestrator_runtime::timers::list_timers(None),

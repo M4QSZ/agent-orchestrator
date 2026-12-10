@@ -200,8 +200,6 @@ pub struct AgentCockpitApp {
     pub(in crate::app) turn_verify_auto_retries: HashMap<ThreadId, u8>,
     pub(in crate::app) expanded_user_turns: HashSet<usize>,
     pub(in crate::app) expanded_subagent_stacks: HashSet<usize>,
-    pub(in crate::app) structuring_prompt_ai: bool,
-    pub(in crate::app) prompt_opt_seq: u64,
     pub(in crate::app) prompt_opt_notice: Option<String>,
     pub(in crate::app) delegated: Vec<orchestrator_runtime::coordination::ActiveSession>,
     pub(in crate::app) agent_timers: Vec<orchestrator_runtime::timers::AgentTimer>,

@@ -452,7 +452,10 @@ impl AgentCockpitApp {
 
     /// Calcula una sugerencia inline ultra-rápida (`<0.5ms`, `$0`) para completar con `Tab`:
     /// 1) argumentos de comandos `/slash`, 2) archivos/rutas del proyecto en mitad de frase,
-    /// 3) continuación desde historial reciente del usuario (insensible a mayúsculas y tildes).
+    /// Sugerencia inline (ghost text) contextual al chat activo y a la última respuesta:
+    /// 1) argumentos de comandos `/slash`,
+    /// 2) archivos modificados/analizados del hilo, símbolos en backticks de la última respuesta o rutas del workspace,
+    /// 3) continuaciones accionables derivadas de la última respuesta (preguntas, opciones, errores, plan pendiente, archivos tocados o tema) sin repetir prompts que el usuario ya envió.
     pub(in crate::app) fn compute_inline_ghost_suggestion(&self, text: &str, cursor: usize) -> Option<String> {
         if self.autocomplete.is_some() {
             return None;
@@ -518,113 +521,152 @@ impl AgentCockpitApp {
             return None;
         }
 
-        // 2. Autocompletado de nombres/rutas de archivo del workspace en mitad de una frase (sin `@`).
+        // Contexto vivo del hilo activo (última respuesta del asistente, archivos, errores, plan).
+        let active_th = self.active_thread_ref();
+        let last_ai = active_th.and_then(|th| th.turns.iter().rev().find(|t| !t.is_user));
+        let last_ai_text: &str = last_ai
+            .map(|t| t.frozen_markdown.as_deref().unwrap_or(t.markdown_text.as_str()))
+            .unwrap_or("");
+        let mut recent_mod_files: Vec<String> = Vec::new();
+        let mut recent_analyzed_files: Vec<String> = Vec::new();
+        if let Some(th) = active_th {
+            for turn in th.turns.iter().rev().filter(|t| !t.is_user).take(3) {
+                for mf in &turn.modified_files {
+                    let norm = mf.path.replace('\\', "/");
+                    if !norm.is_empty() && !recent_mod_files.contains(&norm) {
+                        recent_mod_files.push(norm);
+                    }
+                }
+                for af in &turn.analyzed_files {
+                    let norm = af.replace('\\', "/");
+                    if !norm.is_empty()
+                        && !recent_mod_files.contains(&norm)
+                        && !recent_analyzed_files.contains(&norm)
+                    {
+                        recent_analyzed_files.push(norm);
+                    }
+                }
+            }
+        }
+
+        // 2. Autocompletado de tokens contextuales en mitad de una frase (archivos del turno,
+        // símbolos en backticks de la última respuesta o archivos del workspace).
         let last_word = current_line
             .rsplit(|c: char| c.is_whitespace())
             .next()
             .unwrap_or("");
         let last_word_chars = last_word.chars().count();
-        let looks_like_file_token = last_word_chars >= 3
-            && !last_word.starts_with('/')
-            && !last_word.starts_with('@')
-            && (last_word.contains('_')
+        let has_prev_words = trimmed.len() > last_word.len();
+        if last_word_chars >= 3 && !last_word.starts_with('/') && !last_word.starts_with('@') {
+            let mut best_tok: Option<(i32, String)> = None;
+            // 2a. Archivos modificados o analizados en este chat (incluso sin `.` o `_` al escribir el prefijo).
+            if has_prev_words
                 || last_word.contains('.')
+                || last_word.contains('_')
                 || last_word.contains('/')
-                || last_word.contains('-'));
-        if looks_like_file_token && !self.workspace_entries.is_empty() {
-            let mut best_file: Option<(i32, String)> = None;
-            for entry in &self.workspace_entries {
-                if entry.is_dir {
-                    continue;
-                }
-                let rel = entry.rel_path.replace('\\', "/");
-                if let Some(suffix) = strip_prefix_case_insensitive_suffix(&rel, last_word) {
-                    let score = 200 - (rel.len().min(120) as i32);
-                    if best_file.as_ref().is_none_or(|(b, _)| score > *b) {
-                        best_file = Some((score, suffix));
+            {
+                for (is_mod, list) in [(true, &recent_mod_files), (false, &recent_analyzed_files)] {
+                    let base_bonus = if is_mod { 280 } else { 240 };
+                    for rel in list {
+                        let base = rel.rsplit('/').next().unwrap_or(rel);
+                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
+                            let score = base_bonus - (base.len().min(60) as i32);
+                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
+                                best_tok = Some((score, suffix));
+                            }
+                        } else if let Some(suffix) = strip_prefix_case_insensitive_suffix(rel, last_word) {
+                            let score = (base_bonus - 20) - (rel.len().min(100) as i32);
+                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
+                                best_tok = Some((score, suffix));
+                            }
+                        }
                     }
-                    continue;
                 }
-                let base = rel.rsplit('/').next().unwrap_or(&rel);
-                if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
-                    let score = 160 - (base.len().min(80) as i32);
-                    if best_file.as_ref().is_none_or(|(b, _)| score > *b) {
-                        best_file = Some((score, suffix));
+                // 2b. Símbolos/archivos/comandos en backticks mencionados en la última respuesta del asistente.
+                if !last_ai_text.is_empty() {
+                    for sym in extract_backtick_tokens(last_ai_text) {
+                        if let Some(suffix) = strip_prefix_case_insensitive_suffix(&sym, last_word) {
+                            let score = 250 - (sym.len().min(60) as i32);
+                            if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
+                                best_tok = Some((score, suffix));
+                            }
+                        }
                     }
                 }
             }
-            if let Some((_, suffix)) = best_file {
+
+            // 2c. Archivos del workspace si el token tiene pinta de archivo/ruta.
+            let looks_like_file_token = last_word.contains('_')
+                || last_word.contains('.')
+                || last_word.contains('/')
+                || last_word.contains('-');
+            if looks_like_file_token && !self.workspace_entries.is_empty() {
+                for entry in &self.workspace_entries {
+                    if entry.is_dir {
+                        continue;
+                    }
+                    let rel = entry.rel_path.replace('\\', "/");
+                    if let Some(suffix) = strip_prefix_case_insensitive_suffix(&rel, last_word) {
+                        let score = 200 - (rel.len().min(120) as i32);
+                        if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
+                            best_tok = Some((score, suffix));
+                        }
+                        continue;
+                    }
+                    let base = rel.rsplit('/').next().unwrap_or(&rel);
+                    if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
+                        let score = 160 - (base.len().min(80) as i32);
+                        if best_tok.as_ref().is_none_or(|(b, _)| score > *b) {
+                            best_tok = Some((score, suffix));
+                        }
+                    }
+                }
+            }
+            if let Some((_, suffix)) = best_tok {
                 return Some(suffix);
             }
         }
 
-        if trimmed_chars < 3 {
-            return None;
-        }
+        // 3. Sugerencias contextuales relevantes a la conversación actual y a la última respuesta
+        // (preguntas abiertas, opciones numeradas, errores, plan pendiente, archivos tocados o tema),
+        // excluyendo explícitamente prompts que el usuario ya envió en este chat.
+        let prior_user_folded: HashSet<String> = active_th
+            .map(|th| {
+                th.turns
+                    .iter()
+                    .rev()
+                    .filter(|t| t.is_user)
+                    .take(24)
+                    .filter_map(|t| {
+                        orchestrator_runtime::autocomplete_usage::extract_clean_phrase(&t.user_text)
+                    })
+                    .map(|p| orchestrator_runtime::autocomplete_usage::fold_spanish(p.trim()))
+                    .collect()
+            })
+            .unwrap_or_default();
 
-        // 3. Coincidencia por prefijo rankeada por frecuencia + recencia (persistida en
-        // `autocomplete_usage.json` + hasta 120 turnos del chat activo y 40 por hilo).
-        let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
-        let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
-        let active_proj = self.working_dir.to_string_lossy().to_string();
-        let mut best: Option<(i32, String)> = self.autocomplete_usage.best_phrase_match(
-            &folded_query,
-            trimmed_chars,
-            &active_proj,
-            now_secs,
-        );
-        // Conteo agregado en hilos abiertos para capturar frases repetidas aún no persistidas.
-        let mut history_tally: HashMap<String, (i32, String)> = HashMap::new();
-        for th in self.threads.iter().take(40) {
-            let is_active_th = self.active_thread == Some(th.id);
-            let same_proj = th.working_dir == self.working_dir;
-            let turn_limit = if is_active_th { 120 } else { 40 };
-            for (rank, turn) in th
-                .turns
-                .iter()
-                .rev()
-                .filter(|t| t.is_user)
-                .take(turn_limit)
-                .enumerate()
-            {
-                let Some(first_line) =
-                    orchestrator_runtime::autocomplete_usage::extract_clean_phrase(&turn.user_text)
-                else {
-                    continue;
-                };
-                let line_chars = first_line.chars().count();
-                if line_chars <= trimmed_chars + 2 {
-                    continue;
-                }
-                let folded_line =
-                    orchestrator_runtime::autocomplete_usage::fold_spanish(&first_line);
-                if !folded_line.starts_with(&folded_query) {
-                    continue;
-                }
-                let suffix: String = first_line.chars().skip(trimmed_chars).collect();
-                if suffix.is_empty() {
-                    continue;
-                }
-                let recency_pts = (36 - (rank as i32 / 3)).max(4);
-                let scope_pts = if is_active_th {
-                    20
-                } else if same_proj {
-                    12
-                } else {
-                    0
-                };
-                let entry = history_tally
-                    .entry(folded_line)
-                    .or_insert_with(|| (scope_pts + recency_pts, suffix.clone()));
-                entry.0 += 18;
-            }
-        }
-        for (_, (score, suffix)) in history_tally {
-            if best.as_ref().is_none_or(|(b, _)| score > *b) {
-                best = Some((score, suffix));
-            }
-        }
-        best.map(|(_, suffix)| suffix)
+        let has_error = last_ai.is_some_and(|t| {
+            t.error_text.is_some() || t.status == AgentStatus::Error
+        });
+        let next_plan_step = last_ai
+            .and_then(|t| t.task_plan.as_ref())
+            .and_then(first_unfinished_plan_step);
+        let project_label = (!is_general_chat_dir(&self.working_dir))
+            .then(|| short_file_label(&self.working_dir.to_string_lossy()));
+
+        let ctx = ContextualAutocompleteInput {
+            trimmed,
+            prefer_spanish: self.ui_language != crate::i18n::UiLanguage::En,
+            has_ai_turn: last_ai.is_some(),
+            last_ai_markdown: last_ai_text,
+            has_error,
+            next_plan_step: next_plan_step.as_deref(),
+            modified_files: &recent_mod_files,
+            analyzed_files: &recent_analyzed_files,
+            project_label: project_label.as_deref(),
+            prior_user_folded: &prior_user_folded,
+        };
+        build_contextual_ghost_suggestion(&ctx)
     }
 
     fn set_composer_text_and_cursor(
@@ -664,9 +706,6 @@ impl AgentCockpitApp {
         }
         let next = format!("{}{}{}", &current[..insert_at], suffix, &current[insert_at..]);
         let next_cursor = insert_at + suffix.len();
-        let proj = self.working_dir.to_string_lossy().to_string();
-        self.autocomplete_usage.record_phrase(&next, &proj);
-        self.autocomplete_usage.save();
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         self.inline_ghost_suggestion = self.compute_inline_ghost_suggestion(&next, next_cursor);
         cx.notify();
@@ -1059,4 +1098,591 @@ pub(in crate::app) fn fuzzy_match_score(query: &str, candidate: &str) -> Option<
         }
     }
     (qi == q_chars.len()).then_some(score - (c_chars.len().min(80) as i32) / 5)
+}
+
+struct ContextualAutocompleteInput<'a> {
+    trimmed: &'a str,
+    prefer_spanish: bool,
+    has_ai_turn: bool,
+    last_ai_markdown: &'a str,
+    has_error: bool,
+    next_plan_step: Option<&'a str>,
+    modified_files: &'a [String],
+    analyzed_files: &'a [String],
+    project_label: Option<&'a str>,
+    prior_user_folded: &'a HashSet<String>,
+}
+
+fn first_unfinished_plan_step(plan: &orchestrator_core::TaskPlan) -> Option<String> {
+    fn walk(nodes: &[orchestrator_core::TaskNode]) -> Option<String> {
+        for node in nodes {
+            if !node.children.is_empty()
+                && let Some(child) = walk(&node.children)
+            {
+                return Some(child);
+            }
+            if node.status != orchestrator_core::TaskStatus::Completed {
+                let title = node.title.trim();
+                if !title.is_empty() {
+                    return Some(title.chars().take(64).collect());
+                }
+            }
+        }
+        None
+    }
+    walk(&plan.tasks)
+}
+
+fn extract_backtick_tokens(markdown: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut parts = line.split('`');
+        let _ = parts.next();
+        while let Some(code) = parts.next() {
+            let tok = code.trim();
+            let char_len = tok.chars().count();
+            if (4..=48).contains(&char_len)
+                && !tok.chars().any(char::is_whitespace)
+                && tok.chars().all(|c| {
+                    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '#')
+                })
+            {
+                let low = tok.to_ascii_lowercase();
+                if !matches!(
+                    low.as_str(),
+                    "true" | "false" | "none" | "null" | "some" | "self" | "this" | "todo"
+                ) && seen.insert(low)
+                {
+                    out.push(tok.to_string());
+                    if out.len() >= 32 {
+                        return out;
+                    }
+                }
+            }
+            let _ = parts.next();
+        }
+    }
+    out
+}
+
+fn clean_md_inline(raw: &str) -> String {
+    let mut s = raw
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .trim()
+        .to_string();
+    // Strip markdown links [label](url) -> label
+    while let Some(open) = s.find('[') {
+        let Some(mid) = s[open..].find("](").map(|i| open + i) else {
+            break;
+        };
+        let Some(close) = s[mid + 2..].find(')').map(|i| mid + 2 + i) else {
+            break;
+        };
+        let label = s[open + 1..mid].to_string();
+        s.replace_range(open..=close, &label);
+    }
+    s.trim_matches(|c: char| matches!(c, '?' | '¿' | '.' | ':' | ' ' | '\t' | '-' | '•' | '*'))
+        .trim()
+        .to_string()
+}
+
+fn truncate_clause(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let prefix: String = trimmed.chars().take(max_chars).collect();
+    if let Some(sp) = prefix.rfind(' ')
+        && sp >= max_chars / 2
+    {
+        return prefix[..sp].trim_end().to_string();
+    }
+    prefix.trim_end().to_string()
+}
+
+fn extract_reply_questions_and_options(markdown: &str, es_bonus: i32, en_bonus: i32) -> Vec<(i32, String)> {
+    let mut out: Vec<(i32, String)> = Vec::new();
+    let tail_lines: Vec<&str> = markdown
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("```"))
+        .rev()
+        .take(14)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if tail_lines.is_empty() {
+        return out;
+    }
+
+    let mut has_question = false;
+    let mut numbered_opts: Vec<String> = Vec::new();
+    for line in &tail_lines {
+        if line.contains('?') {
+            has_question = true;
+            let low = orchestrator_runtime::autocomplete_usage::fold_spanish(line);
+            // Direct Spanish action offers: "¿Quieres que <X>?" -> "sí, quiero que <X>"
+            for (needle, reply_prefix) in [
+                ("¿quieres que ", "sí, quiero que "),
+                ("quieres que ", "sí, quiero que "),
+                ("¿te gustaria que ", "sí, me gustaría que "),
+                ("te gustaria que ", "sí, me gustaría que "),
+                ("¿aplicamos ", "sí, aplica "),
+                ("aplicamos ", "sí, aplica "),
+                ("¿hacemos ", "sí, haz "),
+                ("¿lo subo ", "sí, súbelo "),
+                ("¿lo aplico ", "sí, aplícalo "),
+            ] {
+                if let Some(pos) = low.find(needle) {
+                    let start_chars = low[..pos].chars().count() + needle.chars().count();
+                    let rest: String = line.chars().skip(start_chars).collect();
+                    let before_q = rest.split('?').next().unwrap_or(&rest);
+                    let cleaned = truncate_clause(&clean_md_inline(before_q), 62);
+                    if cleaned.chars().count() >= 4 {
+                        // If the question contains an " o " choice, suggest each choice too!
+                        if let Some((a, b)) = cleaned.split_once(" o ") {
+                            let ca = truncate_clause(a, 44);
+                            let cb = truncate_clause(b, 44);
+                            if ca.chars().count() >= 3 && cb.chars().count() >= 3 {
+                                out.push((270 + es_bonus, format!("prefiero {ca}")));
+                                out.push((268 + es_bonus, format!("prefiero {cb}")));
+                                out.push((266 + es_bonus, format!("sí, {cb}")));
+                                out.push((264 + es_bonus, format!("sí, {ca}")));
+                            }
+                        }
+                        out.push((272 + es_bonus, format!("{reply_prefix}{cleaned}")));
+                    }
+                }
+            }
+            // Direct English action offers: "Would you like me to <X>?" -> "yes, please <X>"
+            for needle in [
+                "would you like me to ",
+                "do you want me to ",
+                "should i ",
+                "want me to ",
+            ] {
+                if let Some(pos) = low.find(needle) {
+                    let start_chars = low[..pos].chars().count() + needle.chars().count();
+                    let rest: String = line.chars().skip(start_chars).collect();
+                    let before_q = rest.split('?').next().unwrap_or(&rest);
+                    let cleaned = truncate_clause(&clean_md_inline(before_q), 62);
+                    if cleaned.chars().count() >= 4 {
+                        if let Some((a, b)) = cleaned.split_once(" or ") {
+                            let ca = truncate_clause(a, 44);
+                            let cb = truncate_clause(b, 44);
+                            if ca.chars().count() >= 3 && cb.chars().count() >= 3 {
+                                out.push((270 + en_bonus, format!("i prefer {ca}")));
+                                out.push((268 + en_bonus, format!("i prefer {cb}")));
+                            }
+                        }
+                        out.push((272 + en_bonus, format!("yes, please {cleaned}")));
+                    }
+                }
+            }
+        }
+        // Extract numbered options (e.g. "1. ..." / "2. ...") near the end of the reply.
+        let stripped = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        if stripped.len() < line.len()
+            && (stripped.starts_with(". ") || stripped.starts_with(") "))
+        {
+            let opt = truncate_clause(&clean_md_inline(&stripped[2..]), 48);
+            if opt.chars().count() >= 4 {
+                numbered_opts.push(opt);
+            }
+        }
+    }
+
+    if numbered_opts.len() >= 2 && has_question {
+        let o1 = &numbered_opts[0];
+        let o2 = &numbered_opts[1];
+        out.push((262 + es_bonus, format!("opción 1: {o1}")));
+        out.push((260 + es_bonus, format!("opción 2: {o2}")));
+        out.push((258 + es_bonus, "vamos con la opción 1".into()));
+        out.push((256 + es_bonus, "vamos con la opción 2".into()));
+        out.push((255 + es_bonus, "aplica ambas opciones".into()));
+        out.push((262 + en_bonus, format!("option 1: {o1}")));
+        out.push((260 + en_bonus, format!("option 2: {o2}")));
+        out.push((258 + en_bonus, "go with option 1".into()));
+        out.push((256 + en_bonus, "go with option 2".into()));
+        out.push((255 + en_bonus, "apply both options".into()));
+    }
+
+    if has_question {
+        out.push((252 + es_bonus, "sí, hazlo por favor".into()));
+        out.push((250 + es_bonus, "sí, adelante y verifica".into()));
+        out.push((248 + es_bonus, "no, mejor ".into()));
+        out.push((252 + en_bonus, "yes, go ahead".into()));
+        out.push((250 + en_bonus, "yes, apply it and verify".into()));
+        out.push((248 + en_bonus, "no, instead ".into()));
+    }
+
+    out
+}
+
+fn build_contextual_ghost_suggestion(ctx: &ContextualAutocompleteInput<'_>) -> Option<String> {
+    let trimmed_chars = ctx.trimmed.chars().count();
+    if trimmed_chars < 2 {
+        return None;
+    }
+    let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(ctx.trimmed);
+
+    // Language bias from UI language + latest reply text.
+    let ai_low = ctx.last_ai_markdown.to_lowercase();
+    let ai_looks_es = ai_low.contains('¿')
+        || ai_low.contains(" los ")
+        || ai_low.contains(" para ")
+        || ai_low.contains(" cambios");
+    let ai_looks_en = !ai_looks_es
+        && (ai_low.contains(" the ") || ai_low.contains(" changes ") || ai_low.contains(" would you "));
+    let es_bonus: i32 = if ai_looks_es || (ctx.prefer_spanish && !ai_looks_en) { 8 } else { 0 };
+    let en_bonus: i32 = if ai_looks_en || !ctx.prefer_spanish { 8 } else { 0 };
+
+    let mut candidates: Vec<(i32, String)> = Vec::new();
+
+    if ctx.has_ai_turn {
+        // 1. Direct reply candidates derived from assistant's questions & offered options.
+        candidates.extend(extract_reply_questions_and_options(
+            ctx.last_ai_markdown,
+            es_bonus,
+            en_bonus,
+        ));
+
+        // 2. Error recovery follow-ups.
+        if ctx.has_error {
+            for p in [
+                "corrige este error y vuelve a verificar",
+                "explica por qué ocurrió este error",
+                "intenta resolverlo con otro enfoque",
+                "muéstrame la causa raíz del error",
+            ] {
+                candidates.push((240 + es_bonus, p.to_string()));
+            }
+            for p in [
+                "fix this error and verify again",
+                "explain why this error happened",
+                "try solving it with another approach",
+                "show me the root cause of the error",
+            ] {
+                candidates.push((240 + en_bonus, p.to_string()));
+            }
+        }
+
+        // 3. Unfinished task plan next step.
+        if let Some(step) = ctx.next_plan_step {
+            candidates.push((236 + es_bonus, format!("continúa con: {step}")));
+            candidates.push((234 + es_bonus, format!("haz el siguiente paso: {step}")));
+            candidates.push((230 + es_bonus, "termina los pasos pendientes".into()));
+            candidates.push((236 + en_bonus, format!("continue with: {step}")));
+            candidates.push((234 + en_bonus, format!("do the next step: {step}")));
+            candidates.push((230 + en_bonus, "finish the remaining steps".into()));
+        }
+
+        // 4. Modified files in the active chat.
+        if let Some(first_mod) = ctx.modified_files.first() {
+            let fname = first_mod.rsplit('/').next().unwrap_or(first_mod);
+            for p in [
+                format!("revisa los cambios en {fname}"),
+                format!("ajusta {fname} para que "),
+                format!("muéstrame el diff de {fname}"),
+                format!("revierte los cambios en {fname}"),
+                "corre los tests para verificar los cambios".to_string(),
+                "haz commit y push de estos cambios".to_string(),
+                "compila e instala para probarlo".to_string(),
+            ] {
+                candidates.push((225 + es_bonus, p));
+            }
+            for p in [
+                format!("review the changes in {fname}"),
+                format!("adjust {fname} so that "),
+                format!("show me the diff for {fname}"),
+                format!("revert the changes in {fname}"),
+                "run the tests to verify these changes".to_string(),
+                "commit and push these changes".to_string(),
+                "build and test the changes".to_string(),
+            ] {
+                candidates.push((225 + en_bonus, p));
+            }
+        } else if let Some(first_an) = ctx.analyzed_files.first() {
+            // 5. Analyzed files (research/inspection turn without edits yet).
+            let fname = first_an.rsplit('/').next().unwrap_or(first_an);
+            for p in [
+                format!("aplica los cambios en {fname}"),
+                format!("explica cómo funciona {fname}"),
+                format!("busca problemas en {fname}"),
+                format!("refactoriza {fname} para "),
+            ] {
+                candidates.push((212 + es_bonus, p));
+            }
+            for p in [
+                format!("apply the changes in {fname}"),
+                format!("explain how {fname} works"),
+                format!("check {fname} for issues"),
+                format!("refactor {fname} to "),
+            ] {
+                candidates.push((212 + en_bonus, p));
+            }
+        }
+
+        // 6. Topic-aware follow-ups derived from the assistant's latest response.
+        let ui_topic = [
+            "sidebar", "panel", "rounded", "glass", "layout", "botón", "boton", "button",
+            "margen", "estilo", "color", "diseño", "css", "ui",
+        ]
+        .iter()
+        .any(|kw| ai_low.contains(kw));
+        if ui_topic {
+            for p in [
+                "ajusta el diseño para que sea más coherente",
+                "cambia el estilo y el espaciado de ",
+                "hazlo más limpio y minimalista",
+                "quita los elementos que sobran en ",
+            ] {
+                candidates.push((202 + es_bonus, p.to_string()));
+            }
+            for p in [
+                "adjust the layout for better visual coherence",
+                "refine the spacing and style of ",
+                "make it cleaner and more minimal",
+            ] {
+                candidates.push((202 + en_bonus, p.to_string()));
+            }
+        }
+
+        let git_topic = [
+            "commit", "push", "pull request", "pr #", "branch", "cargo", "build", "merge",
+        ]
+        .iter()
+        .any(|kw| ai_low.contains(kw));
+        if git_topic {
+            for p in [
+                "haz commit y push al PR",
+                "verifica que pasen todos los tests",
+                "actualiza el pull request con estos cambios",
+                "compila en release e instala la app",
+            ] {
+                candidates.push((202 + es_bonus, p.to_string()));
+            }
+            for p in [
+                "commit and push to the PR",
+                "verify all tests pass",
+                "update the pull request with these changes",
+                "build release and install the app",
+            ] {
+                candidates.push((202 + en_bonus, p.to_string()));
+            }
+        }
+
+        // 7. General next-step follow-ups appropriate for any assistant response.
+        for p in [
+            "resume esto en 3 puntos clave",
+            "profundiza más en ",
+            "dame un ejemplo concreto",
+            "hazlo más corto y directo",
+            "aplica esto directamente",
+            "qué alternativas tenemos para ",
+            "optimiza esto para que ",
+            "explícame paso a paso ",
+            "agrega también ",
+            "elimina ",
+            "cambia ",
+        ] {
+            candidates.push((175 + es_bonus, p.to_string()));
+        }
+        for p in [
+            "summarize this in 3 key points",
+            "go deeper into ",
+            "give me a concrete example",
+            "make it shorter and more direct",
+            "apply this directly",
+            "what alternatives do we have for ",
+            "optimize this so that ",
+            "explain step by step ",
+            "also add ",
+            "remove ",
+        ] {
+            candidates.push((175 + en_bonus, p.to_string()));
+        }
+    } else if let Some(proj) = ctx.project_label {
+        // Brand-new chat inside a project.
+        for p in [
+            format!("analiza la estructura de {proj}"),
+            format!("busca en {proj} dónde se maneja "),
+            format!("revisa los cambios pendientes en {proj}"),
+            "ayúdame a implementar ".to_string(),
+            "optimiza el rendimiento de ".to_string(),
+        ] {
+            candidates.push((182 + es_bonus, p));
+        }
+        for p in [
+            format!("analyze the structure of {proj}"),
+            format!("search {proj} for where "),
+            format!("review pending changes in {proj}"),
+            "help me implement ".to_string(),
+            "optimize performance of ".to_string(),
+        ] {
+            candidates.push((182 + en_bonus, p));
+        }
+    } else {
+        // Brand-new general / personal assistant chat.
+        for p in [
+            "ayúdame a redactar ",
+            "resume este texto: ",
+            "explícame de forma sencilla ",
+            "haz un plan paso a paso para ",
+        ] {
+            candidates.push((172 + es_bonus, p.to_string()));
+        }
+        for p in [
+            "help me draft ",
+            "summarize this text: ",
+            "explain simply ",
+            "make a step-by-step plan for ",
+        ] {
+            candidates.push((172 + en_bonus, p.to_string()));
+        }
+    }
+
+    let min_score_for_len = if trimmed_chars == 2 { 248 } else { 0 };
+    let mut best: Option<(i32, String)> = None;
+    for (score, phrase) in candidates {
+        if score < min_score_for_len {
+            continue;
+        }
+        let phrase_chars = phrase.chars().count();
+        if phrase_chars <= trimmed_chars + 1 {
+            continue;
+        }
+        let folded_phrase = orchestrator_runtime::autocomplete_usage::fold_spanish(&phrase);
+        // Never suggest a prompt the user already sent in this chat.
+        if ctx.prior_user_folded.contains(&folded_phrase) {
+            continue;
+        }
+        if !folded_phrase.starts_with(&folded_query) {
+            continue;
+        }
+        let suffix: String = phrase.chars().skip(trimmed_chars).collect();
+        if suffix.is_empty() {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, suffix));
+        }
+    }
+    best.map(|(_, suffix)| suffix)
+}
+
+#[cfg(test)]
+mod contextual_autocomplete_tests {
+    use super::*;
+
+    #[test]
+    fn suggests_direct_reply_to_assistant_question_without_repeating_user_history() {
+        let mut prior = HashSet::new();
+        prior.insert("si, hazlo por favor".to_string());
+        let ctx = ContextualAutocompleteInput {
+            trimmed: "si",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "Cambios listos.\n¿Quieres que suba estos cambios al PR?",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("Cockpit"),
+            prior_user_folded: &prior,
+        };
+        let got = build_contextual_ghost_suggestion(&ctx).expect("should suggest contextual reply");
+        assert!(
+            got.contains("suba estos cambios al PR"),
+            "expected contextual PR reply, got: {got}"
+        );
+    }
+
+    #[test]
+    fn suggests_modified_file_followup_and_never_echoes_prior_user_prompt() {
+        let mut prior = HashSet::new();
+        prior.insert("revisa los cambios en sidebar.rs".to_string());
+        let mods = vec!["crates/ui/src/app/sidebar.rs".to_string()];
+        let ctx = ContextualAutocompleteInput {
+            trimmed: "revisa",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "Actualicé `sidebar.rs` con tarjeta flotante.",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &mods,
+            analyzed_files: &[],
+            project_label: Some("Cockpit"),
+            prior_user_folded: &prior,
+        };
+        // Exact previously-sent prompt must be excluded.
+        assert_ne!(
+            build_contextual_ghost_suggestion(&ctx).as_deref(),
+            Some(" los cambios en sidebar.rs")
+        );
+
+        let ctx_fresh = ContextualAutocompleteInput {
+            trimmed: "ajus",
+            prior_user_folded: &HashSet::new(),
+            ..ctx
+        };
+        assert_eq!(
+            build_contextual_ghost_suggestion(&ctx_fresh).as_deref(),
+            Some("ta sidebar.rs para que ")
+        );
+    }
+
+    #[test]
+    fn suggests_error_fix_and_backtick_tokens() {
+        let ctx = ContextualAutocompleteInput {
+            trimmed: "corr",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "Falló `render_right_panel` al compilar.",
+            has_error: true,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: None,
+            prior_user_folded: &HashSet::new(),
+        };
+        assert_eq!(
+            build_contextual_ghost_suggestion(&ctx).as_deref(),
+            Some("ige este error y vuelve a verificar")
+        );
+        let tokens = extract_backtick_tokens(ctx.last_ai_markdown);
+        assert!(tokens.contains(&"render_right_panel".to_string()));
+    }
+
+    #[test]
+    fn suggests_numbered_options_from_assistant_reply() {
+        let ctx = ContextualAutocompleteInput {
+            trimmed: "opc",
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "¿Cuál prefieres?\n1. Flotar con margen\n2. Overlay encima",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: None,
+            prior_user_folded: &HashSet::new(),
+        };
+        assert_eq!(
+            build_contextual_ghost_suggestion(&ctx).as_deref(),
+            Some("ión 1: Flotar con margen")
+        );
+    }
 }
