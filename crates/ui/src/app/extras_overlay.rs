@@ -16,168 +16,114 @@ impl AgentCockpitApp {
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
         let row_hover = pal.row_hover;
 
-        let (icon, title, max_w, compact_height) = match modal {
+        let (icon, title) = match modal {
             ActiveModal::Bridges => (
                 LucideIconName::Plug,
                 crate::i18n::tr(lang, "Providers, MCP & Skills", "Proveedores, MCP y Skills"),
-                px(1040.),
-                false,
             ),
             ActiveModal::Skills => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Skills (/commands)", "Skills (/comandos)"),
-                px(920.),
-                false,
             ),
             ActiveModal::Models => (
                 LucideIconName::SlidersHorizontal,
                 crate::i18n::tr(lang, "Custom Models", "Modelos personalizados"),
-                px(940.),
-                false,
             ),
             ActiveModal::Changes => (
                 LucideIconName::FileText,
                 crate::i18n::tr(lang, "Code Changes (Diff)", "Cambios en el Código (Diff)"),
-                px(1020.),
-                false,
             ),
             ActiveModal::Accounts => (
                 LucideIconName::LogIn,
                 crate::i18n::tr(lang, "Accounts & Sign-In", "Cuentas e Inicio de Sesión"),
-                px(640.),
-                true,
             ),
             ActiveModal::Usage => (
                 LucideIconName::Zap,
                 crate::i18n::tr(lang, "Usage & Live Quotas", "Usos y Límites Reales"),
-                px(980.),
-                false,
             ),
             ActiveModal::Benchmarks => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Benchmarks & Comparison", "Benchmarks y Comparativa Real"),
-                px(980.),
-                false,
             ),
             ActiveModal::Commands => (
                 LucideIconName::SquareTerminal,
                 crate::i18n::tr(lang, "Command Queue", "Cola de comandos"),
-                px(840.),
-                true,
             ),
             ActiveModal::RemotePairing => (
                 LucideIconName::Monitor,
                 crate::i18n::tr(lang, "Devices & Phone QR", "Equipos y QR para teléfono"),
-                px(760.),
-                false,
             ),
             ActiveModal::ImportHistory => (
                 LucideIconName::Clock,
                 crate::i18n::tr(lang, "Import Existing Chats", "Traer conversaciones existentes"),
-                px(860.),
-                false,
             ),
             ActiveModal::BugReport => (
                 LucideIconName::Bug,
                 crate::i18n::tr(lang, "Bug Detector (0 tokens)", "Detector de bugs (sin tokens)"),
-                px(860.),
-                false,
             ),
             ActiveModal::QuickSearch => (
                 LucideIconName::Search,
                 crate::i18n::tr(lang, "Global Chat Search", "Búsqueda global en chats"),
-                px(680.),
-                true,
             ),
             ActiveModal::CommandPalette => (
                 LucideIconName::Search,
                 crate::i18n::tr(lang, "Command Palette", "Paleta de comandos"),
-                px(620.),
-                true,
             ),
             ActiveModal::Onboarding => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Getting Started", "Asistente inicial"),
-                px(820.),
-                false,
             ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
                 crate::i18n::tr(lang, "Appearance & Themes (18 presets)", "Apariencia y paletas (18 temas)"),
-                px(900.),
-                false,
             ),
             ActiveModal::Profile => (
                 LucideIconName::User,
                 crate::i18n::tr(lang, "Your Profile & Account", "Tu perfil y cuenta"),
-                px(820.),
-                false,
             ),
             ActiveModal::GitPublish => (
                 LucideIconName::FileText,
                 crate::i18n::tr(lang, "Git Publish · Commit, Push & PR", "Git Publish · Commit, Push y PR"),
-                px(820.),
-                false,
             ),
             ActiveModal::TriageInbox => (
                 LucideIconName::List,
                 crate::i18n::tr(lang, "Triage Inbox (Active Chats)", "Bandeja Triage (Chats activos)"),
-                px(760.),
-                true,
             ),
             ActiveModal::Presets => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "1-Click Presets (Pro & Simple)", "Presets 1-clic (Pro y Modo Simple)"),
-                px(720.),
-                true,
             ),
             ActiveModal::BlindCompare => (
                 LucideIconName::Zap,
                 crate::i18n::tr(lang, "Blind A/B Compare + Synthesis", "Comparativa A/B ciega + Síntesis"),
-                px(980.),
-                false,
             ),
             ActiveModal::LiveVoice => (
                 LucideIconName::Mic,
                 crate::i18n::tr(lang, "Live Voice (Gemini Live · BYOK)", "Voz en Vivo (Gemini Live · BYOK)"),
-                px(500.),
-                true,
             ),
             ActiveModal::Projects => (
                 LucideIconName::FolderOpen,
                 crate::i18n::tr(lang, "Projects & Rules", "Proyectos y reglas"),
-                px(980.),
-                false,
             ),
             ActiveModal::AssistantBot => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Personal Assistant Bot", "Asistente Personal (Bot)"),
-                px(620.),
-                true,
             ),
             ActiveModal::WhatsNew => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit"),
-                px(660.),
-                true,
             ),
             ActiveModal::StarredOutputs => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Starred outputs", "Outputs favoritos"),
-                px(760.),
-                true,
             ),
             ActiveModal::TodoList => (
                 LucideIconName::Check,
                 crate::i18n::tr(lang, "To-Do List", "Lista de Tareas"),
-                px(720.),
-                true,
             ),
             ActiveModal::Trash => (
                 LucideIconName::Close,
                 crate::i18n::tr(lang, "Trash", "Papelera"),
-                px(680.),
-                true,
             ),
         };
 
@@ -205,9 +151,9 @@ impl AgentCockpitApp {
                     .id("floating-modal-card")
                     .occlude()
                     .w_full()
-                    .max_w(max_w)
-                    .when(compact_height, |c| c.max_h(px(660.)))
-                    .when(!compact_height, |c| c.h_full().max_h(px(780.)))
+                    .max_w(px(MODAL_MAX_W))
+                    .h_full()
+                    .max_h(px(MODAL_MAX_H))
                     .min_w_0()
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
@@ -222,11 +168,11 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .w_full()
+                            .h(px(50.))
                             .flex_shrink_0()
                             .rounded_tl(crate::theme::radius::panel_inner())
                             .rounded_tr(crate::theme::radius::panel_inner())
                             .px_5()
-                            .py_3()
                             .items_center()
                             .justify_between()
                             .gap_3()
@@ -545,6 +491,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
                     .bg(card_bg)
                     .border_1()
                     .border_color(pal.hairline)

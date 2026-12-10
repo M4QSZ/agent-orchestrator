@@ -99,6 +99,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn send_queued_now(&mut self, thread_id: ThreadId, queue_index: usize, cx: &mut Context<Self>) {
+        // Never dispatch a queued message while the user is actively editing it.
+        if self.editing_queue_item.is_some_and(|(tid, _)| tid == thread_id) {
+            return;
+        }
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {
             return;
         };
@@ -209,6 +213,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn pop_and_run_next_queued(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        // Hold auto-dispatch while the user is editing a queued item in this thread.
+        if self.editing_queue_item.is_some_and(|(tid, _)| tid == thread_id) {
+            return;
+        }
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == thread_id) else {
             return;
         };

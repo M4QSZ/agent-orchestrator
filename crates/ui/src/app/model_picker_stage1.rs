@@ -60,7 +60,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                     let v_reset = view.clone();
 
                     v_flex()
-                        .w(px(316.))
+                        .w(px(POPOVER_MENU_W))
                         .p(px(2.))
                         .gap_2p5()
                         .child(

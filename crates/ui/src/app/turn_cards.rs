@@ -168,7 +168,7 @@ impl AgentCockpitApp {
                             let ver_cwd = cwd_for_menu.clone();
 
                             v_flex()
-                                .w(px(210.))
+                                .w(px(POPOVER_MENU_W))
                                 .gap(px(2.))
                                 .child(menu_section_header(
                                     crate::i18n::t("ACTIONS", "ACCIONES"),

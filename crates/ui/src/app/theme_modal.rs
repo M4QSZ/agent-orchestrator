@@ -632,7 +632,7 @@ impl AgentCockpitApp {
                                                         .top(px(0.))
                                                         .w(px(11.))
                                                         .h(px(10.))
-                                                        .rounded(px(3.))
+                                                        .rounded(crate::theme::radius::micro())
                                                         .border_1()
                                                         .border_color(icon_outline),
                                                 )
@@ -643,7 +643,7 @@ impl AgentCockpitApp {
                                                         .top(px(4.))
                                                         .w(px(11.))
                                                         .h(px(10.))
-                                                        .rounded(px(3.))
+                                                        .rounded(crate::theme::radius::micro())
                                                         .bg(icon_clear_fill)
                                                         .border_1()
                                                         .border_color(icon_outline),
@@ -821,7 +821,7 @@ impl AgentCockpitApp {
                                                         .top(px(0.))
                                                         .w(px(11.))
                                                         .h(px(10.))
-                                                        .rounded(px(3.))
+                                                        .rounded(crate::theme::radius::micro())
                                                         .border_1()
                                                         .border_color(icon_outline),
                                                 )
@@ -832,7 +832,7 @@ impl AgentCockpitApp {
                                                         .top(px(4.))
                                                         .w(px(11.))
                                                         .h(px(10.))
-                                                        .rounded(px(3.))
+                                                        .rounded(crate::theme::radius::micro())
                                                         .bg(icon_tinted_fill)
                                                         .border_1()
                                                         .border_color(icon_outline),
@@ -952,7 +952,7 @@ impl AgentCockpitApp {
                                         move |hex| {
                                             div()
                                                 .size(px(11.))
-                                                .rounded(px(3.))
+                                                .rounded(crate::theme::radius::micro())
                                                 .bg(hex_rgba(hex))
                                                 .border_1()
                                                 .border_color(rgba_with_alpha(
@@ -1009,10 +1009,10 @@ fn render_mini_cockpit_preview(s: &ThemeSpec, eff_primary: u32) -> impl IntoElem
                     h_flex()
                         .items_center()
                         .gap(px(4.))
-                        .child(div().size(px(6.)).rounded(px(2.)).bg(prim))
+                        .child(div().size(px(6.)).rounded(crate::theme::radius::micro()).bg(prim))
                         .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(fg)),
                 )
-                .child(div().h(px(8.)).w_full().rounded(px(3.)).bg(sb_acc))
+                .child(div().h(px(8.)).w_full().rounded(crate::theme::radius::micro()).bg(sb_acc))
                 .child(div().h(px(3.5)).w(px(34.)).rounded_full().bg(rgba_with_alpha(s.muted, 0.55)))
                 .child(div().h(px(3.5)).w(px(26.)).rounded_full().bg(rgba_with_alpha(s.muted, 0.4))),
         )

@@ -137,7 +137,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     };
 
                                     v_flex()
-                                        .w(px(252.))
+                                        .w(px(POPOVER_MENU_W))
                                         .gap(px(2.))
                                         .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
                                         .child(panel_row(

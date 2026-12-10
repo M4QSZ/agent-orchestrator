@@ -718,7 +718,7 @@ impl AgentCockpitApp {
                     .pt(px(if hub_compact { 9. } else { 12. }))
                     .pb(px(if hub_compact { 8. } else { 10. }))
                     .gap(px(if hub_compact { 7. } else { 10. }))
-                    .rounded(px(if hub_compact { 20. } else { 26. }))
+                    .rounded(crate::theme::radius::panel())
                     .rounded_smoothing_ios()
                     .bg(hub_composer_bg)
                     .border_1()
@@ -2562,7 +2562,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .size(px(15.))
-                                                        .rounded(px(4.5))
+                                                        .rounded(crate::theme::radius::compact())
                                                         .border_1()
                                                         .border_color(if completed { ok_col } else { muted })
                                                         .bg(if completed {
@@ -2662,7 +2662,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .size(px(15.5))
-                                                        .rounded(px(4.5))
+                                                        .rounded(crate::theme::radius::compact())
                                                         .border_1()
                                                         .border_color(if completed { ok_col } else { muted })
                                                         .bg(if completed {

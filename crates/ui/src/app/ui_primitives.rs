@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Standardized dimensions for all floating modals and dropdown/popover menus
+/// so every overlay shares one predictable, cohesive visual frame across macOS, Linux & Windows.
+pub(in crate::app) const MODAL_MAX_W: f32 = 860.0;
+pub(in crate::app) const MODAL_MAX_H: f32 = 660.0;
+pub(in crate::app) const POPOVER_MENU_W: f32 = 320.0;
+pub(in crate::app) const POPOVER_MENU_MAX_H: f32 = 420.0;
+
 #[derive(Clone, Copy)]
 pub(in crate::app) struct FloatingPalette {
     pub(in crate::app) menu_bg: gpui::Rgba,
@@ -135,7 +142,7 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
     let pal = floating_palette(is_dark);
     popover
         .offset(px(6.))
-        .p(px(5.))
+        .p(px(6.))
         .rounded(crate::theme::radius::surface())
         .rounded_smoothing_ios()
         .bg(pal.menu_bg)

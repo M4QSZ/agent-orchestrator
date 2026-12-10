@@ -972,6 +972,7 @@ impl AgentCockpitApp {
                                                 .id("recents-drop-zone")
                                                 .gap(px(1.5))
                                                 .rounded(crate::theme::radius::surface())
+                                                .rounded_smoothing_ios()
                                                 .drag_over::<DraggedThread>(|style, _, _, cx| {
                                                     style
                                                         .bg(cx.theme().primary.opacity(0.14))

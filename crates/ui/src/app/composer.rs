@@ -50,7 +50,7 @@ impl AgentCockpitApp {
             .pt(px(if compact { 9. } else { 12. }))
             .pb(px(if compact { 8. } else { 10. }))
             .gap(px(if compact { 7. } else { 10. }))
-            .rounded(px(if compact { 20. } else { 26. }))
+            .rounded(crate::theme::radius::panel())
             .rounded_smoothing_ios()
             .border_1()
             .border_color(card_border)

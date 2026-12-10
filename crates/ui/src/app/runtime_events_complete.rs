@@ -13,11 +13,13 @@ pub(in crate::app) fn should_advance_queue_on_complete(
     interrupted: bool,
     manually_stopped: bool,
     queue_paused: bool,
+    editing_queue: bool,
     has_queued: bool,
     scheduled_resume: bool,
     failed_over: bool,
 ) -> bool {
     has_queued
+        && !editing_queue
         && !scheduled_resume
         && !failed_over
         && (interrupted || (!manually_stopped && !queue_paused))
@@ -683,10 +685,14 @@ impl AgentCockpitApp {
                         .find(|t| t.id == t_id)
                         .map(|th| (th.queue_paused, !th.queued_prompts.is_empty()))
                         .unwrap_or((true, false));
+                    let editing_queue = self
+                        .editing_queue_item
+                        .is_some_and(|(tid, _)| tid == t_id);
                     if should_advance_queue_on_complete(
                         interrupted,
                         manually_stopped,
                         queue_paused,
+                        editing_queue,
                         has_queued,
                         scheduled_resume,
                         failed_over,

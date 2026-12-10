@@ -74,6 +74,41 @@ impl gpui::Render for DraggedProjectFolderPreview {
     }
 }
 
+/// Vista flotante minimalista mientras se arrastra una sección de proyectos para reordenarla.
+pub(in crate::app) struct DraggedProjectSectionPreview {
+    pub(in crate::app) name: String,
+}
+
+impl gpui::Render for DraggedProjectSectionPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = floating_palette(cx.theme().is_dark());
+        h_flex()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .bg(pal.card_bg)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .shadow(floating_card_shadow(cx.theme().is_dark(), false))
+            .items_center()
+            .gap_1p5()
+            .max_w(px(220.))
+            .child(
+                Icon::new(LucideIconName::List)
+                    .size(px(12.))
+                    .text_color(cx.theme().primary),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(self.name.clone()),
+            )
+    }
+}
+
 /// Helper puro para asignar una ruta de proyecto a una sección (o quitarla de todas si `section_id` es `None`).
 pub(in crate::app) fn assign_project_path_in_sections(
     sections: &mut [ProjectSection],
@@ -91,7 +126,28 @@ pub(in crate::app) fn assign_project_path_in_sections(
     }
 }
 
+/// Helper puro para reordenar secciones arrastrando una sección sobre otra.
+pub(in crate::app) fn drop_section_onto_section(
+    sections: &mut Vec<ProjectSection>,
+    dragged_section_id: &str,
+    target_section_id: &str,
+) -> bool {
+    if dragged_section_id == target_section_id {
+        return false;
+    }
+    let Some(from_idx) = sections.iter().position(|s| s.id == dragged_section_id) else {
+        return false;
+    };
+    let Some(to_idx) = sections.iter().position(|s| s.id == target_section_id) else {
+        return false;
+    };
+    let item = sections.remove(from_idx);
+    sections.insert(to_idx, item);
+    true
+}
+
 /// Helper puro para reordenar secciones (`delta = -1` subir, `+1` bajar).
+#[allow(dead_code)]
 pub(in crate::app) fn reorder_project_section(
     sections: &mut [ProjectSection],
     section_id: &str,
@@ -109,6 +165,7 @@ pub(in crate::app) fn reorder_project_section(
 }
 
 /// Helper puro para reordenar un proyecto dentro de una sección (`delta = -1` subir, `+1` bajar).
+#[allow(dead_code)]
 pub(in crate::app) fn reorder_project_in_section(
     sections: &mut [ProjectSection],
     section_id: &str,
@@ -130,6 +187,7 @@ pub(in crate::app) fn reorder_project_in_section(
 }
 
 /// Helper puro para reordenar un proyecto fuera de secciones (sin asignar) en `open_projects`.
+#[allow(dead_code)]
 pub(in crate::app) fn reorder_unassigned_project(
     sections: &[ProjectSection],
     open_projects: &mut [PathBuf],
@@ -335,6 +393,7 @@ impl AgentCockpitApp {
         }
     }
 
+    #[allow(dead_code)]
     pub(in crate::app) fn move_section_order(
         &mut self,
         section_id: &str,
@@ -342,6 +401,22 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         if reorder_project_section(&mut self.project_sections, section_id, delta) {
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn drop_section_onto_target(
+        &mut self,
+        dragged_section_id: &str,
+        target_section_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if drop_section_onto_section(
+            &mut self.project_sections,
+            dragged_section_id,
+            target_section_id,
+        ) {
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -387,6 +462,7 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub(in crate::app) fn move_project_order(
         &mut self,
         folder: &Path,
@@ -447,11 +523,15 @@ impl AgentCockpitApp {
         let sec_id = section.id.clone();
         let sec_id_toggle = sec_id.clone();
         let sec_id_drop = sec_id.clone();
+        let sec_id_drop_sec = sec_id.clone();
         let sec_id_rename = sec_id.clone();
-        let sec_id_up = sec_id.clone();
-        let sec_id_down = sec_id.clone();
         let sec_id_del = sec_id.clone();
         let sec_name = section.name.clone();
+        let drag_section_payload = DraggedProjectSection {
+            section_id: sec_id,
+            name: sec_name.clone(),
+        };
+        let _ = total_sections;
         let is_collapsed = section.collapsed;
         let is_renaming = self.renaming_section.as_deref() == Some(section.id.as_str());
         let proj_count = section_folders.len();
@@ -488,8 +568,21 @@ impl AgentCockpitApp {
                     .on_drop(cx.listener(move |this, dragged: &DraggedProjectFolder, _, cx| {
                         this.assign_project_to_section(&dragged.path, Some(&sec_id_drop), cx);
                     }))
+                    .drag_over::<DraggedProjectSection>(|style, _, _, cx| {
+                        style
+                            .bg(cx.theme().primary.opacity(0.14))
+                            .border_t_2()
+                            .border_color(cx.theme().primary)
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedProjectSection, _, cx| {
+                        this.drop_section_onto_target(&dragged.section_id, &sec_id_drop_sec, cx);
+                    }))
                     .when(!is_renaming, |d| {
-                        d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        d.on_drag(drag_section_payload, move |drag, _pos, _window, cx| {
+                            let name = drag.name.clone();
+                            cx.new(move |_| DraggedProjectSectionPreview { name })
+                        })
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             let next = if *hovered {
                                 Some(s_ix)
                             } else if this.hovered_section_ix == Some(s_ix) {
@@ -585,32 +678,6 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap(px(1.))
-                                .when(s_ix > 0, |acts| {
-                                    acts.child(
-                                        Button::new(("sec-move-up", s_ix))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::ChevronUp)
-                                            .tooltip(crate::i18n::tr(lang, "Move section up", "Subir sección"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.move_section_order(&sec_id_up, -1, cx);
-                                            })),
-                                    )
-                                })
-                                .when(s_ix + 1 < total_sections, |acts| {
-                                    acts.child(
-                                        Button::new(("sec-move-down", s_ix))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::ChevronDown)
-                                            .tooltip(crate::i18n::tr(lang, "Move section down", "Bajar sección"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.move_section_order(&sec_id_down, 1, cx);
-                                            })),
-                                    )
-                                })
                                 .child(
                                     Button::new(("sec-rename", s_ix))
                                         .xsmall()
@@ -757,10 +824,7 @@ impl AgentCockpitApp {
         let f_close = folder.clone();
         let f_drop = folder.clone();
         let f_drop_proj = folder.clone();
-        let f_up = folder.clone();
-        let f_down = folder.clone();
-        let sec_up = section_id.clone();
-        let sec_down = section_id;
+        let _ = (section_id, pos_in_group, group_len);
         let drag_folder_payload = DraggedProjectFolder {
             path: folder.clone(),
             name: folder_name.clone(),
@@ -955,32 +1019,6 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_0p5()
-                            .when(pos_in_group > 0, |r| {
-                                r.child(
-                                    Button::new(("folder-move-up", f_ix))
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::ChevronUp)
-                                        .tooltip(crate::i18n::tr(lang, "Move project up", "Subir proyecto"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.move_project_order(&f_up, sec_up.as_deref(), -1, cx);
-                                        })),
-                                )
-                            })
-                            .when(pos_in_group + 1 < group_len, |r| {
-                                r.child(
-                                    Button::new(("folder-move-down", f_ix))
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::ChevronDown)
-                                        .tooltip(crate::i18n::tr(lang, "Move project down", "Bajar proyecto"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.move_project_order(&f_down, sec_down.as_deref(), 1, cx);
-                                        })),
-                                )
-                            })
                             .child(
                                 Button::new(("folder-open-hub", f_ix))
                                     .xsmall()
@@ -1113,6 +1151,20 @@ mod tests {
         assert!(reorder_project_section(&mut sections, "s2", -1));
         assert_eq!(sections[0].id, "s2");
         assert!(!reorder_project_section(&mut sections, "s2", -1));
+
+        // Drag-and-drop section reordering
+        sections.push(ProjectSection {
+            id: "s3".into(),
+            name: "Archivo".into(),
+            projects: vec![],
+            collapsed: false,
+        });
+        assert!(drop_section_onto_section(&mut sections, "s3", "s2"));
+        assert_eq!(
+            sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s3", "s2", "s1"]
+        );
+        assert!(!drop_section_onto_section(&mut sections, "s3", "s3"));
     }
 
     #[test]

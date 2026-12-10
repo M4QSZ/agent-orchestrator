@@ -264,3 +264,10 @@ pub(in crate::app) struct DraggedProjectFolder {
     pub(in crate::app) path: PathBuf,
     pub(in crate::app) name: String,
 }
+
+/// Payload de arrastre de una sección de proyectos para reordenarla en la barra lateral.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct DraggedProjectSection {
+    pub(in crate::app) section_id: String,
+    pub(in crate::app) name: String,
+}

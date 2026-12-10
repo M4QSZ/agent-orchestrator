@@ -175,8 +175,8 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
 
                 // Stage 2: Raycast/Linear-style borderless command search + flat filter pills + crisp rows
                 v_flex()
-                    .w(px(346.))
-                    .max_h(px(486.))
+                    .w(px(POPOVER_MENU_W))
+                    .max_h(px(POPOVER_MENU_MAX_H))
                     .gap_1p5()
                     .child(
                         // Unified top search bar (back + borderless search input + clear + benchmark shortcut)

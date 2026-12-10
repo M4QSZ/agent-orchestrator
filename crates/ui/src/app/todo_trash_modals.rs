@@ -643,7 +643,7 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .flex_shrink_0()
                                                                 .size(px(16.))
-                                                                .rounded(px(4.5))
+                                                                .rounded(crate::theme::radius::compact())
                                                                 .border_1()
                                                                 .border_color(if completed { ok_col } else { muted })
                                                                 .bg(if completed {
@@ -759,7 +759,7 @@ impl AgentCockpitApp {
                                                             .id(("todo-check", g_ix * 1000 + t_ix))
                                                             .flex_shrink_0()
                                                             .size(px(17.))
-                                                            .rounded(px(5.))
+                                                            .rounded(crate::theme::radius::compact())
                                                             .border_1()
                                                             .border_color(if completed {
                                                                 ok_col

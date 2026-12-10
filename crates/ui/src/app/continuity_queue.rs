@@ -130,7 +130,10 @@ impl AgentCockpitApp {
                                     div()
                                         .text_size(px(10.))
                                         .text_color(muted)
-                                        .child(crate::i18n::t("· Enter saves", "· Enter guarda")),
+                                        .child(crate::i18n::t(
+                                            "· Enter saves · send paused",
+                                            "· Enter guarda · envío en pausa",
+                                        )),
                                 )
                             }),
                     )
@@ -153,7 +156,13 @@ impl AgentCockpitApp {
                                         .ghost()
                                         .label(crate::i18n::t("Cancel", "Cancelar"))
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.editing_queue_item = None;
+                                            if let Some((tid, _)) = this.editing_queue_item.take()
+                                                && let Some(t) = this.threads.iter_mut().find(|x| x.id == tid)
+                                                && !t.is_running()
+                                                && !t.queued_prompts.is_empty()
+                                            {
+                                                t.queue_paused = true;
+                                            }
                                             this.draft_was_empty = true;
                                             this.prompt_input
                                                 .update(cx, |i, cx| i.set_value("", window, cx));
@@ -359,64 +368,66 @@ impl AgentCockpitApp {
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap(px(3.))
-                                    .child(
-                                        h_flex()
-                                            .id(("q-now", q_ix))
-                                            .h(px(22.))
-                                            .when(!is_q_hovered, |b| b.w(px(22.)).justify_center())
-                                            .when(is_q_hovered, |b| b.px(px(7.)).gap(px(4.)))
-                                            .rounded(crate::theme::radius::compact())
-                                            .border_1()
-                                            .border_color(send_border)
-                                            .bg(send_bg)
-                                            .items_center()
-                                            .text_color(gpui::Hsla { alpha: 0.88, ..fg })
-                                            .when(!interrupting, |b| {
-                                                b.cursor_pointer().hover(move |s| {
-                                                    s.bg(send_hover_bg)
-                                                        .text_color(send_hover_fg)
-                                                        .border_color(gpui::transparent_black())
+                                    .when(editing_ix.is_none(), |actions| {
+                                        actions.child(
+                                            h_flex()
+                                                .id(("q-now", q_ix))
+                                                .h(px(22.))
+                                                .when(!is_q_hovered, |b| b.w(px(22.)).justify_center())
+                                                .when(is_q_hovered, |b| b.px(px(7.)).gap(px(4.)))
+                                                .rounded(crate::theme::radius::compact())
+                                                .border_1()
+                                                .border_color(send_border)
+                                                .bg(send_bg)
+                                                .items_center()
+                                                .text_color(gpui::Hsla { alpha: 0.88, ..fg })
+                                                .when(!interrupting, |b| {
+                                                    b.cursor_pointer().hover(move |s| {
+                                                        s.bg(send_hover_bg)
+                                                            .text_color(send_hover_fg)
+                                                            .border_color(gpui::transparent_black())
+                                                    })
                                                 })
-                                            })
-                                            .when(interrupting, |b| b.opacity(0.4))
-                                            .tooltip(move |w, cx| {
-                                                make_wrapped_tooltip(
-                                                    if is_running {
-                                                        crate::i18n::t(
-                                                            "Interrupt and send now",
-                                                            "Interrumpir y enviar de una vez",
-                                                        )
-                                                    } else {
-                                                        crate::i18n::t(
-                                                            "Send now",
-                                                            "Enviar de una vez",
-                                                        )
+                                                .when(interrupting, |b| b.opacity(0.4))
+                                                .tooltip(move |w, cx| {
+                                                    make_wrapped_tooltip(
+                                                        if is_running {
+                                                            crate::i18n::t(
+                                                                "Interrupt and send now",
+                                                                "Interrumpir y enviar de una vez",
+                                                            )
+                                                        } else {
+                                                            crate::i18n::t(
+                                                                "Send now",
+                                                                "Enviar de una vez",
+                                                            )
+                                                        }
+                                                        .into(),
+                                                        w,
+                                                        cx,
+                                                    )
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if !interrupting
+                                                        && let Some(tid) = tid_now
+                                                    {
+                                                        this.send_queued_now(tid, q_ix, cx);
                                                     }
-                                                    .into(),
-                                                    w,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if !interrupting
-                                                    && let Some(tid) = tid_now
-                                                {
-                                                    this.send_queued_now(tid, q_ix, cx);
-                                                }
-                                            }))
-                                            .child(Icon::new(LucideIconName::ArrowUp).size(px(11.)))
-                                            .when(is_q_hovered, |b| {
-                                                b.child(
-                                                    div()
-                                                        .text_size(px(10.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .child(crate::i18n::t(
-                                                            "Send now",
-                                                            "Enviar de una vez",
-                                                        )),
-                                                )
-                                            }),
-                                    )
+                                                }))
+                                                .child(Icon::new(LucideIconName::ArrowUp).size(px(11.)))
+                                                .when(is_q_hovered, |b| {
+                                                    b.child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .child(crate::i18n::t(
+                                                                "Send now",
+                                                                "Enviar de una vez",
+                                                            )),
+                                                    )
+                                                }),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .id(("q-rm", q_ix))
@@ -449,9 +460,14 @@ impl AgentCockpitApp {
                                                     && q_ix < t.queued_prompts.len()
                                                 {
                                                     t.queued_prompts.remove(q_ix);
-                                                    if this.editing_queue_item == Some((tid, q_ix))
+                                                    if let Some((e_tid, e_ix)) = this.editing_queue_item
+                                                        && e_tid == tid
                                                     {
-                                                        this.editing_queue_item = None;
+                                                        if e_ix == q_ix {
+                                                            this.editing_queue_item = None;
+                                                        } else if q_ix < e_ix {
+                                                            this.editing_queue_item = Some((e_tid, e_ix - 1));
+                                                        }
                                                     }
                                                     this.save_workspace_snapshot();
                                                     cx.notify();

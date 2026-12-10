@@ -264,8 +264,8 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             let has_search = !search_q.is_empty();
 
             v_flex()
-                .w(px(320.))
-                .max_h(px(436.))
+                .w(px(POPOVER_MENU_W))
+                .max_h(px(POPOVER_MENU_MAX_H))
                 .gap_1p5()
                 .child(
                     h_flex()

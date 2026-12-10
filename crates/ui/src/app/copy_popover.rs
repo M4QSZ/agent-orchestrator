@@ -112,7 +112,7 @@ pub(in crate::app) fn render_copy_parts_popover(
             let card_bg = modal_surface_bg(dark_now);
             let row_hover = pal.row_hover;
             v_flex()
-                .w(px(380.))
+                .w(px(POPOVER_MENU_W))
                 .gap(px(4.))
                 .child(menu_section_header(
                     crate::i18n::t("SECTIONS TO COPY", "APARTADOS PARA COPIAR"),

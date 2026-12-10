@@ -114,7 +114,7 @@ impl AgentCockpitApp {
                 ];
 
                 v_flex()
-                    .w(px(286.))
+                    .w(px(POPOVER_MENU_W))
                     .gap(px(2.))
                     .child(menu_section_header(
                         crate::i18n::tr(lang, "CHAT PERMISSIONS", "PERMISOS DE ESTE CHAT"),
@@ -328,7 +328,7 @@ impl AgentCockpitApp {
             let v_manage = view.clone();
 
             v_flex()
-                .w(px(300.))
+                .w(px(POPOVER_MENU_W))
                 .gap(px(4.))
                 .child(menu_section_header(
                     crate::i18n::tr(lang, "YOUR SKILLS", "TUS SKILLS"),
@@ -582,7 +582,7 @@ impl AgentCockpitApp {
             let v_proj_rows = view.clone();
 
             v_flex()
-                .w(px(332.))
+                .w(px(POPOVER_MENU_W))
                 .gap_1p5()
                 .child(
                     h_flex()

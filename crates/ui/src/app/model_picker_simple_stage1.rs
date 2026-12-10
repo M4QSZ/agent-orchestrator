@@ -121,7 +121,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                 let is_full = pace_ix >= 2;
 
                 v_flex()
-                    .w(px(308.))
+                    .w(px(POPOVER_MENU_W))
                     .p(px(2.))
                     .gap_2p5()
                     .child(

@@ -413,8 +413,20 @@ impl AgentCockpitApp {
                 input.set_value("", window, cx);
                 input.focus(window, cx);
             });
-            self.save_workspace_snapshot();
-            cx.notify();
+            // If the active turn finished while the user was editing, send the updated
+            // queued message right away now that editing is complete.
+            let ready_to_resume = self.threads.iter().find(|x| x.id == q_tid).is_some_and(|t| {
+                !t.is_running()
+                    && !t.queue_paused
+                    && t.auto_resume_at.is_none()
+                    && !t.queued_prompts.is_empty()
+            });
+            if ready_to_resume {
+                self.pop_and_run_next_queued(q_tid, cx);
+            } else {
+                self.save_workspace_snapshot();
+                cx.notify();
+            }
             return;
         }
         if trimmed.is_empty() && self.attachments.is_empty() && self.code_quotes.is_empty() {

@@ -137,7 +137,10 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
         if !has_native_liquid_glass() {
             return;
         }
-        update_macos_glass_corner_radius(window, if is_fullscreen { 0.0 } else { 26.0 });
+        update_macos_glass_corner_radius(
+            window,
+            if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 },
+        );
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -223,7 +226,7 @@ mod imp {
         fn objc_msgSend();
     }
 
-    const PANEL_CORNER_RADIUS: f64 = 18.0;
+    const PANEL_CORNER_RADIUS: f64 = crate::theme::radius::PANEL as f64;
 
     struct WindowGlassStack {
         /// Container `NSView` carrying corner radius + even-odd `CAShapeLayer` cutouts
@@ -1197,7 +1200,7 @@ mod imp {
             };
 
             let is_fullscreen = window.is_fullscreen();
-            let radius: f64 = if is_fullscreen { 0.0 } else { 26.0 };
+            let radius: f64 = if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 };
             apply_layer_corner_radius(bg_view, radius);
             if let Ok(mut map) = GLASS_VIEWS.lock()
                 && let Some(st) = map.get_mut(&win_key)
@@ -1452,7 +1455,10 @@ mod imp {
                 send_set_bool(ca_tx_cls, sel_registerName(c"setDisableActions:".as_ptr()), 1);
             }
 
-            apply_layer_corner_radius(bg_view, if is_fullscreen { 0.0 } else { 26.0 });
+            apply_layer_corner_radius(
+                bg_view,
+                if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 },
+            );
             let color_cls = objc_getClass(c"NSColor".as_ptr());
             if !color_cls.is_null() {
                 apply_glass_appearance_params(

@@ -30,6 +30,8 @@ pub(crate) const MONO_FONT: &str = "DejaVu Sans Mono";
 pub(crate) mod radius {
     use gpui::{Pixels, px};
 
+    /// Marco exterior de la ventana en modo ventana (macOS 26 Tahoe / Linux CSD / Windows).
+    pub(crate) const WINDOW: f32 = 26.0;
     /// Paneles flotantes principales con margen de 8px dentro de la ventana de 26pt:
     /// sidebar, panel derecho, modales flotantes, drawer de worktree y compositores.
     pub(crate) const PANEL: f32 = 18.0;
@@ -48,6 +50,10 @@ pub(crate) mod radius {
     /// Insignias micro, barras y miniaturas de vista previa.
     pub(crate) const MICRO: f32 = 4.0;
 
+    #[inline]
+    pub(crate) fn window() -> Pixels {
+        px(WINDOW)
+    }
     #[inline]
     pub(crate) fn panel() -> Pixels {
         px(PANEL)

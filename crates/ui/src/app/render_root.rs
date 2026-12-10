@@ -206,7 +206,7 @@ impl Render for AgentCockpitApp {
                 crate::macos_glass::sync_window_glass_active(window, is_window_active);
             }
         }
-        let _is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+        let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
         // Unified macOS-style traffic lights on Windows & Linux so visual chrome matches macOS 1:1.
         let draw_custom_traffic_lights = !cfg!(target_os = "macos")
@@ -1082,6 +1082,13 @@ impl Render for AgentCockpitApp {
             .id("cockpit-root-drop")
             .relative()
             .size_full()
+            .when(is_csd && !is_fullscreen, |root| {
+                root.rounded(crate::theme::radius::window())
+                    .rounded_smoothing_ios()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(pal.hairline)
+            })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let mods = ev.keystroke.modifiers;
                 if ev.keystroke.key.eq_ignore_ascii_case("f11")
@@ -1167,9 +1174,25 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                // Escape -> cancel inline thread rename first.
+                // Escape -> cancel inline thread rename or queued-message edit first.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.renaming_thread.is_some() {
                     this.cancel_rename_thread(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.editing_queue_item.is_some() {
+                    if let Some((tid, _)) = this.editing_queue_item.take()
+                        && let Some(t) = this.threads.iter_mut().find(|x| x.id == tid)
+                        && !t.is_running()
+                        && !t.queued_prompts.is_empty()
+                    {
+                        t.queue_paused = true;
+                    }
+                    this.draft_was_empty = true;
+                    this.prompt_input.update(cx, |i, cx| i.set_value("", window, cx));
+                    this.attachments.clear();
+                    this.attach_notice = None;
+                    cx.notify();
                     cx.stop_propagation();
                     return;
                 }

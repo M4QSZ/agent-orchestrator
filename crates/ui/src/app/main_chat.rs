@@ -1039,7 +1039,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .flex_shrink_0()
                                                         .size(px(15.))
-                                                        .rounded(px(4.5))
+                                                        .rounded(crate::theme::radius::compact())
                                                         .border_1()
                                                         .border_color(if completed {
                                                             ok_col

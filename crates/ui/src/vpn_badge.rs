@@ -119,25 +119,26 @@ pub fn render_vpn_sidebar_button<V: 'static>(
     let policy_label = policy.label().to_string();
     let view = cx.entity().clone();
 
-    let pop_surface = if is_dark { rgb(0x16181c) } else { rgb(0xffffff) };
-    let pop_border = if is_dark { gpui::rgba(0xffffff1e) } else { gpui::rgba(0x00000018) };
-    let pop_shadow_primary = gpui::hsla(0., 0., 0., if is_dark { 0.56 } else { 0.14 });
-    let pop_shadow_contact = gpui::hsla(0., 0., 0., if is_dark { 0.36 } else { 0.08 });
+    let theme_pal = crate::theme::current_palette();
+    let pop_surface = theme_pal.glass_surface(theme_pal.popover, 0.90);
+    let pop_border = theme_pal.glass_border();
+    let pop_shadow_primary = gpui::hsla(0., 0., 0., if is_dark { 0.48 } else { 0.12 });
+    let pop_shadow_contact = gpui::hsla(0., 0., 0., if is_dark { 0.30 } else { 0.07 });
 
     Popover::new("vpn-sidebar-popover")
         .anchor(Anchor::BottomLeft)
         .offset(px(6.))
-        .p(px(10.))
+        .p(px(6.))
         .rounded(crate::theme::radius::surface())
         .rounded_smoothing_ios()
         .bg(pop_surface)
         .border_1()
         .border_color(pop_border)
         .shadow(vec![
-            gpui::BoxShadow::new(px(0.), px(14.), pop_shadow_primary)
+            gpui::BoxShadow::new(px(0.), px(12.), pop_shadow_primary)
                 .blur_radius(px(16.))
-                .spread_radius(px(-2.)),
-            gpui::BoxShadow::new(px(0.), px(4.), pop_shadow_contact)
+                .spread_radius(px(-3.)),
+            gpui::BoxShadow::new(px(0.), px(3.), pop_shadow_contact)
                 .blur_radius(px(6.))
                 .spread_radius(px(-1.)),
         ])
@@ -167,7 +168,8 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             let muted = pop_cx.theme().muted_foreground;
 
             v_flex()
-                .w(px(350.))
+                .w(px(320.))
+                .p(px(4.))
                 .gap_2p5()
                 .child(
                     h_flex()
