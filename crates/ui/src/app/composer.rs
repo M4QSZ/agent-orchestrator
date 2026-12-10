@@ -23,7 +23,6 @@ impl AgentCockpitApp {
         let active_palette = crate::theme::current_palette();
         let muted = cx.theme().muted_foreground;
         let hairline = pal.hairline;
-        let divider_border = pal.hairline;
         let card_bg = active_palette.glass_composer_bg();
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
@@ -609,9 +608,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(divider_border)
+                    .pt_1()
                     .items_center()
                     .justify_between()
                     .gap_x_2()
@@ -622,9 +619,10 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1p5()
                             .child(self.render_simple_model_popover(&model, dot, cx))
+                            .child(self.render_skills_popover(cx))
                             .into_any_element()
                     } else {
-                        // Left: Clean borderless model selector + permissions selector (rules & project config live in Projects modal + AI harness)
+                        // Left: Clean borderless model selector + permissions + user skills selector
                         h_flex()
                             .min_w_0()
                             .flex_wrap()
@@ -632,6 +630,7 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(self.render_model_popover(&model, dot, cx))
                             .child(self.render_permissions_popover(cx))
+                            .child(self.render_skills_popover(cx))
                             .into_any_element()
                     })
                     .child(

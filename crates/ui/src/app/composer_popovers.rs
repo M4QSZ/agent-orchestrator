@@ -177,6 +177,198 @@ impl AgentCockpitApp {
             })
     }
 
+    /// Botón accesible de skills creadas/importadas por el usuario junto a Permisos (`Edit`).
+    pub(in crate::app) fn render_skills_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.ui_language;
+        let view = cx.entity().clone();
+        let muted_trigger = cx.theme().muted_foreground;
+        let user_skills: Vec<(String, String, &'static str)> = self
+            .skills
+            .iter()
+            .filter(|s| s.source != "Cockpit")
+            .map(|s| (s.name.clone(), s.description.clone(), s.source))
+            .collect();
+        let skill_count = user_skills.len();
+        let tip = crate::i18n::tr(
+            lang,
+            "Your skills · Insert or manage custom /skills",
+            "Tus skills · Inserta o gestiona tus /skills creadas",
+        );
+
+        style_menu_popover(
+            Popover::new("composer-skills-popover")
+                .anchor(Anchor::BottomLeft),
+            cx.theme().is_dark(),
+        )
+        .trigger(
+            Button::new("composer-skills-trigger")
+                .xsmall()
+                .ghost()
+                .rounded_full()
+                .tooltip(tip)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted_trigger))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child("Skills"),
+                        )
+                        .when(skill_count > 0, |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(muted_trigger)
+                                    .child(skill_count.to_string()),
+                            )
+                        })
+                        .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
+                ),
+        )
+        .content(move |_, _, pop_cx| {
+            let dark_now = pop_cx.theme().is_dark();
+            let pal = floating_palette(dark_now);
+            let fg = pop_cx.theme().foreground;
+            let muted = pop_cx.theme().muted_foreground;
+            let primary = pop_cx.theme().primary;
+            let row_hover = pal.row_hover;
+            let hairline = pal.hairline;
+            let has_skills = !user_skills.is_empty();
+            let v_manage = view.clone();
+
+            v_flex()
+                .w(px(300.))
+                .gap(px(4.))
+                .child(menu_section_header(
+                    crate::i18n::tr(lang, "YOUR SKILLS", "TUS SKILLS"),
+                    muted,
+                ))
+                .when(!has_skills, |col| {
+                    col.child(
+                        div()
+                            .px_2()
+                            .py_2()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .whitespace_normal()
+                            .child(crate::i18n::tr(
+                                lang,
+                                "No custom skills yet. Create or import one to invoke it with /skill.",
+                                "Aún no has creado skills. Crea o importa una para usarla con /skill.",
+                            )),
+                    )
+                })
+                .when(has_skills, |col| {
+                    col.child(
+                        v_flex()
+                            .id("composer-skills-list")
+                            .max_h(px(260.))
+                            .overflow_y_scroll()
+                            .gap(px(2.))
+                            .children(user_skills.iter().enumerate().map(|(ix, (name, desc, source))| {
+                                let name_click = name.clone();
+                                let v = view.clone();
+                                h_flex()
+                                    .id(("pick-user-skill", ix))
+                                    .w_full()
+                                    .px_2()
+                                    .py(px(6.))
+                                    .gap_2()
+                                    .rounded(px(8.5))
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                        let token = format!("/{name_click}");
+                                        v.update(cx, |this, cx| {
+                                            this.apply_autocomplete_token(token, window, cx);
+                                        });
+                                        pop.dismiss(window, cx);
+                                    }))
+                                    .child(
+                                        Icon::new(LucideIconName::Sparkles)
+                                            .size(px(12.5))
+                                            .text_color(primary),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(1.))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(fg)
+                                                    .truncate()
+                                                    .child(format!("/{name}")),
+                                            )
+                                            .when(!desc.is_empty(), |info| {
+                                                info.child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(muted)
+                                                        .truncate()
+                                                        .child(desc.clone()),
+                                                )
+                                            }),
+                                    )
+                                    .child(menu_pill_badge(*source, false, false, dark_now, fg, muted))
+                            })),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .pt_1p5()
+                        .mt_0p5()
+                        .border_t_1()
+                        .border_color(hairline)
+                        .child(
+                            h_flex()
+                                .id("composer-skills-manage-btn")
+                                .w_full()
+                                .px_2()
+                                .py(px(6.))
+                                .gap_1p5()
+                                .rounded(px(8.))
+                                .items_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(row_hover))
+                                .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                    v_manage.update(cx, |this, cx| {
+                                        this.active_modal = Some(ActiveModal::Skills);
+                                        if !has_skills {
+                                            this.show_new_skill_form = true;
+                                        }
+                                        cx.notify();
+                                    });
+                                    pop.dismiss(window, cx);
+                                }))
+                                .child(
+                                    Icon::new(LucideIconName::Plus)
+                                        .size(px(12.5))
+                                        .text_color(primary),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(crate::i18n::tr(
+                                            lang,
+                                            "Create or manage skills",
+                                            "Crear o gestionar skills",
+                                        )),
+                                ),
+                        ),
+                )
+        })
+    }
+
     /// Control discreto monocromo de reglas fijas (`/pin` chat + `/learn` proyecto) junto a Permisos.
     #[allow(dead_code)]
     pub(in crate::app) fn render_pinned_rules_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
