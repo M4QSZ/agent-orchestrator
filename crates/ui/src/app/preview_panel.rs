@@ -52,12 +52,42 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Ok(url) = url::Url::parse(target)
+        let trimmed = target.trim();
+        if let Ok(url) = url::Url::parse(trimmed)
             && matches!(url.scheme(), "http" | "https")
         {
             self.open_url_in_native_browser(url.into(), window, cx);
-        } else {
-            cx.open_url(target);
+            return;
+        }
+        let cwd = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.as_path())
+            .unwrap_or(self.working_dir.as_path());
+        if let Some((path, line)) = resolve_local_link_path(trimmed, cwd) {
+            if path.exists() {
+                if let Some(line_num) = line
+                    && path.is_file()
+                {
+                    open_path_in_editor_at_line(&path, line_num);
+                } else if path.is_file() && is_archive_or_package_path(&path) {
+                    reveal_path_in_file_manager(&path);
+                } else {
+                    open_path_in_system(&path);
+                }
+            } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+                open_path_in_system(parent);
+            } else {
+                self.attach_notice = Some(format!(
+                    "{}: {}",
+                    crate::i18n::t("File not found", "Archivo no encontrado"),
+                    path.display()
+                ));
+                cx.notify();
+            }
+            return;
+        }
+        if url::Url::parse(trimmed).is_ok() {
+            cx.open_url(trimmed);
         }
     }
 

@@ -161,6 +161,45 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn import_profile_avatar_path(
+        &mut self,
+        src: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next_prof = self.user_profile.clone();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let imported = user_profile::import_avatar_image(&src, &mut next_prof);
+                    (next_prof, imported)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                let (updated, imported) = res;
+                match imported {
+                    Ok(_) => {
+                        this.user_profile.avatar_file = updated.avatar_file;
+                        this.user_profile.avatar_b64 = updated.avatar_b64;
+                        this.avatar_revision = this.avatar_revision.wrapping_add(1);
+                        this.profile_notice = Some(
+                            crate::i18n::t(
+                                "Photo updated (1:1 crop ready for all your devices).",
+                                "Foto actualizada (recorte 1:1 listo para todos tus equipos).",
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(e) => {
+                        this.profile_notice = Some(format!("Error: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::app) fn pick_profile_avatar(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -168,48 +207,28 @@ impl AgentCockpitApp {
             multiple: false,
             prompt: Some(
                 crate::i18n::t(
-                    "Select your profile photo (PNG, JPG, or WEBP)",
-                    "Selecciona tu foto de perfil (PNG, JPG o WEBP)",
+                    "Select your profile photo (PNG, JPG, WEBP, or HEIC)",
+                    "Selecciona tu foto de perfil (PNG, JPG, WEBP o HEIC)",
                 )
                 .into(),
             ),
         });
         cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(src) = paths.into_iter().next()
-            {
-                let cur_profile = weak
-                    .read_with(cx, |this, _| this.user_profile.clone())
-                    .ok();
-                if let Some(mut next_prof) = cur_profile {
-                    let res = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let imported = user_profile::import_avatar_image(&src, &mut next_prof);
-                            (next_prof, imported)
-                        })
-                        .await;
+            match rx.await {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(src) = paths.into_iter().next() {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.import_profile_avatar_path(src, cx);
+                        });
+                    }
+                }
+                Ok(Err(e)) => {
                     let _ = weak.update(cx, |this, cx| {
-                        let (updated, imported) = res;
-                        match imported {
-                            Ok(_) => {
-                                this.user_profile = updated;
-                                this.avatar_revision = this.avatar_revision.wrapping_add(1);
-                                this.profile_notice = Some(
-                                    crate::i18n::t(
-                                        "Photo updated (1:1 crop ready for all your devices).",
-                                        "Foto actualizada (recorte 1:1 listo para todos tus equipos).",
-                                    )
-                                    .into(),
-                                );
-                            }
-                            Err(e) => {
-                                this.profile_notice = Some(e);
-                            }
-                        }
+                        this.profile_notice = Some(format!("Error: {e}"));
                         cx.notify();
                     });
                 }
+                _ => {}
             }
         })
         .detach();
@@ -302,9 +321,10 @@ impl AgentCockpitApp {
                 v_flex()
                     .w_full()
                     .gap_5()
-                    // Avatar row — clean horizontal strip, no heavy nested box
+                    // Avatar row — clean horizontal strip, clickable & drag-and-drop capable
                     .child(
                         h_flex()
+                            .id("profile-avatar-drop-row")
                             .w_full()
                             .pb_4()
                             .border_b_1()
@@ -312,20 +332,49 @@ impl AgentCockpitApp {
                             .items_center()
                             .justify_between()
                             .gap_4()
+                            .drag_over::<ExternalPaths>(|style, _, _, cx| {
+                                style.border_color(cx.theme().primary)
+                            })
+                            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                                if let Some(src) = paths.0.first().cloned() {
+                                    this.import_profile_avatar_path(src, cx);
+                                }
+                            }))
                             .child(
                                 h_flex()
                                     .flex_1()
                                     .min_w_0()
                                     .items_center()
                                     .gap_3p5()
-                                    .child(render_user_avatar_circle(
-                                        "profile-avatar-lg",
-                                        self.avatar_revision as usize,
-                                        60.,
-                                        avatar_lg,
-                                        initial_lg,
-                                        fg,
-                                    ))
+                                    .child(
+                                        div()
+                                            .id("profile-avatar-lg-click")
+                                            .cursor_pointer()
+                                            .rounded_full()
+                                            .hover(|s| s.opacity(0.86))
+                                            .tooltip(|w, cx| {
+                                                make_wrapped_tooltip(
+                                                    crate::i18n::t(
+                                                        "Click or drop an image to change your photo",
+                                                        "Haz clic o arrastra una imagen para cambiar tu foto",
+                                                    )
+                                                    .into(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.pick_profile_avatar(cx);
+                                            }))
+                                            .child(render_user_avatar_circle(
+                                                "profile-avatar-lg",
+                                                self.avatar_revision as usize,
+                                                60.,
+                                                avatar_lg,
+                                                initial_lg,
+                                                fg,
+                                            )),
+                                    )
                                     .child(
                                         v_flex()
                                             .flex_1()
@@ -350,7 +399,10 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_size(px(10.5))
                                                     .text_color(gpui::Hsla { alpha: 0.72, ..muted })
-                                                    .child(crate::i18n::t("PNG, JPG, or WEBP · automatic 1:1 crop", "PNG, JPG o WEBP · recorte 1:1 automático")),
+                                                    .child(crate::i18n::t(
+                                                        "PNG, JPG, WEBP, or HEIC · automatic 1:1 crop",
+                                                        "PNG, JPG, WEBP o HEIC · recorte 1:1 automático",
+                                                    )),
                                             ),
                                     ),
                             )
@@ -433,14 +485,22 @@ impl AgentCockpitApp {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(
+                            .child({
+                                let notice = self.profile_notice.clone().unwrap_or_default();
+                                let is_err = notice.starts_with("Error:")
+                                    || notice.starts_with("Could not")
+                                    || notice.starts_with("No se pudo");
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .text_xs()
-                                    .text_color(gpui::rgb_to_hsla(pal.ok))
-                                    .child(self.profile_notice.clone().unwrap_or_default()),
-                            )
+                                    .text_color(if is_err {
+                                        cx.theme().danger
+                                    } else {
+                                        gpui::rgb_to_hsla(pal.ok)
+                                    })
+                                    .child(notice)
+                            })
                             .child(
                                 Button::new("profile-save-btn")
                                     .small()

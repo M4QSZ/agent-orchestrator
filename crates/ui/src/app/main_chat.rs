@@ -426,7 +426,7 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .px_4()
-                                    .pb_5()
+                                    .pb(px(8.))
                                     .pt_1p5()
                                     .child(self.render_composer_dock(false, scrolled_up, cx));
                                 let dock_el = if animate_dock_settle {
@@ -606,7 +606,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn bottom_dock_clearance_px(&self, cx: &Context<Self>) -> f32 {
-        let mut h = 152.0f32;
+        let mut h = 128.0f32;
         if !self.draft_was_empty {
             let draft = self.prompt_input.read(cx).value();
             let extra_lines = draft.lines().count().saturating_sub(1).max(draft.len() / 96).min(5);

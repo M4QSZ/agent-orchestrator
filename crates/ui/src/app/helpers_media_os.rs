@@ -86,6 +86,7 @@ pub(in crate::app) fn run_hidden_python(script: &std::path::Path, cwd: &std::pat
 }
 
 /// Opens a file or image in the OS default viewer (Windows Photo Viewer, Linux xdg-open, macOS open).
+/// On macOS, falls back to revealing the file in Finder (`open -R`) if no default app can open it.
 pub(in crate::app) fn open_path_in_system(path: &std::path::Path) {
     if !path.exists() {
         return;
@@ -114,8 +115,217 @@ pub(in crate::app) fn open_path_in_system(path: &std::path::Path) {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(path).spawn();
+        let owned = path.to_path_buf();
+        std::thread::spawn(move || {
+            let ok = std::process::Command::new("open")
+                .arg(&owned)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                let _ = std::process::Command::new("open").arg("-R").arg(&owned).spawn();
+            }
+        });
     }
+}
+
+/// Reveals a local file or directory in the OS file manager (Finder / Explorer / xdg-open).
+pub(in crate::app) fn reveal_path_in_file_manager(path: &std::path::Path) {
+    if !path.exists() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let arg = format!("/select,{}", path.display());
+        let ok = std::process::Command::new("explorer.exe")
+            .arg(&arg)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .is_ok();
+        if !ok && let Some(parent) = path.parent() {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(parent)
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+}
+
+fn parse_link_line_fragment(frag: &str) -> Option<usize> {
+    let trimmed = frag.trim();
+    let rest = trimmed
+        .strip_prefix('L')
+        .or_else(|| trimmed.strip_prefix('l'))
+        .unwrap_or(trimmed);
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<usize>().ok().filter(|&n| n > 0)
+    }
+}
+
+fn split_trailing_colon_line(raw: &str) -> (&str, Option<usize>) {
+    let Some(idx) = raw.rfind(':') else {
+        return (raw, None);
+    };
+    let tail = &raw[idx + 1..];
+    if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit()) {
+        return (raw, None);
+    }
+    // Preserve Windows drive prefix like `C:`
+    if idx == 1 && raw.as_bytes()[0].is_ascii_alphabetic() {
+        return (raw, None);
+    }
+    match tail.parse::<usize>().ok().filter(|&n| n > 0) {
+        Some(line) => (&raw[..idx], Some(line)),
+        None => (raw, None),
+    }
+}
+
+fn expand_tilde_path(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+fn looks_like_non_file_uri(raw: &str) -> bool {
+    let Some(colon) = raw.find(':') else {
+        return false;
+    };
+    if colon <= 1 {
+        // Single char like Windows drive `C:\...` is a path, not a URI scheme.
+        return false;
+    }
+    let scheme = &raw[..colon];
+    if !scheme
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return false;
+    }
+    !scheme.eq_ignore_ascii_case("file") && !scheme.eq_ignore_ascii_case("sandbox")
+}
+
+/// Resolves a markdown link target to a local filesystem path (plus optional line number)
+/// without passing bare paths or unencoded spaces to OS URL handlers (which causes macOS -50).
+pub(in crate::app) fn resolve_local_link_path(
+    target: &str,
+    working_dir: &std::path::Path,
+) -> Option<(PathBuf, Option<usize>)> {
+    let mut trimmed = target.trim();
+    if trimmed.starts_with('<') && trimmed.ends_with('>') && trimmed.len() >= 2 {
+        trimmed = trimmed[1..trimmed.len() - 1].trim();
+    }
+    if trimmed.is_empty() || looks_like_non_file_uri(trimmed) {
+        return None;
+    }
+
+    // Strip `sandbox:` prefix emitted by some assistants (`sandbox:/path/to/file`).
+    let had_file_or_sandbox_scheme = trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("sandbox:"));
+    if let Some(rest) = trimmed
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("sandbox:"))
+        .map(|_| &trimmed[8..])
+    {
+        trimmed = rest.trim();
+    }
+
+    // Extract `#L123` / `#L123-L145` fragment when present (unless a literal file with `#` exists).
+    let (without_frag, mut line_num) = if let Some(hash_idx) = trimmed.rfind('#') {
+        let candidate_raw = attachments::strip_file_uri(trimmed);
+        if PathBuf::from(&candidate_raw).exists() {
+            (trimmed, None)
+        } else {
+            let frag = &trimmed[hash_idx + 1..];
+            (&trimmed[..hash_idx], parse_link_line_fragment(frag))
+        }
+    } else {
+        (trimmed, None)
+    };
+
+    // Convert `file://` URI (also percent-decodes `%20`, handles Windows `/C:/...`).
+    let stripped = attachments::strip_file_uri(without_frag);
+    let mut candidates: Vec<(String, Option<usize>)> = vec![(stripped.clone(), line_num)];
+
+    // If bare path was percent-encoded (e.g. `/Users/foo/My%20File.pdf`), also try decoded.
+    if stripped.contains('%') {
+        let fake_uri = if stripped.starts_with('/') {
+            format!("file://{stripped}")
+        } else {
+            format!("file:///{stripped}")
+        };
+        let decoded = attachments::strip_file_uri(&fake_uri);
+        if decoded != stripped {
+            candidates.push((decoded, line_num));
+        }
+    }
+
+    // Try stripping `:line` suffix (e.g. `src/main.rs:42`).
+    if line_num.is_none() {
+        let (base, parsed_line) = split_trailing_colon_line(&stripped);
+        if parsed_line.is_some() {
+            candidates.push((base.to_string(), parsed_line));
+            line_num = parsed_line;
+        }
+    }
+
+    let mut fallback_abs: Option<(PathBuf, Option<usize>)> = None;
+    for (cand_str, cand_line) in candidates {
+        let p = expand_tilde_path(&cand_str);
+        if p.is_absolute() {
+            if p.exists() {
+                return Some((p, cand_line));
+            }
+            if fallback_abs.is_none() {
+                fallback_abs = Some((p, cand_line));
+            }
+        } else {
+            let joined = working_dir.join(&p);
+            if joined.exists() {
+                return Some((joined, cand_line));
+            }
+        }
+    }
+
+    // If the target explicitly looked like a local path (`file://`, `sandbox:`, `/...`, `~/...`,
+    // or Windows drive path), return it even when missing so callers don't feed a raw path into
+    // `cx.open_url` (which triggers macOS Finder error -50).
+    if had_file_or_sandbox_scheme || fallback_abs.is_some() {
+        return fallback_abs.or_else(|| Some((expand_tilde_path(&stripped), line_num)));
+    }
+    None
+}
+
+pub(in crate::app) fn is_archive_or_package_path(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "dmg" | "pkg"
+    )
 }
 
 /// Resuelve la carpeta de Descargas del usuario de forma multiplataforma (Windows/macOS/Linux).
@@ -503,4 +713,47 @@ pub(in crate::app) fn collect_thread_images(thread: &ChatThread) -> Vec<ThreadIm
         }
     }
     items
+}
+
+#[cfg(test)]
+mod link_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_local_paths_with_spaces_angles_file_uri_and_lines() {
+        let dir = std::env::temp_dir().join(format!(
+            "cockpit_link_resolve_{}",
+            orchestrator_core::AgentId::new()
+        ));
+        let nested = dir.join("Character Pose Library");
+        std::fs::create_dir_all(&nested).unwrap();
+        let pdf = nested.join("Character Pose Guide.pdf");
+        let zip = nested.join("Cockpit Pet Art.zip");
+        std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+        std::fs::write(&zip, b"PK").unwrap();
+
+        let bare_pdf = pdf.to_string_lossy().to_string();
+        assert_eq!(resolve_local_link_path(&bare_pdf, &dir), Some((pdf.clone(), None)));
+
+        let angled_zip = format!("<{}>", zip.display());
+        assert_eq!(resolve_local_link_path(&angled_zip, &dir), Some((zip.clone(), None)));
+        assert!(is_archive_or_package_path(&zip));
+        assert!(!is_archive_or_package_path(&pdf));
+
+        let uri = format!("{}#L12-L20", attachments::path_to_file_uri(&pdf));
+        assert_eq!(resolve_local_link_path(&uri, &dir), Some((pdf.clone(), Some(12))));
+
+        let sandbox = format!("sandbox:{}", zip.display());
+        assert_eq!(resolve_local_link_path(&sandbox, &dir), Some((zip.clone(), None)));
+
+        assert_eq!(
+            resolve_local_link_path("Character Pose Library/Character Pose Guide.pdf", &dir),
+            Some((pdf.clone(), None))
+        );
+
+        assert_eq!(resolve_local_link_path("https://example.com/file.zip", &dir), None);
+        assert_eq!(resolve_local_link_path("mailto:test@example.com", &dir), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

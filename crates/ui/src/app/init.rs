@@ -18,7 +18,7 @@ impl AgentCockpitApp {
         }
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(2, 6)
+                .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder(crate::i18n::t("Write a message…", "Escribe un mensaje…"))
         });
