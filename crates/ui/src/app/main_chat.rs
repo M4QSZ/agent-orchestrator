@@ -262,6 +262,14 @@ impl AgentCockpitApp {
         } else {
             (40., 16.)
         };
+        let bottom_clearance = self.bottom_dock_clearance_px(cx);
+        let left_gutter = if show_timeline.is_some()
+            && (chat_area_width - 780.0) * 0.5 < rail_width + 14.0
+        {
+            rail_width + 14.0
+        } else {
+            gutter
+        };
 
         h_flex()
             .relative()
@@ -272,7 +280,7 @@ impl AgentCockpitApp {
                 d.bg(cx.theme().background)
             })
             .items_stretch()
-            .when(split_peer.is_some(), |row| row.pt(px(34.)))
+            .when(split_peer.is_some(), |row| row.pt(px(45.)))
             .when_some(split_peer, |row, peer| {
                 row.child(self.render_split_companion_pane(peer, cx))
             })
@@ -305,7 +313,6 @@ impl AgentCockpitApp {
                     .child({
                         let bg_solid = cx.theme().background;
                         let pal = crate::theme::current_palette();
-                        let bottom_clearance = self.bottom_dock_clearance_px(cx);
                         let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
                         let bottom_fade_max = if pal.glass && !pal.high_contrast {
@@ -341,7 +348,7 @@ impl AgentCockpitApp {
                             .min_h_0()
                             .overflow_hidden()
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                let feed = self.render_messages_feed(thread, gutter, cx);
+                                let feed = self.render_messages_feed(thread, left_gutter, gutter, cx);
                                 if animate_dock_settle {
                                     div()
                                         .size_full()
@@ -459,7 +466,7 @@ impl AgentCockpitApp {
                     }),
             )
             .when_some(show_timeline, |row, thread| {
-                row.child(self.render_chat_timeline(thread, rail_width, cx))
+                row.child(self.render_chat_timeline(thread, rail_width, bottom_clearance, cx))
             })
             .into_any_element()
     }

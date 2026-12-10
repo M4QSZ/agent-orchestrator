@@ -403,7 +403,7 @@ impl Render for AgentCockpitApp {
                                 .pt(px(8.))
                                 .pb(px(8.))
                                 .pl(px(8.))
-                                .pr(px(2.))
+                                .pr(px(4.))
                                 .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
                         ),
                 )

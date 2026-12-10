@@ -653,6 +653,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     div()
                                                         .absolute()
+                                                        .top(px(5.))
                                                         .left(gpui::relative(frac))
                                                         .ml(px(-15.))
                                                         .w(px(30.))
@@ -663,11 +664,14 @@ impl AgentCockpitApp {
                                                         .border_color(thumb_border),
                                                 ),
                                         )
-                                        // 36 fine hit-segments (20..=90 step 2) for instant click & smooth drag
+                                        // 36 fine hit-segments (20..=90 step 2) aligned 1:1 with the padded rail
                                         .child(
                                             h_flex()
                                                 .absolute()
-                                                .inset_0()
+                                                .top_0()
+                                                .bottom_0()
+                                                .left(px(14.))
+                                                .right(px(14.))
                                                 .children((20u8..=90u8).step_by(2).map(|pct| {
                                                     div()
                                                         .id(("theme-glass-seg", pct as usize))

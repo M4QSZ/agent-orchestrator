@@ -467,7 +467,7 @@ impl AgentCockpitApp {
                                                 .border_color(pal.hairline)
                                                 .child(
                                                     h_flex()
-                                                        .px_2()
+                                                        .px_3()
                                                         .pb(px(1.))
                                                         .items_center()
                                                         .justify_between()
@@ -608,7 +608,7 @@ impl AgentCockpitApp {
                                                 .gap(px(1.5))
                                                 .child(
                                                     div()
-                                                        .px_2()
+                                                        .px_3()
                                                         .pb(px(2.))
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
@@ -653,7 +653,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     h_flex()
                                                         .id("projects-section-header-drop")
-                                                        .px_2p5()
+                                                        .px_3()
                                                         .pb(px(1.))
                                                         .rounded_full()
                                                         .items_center()
@@ -800,7 +800,7 @@ impl AgentCockpitApp {
                                                     h_flex()
                                                         .id("recents-section-toggle")
                                                         .h(px(24.))
-                                                        .px_2p5()
+                                                        .px_3()
                                                         .rounded_full()
                                                         .items_center()
                                                         .gap_1()

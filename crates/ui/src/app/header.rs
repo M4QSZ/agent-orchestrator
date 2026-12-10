@@ -72,8 +72,10 @@ impl AgentCockpitApp {
             px(82.)
         } else if self.sidebar_open {
             px(16.)
+        } else if is_fullscreen && !suppress_titlebar_controls {
+            px(2.)
         } else {
-            px(10.)
+            px(12.)
         };
         let closed_sep_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
         let new_chat_tip = if cfg!(target_os = "macos") {
@@ -88,7 +90,7 @@ impl AgentCockpitApp {
             .items_center()
             .justify_between()
             .pl(left_inset)
-            .pr_2()
+            .pr_3()
             .gap_2()
             .child(
                 h_flex()
@@ -421,11 +423,11 @@ impl AgentCockpitApp {
                 );
 
         if suppress_titlebar_controls {
-            // Custom 34px transparent floating drag titlebar for macOS-themed Linux CSD.
+            // Custom 36px transparent floating drag titlebar aligned with the 36px sidebar header.
             h_flex()
                 .id("custom-macos-titlebar")
                 .w_full()
-                .h(px(34.))
+                .h(px(36.))
                 .flex_shrink_0()
                 .items_center()
                 .bg(rgba(0x00000000))
@@ -468,6 +470,7 @@ impl AgentCockpitApp {
                 .into_any_element()
         } else {
             TitleBar::new()
+                .h(px(36.))
                 .bg(rgba(0x00000000))
                 .border_b_0()
                 .pl_0()

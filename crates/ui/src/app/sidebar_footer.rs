@@ -25,7 +25,7 @@ impl AgentCockpitApp {
                     .ghost()
                     .w_full()
                     .h(px(44.))
-                    .px_2p5()
+                    .px_3()
                     .py_1()
                     .rounded_full()
                     .tooltip(format!(

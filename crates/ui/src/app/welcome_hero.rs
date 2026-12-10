@@ -29,7 +29,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .max_w(px(720.))
+            .max_w(px(780.))
             .min_w_0()
             .items_center()
             .gap_3p5()
@@ -143,7 +143,7 @@ impl AgentCockpitApp {
                 // Clean starter action cards (2x2 in Simple Mode incl. Canva Studio)
                 h_flex()
                     .w_full()
-                    .max_w(px(720.))
+                    .max_w(px(780.))
                     .gap_2p5()
                     .flex_wrap()
                     .justify_center()
@@ -249,7 +249,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .max_w(px(720.))
+                    .max_w(px(780.))
                     .gap_2()
                     .flex_wrap()
                     .justify_center()

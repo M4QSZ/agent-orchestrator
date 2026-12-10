@@ -44,8 +44,9 @@ impl AgentCockpitApp {
             .min_h_0()
             .child(
                 h_flex()
+                    .h(px(36.))
+                    .flex_shrink_0()
                     .px_3()
-                    .py_2p5()
                     .items_center()
                     .justify_between()
                     .border_b_1()

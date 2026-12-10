@@ -617,7 +617,7 @@ impl AgentCockpitApp {
             .pt(px(top_pad))
             .pr(px(8.))
             .pb(px(8.))
-            .pl(px(2.))
+            .pl(px(4.))
             .child(
                 v_flex()
                     .relative()

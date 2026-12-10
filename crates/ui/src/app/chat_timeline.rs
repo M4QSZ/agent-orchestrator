@@ -7,6 +7,7 @@ impl AgentCockpitApp {
         &self,
         thread: &ChatThread,
         rail_width: f32,
+        bottom_clearance: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
@@ -253,7 +254,7 @@ impl AgentCockpitApp {
             .absolute()
             .left(px(6.))
             .top(px(54.))
-            .bottom(px(148.))
+            .bottom(px(bottom_clearance.clamp(148., 260.)))
             .w(px(rail_width))
             .min_h_0()
             .items_start()
@@ -262,8 +263,9 @@ impl AgentCockpitApp {
                 v_flex()
                     .id("chat-timeline-hover-zone")
                     .w_full()
-                    .py_2()
-                    .rounded_full()
+                    .py_2p5()
+                    .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
                     .bg(capsule_bg)
                     .border_1()
                     .border_color(capsule_border)

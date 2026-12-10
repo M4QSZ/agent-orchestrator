@@ -282,6 +282,7 @@ impl AgentCockpitApp {
                     .child(
                         Button::new(("update-disk-restart", slot))
                             .xsmall()
+                            .rounded_full()
                             .primary()
                             .icon(LucideIconName::RefreshCw)
                             .label(tr(lang, "Restart to update", "Reiniciar y actualizar"))

@@ -6,7 +6,8 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_messages_feed(
         &self,
         thread: &ChatThread,
-        gutter: f32,
+        left_gutter: f32,
+        right_gutter: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id;
@@ -21,8 +22,9 @@ impl AgentCockpitApp {
         .min_w_0()
         .flex_1()
         .min_h_0()
-        .px(px(gutter))
-        .pt(px(46.))
+        .pl(px(left_gutter))
+        .pr(px(right_gutter))
+        .pt(px(50.))
         .pb_5()
         .overflow_x_hidden()
     }

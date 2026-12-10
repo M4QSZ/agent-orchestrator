@@ -62,7 +62,6 @@ impl AgentCockpitApp {
                                 .id(("user-turn", uturn_id))
                                 .w_full()
                                 .min_w_0()
-                                .px_1()
                                 .pb_1()
                                 .items_end()
                                 .gap_1()

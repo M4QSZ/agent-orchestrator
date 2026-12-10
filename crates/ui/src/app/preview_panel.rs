@@ -721,8 +721,9 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
+                    .h(px(36.))
+                    .flex_shrink_0()
                     .px_3()
-                    .py_2()
                     .border_b_1()
                     .border_color(pal.hairline)
                     .items_center()
