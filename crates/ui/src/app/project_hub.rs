@@ -968,7 +968,11 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .w(px(210.))
-                                    .child(Input::new(&self.project_hub_chat_search).small()),
+                                    .child(
+                                        Input::new(&self.project_hub_chat_search)
+                                            .small()
+                                            .bg(gpui::transparent_black()),
+                                    ),
                             ),
                     )
                     .child(if project_threads.is_empty() {
@@ -1310,7 +1314,11 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .child(Input::new(&self.project_hub_memory_input).small()),
+                                                .child(
+                                                    Input::new(&self.project_hub_memory_input)
+                                                        .small()
+                                                        .bg(gpui::transparent_black()),
+                                                ),
                                         )
                                         .child(
                                             Button::new("hub-add-memory-btn")
@@ -1535,7 +1543,11 @@ impl AgentCockpitApp {
                     )
                     // Optional search bar
                     .when(self.project_hub_context_search_open, |col| {
-                        col.child(Input::new(&self.project_hub_context_search).small())
+                        col.child(
+                            Input::new(&self.project_hub_context_search)
+                                .small()
+                                .bg(gpui::transparent_black()),
+                        )
                     })
                     // Optional Add Cloud Link form
                     .when(self.project_hub_adding_cloud_link, |col| {
@@ -1546,8 +1558,16 @@ impl AgentCockpitApp {
                                 .rounded(crate::theme::radius::control())
                                 .border_1()
                                 .border_color(primary.opacity(0.45))
-                                .child(Input::new(&self.project_hub_cloud_label_input).small())
-                                .child(Input::new(&self.project_hub_cloud_url_input).small())
+                                .child(
+                                    Input::new(&self.project_hub_cloud_label_input)
+                                        .small()
+                                        .bg(gpui::transparent_black()),
+                                )
+                                .child(
+                                    Input::new(&self.project_hub_cloud_url_input)
+                                        .small()
+                                        .bg(gpui::transparent_black()),
+                                )
                                 .child(
                                     h_flex()
                                         .justify_end()
