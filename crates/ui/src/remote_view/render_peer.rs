@@ -9,7 +9,7 @@ impl AgentCockpitApp {
         let Some(peer) = self.peers.peer(id).cloned() else {
             return div()
                 .text_sm()
-                .child("Este equipo ya no está en la lista.")
+                .child(crate::i18n::t("This device is no longer in the list.", "Este equipo ya no está en la lista."))
                 .into_any_element();
         };
         let live = self.peers.live.get(id);
@@ -44,7 +44,8 @@ impl AgentCockpitApp {
         };
         let status_text = match online {
             Some(true) => format!(
-                "En línea{}{}",
+                "{}{}{}",
+                crate::i18n::t("Online", "En línea"),
                 active_via.map(|v| format!(" · {v}")).unwrap_or_default(),
                 if state.resources.is_empty() {
                     String::new()
@@ -52,8 +53,10 @@ impl AgentCockpitApp {
                     format!(" · {}", state.resources)
                 }
             ),
-            Some(false) => error.clone().unwrap_or_else(|| "Sin conexión".into()),
-            None => "Comprobando…".into(),
+            Some(false) => error
+                .clone()
+                .unwrap_or_else(|| crate::i18n::t("Offline", "Sin conexión").into()),
+            None => crate::i18n::t("Checking…", "Comprobando…").into(),
         };
 
         let mut groups: Vec<(String, Vec<orchestrator_runtime::remote_client::RemoteThread>)> =
@@ -62,7 +65,7 @@ impl AgentCockpitApp {
             let key = thread
                 .project
                 .clone()
-                .unwrap_or_else(|| "Sin proyecto".into());
+                .unwrap_or_else(|| crate::i18n::t("No project", "Sin proyecto").into());
             match groups.iter_mut().find(|(name, _)| *name == key) {
                 Some((_, list)) => list.push(thread.clone()),
                 None => groups.push((key, vec![thread.clone()])),
@@ -99,9 +102,9 @@ impl AgentCockpitApp {
                                 "{} · {} · {}",
                                 shown_origin,
                                 if peer.trusted {
-                                    "confianza"
+                                    crate::i18n::t("trusted", "confianza")
                                 } else {
-                                    "solo lectura"
+                                    crate::i18n::t("read-only", "solo lectura")
                                 },
                                 status_text
                             ))),
@@ -119,7 +122,10 @@ impl AgentCockpitApp {
                                 .when(cur_transport == PeerTransport::Auto, |b| b.primary())
                                 .when(cur_transport != PeerTransport::Auto, |b| b.outline())
                                 .label("Auto")
-                                .tooltip("Wi-Fi primero con respaldo automático 4G")
+                                .tooltip(crate::i18n::t(
+                                    "Wi-Fi first with automatic 4G fallback",
+                                    "Wi-Fi primero con respaldo automático 4G",
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_peer_transport(&peer_id_auto, PeerTransport::Auto, cx);
                                 })),
@@ -131,7 +137,10 @@ impl AgentCockpitApp {
                                     .when(cur_transport == PeerTransport::LanOnly, |b| b.primary())
                                     .when(cur_transport != PeerTransport::LanOnly, |b| b.outline())
                                     .label("Wi-Fi")
-                                    .tooltip("Forzar conexión solo por Wi-Fi LAN")
+                                    .tooltip(crate::i18n::t(
+                                        "Force Wi-Fi LAN-only connection",
+                                        "Forzar conexión solo por Wi-Fi LAN",
+                                    ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_peer_transport(&peer_id_lan, PeerTransport::LanOnly, cx);
                                     })),
@@ -143,7 +152,10 @@ impl AgentCockpitApp {
                                 .when(cur_transport == PeerTransport::RelayOnly, |b| b.primary())
                                 .when(cur_transport != PeerTransport::RelayOnly, |b| b.outline())
                                 .label("4G")
-                                .tooltip("Forzar conexión por Relay 4G para probar/usar fuera de Wi-Fi")
+                                .tooltip(crate::i18n::t(
+                                    "Force 4G Relay connection to test/use outside Wi-Fi",
+                                    "Forzar conexión por Relay 4G para probar/usar fuera de Wi-Fi",
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_peer_transport(&peer_id_4g, PeerTransport::RelayOnly, cx);
                                 })),
@@ -155,7 +167,10 @@ impl AgentCockpitApp {
                             .outline()
                             .icon(LucideIconName::RefreshCw)
                             .label("Sync chats")
-                            .tooltip("Fusiona chats por turno entre este equipo y el remoto (respaldo anti-apagón)")
+                            .tooltip(crate::i18n::t(
+                                "Merges chats per turn between this device and the remote one (outage backup)",
+                                "Fusiona chats por turno entre este equipo y el remoto (respaldo anti-apagón)",
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| this.sync_peer_chats(&sync_id, cx))),
                     )
                     .child(
@@ -163,7 +178,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::RefreshCw)
-                            .tooltip("Actualizar")
+                            .tooltip(crate::i18n::t("Refresh", "Actualizar"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.refresh_peer_state(&refresh_id, cx);
                                 this.probe_peer(&refresh_id, cx);
@@ -174,7 +189,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Delete)
-                            .label("Quitar")
+                            .label(crate::i18n::t("Remove", "Quitar"))
                             .on_click(cx.listener(move |this, _, _, cx| this.forget_peer(&forget_id, cx))),
                     ),
             );
@@ -201,7 +216,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .items_center()
                             .child(Icon::new(LucideIconName::MessageSquarePlus).small())
-                            .child(div().text_sm().child("Nuevo chat remoto")),
+                            .child(div().text_sm().child(crate::i18n::t("New remote chat", "Nuevo chat remoto"))),
                     )
                     .when(self.peers.new_chat, |b| b.primary())
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -213,9 +228,9 @@ impl AgentCockpitApp {
             .when(state.threads.is_empty(), |col| {
                 col.child(div().p_2().text_xs().text_color(muted).child(
                     if online == Some(true) {
-                        "Sin chats en ese equipo."
+                        crate::i18n::t("No chats on that device.", "Sin chats en ese equipo.")
                     } else {
-                        "Esperando al equipo…"
+                        crate::i18n::t("Waiting for device…", "Esperando al equipo…")
                     },
                 ))
             })
@@ -293,7 +308,7 @@ impl AgentCockpitApp {
                                                         "{}{}",
                                                         thread.model.clone().unwrap_or_default(),
                                                         if thread.running {
-                                                            " · escribiendo…"
+                                                            crate::i18n::t(" · typing…", " · escribiendo…")
                                                         } else {
                                                             ""
                                                         }
@@ -319,9 +334,12 @@ impl AgentCockpitApp {
             .when(current.is_none(), |col| {
                 col.child(div().text_xs().text_color(muted).child(
                     if self.peers.new_chat || selected.is_some() {
-                        "Escribe abajo para iniciar el chat en el equipo remoto."
+                        crate::i18n::t(
+                            "Type below to start the chat on the remote device.",
+                            "Escribe abajo para iniciar el chat en el equipo remoto.",
+                        )
                     } else {
-                        "Elige un chat de la izquierda."
+                        crate::i18n::t("Choose a chat on the left.", "Elige un chat de la izquierda.")
                     },
                 ))
             })
@@ -335,7 +353,7 @@ impl AgentCockpitApp {
                             turn.error
                                 .clone()
                                 .or(turn.status.clone())
-                                .unwrap_or_else(|| "Pensando…".into())
+                                .unwrap_or_else(|| crate::i18n::t("Thinking…", "Pensando…").into())
                         } else {
                             turn.text.clone()
                         };
@@ -359,7 +377,11 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .gap_2()
                                     .child(div().text_size(px(10.)).text_color(muted).child(
-                                        if turn.user { "Tú" } else { "Respuesta" },
+                                        if turn.user {
+                                            crate::i18n::t("You", "Tú")
+                                        } else {
+                                            crate::i18n::t("Response", "Respuesta")
+                                        },
                                     ))
                                     .child(
                                         Clipboard::new(element_key(
@@ -367,7 +389,7 @@ impl AgentCockpitApp {
                                             &copy_value,
                                         ))
                                         .xsmall()
-                                        .tooltip("Copiar")
+                                        .tooltip(crate::i18n::t("Copy", "Copiar"))
                                         .value(copy_value),
                                     ),
                             )
@@ -394,7 +416,7 @@ impl AgentCockpitApp {
                         .gap_1()
                         .flex_wrap()
                         .items_center()
-                        .child(div().text_xs().text_color(muted).child("Proyecto:"))
+                        .child(div().text_xs().text_color(muted).child(crate::i18n::t("Project:", "Proyecto:")))
                         .children(projects.iter().map(|project| {
                             let value = if project.path.is_empty() {
                                 project.name.clone()
@@ -423,7 +445,7 @@ impl AgentCockpitApp {
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .child(div().text_xs().text_color(muted).child("Permisos:"))
+                        .child(div().text_xs().text_color(muted).child(crate::i18n::t("Permissions:", "Permisos:")))
                         .children(
                             [
                                 PermissionProfile::SafeReadOnly,
@@ -466,9 +488,9 @@ impl AgentCockpitApp {
                             .primary()
                             .icon(LucideIconName::ArrowUp)
                             .label(if running || queued > 0 {
-                                "Añadir a la fila"
+                                crate::i18n::t("Add to queue", "Añadir a la fila")
                             } else {
-                                "Enviar"
+                                crate::i18n::t("Send", "Enviar")
                             })
                             .loading(self.peers.busy)
                             .when(can_send, |b| {
@@ -483,7 +505,7 @@ impl AgentCockpitApp {
                                 .small()
                                 .outline()
                                 .icon(LucideIconName::Square)
-                                .label("Detener")
+                                .label(crate::i18n::t("Stop", "Detener"))
                                 .on_click(cx.listener(|this, _, _, cx| this.stop_peer_thread(cx))),
                         )
                     })
@@ -492,15 +514,27 @@ impl AgentCockpitApp {
                             div()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(format!("{queued} en fila")),
+                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!("{queued} queued")
+                                } else {
+                                    format!("{queued} en fila")
+                                }),
                         )
                     })
                     .child(div().flex_1().text_xs().text_color(muted).whitespace_normal().child(
                         self.peers.notice.clone().unwrap_or_else(|| {
                             if peer.trusted {
-                                "Equipo de confianza: elige permisos para cada envío.".into()
+                                crate::i18n::t(
+                                    "Trusted device: choose permissions for each send.",
+                                    "Equipo de confianza: elige permisos para cada envío.",
+                                )
+                                .into()
                             } else {
-                                "Solo lectura: el equipo remoto no editará archivos.".into()
+                                crate::i18n::t(
+                                    "Read-only: the remote device will not edit files.",
+                                    "Solo lectura: el equipo remoto no editará archivos.",
+                                )
+                                .into()
                             }
                         }),
                     )),

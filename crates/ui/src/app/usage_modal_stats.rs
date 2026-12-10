@@ -62,34 +62,75 @@ impl AgentCockpitApp {
                         }
                     })
                     .unwrap_or_else(|| "—".into());
-                let export_report = format!(
-                    "### Cockpit · Estadísticas ({})\n- Valor equiv. API: **${:.2}** ({} tok · {} turnos)\n- Planes prorrateados: **${:.2}** · Ahorro neto: **+${:.2}** ({:.1}x ROI)\n- Costo/tarea aceptada: **${:.3}** · Pass@1: **{:.0}%** · Diffs aceptados: **{}**\n- Caché KV: **{:.0}%** · Turnos $0: **{}** · Latencia p50/p95: **{} / {}** · TTFT medio: **{}**\n- Fallos de tools: **{:.0}%** ({}/{}) · Anomalías quema: **{}** · Evals: **{}** · Silenciosos: **{}** · Crashes: **{}** · /goal: **{}** · Bugs: **{}** ({:.1}/100t)",
-                    self.usage_period.label_es(),
-                    period_summary.api_equivalent_usd,
-                    fmt_tokens(period_summary.total_tokens),
-                    period_summary.turns,
-                    period_summary.prorated_sub_usd,
-                    period_summary.saved_usd,
-                    period_summary.roi_multiplier,
-                    period_summary.cost_per_accepted_usd,
-                    period_summary.pass_at_1_pct,
-                    diff_acc_txt,
-                    period_summary.cache_hit_pct,
-                    period_summary.free_turns,
-                    p50_txt,
-                    p95_txt,
-                    ttft_txt,
-                    tel_summary.tool_failure_pct,
-                    tel_summary.failed_tool_calls,
-                    tel_summary.total_tool_calls,
-                    tel_summary.burn_anomalies,
-                    tel_summary.eval_cases_count,
-                    tel_summary.silent_failures,
-                    tel_summary.session_crashes,
-                    tel_summary.long_run_events,
-                    bug_total,
-                    bugs_per_100,
-                );
+                let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+                let period_label = |p: accounts::UsagePeriod| -> &'static str {
+                    match p {
+                        accounts::UsagePeriod::Hour => crate::i18n::t("1h", "1h"),
+                        accounts::UsagePeriod::Day => crate::i18n::t("24h", "24h"),
+                        accounts::UsagePeriod::Month => crate::i18n::t("30d", "30d"),
+                        accounts::UsagePeriod::Year => crate::i18n::t("1y", "1a"),
+                        accounts::UsagePeriod::All => crate::i18n::t("All", "Todo"),
+                    }
+                };
+                let export_report = if is_en {
+                    format!(
+                        "### Cockpit · Statistics ({})\n- API equiv. value: **${:.2}** ({} tok · {} turns)\n- Prorated plans: **${:.2}** · Net savings: **+${:.2}** ({:.1}x ROI)\n- Cost/accepted task: **${:.3}** · Pass@1: **{:.0}%** · Accepted diffs: **{}**\n- KV Cache: **{:.0}%** · $0 turns: **{}** · p50/p95 latency: **{} / {}** · Avg TTFT: **{}**\n- Tool failures: **{:.0}%** ({}/{}) · Burn anomalies: **{}** · Evals: **{}** · Silent: **{}** · Crashes: **{}** · /goal: **{}** · Bugs: **{}** ({:.1}/100t)",
+                        period_label(self.usage_period),
+                        period_summary.api_equivalent_usd,
+                        fmt_tokens(period_summary.total_tokens),
+                        period_summary.turns,
+                        period_summary.prorated_sub_usd,
+                        period_summary.saved_usd,
+                        period_summary.roi_multiplier,
+                        period_summary.cost_per_accepted_usd,
+                        period_summary.pass_at_1_pct,
+                        diff_acc_txt,
+                        period_summary.cache_hit_pct,
+                        period_summary.free_turns,
+                        p50_txt,
+                        p95_txt,
+                        ttft_txt,
+                        tel_summary.tool_failure_pct,
+                        tel_summary.failed_tool_calls,
+                        tel_summary.total_tool_calls,
+                        tel_summary.burn_anomalies,
+                        tel_summary.eval_cases_count,
+                        tel_summary.silent_failures,
+                        tel_summary.session_crashes,
+                        tel_summary.long_run_events,
+                        bug_total,
+                        bugs_per_100,
+                    )
+                } else {
+                    format!(
+                        "### Cockpit · Estadísticas ({})\n- Valor equiv. API: **${:.2}** ({} tok · {} turnos)\n- Planes prorrateados: **${:.2}** · Ahorro neto: **+${:.2}** ({:.1}x ROI)\n- Costo/tarea aceptada: **${:.3}** · Pass@1: **{:.0}%** · Diffs aceptados: **{}**\n- Caché KV: **{:.0}%** · Turnos $0: **{}** · Latencia p50/p95: **{} / {}** · TTFT medio: **{}**\n- Fallos de tools: **{:.0}%** ({}/{}) · Anomalías quema: **{}** · Evals: **{}** · Silenciosos: **{}** · Crashes: **{}** · /goal: **{}** · Bugs: **{}** ({:.1}/100t)",
+                        self.usage_period.label_es(),
+                        period_summary.api_equivalent_usd,
+                        fmt_tokens(period_summary.total_tokens),
+                        period_summary.turns,
+                        period_summary.prorated_sub_usd,
+                        period_summary.saved_usd,
+                        period_summary.roi_multiplier,
+                        period_summary.cost_per_accepted_usd,
+                        period_summary.pass_at_1_pct,
+                        diff_acc_txt,
+                        period_summary.cache_hit_pct,
+                        period_summary.free_turns,
+                        p50_txt,
+                        p95_txt,
+                        ttft_txt,
+                        tel_summary.tool_failure_pct,
+                        tel_summary.failed_tool_calls,
+                        tel_summary.total_tool_calls,
+                        tel_summary.burn_anomalies,
+                        tel_summary.eval_cases_count,
+                        tel_summary.silent_failures,
+                        tel_summary.session_crashes,
+                        tel_summary.long_run_events,
+                        bug_total,
+                        bugs_per_100,
+                    )
+                };
                 v_flex()
                     .p_3p5()
                     .gap_2p5()
@@ -106,13 +147,13 @@ impl AgentCockpitApp {
                             .child(
                                 v_flex()
                                     .gap_0p5()
-                                    .child(modal_section_label("RENDIMIENTO Y COSTO", muted))
+                                    .child(modal_section_label(crate::i18n::t("PERFORMANCE & COST", "RENDIMIENTO Y COSTO"), muted))
                                     .child(
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
-                                            .child("Cockpit vs API / 1 motor"),
+                                            .child(crate::i18n::t("Cockpit vs API / 1 engine", "Cockpit vs API / 1 motor")),
                                     ),
                             )
                             .child(
@@ -159,14 +200,14 @@ impl AgentCockpitApp {
                                                             this.usage_period = p;
                                                             cx.notify();
                                                         }))
-                                                        .child(p.label_es())
+                                                        .child(period_label(p))
                                                 }),
                                             ),
                                     )
                                     .child(
                                         Clipboard::new("copy-cockpit-stats-report")
                                             .xsmall()
-                                            .tooltip("Copiar reporte comparativo en Markdown")
+                                            .tooltip(crate::i18n::t("Copy comparison report in Markdown", "Copiar reporte comparativo en Markdown"))
                                             .value(export_report),
                                     ),
                             ),
@@ -186,7 +227,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Valor a precio API"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("API-equivalent value", "Valor a precio API")))
                                     .child(
                                         div()
                                             .text_base()
@@ -210,7 +251,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Tus planes (prorrateado)"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Your plans (prorated)", "Tus planes (prorrateado)")))
                                     .child(
                                         div()
                                             .text_base()
@@ -218,7 +259,7 @@ impl AgentCockpitApp {
                                             .text_color(fg)
                                             .child(format!("${:.2}", period_summary.prorated_sub_usd)),
                                     )
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Pro $20 + Plus $20/mes")),
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Pro $20 + Plus $20/mo", "Pro $20 + Plus $20/mes"))),
                             )
                             .child(
                                 v_flex()
@@ -230,7 +271,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Ahorro neto + ROI"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Net savings + ROI", "Ahorro neto + ROI")))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -251,11 +292,19 @@ impl AgentCockpitApp {
                                                 muted,
                                             )),
                                     )
-                                    .child(div().text_size(px(10.)).text_color(muted).child(format!(
-                                        "{} turnos $0 · vs Ultra +${:.2}",
-                                        period_summary.free_turns,
-                                        (self.usage_period.prorated_plan_cost(200.0) - period_summary.prorated_sub_usd).max(0.0)
-                                    ))),
+                                    .child(div().text_size(px(10.)).text_color(muted).child(if is_en {
+                                        format!(
+                                            "{} $0 turns · vs Ultra +${:.2}",
+                                            period_summary.free_turns,
+                                            (self.usage_period.prorated_plan_cost(200.0) - period_summary.prorated_sub_usd).max(0.0)
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} turnos $0 · vs Ultra +${:.2}",
+                                            period_summary.free_turns,
+                                            (self.usage_period.prorated_plan_cost(200.0) - period_summary.prorated_sub_usd).max(0.0)
+                                        )
+                                    })),
                             )
                             .child(
                                 v_flex()
@@ -267,7 +316,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Costo / tarea aceptada"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Cost / accepted task", "Costo / tarea aceptada")))
                                     .child(
                                         div()
                                             .text_base()
@@ -311,7 +360,11 @@ impl AgentCockpitApp {
                                                         "{:.0}% · +${:.2}{}",
                                                         period_summary.cache_hit_pct,
                                                         period_summary.cache_saved_usd,
-                                                        if period_summary.cache_drop_alert { " · Caída" } else { "" }
+                                                        if period_summary.cache_drop_alert {
+                                                            crate::i18n::t(" · Drop", " · Caída")
+                                                        } else {
+                                                            ""
+                                                        }
                                                     )),
                                             ),
                                     ),
@@ -326,7 +379,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Latencia p50 / p95 · TTFT"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("p50 / p95 latency · TTFT", "Latencia p50 / p95 · TTFT")))
                                     .child(
                                         div()
                                             .text_sm()
@@ -345,7 +398,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Bugs registrados"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Recorded bugs", "Bugs registrados")))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -376,7 +429,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Aceptación de diffs"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Diff acceptance", "Aceptación de diffs")))
                                     .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(diff_acc_txt)),
                             )
                             .child(
@@ -389,7 +442,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Fallos de tools/MCP"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Tool/MCP failures", "Fallos de tools/MCP")))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -414,7 +467,7 @@ impl AgentCockpitApp {
                                     .bg(tile_bg)
                                     .border_1()
                                     .border_color(pal.hairline)
-                                    .child(div().text_size(px(10.)).text_color(muted).child("Anomalías / Evals"))
+                                    .child(div().text_size(px(10.)).text_color(muted).child(crate::i18n::t("Anomalies / Evals", "Anomalías / Evals")))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -425,7 +478,11 @@ impl AgentCockpitApp {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
-                                                    .child(format!("{} quema · {} evals", tel_summary.burn_anomalies, tel_summary.eval_cases_count)),
+                                                    .child(if is_en {
+                                                        format!("{} burn · {} evals", tel_summary.burn_anomalies, tel_summary.eval_cases_count)
+                                                    } else {
+                                                        format!("{} quema · {} evals", tel_summary.burn_anomalies, tel_summary.eval_cases_count)
+                                                    }),
                                             ),
                                     ),
                             ),
@@ -439,7 +496,7 @@ impl AgentCockpitApp {
                                 .bg(tile_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                .child(modal_section_label("TELEMETRÍA PARA MEJORAR COCKPIT", muted))
+                                .child(modal_section_label(crate::i18n::t("TELEMETRY TO IMPROVE COCKPIT", "TELEMETRÍA PARA MEJORAR COCKPIT"), muted))
                                 .children(tel_summary.product_insights.into_iter().map(|ins| {
                                     div().text_size(px(11.)).text_color(muted).whitespace_normal().child(format!("• {ins}"))
                                 })),
@@ -449,7 +506,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .gap_1()
-                                .child(modal_section_label("GASTO POR PROYECTO", muted))
+                                .child(modal_section_label(crate::i18n::t("SPEND BY PROJECT", "GASTO POR PROYECTO"), muted))
                                 .children(period_summary.by_project.iter().take(4).map(|p| {
                                     h_flex()
                                         .px_2p5()
@@ -471,7 +528,7 @@ impl AgentCockpitApp {
                         col.child(
                             v_flex()
                                 .gap_1()
-                                .child(modal_section_label("GASTO POR MODELO", muted))
+                                .child(modal_section_label(crate::i18n::t("SPEND BY MODEL", "GASTO POR MODELO"), muted))
                                 .children(period_summary.by_model.iter().take(8).map(|r| {
                                     h_flex()
                                         .px_2p5()
@@ -527,7 +584,7 @@ impl AgentCockpitApp {
                             .bg(tile_bg)
                             .border_1()
                             .border_color(pal.hairline)
-                            .child(modal_section_label("QUÉ MÉTRICAS PUEDES MEJORAR", muted))
+                            .child(modal_section_label(crate::i18n::t("METRICS YOU CAN IMPROVE", "QUÉ MÉTRICAS PUEDES MEJORAR"), muted))
                             .children(period_summary.improvement_tips.iter().map(|tip| {
                                 div()
                                     .text_size(px(11.))

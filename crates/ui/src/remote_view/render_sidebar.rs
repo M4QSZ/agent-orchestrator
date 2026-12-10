@@ -56,14 +56,14 @@ impl AgentCockpitApp {
                             .text_size(px(10.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(muted)
-                            .child("EQUIPOS"),
+                            .child(crate::i18n::t("DEVICES", "EQUIPOS")),
                     )
                     .child(
                         Button::new("sidebar-peer-add")
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Plus)
-                            .tooltip("Añadir otro equipo con Cockpit")
+                            .tooltip(crate::i18n::t("Add another device with Cockpit", "Añadir otro equipo con Cockpit"))
                             .on_click(cx.listener(|this, _, _, cx| this.open_equipos(EquiposTab::Add, cx))),
                     ),
             )
@@ -72,9 +72,9 @@ impl AgentCockpitApp {
                     "sidebar-eq-local".into(),
                     viewing.is_none(),
                     rgb(0x22c55e),
-                    "Este equipo".into(),
+                    crate::i18n::t("This device", "Este equipo").into(),
                     if remote_on {
-                        "QR · remoto activo".into()
+                        crate::i18n::t("QR · remote active", "QR · remoto activo").into()
                     } else {
                         "QR".into()
                     },
@@ -91,10 +91,14 @@ impl AgentCockpitApp {
                     .unwrap_or(0);
                 let hint = match online {
                     Some(true) if running > 0 => {
-                        format!("{running} activo{}", if running == 1 { "" } else { "s" })
+                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("{running} active")
+                        } else {
+                            format!("{running} activo{}", if running == 1 { "" } else { "s" })
+                        }
                     }
-                    Some(true) => "en línea".into(),
-                    Some(false) => "sin conexión".into(),
+                    Some(true) => crate::i18n::t("online", "en línea").into(),
+                    Some(false) => crate::i18n::t("offline", "sin conexión").into(),
                     None => "…".into(),
                 };
                 row(

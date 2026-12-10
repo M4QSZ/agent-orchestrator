@@ -156,6 +156,7 @@ pub(in crate::app) fn restore_saved_workspace(
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools,
+                        process_logs: Vec::new(),
                         show_tools: false,
                         usage: UsageTotals {
                             input: tu.usage.input,

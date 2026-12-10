@@ -5,9 +5,12 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_feed_turn_diffs(
         &self,
+        thread_id: ThreadId,
+        turn_ix: usize,
         thread: &ChatThread,
         turn: &ChatTurn,
         modified_count: usize,
+        show_diffs: bool,
         is_dark: bool,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -54,121 +57,10 @@ impl AgentCockpitApp {
                                         .trim_start_matches("//?/")
                                         .trim_end_matches('/')
                                         .to_string();
-                                    if modified_count == 1 && turn.modified_files[0].snippet.is_none() {
-                                        let mf = &turn.modified_files[0];
-                                        let review_path = mf.path.clone();
-                                        let review_path_btn = mf.path.clone();
-                                        let single_diff = mf.path.clone();
-                                        let p_obj = Path::new(&mf.path);
-                                        let file_name = p_obj
-                                            .file_name()
-                                            .map(|n| n.to_string_lossy().to_string())
-                                            .unwrap_or_else(|| mf.path.clone());
-                                        let rel_path = super::subagent_panel::normalize_subagent_rel_path(
-                                            &mf.path,
-                                            &ws_root_norm,
-                                        );
-                                        let parent_dir = rel_path
-                                            .rsplit_once('/')
-                                            .map(|(dir, _)| compact_display_dir(dir))
-                                            .filter(|s| !s.is_empty());
-                                        let _ = (&ws_root_for_open, row_divider, hdr_bg, count_bg, &all_diffs_report);
-                                        return col.child(
-                                            h_flex()
-                                                .w_full()
-                                                .px_3()
-                                                .py_1p5()
-                                                .rounded_xl()
-                                                .border_1()
-                                                .border_color(card_border)
-                                                .bg(if is_dark { gpui::Hsla { alpha: 0.9, ..cx.theme().sidebar } } else { cx.theme().sidebar })
-                                                .justify_between()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    h_flex()
-                                                        .id(("open-diff-single", turn.id))
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .cursor_pointer()
-                                                        .hover(move |s| s.bg(row_hover))
-                                                        .rounded_md()
-                                                        .px_1()
-                                                        .py(px(2.))
-                                                        .tooltip(|window, cx| make_wrapped_tooltip("Clic para revisar diff en el panel derecho".into(), window, cx))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.open_file_in_changes_panel(Some(review_path.clone()), cx);
-                                                        }))
-                                                        .child(
-                                                            Icon::new(LucideIconName::FileText)
-                                                                .size(px(12.5))
-                                                                .text_color(muted),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .flex_shrink_0()
-                                                                .text_xs()
-                                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                                .text_color(cx.theme().foreground)
-                                                                .child(file_name),
-                                                        )
-                                                        .when_some(parent_dir, |r, dir_s| {
-                                                            r.child(
-                                                                div()
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .text_size(px(11.))
-                                                                    .text_color(muted)
-                                                                    .truncate()
-                                                                    .child(dir_s),
-                                                            )
-                                                        })
-                                                        .when(total_add > 0, |r| {
-                                                            r.child(
-                                                                div()
-                                                                    .text_size(px(10.5))
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                    .text_color(ok_col)
-                                                                    .child(format!("+{total_add}")),
-                                                            )
-                                                        })
-                                                        .when(total_del > 0, |r| {
-                                                            r.child(
-                                                                div()
-                                                                    .text_size(px(10.5))
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                    .text_color(err_col)
-                                                                    .child(format!("-{total_del}")),
-                                                            )
-                                                        }),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .flex_shrink_0()
-                                                        .items_center()
-                                                        .gap_1()
-                                                        .child(
-                                                            Button::new(("card-review-single", turn.id))
-                                                                .xsmall()
-                                                                .ghost()
-                                                                .icon(LucideIconName::PanelRightOpen)
-                                                                .label("Revisar diff")
-                                                                .tooltip("Abrir panel de code review a la derecha")
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    this.open_file_in_changes_panel(Some(review_path_btn.clone()), cx);
-                                                                })),
-                                                        )
-                                                        .child(
-                                                            Clipboard::new(("copy-diff-single", turn.id))
-                                                                .xsmall()
-                                                                .tooltip("Copiar ruta")
-                                                                .value(single_diff),
-                                                        ),
-                                                ),
-                                        );
-                                    }
+                                    // Always render Modified Files inside the collapsible dropdown
+                                    // (collapsed by default) so both 1-file and multi-file turns
+                                    // can be expanded and collapsed cleanly.
+                                    let _ = (&ws_root_for_open, row_divider);
                                     col.child(
                                         v_flex()
                                             .w_full()
@@ -185,14 +77,39 @@ impl AgentCockpitApp {
                                                     .py_1p5()
                                                     .rounded_tl(px(11.))
                                                     .rounded_tr(px(11.))
+                                                    .when(!show_diffs, |h| h.rounded_bl(px(11.)).rounded_br(px(11.)))
                                                     .bg(hdr_bg)
                                                     .justify_between()
                                                     .items_center()
                                                     .gap_2()
                                                     .child(
                                                         h_flex()
+                                                            .id(("toggle-mod-files-dd", turn.id))
+                                                            .flex_1()
+                                                            .min_w_0()
                                                             .items_center()
                                                             .gap_1p5()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                if let Some(th) = this
+                                                                    .threads
+                                                                    .iter_mut()
+                                                                    .find(|t| t.id == thread_id)
+                                                                    && let Some(tu) = th.turns.get_mut(turn_ix)
+                                                                {
+                                                                    tu.show_diffs = !tu.show_diffs;
+                                                                }
+                                                                cx.notify();
+                                                            }))
+                                                            .child(
+                                                                Icon::new(if show_diffs {
+                                                                    LucideIconName::ChevronDown
+                                                                } else {
+                                                                    LucideIconName::ChevronRight
+                                                                })
+                                                                .size(px(12.))
+                                                                .text_color(muted),
+                                                            )
                                                             .child(
                                                                 Icon::new(LucideIconName::FileText)
                                                                     .size(px(12.5))
@@ -203,7 +120,7 @@ impl AgentCockpitApp {
                                                                     .text_xs()
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(fg)
-                                                                    .child("Archivos modificados"),
+                                                                    .child(crate::i18n::t("Modified files", "Archivos modificados")),
                                                             )
                                                             .child(
                                                                 div()
@@ -245,8 +162,11 @@ impl AgentCockpitApp {
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .icon(LucideIconName::PanelRightOpen)
-                                                                    .label("Revisar")
-                                                                    .tooltip("Abrir panel de code review a la derecha")
+                                                                    .label(crate::i18n::t("Review", "Revisar"))
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "Open code review panel on the right",
+                                                                        "Abrir panel de code review a la derecha",
+                                                                    ))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                                         this.open_file_in_changes_panel(first_mod.clone(), cx);
                                                                     }))
@@ -254,12 +174,16 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 Clipboard::new(("copy-diffs-all", turn.id))
                                                                     .xsmall()
-                                                                    .tooltip("Copiar reporte de cambios")
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "Copy changes report",
+                                                                        "Copiar reporte de cambios",
+                                                                    ))
                                                                     .value(all_diffs_report),
                                                             ),
                                                     ),
                                             )
-                                            .child(
+                                            .when(show_diffs, |card| {
+                                                card.child(
                                                 div()
                                                     .id(("mod-files-list", turn.id))
                                                     .w_full()
@@ -313,7 +237,17 @@ impl AgentCockpitApp {
                                                                             .items_center()
                                                                             .gap_2()
                                                                             .cursor_pointer()
-                                                                            .tooltip(|window, cx| make_wrapped_tooltip("Clic para revisar este archivo en el panel derecho".into(), window, cx))
+                                                                            .tooltip(|window, cx| {
+                                                                                make_wrapped_tooltip(
+                                                                                    crate::i18n::t(
+                                                                                        "Click to review this file in right panel",
+                                                                                        "Clic para revisar este archivo en el panel derecho",
+                                                                                    )
+                                                                                    .into(),
+                                                                                    window,
+                                                                                    cx,
+                                                                                )
+                                                                            })
                                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                                 this.open_file_in_changes_panel(Some(review_path.clone()), cx);
                                                                             }))
@@ -368,7 +302,10 @@ impl AgentCockpitApp {
                                                                             .child(
                                                                                 Clipboard::new(("copy-diff-file", turn.id * 64 + mf_ix))
                                                                                     .xsmall()
-                                                                                    .tooltip("Copiar cambio o ruta de este archivo")
+                                                                                    .tooltip(crate::i18n::t(
+                                                                                        "Copy change or path for this file",
+                                                                                        "Copiar cambio o ruta de este archivo",
+                                                                                    ))
                                                                                     .value(single_diff),
                                                                             ),
                                                                     ),
@@ -424,7 +361,8 @@ impl AgentCockpitApp {
                                                             })
                                                     }))
                                                     ),
-                                            ),
+                                                )
+                                            }),
                                     )
     }
 }

@@ -59,7 +59,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Cuenta · Tokens · Plan"),
+                                    .child(crate::i18n::t("Account · Tokens · Plan", "Cuenta · Tokens · Plan")),
                             ),
                     )
                     .child(
@@ -71,7 +71,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Monitor)
-                                    .tooltip("Abrir navegador interno")
+                                    .tooltip(crate::i18n::t("Open built-in browser", "Abrir navegador interno"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_preview_panel(cx);
                                     })),
@@ -81,7 +81,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .tooltip("Actualizar cuentas y cuotas")
+                                    .tooltip(crate::i18n::t("Refresh accounts and quotas", "Actualizar cuentas y cuotas"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_all_accounts_telemetry_force(cx);
                                     })),
@@ -91,7 +91,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar panel derecho")
+                                    .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.right_panel_open = false;
                                         cx.notify();
@@ -125,7 +125,7 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::BOLD)
-                                                    .child("Tokens y Valor API (este chat)"),
+                                                    .child(crate::i18n::t("Tokens & API Value (this chat)", "Tokens y Valor API (este chat)")),
                                             )
                                             .when(chat_api_usd > 0.0005, |r| {
                                                 r.child(
@@ -147,11 +147,11 @@ impl AgentCockpitApp {
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .child(format!("{} tok", fmt_tokens(chat_total))),
                                     )
-                                    .child(metric_row("Entrada", fmt_tokens(u.input), muted))
-                                    .child(metric_row("Salida", fmt_tokens(u.output), muted))
-                                    .child(metric_row("Caché informada", fmt_tokens(u.cache), muted))
+                                    .child(metric_row(crate::i18n::t("Input", "Entrada"), fmt_tokens(u.input), muted))
+                                    .child(metric_row(crate::i18n::t("Output", "Salida"), fmt_tokens(u.output), muted))
+                                    .child(metric_row(crate::i18n::t("Reported cache", "Caché informada"), fmt_tokens(u.cache), muted))
                                     .when(u.thinking > 0, |c| {
-                                        c.child(metric_row("Razonamiento", fmt_tokens(u.thinking), muted))
+                                        c.child(metric_row(crate::i18n::t("Reasoning", "Razonamiento"), fmt_tokens(u.thinking), muted))
                                     })
                                     .when(!chat_by_model.is_empty(), |card| {
                                         card.child(
@@ -159,7 +159,7 @@ impl AgentCockpitApp {
                                                 .pt_1()
                                                 .text_size(px(10.5))
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child("Gasto API por modelo en esta sesión"),
+                                                .child(crate::i18n::t("API spend by model in this session", "Gasto API por modelo en esta sesión")),
                                         )
                                         .children(chat_by_model.into_iter().take(5).map(|(m, tok, usd, is_free)| {
                                             metric_row(
@@ -174,14 +174,14 @@ impl AgentCockpitApp {
                                         }))
                                     })
                                     .when(latest.is_some(), |card| {
-                                        card.child(div().pt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Último turno"))
+                                        card.child(div().pt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::t("Last turn", "Último turno")))
                                             .when(input > 0 || output > 0, |card| {
                                                 card.child(h_flex().w_full().h(px(7.)).rounded_full().overflow_hidden()
                                                     .child(div().h_full().w(gpui::relative(input as f32 / reported as f32)).bg(cx.theme().primary))
                                                     .child(div().h_full().w(gpui::relative(output as f32 / reported as f32)).bg(rgb(0x0d9488))))
-                                                    .child(metric_row("Entrada / salida", format!("{} / {}", fmt_tokens(input), fmt_tokens(output)), muted))
+                                                    .child(metric_row(crate::i18n::t("Input / output", "Entrada / salida"), format!("{} / {}", fmt_tokens(input), fmt_tokens(output)), muted))
                                             })
-                                            .when(input == 0 && output == 0, |card| card.child(div().text_xs().text_color(muted).child("El motor aún no informó tokens.")))
+                                            .when(input == 0 && output == 0, |card| card.child(div().text_xs().text_color(muted).child(crate::i18n::t("The engine hasn't reported tokens yet.", "El motor aún no informó tokens."))))
                                     })
                                     .child(
                                         div()
@@ -190,7 +190,7 @@ impl AgentCockpitApp {
                                             .border_t_1()
                                             .border_color(cx.theme().border)
                                             .child(metric_row(
-                                                "Total sesión (todos)",
+                                                crate::i18n::t("Session total (all)", "Total sesión (todos)"),
                                                 format!("{} · ~${all_api_usd:.2} API", fmt_tokens(all_tokens)),
                                                 muted,
                                             )),
@@ -198,7 +198,7 @@ impl AgentCockpitApp {
                             )
                             .when(estimate.score > 0, |column| {
                                 column.child(v_flex().p_2p5().gap_1().rounded_xl().border_1().border_color(rp_card_border).bg(rp_card_bg)
-                                    .child(metric_row("Complejidad estimada", format!("{}/100", estimate.score), muted))
+                                    .child(metric_row(crate::i18n::t("Estimated complexity", "Complejidad estimada"), format!("{}/100", estimate.score), muted))
                                     .child(div().h(px(6.)).rounded_full().overflow_hidden().bg(cx.theme().muted)
                                         .child(div().h_full().w(gpui::relative(f32::from(estimate.score) / 100.)).bg(cx.theme().primary)))
                                     .child(div().text_xs().text_color(muted).child(estimate.reason)))
@@ -229,7 +229,7 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::BOLD)
-                                                    .child("Cuota del Plan"),
+                                                    .child(crate::i18n::t("Plan Quota", "Cuota del Plan")),
                                             )
                                             .when_some(telemetry.plan_label.clone(), |r, plan| {
                                                 r.child(
@@ -246,7 +246,7 @@ impl AgentCockpitApp {
                                             }),
                                     )
                                     .when(telemetry.windows.is_empty(), |col| {
-                                        col.child(div().text_xs().text_color(muted).child("Cuota sin datos"))
+                                        col.child(div().text_xs().text_color(muted).child(crate::i18n::t("No quota data", "Cuota sin datos")))
                                     })
                                     .children(render_quota_bars(
                                         "account-quota",
@@ -261,7 +261,11 @@ impl AgentCockpitApp {
                                                 .rounded_md()
                                                 .bg(cx.theme().sidebar)
                                                 .text_size(px(11.))
-                                                .child(format!("Límite vivo: {q}")),
+                                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                    format!("Live limit: {q}")
+                                                } else {
+                                                    format!("Límite vivo: {q}")
+                                                }),
                                         )
                                     })
                                     .when_some(telemetry.note.clone(), |col, note| {

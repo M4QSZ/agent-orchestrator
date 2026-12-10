@@ -32,8 +32,8 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
             AgentKind::Antigravity => "Google Gemini",
             AgentKind::OpenCode => {
                 if m.id.starts_with("github-copilot/") { "GitHub Copilot" }
-                else if m.id.starts_with("openrouter/") { "OpenRouter (gratis)" }
-                else { "IA gratis" }
+                else if m.id.starts_with("openrouter/") { crate::i18n::t("OpenRouter (free)", "OpenRouter (gratis)") }
+                else { crate::i18n::t("Free AI", "IA gratis") }
             }
         }
     };
@@ -49,23 +49,53 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                     AgentCockpitApp::model_remaining_pct(&telemetry_snap, cur_m.kind, &cur_m.id)
                 };
                 let hero_title = if auto_mode {
-                    "Automático".to_string()
+                    crate::i18n::t("Automatic", "Automático").to_string()
                 } else {
                     compact_model_label(cur_m.kind, &cur_m.label)
                 };
                 let hero_sub = if auto_mode {
                     match &auto_preview {
-                        Some((_, _, lbl)) => format!("Usará {lbl} · subagentes auto"),
-                        None => "Elige la mejor IA y subagentes por ti".into(),
+                        Some((_, _, lbl)) => {
+                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                format!("Will use {lbl} · auto subagents")
+                            } else {
+                                format!("Usará {lbl} · subagentes auto")
+                            }
+                        }
+                        None => crate::i18n::t(
+                            "Picks the best AI and subagents for you",
+                            "Elige la mejor IA y subagentes por ti",
+                        )
+                        .into(),
                     }
+                } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!("{} · auto subagents when helpful", friendly_provider(&cur_m))
                 } else {
                     format!("{} · subagentes auto si conviene", friendly_provider(&cur_m))
                 };
 
                 let pace_steps: [(&'static str, &'static str); 3] = [
-                    ("Rápido", "Respuestas directas y veloces para preguntas simples"),
-                    ("Equilibrado", "El mejor balance entre velocidad y calidad"),
-                    ("Profundo", "Piensa a fondo y coordina subagentes para tareas difíciles"),
+                    (
+                        crate::i18n::t("Fast", "Rápido"),
+                        crate::i18n::t(
+                            "Direct, speedy answers for simple questions",
+                            "Respuestas directas y veloces para preguntas simples",
+                        ),
+                    ),
+                    (
+                        crate::i18n::t("Balanced", "Equilibrado"),
+                        crate::i18n::t(
+                            "The best balance between speed and quality",
+                            "El mejor balance entre velocidad y calidad",
+                        ),
+                    ),
+                    (
+                        crate::i18n::t("Deep", "Profundo"),
+                        crate::i18n::t(
+                            "Thinks deeply and coordinates subagents for hard tasks",
+                            "Piensa a fondo y coordina subagentes para tareas difíciles",
+                        ),
+                    ),
                 ];
                 let fill_frac = ((pace_ix + 1) as f32 / 3.0).clamp(0.0, 1.0);
                 let pal = crate::theme::current_palette();
@@ -107,7 +137,11 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
                             .tooltip(|w, cx| {
-                                make_wrapped_tooltip("Elegir entre tus IAs conectadas".into(), w, cx)
+                                make_wrapped_tooltip(
+                                    crate::i18n::t("Choose among your connected AIs", "Elegir entre tus IAs conectadas").into(),
+                                    w,
+                                    cx,
+                                )
                             })
                             .on_click(pop_cx.listener(move |_, _, _, cx| {
                                 view_browse.update(cx, |this, cx| {
@@ -219,7 +253,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(muted)
-                                            .child("Ritmo"),
+                                            .child(crate::i18n::t("Pace", "Ritmo")),
                                     )
                                     .child(
                                         div()

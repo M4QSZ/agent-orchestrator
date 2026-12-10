@@ -128,7 +128,7 @@ impl AgentCockpitApp {
             .w_full()
             .gap_0p5()
                                     .when(file_loading, |box_v| {
-                                        box_v.child(div().py_2().text_xs().text_color(muted).child("Cargando diff del archivo…"))
+                                        box_v.child(div().py_2().text_xs().text_color(muted).child(crate::i18n::t("Loading file diff…", "Cargando diff del archivo…")))
                                     })
                                     .when(!file_loading && !self.diff_split_view, |box_v| {
                                         let all_lines = &self.diff_selected_lines;
@@ -234,7 +234,7 @@ impl AgentCockpitApp {
                                                             .text_size(px(9.))
                                                             .font_weight(gpui::FontWeight::BOLD)
                                                             .text_color(cx.theme().primary_foreground)
-                                                            .child(format!("nota×{line_note_count}")),
+                                                            .child(format!("{}×{line_note_count}", crate::i18n::t("note", "nota"))),
                                                     )
                                                 })
                                                 .when_some(hunk_payload, |row, (h_file, h_hdr, h_body, h_root)| {
@@ -242,15 +242,18 @@ impl AgentCockpitApp {
                                                         Button::new(("diff-discard-hunk", l_ix))
                                                             .xsmall()
                                                             .ghost()
-                                                            .label("Descartar bloque")
-                                                            .tooltip("Revertir solo este hunk (git apply -R) sin tocar el resto del archivo")
+                                                            .label(crate::i18n::t("Discard hunk", "Descartar bloque"))
+                                                            .tooltip(crate::i18n::t(
+                                                                "Revert only this hunk (git apply -R) without touching the rest of the file",
+                                                                "Revertir solo este hunk (git apply -R) sin tocar el resto del archivo",
+                                                            ))
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 let f = h_file.clone();
                                                                 let hdr = h_hdr.clone();
                                                                 let body = h_body.clone();
                                                                 let root = h_root.clone();
-                                                                this.diff_status_note = Some("Descartando bloque…".into());
+                                                                this.diff_status_note = Some(crate::i18n::t("Discarding hunk…", "Descartando bloque…").into());
                                                                 cx.notify();
                                                                 cx.spawn(async move |weak, cx| {
                                                                     let res = cx
@@ -262,7 +265,7 @@ impl AgentCockpitApp {
                                                                     let _ = weak.update(cx, |this, cx| {
                                                                         match res {
                                                                             Ok(()) => {
-                                                                                this.diff_status_note = Some("Bloque descartado.".into());
+                                                                                this.diff_status_note = Some(crate::i18n::t("Hunk discarded.", "Bloque descartado.").into());
                                                                                 let mk = this
                                                                                     .active_thread_mut()
                                                                                     .map(|t| format!("{} · {}", kind_short(t.last_kind), t.last_model_label))
@@ -278,7 +281,10 @@ impl AgentCockpitApp {
                                                                                 this.refresh_changes_diff(cx);
                                                                             }
                                                                             Err(e) => {
-                                                                                this.diff_status_note = Some(format!("No se pudo descartar bloque: {e}"));
+                                                                                this.diff_status_note = Some(format!(
+                                                                                    "{}: {e}",
+                                                                                    crate::i18n::t("Could not discard hunk", "No se pudo descartar bloque")
+                                                                                ));
                                                                                 cx.notify();
                                                                             }
                                                                         }
@@ -407,7 +413,7 @@ impl AgentCockpitApp {
                                                     div()
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .child(format!("Línea anclada: {t_file}:L{t_line}")),
+                                                        .child(format!("{}: {t_file}:L{t_line}", crate::i18n::t("Anchored line", "Línea anclada"))),
                                                 )
                                                 .child(Input::new(&self.diff_comment_input).small())
                                                 .child(
@@ -418,8 +424,11 @@ impl AgentCockpitApp {
                                                             Button::new("diff-quote-range-btn")
                                                                 .xsmall()
                                                                 .outline()
-                                                                .label("Citar ±5L")
-                                                                .tooltip("Adjuntar rango exacto con hash al composer")
+                                                                .label(crate::i18n::t("Cite ±5L", "Citar ±5L"))
+                                                                .tooltip(crate::i18n::t(
+                                                                    "Attach exact range with hash to composer",
+                                                                    "Adjuntar rango exacto con hash al composer",
+                                                                ))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                                     let start = t_line.saturating_sub(5).max(1);
                                                                     let end = t_line.saturating_add(5);
@@ -433,7 +442,7 @@ impl AgentCockpitApp {
                                                             Button::new("diff-comment-cancel")
                                                                 .xsmall()
                                                                 .ghost()
-                                                                .label("Cancelar")
+                                                                .label(crate::i18n::t("Cancel", "Cancelar"))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                                     this.diff_comment_target = None;
                                                                     cx.notify();
@@ -443,7 +452,7 @@ impl AgentCockpitApp {
                                                             Button::new("diff-comment-add")
                                                                 .xsmall()
                                                                 .primary()
-                                                                .label("Añadir nota")
+                                                                .label(crate::i18n::t("Add note", "Añadir nota"))
                                                                 .on_click(cx.listener(move |this, _, window, cx| {
                                                                     let note = this.diff_comment_input.read(cx).value().trim().to_string();
                                                                     if !note.is_empty() {
@@ -475,13 +484,16 @@ impl AgentCockpitApp {
                                                             div()
                                                                 .text_size(px(10.5))
                                                                 .font_weight(gpui::FontWeight::BOLD)
-                                                                .child(format!("Comentarios de revisión ({comment_count})")),
+                                                                .child(format!(
+                                                                    "{} ({comment_count})",
+                                                                    crate::i18n::t("Review comments", "Comentarios de revisión")
+                                                                )),
                                                         )
                                                         .child(
                                                             Button::new("diff-send-review-btn")
                                                                 .xsmall()
                                                                 .primary()
-                                                                .label("Enviar revisión (1 turno)")
+                                                                .label(crate::i18n::t("Send review (1 turn)", "Enviar revisión (1 turno)"))
                                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                                     this.send_diff_review(window, cx);
                                                                 })),
@@ -525,13 +537,17 @@ impl AgentCockpitApp {
                                                     div()
                                                         .text_size(px(10.))
                                                         .text_color(muted)
-                                                        .child(format!("Mostrando {} líneas (vista rápida)", self.diff_selected_lines.len())),
+                                                        .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                            format!("Showing {} lines (quick view)", self.diff_selected_lines.len())
+                                                        } else {
+                                                            format!("Mostrando {} líneas (vista rápida)", self.diff_selected_lines.len())
+                                                        }),
                                                 )
                                                 .child(
                                                     Button::new("diff-load-more-btn")
                                                         .xsmall()
                                                         .outline()
-                                                        .label("Cargar +160 líneas")
+                                                        .label(crate::i18n::t("Load +160 lines", "Cargar +160 líneas"))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.diff_selected_limit = (this.diff_selected_limit + 160).min(800);
                                                             this.load_selected_change_file_diff(sel_for_more.clone(), cx);

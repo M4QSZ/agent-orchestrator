@@ -61,7 +61,13 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         if self.colab_busy {
-            self.colab_notice = Some("Ya hay una operación de Google Colab en curso…".into());
+            self.colab_notice = Some(
+                crate::i18n::t(
+                    "A Google Colab operation is already in progress…",
+                    "Ya hay una operación de Google Colab en curso…",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -73,26 +79,58 @@ impl AgentCockpitApp {
             gpu_override,
             ctx_override,
         );
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let target_desc = match &preview_plan {
-            Ok(p) => format!(
-                "{} · {} (0 GB en tu PC; {})",
-                p.gpu.label(),
-                p.display_label,
-                if p.uses_maya {
-                    "cold start ~10–20 min"
+            Ok(p) => {
+                if is_en {
+                    format!(
+                        "{} · {} (0 GB on your PC; {})",
+                        p.gpu.label(),
+                        p.display_label,
+                        if p.uses_maya {
+                            "cold start ~10–20 min"
+                        } else {
+                            "startup ~1–3 min"
+                        }
+                    )
                 } else {
-                    "arranque ~1–3 min"
+                    format!(
+                        "{} · {} (0 GB en tu PC; {})",
+                        p.gpu.label(),
+                        p.display_label,
+                        if p.uses_maya {
+                            "cold start ~10–20 min"
+                        } else {
+                            "arranque ~1–3 min"
+                        }
+                    )
                 }
-            ),
-            Err(_) => format!("{} (adaptando a tu cuenta)", size.detail_label()),
+            }
+            Err(_) => {
+                if is_en {
+                    format!("{} (adapting to your account)", size.detail_label())
+                } else {
+                    format!("{} (adaptando a tu cuenta)", size.detail_label())
+                }
+            }
         };
         self.colab_busy = true;
-        self.colab_notice = Some(format!("Provisionando Google Colab: {target_desc}…"));
+        self.colab_notice = Some(if is_en {
+            format!("Provisioning Google Colab: {target_desc}…")
+        } else {
+            format!("Provisionando Google Colab: {target_desc}…")
+        });
         if announce_in_chat {
             self.command_result(
-                format!(
-                    "Iniciando Google Colab LLM (`{target_desc}`)… Todo corre en `/content` de la nube (0 GB en tu PC). Túnel local: `http://127.0.0.1:18100`."
-                ),
+                if is_en {
+                    format!(
+                        "Starting Google Colab LLM (`{target_desc}`)… Everything runs in cloud `/content` (0 GB on your PC). Local tunnel: `http://127.0.0.1:18100`."
+                    )
+                } else {
+                    format!(
+                        "Iniciando Google Colab LLM (`{target_desc}`)… Todo corre en `/content` de la nube (0 GB en tu PC). Túnel local: `http://127.0.0.1:18100`."
+                    )
+                },
                 cx,
             );
         }
@@ -115,10 +153,17 @@ impl AgentCockpitApp {
                             .clone()
                             .unwrap_or_else(|| size.model_id(tier));
                         let gpu_lbl = snap.active_gpu_label();
-                        let msg = format!(
-                            "Google Colab ({gpu_lbl}) listo: modelo `{model}` registrado en el selector (127.0.0.1:{} · auto-stop {} min).",
-                            snap.state.local_port, snap.state.idle_timeout_mins
-                        );
+                        let msg = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!(
+                                "Google Colab ({gpu_lbl}) ready: model `{model}` registered in selector (127.0.0.1:{} · auto-stop {} min).",
+                                snap.state.local_port, snap.state.idle_timeout_mins
+                            )
+                        } else {
+                            format!(
+                                "Google Colab ({gpu_lbl}) listo: modelo `{model}` registrado en el selector (127.0.0.1:{} · auto-stop {} min).",
+                                snap.state.local_port, snap.state.idle_timeout_mins
+                            )
+                        };
                         this.colab_status = snap;
                         this.colab_notice = Some(msg.clone());
                         if announce_in_chat {
@@ -129,7 +174,12 @@ impl AgentCockpitApp {
                         this.colab_status = colab_runner::cached_status_snapshot();
                         this.colab_notice = Some(format!("Colab error: {e}"));
                         if announce_in_chat {
-                            this.command_result(format!("No se pudo iniciar Colab LLM: {e}"), cx);
+                            let err_msg = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                format!("Could not start Colab LLM: {e}")
+                            } else {
+                                format!("No se pudo iniciar Colab LLM: {e}")
+                            };
+                            this.command_result(err_msg, cx);
                         }
                     }
                 }
@@ -153,8 +203,19 @@ impl AgentCockpitApp {
                     &self.colab_status.usage.eligible_gpus,
                     &self.colab_status.usage.ineligible_gpus,
                 );
+                let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
                 self.colab_notice = if supported {
-                    Some(format!("Tamaño Colab seleccionado: {}.", size.detail_label()))
+                    Some(if is_en {
+                        format!("Selected Colab size: {}.", size.detail_label())
+                    } else {
+                        format!("Tamaño Colab seleccionado: {}.", size.detail_label())
+                    })
+                } else if is_en {
+                    Some(format!(
+                        "{} is not enabled on your current account (enabled: {}). Use `Auto` or `Light · T4`.",
+                        size.short_label(),
+                        self.colab_status.usage.eligible_gpus_summary()
+                    ))
                 } else {
                     Some(format!(
                         "{} no está habilitado en tu cuenta actual (habilitadas: {}). Usa `Auto` o `Ligero · T4`.",
@@ -164,7 +225,11 @@ impl AgentCockpitApp {
                 };
             }
             Err(e) => {
-                self.colab_notice = Some(format!("No se pudo guardar tamaño Colab: {e}"));
+                self.colab_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!("Could not save Colab size: {e}")
+                } else {
+                    format!("No se pudo guardar tamaño Colab: {e}")
+                });
             }
         }
         cx.notify();
@@ -178,7 +243,13 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         self.colab_busy = true;
-        self.colab_notice = Some("Deteniendo túneles y VM Colab (verificando 0.00 CU/hr)…".into());
+        self.colab_notice = Some(
+            crate::i18n::t(
+                "Stopping Colab tunnels & VM (verifying 0.00 CU/hr)…",
+                "Deteniendo túneles y VM Colab (verificando 0.00 CU/hr)…",
+            )
+            .into(),
+        );
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -197,11 +268,21 @@ impl AgentCockpitApp {
                 match res {
                     Ok(snap) => {
                         let verified = if snap.zero_burn_verified {
-                            "Verificado: 0.00 CU/hr (0 sesiones activas)."
+                            crate::i18n::t(
+                                "Verified: 0.00 CU/hr (0 active sessions).",
+                                "Verificado: 0.00 CU/hr (0 sesiones activas).",
+                            )
                         } else {
-                            "Atención: `colab usage` aún muestra consumo activo."
+                            crate::i18n::t(
+                                "Warning: `colab usage` still shows active consumption.",
+                                "Atención: `colab usage` aún muestra consumo activo.",
+                            )
                         };
-                        let msg = format!("Google Colab detenido. {verified}");
+                        let msg = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Google Colab stopped. {verified}")
+                        } else {
+                            format!("Google Colab detenido. {verified}")
+                        };
                         this.colab_status = snap;
                         this.colab_notice = Some(msg.clone());
                         if announce_in_chat {
@@ -210,7 +291,11 @@ impl AgentCockpitApp {
                     }
                     Err(e) => {
                         this.colab_status = colab_runner::cached_status_snapshot();
-                        let msg = format!("Aviso al detener Colab: {e}");
+                        let msg = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Notice while stopping Colab: {e}")
+                        } else {
+                            format!("Aviso al detener Colab: {e}")
+                        };
                         this.colab_notice = Some(msg.clone());
                         if announce_in_chat {
                             this.command_result(msg, cx);
@@ -228,13 +313,24 @@ impl AgentCockpitApp {
         match colab_runner::set_idle_timeout_mins(mins) {
             Ok(st) => {
                 self.colab_status.state = st;
-                self.colab_notice = Some(format!(
-                    "Auto-stop de Colab configurado en {} min sin actividad.",
-                    self.colab_status.state.idle_timeout_mins
-                ));
+                self.colab_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!(
+                        "Colab auto-stop set to {} min of inactivity.",
+                        self.colab_status.state.idle_timeout_mins
+                    )
+                } else {
+                    format!(
+                        "Auto-stop de Colab configurado en {} min sin actividad.",
+                        self.colab_status.state.idle_timeout_mins
+                    )
+                });
             }
             Err(e) => {
-                self.colab_notice = Some(format!("No se pudo guardar auto-stop: {e}"));
+                self.colab_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!("Could not save auto-stop: {e}")
+                } else {
+                    format!("No se pudo guardar auto-stop: {e}")
+                });
             }
         }
         cx.notify();
@@ -438,14 +534,27 @@ impl AgentCockpitApp {
         } else {
             format!("{gpu_lbl} · {}", self.colab_status.state.phase.label_es())
         };
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let idle_note = self
             .colab_status
             .idle_remaining_secs
-            .map(|s| format!("\nAuto-stop en {}", format_remaining_countdown(s)))
+            .map(|s| {
+                if is_en {
+                    format!("\nAuto-stop in {}", format_remaining_countdown(s))
+                } else {
+                    format!("\nAuto-stop en {}", format_remaining_countdown(s))
+                }
+            })
             .unwrap_or_default();
-        let tip = format!(
-            "Google Colab GPU activa ({gpu_lbl} · {rate:.2} CU/hr){idle_note}\nClic para ver detalles o detener en 1 clic (0.00 CU/hr)"
-        );
+        let tip = if is_en {
+            format!(
+                "Google Colab GPU active ({gpu_lbl} · {rate:.2} CU/hr){idle_note}\nClick to view details or stop in 1 click (0.00 CU/hr)"
+            )
+        } else {
+            format!(
+                "Google Colab GPU activa ({gpu_lbl} · {rate:.2} CU/hr){idle_note}\nClic para ver detalles o detener en 1 clic (0.00 CU/hr)"
+            )
+        };
         let pill_bg = if is_dark {
             rgba(0xF9AB001c)
         } else {
@@ -528,6 +637,7 @@ impl AgentCockpitApp {
         } else {
             rgb(0x94a3b8)
         };
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let status_label = if live {
             format!(
                 "{} · {} · {:.2} CU/hr",
@@ -536,28 +646,36 @@ impl AgentCockpitApp {
                 snap.usage.cu_per_hour
             )
         } else {
-            "Apagada · 0.00 CU/hr".into()
+            crate::i18n::t("Off · 0.00 CU/hr", "Apagada · 0.00 CU/hr").into()
         };
         let session_text = snap
             .sessions
             .first()
             .map(|s| s.id.clone())
             .or_else(|| snap.state.session_id.clone())
-            .unwrap_or_else(|| "Ninguna".into());
+            .unwrap_or_else(|| crate::i18n::t("None", "Ninguna").into());
         let remaining_cu_text = snap
             .usage
             .remaining_cu
             .map(|cu| format!("{cu:.1} CU"))
             .unwrap_or_else(|| "—".into());
         let idle_text = if let Some(rem) = snap.idle_remaining_secs {
-            format!("En {}", format_remaining_countdown(rem))
+            if is_en {
+                format!("In {}", format_remaining_countdown(rem))
+            } else {
+                format!("En {}", format_remaining_countdown(rem))
+            }
         } else {
             format!("{} min", snap.state.idle_timeout_mins)
         };
         let cli_badge = if snap.cli_available {
-            format!("CLI listo ({})", snap.cli_mode)
+            if is_en {
+                format!("CLI ready ({})", snap.cli_mode)
+            } else {
+                format!("CLI listo ({})", snap.cli_mode)
+            }
         } else {
-            "Instalar colab CLI".into()
+            crate::i18n::t("Install colab CLI", "Instalar colab CLI").into()
         };
         let show_guide = self.colab_guide_open || (!snap.cli_available && !live);
         let current_idle = snap.state.idle_timeout_mins;
@@ -581,19 +699,37 @@ impl AgentCockpitApp {
                     ColabLlmSize::Ultra => "GLM-5.3",
                 };
                 (
-                    format!("Iniciar ({} · {})", plan.gpu.short_label(), model_tag),
-                    format!(
-                        "Provisiona Colab {} ({}, {}K ctx), abre túnel local 127.0.0.1:{} y lo registra en el selector",
-                        plan.gpu.label(),
-                        plan.display_label,
-                        plan.ctx / 1024,
-                        snap.state.local_port
-                    ),
+                    if is_en {
+                        format!("Start ({} · {})", plan.gpu.short_label(), model_tag)
+                    } else {
+                        format!("Iniciar ({} · {})", plan.gpu.short_label(), model_tag)
+                    },
+                    if is_en {
+                        format!(
+                            "Provisions Colab {} ({}, {}K ctx), opens local tunnel 127.0.0.1:{}, and registers it in the model picker",
+                            plan.gpu.label(),
+                            plan.display_label,
+                            plan.ctx / 1024,
+                            snap.state.local_port
+                        )
+                    } else {
+                        format!(
+                            "Provisiona Colab {} ({}, {}K ctx), abre túnel local 127.0.0.1:{} y lo registra en el selector",
+                            plan.gpu.label(),
+                            plan.display_label,
+                            plan.ctx / 1024,
+                            snap.state.local_port
+                        )
+                    },
                     true,
                 )
             }
             Err(reason) => (
-                format!("No disponible ({})", selected_size.short_label()),
+                if is_en {
+                    format!("Unavailable ({})", selected_size.short_label())
+                } else {
+                    format!("No disponible ({})", selected_size.short_label())
+                },
                 reason.clone(),
                 false,
             ),
@@ -684,14 +820,17 @@ impl AgentCockpitApp {
                                                     } else {
                                                         rgb(0xB45309)
                                                     })
-                                                    .child("0 GB en tu PC"),
+                                                    .child(crate::i18n::t("0 GB on your PC", "0 GB en tu PC")),
                                             ),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(muted)
-                                            .child("GPU en la nube adaptable a tu cuenta (T4 gratis, L4/A100 Pro o G4 Pro+) para LLM, 3D (.glb) y Audio efímero."),
+                                            .child(crate::i18n::t(
+                                                "Cloud GPU adaptive to your account (free T4, Pro L4/A100, or Pro+ G4) for LLM, 3D (.glb), and ephemeral Audio.",
+                                                "GPU en la nube adaptable a tu cuenta (T4 gratis, L4/A100 Pro o G4 Pro+) para LLM, 3D (.glb) y Audio efímero.",
+                                            )),
                                     ),
                             ),
                     )
@@ -705,9 +844,9 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .label(if show_guide {
-                                        "Ocultar guía"
+                                        crate::i18n::t("Hide guide", "Ocultar guía")
                                     } else {
-                                        "¿Cómo funciona?"
+                                        crate::i18n::t("How does it work?", "¿Cómo funciona?")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.colab_guide_open = !this.colab_guide_open;
@@ -719,7 +858,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label("Actualizar")
+                                    .label(crate::i18n::t("Refresh", "Actualizar"))
                                     .disabled(self.colab_busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_colab_status_async(cx);
@@ -749,9 +888,12 @@ impl AgentCockpitApp {
                                 Button::new("colab-card-stop-all")
                                     .xsmall()
                                     .outline()
-                                    .label("Detener (0.00/hr)")
+                                    .label(crate::i18n::t("Stop (0.00/hr)", "Detener (0.00/hr)"))
                                     .disabled(self.colab_busy)
-                                    .tooltip("Mata túneles SSH, apaga toda VM de Colab y verifica `colab usage` = 0.00 CU/hr")
+                                    .tooltip(crate::i18n::t(
+                                        "Kills SSH tunnels, shuts down all Colab VMs, and verifies `colab usage` = 0.00 CU/hr",
+                                        "Mata túneles SSH, apaga toda VM de Colab y verifica `colab usage` = 0.00 CU/hr",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.stop_colab_async(None, false, cx);
                                     })),
@@ -765,7 +907,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .flex_wrap()
                     .items_center()
-                    .child(colab_metric_chip("SESIÓN", &session_text, tile_bg, pal.hairline, fg, muted))
+                    .child(colab_metric_chip(crate::i18n::t("SESSION", "SESIÓN"), &session_text, tile_bg, pal.hairline, fg, muted))
                     .child(colab_metric_chip(
                         "GPU",
                         &snap.active_gpu_label(),
@@ -775,7 +917,7 @@ impl AgentCockpitApp {
                         muted,
                     ))
                     .child(colab_metric_chip(
-                        "HABILITADAS",
+                        crate::i18n::t("ELIGIBLE", "HABILITADAS"),
                         &eligible_summary,
                         tile_bg,
                         pal.hairline,
@@ -783,7 +925,7 @@ impl AgentCockpitApp {
                         muted,
                     ))
                     .child(colab_metric_chip(
-                        "CONSUMO",
+                        crate::i18n::t("BURN", "CONSUMO"),
                         &format!("{:.2} CU/hr", snap.usage.cu_per_hour),
                         tile_bg,
                         pal.hairline,
@@ -815,7 +957,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(10.))
                                     .text_color(muted)
-                                    .child("Inactividad:"),
+                                    .child(crate::i18n::t("Idle:", "Inactividad:")),
                             )
                             .children([15u32, 20u32, 30u32].into_iter().map(|mins| {
                                 let selected = current_idle == mins;
@@ -861,7 +1003,7 @@ impl AgentCockpitApp {
                             .text_size(px(10.))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(muted)
-                            .child("Tamaño LLM:"),
+                            .child(crate::i18n::t("LLM Size:", "Tamaño LLM:")),
                     )
                     .children(ColabLlmSize::SELECTABLE.iter().copied().enumerate().map(
                         |(ix, size)| {
@@ -872,6 +1014,12 @@ impl AgentCockpitApp {
                             );
                             let tip = if supported {
                                 size.detail_label().to_string()
+                            } else if is_en {
+                                format!(
+                                    "{} · Not enabled on your account (available: {})",
+                                    size.detail_label(),
+                                    eligible_summary
+                                )
                             } else {
                                 format!(
                                     "{} · No habilitado en tu cuenta (disponible: {})",
@@ -1012,7 +1160,10 @@ impl AgentCockpitApp {
                                         .text_size(px(11.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
-                                        .child("¿Cómo funciona Google Colab GPU en Cockpit?"),
+                                        .child(crate::i18n::t(
+                                            "How does Google Colab GPU work in Cockpit?",
+                                            "¿Cómo funciona Google Colab GPU en Cockpit?",
+                                        )),
                                 )
                                 .child(
                                     h_flex()
@@ -1039,8 +1190,11 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .icon(LucideIconName::Copy)
-                                                .label("Copiar setup CLI")
-                                                .tooltip("Copia el comando para instalar y autenticar google-colab-cli")
+                                                .label(crate::i18n::t("Copy CLI setup", "Copiar setup CLI"))
+                                                .tooltip(crate::i18n::t(
+                                                    "Copies the command to install and authenticate google-colab-cli",
+                                                    "Copia el comando para instalar y autenticar google-colab-cli",
+                                                ))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.write_to_clipboard(
                                                         gpui::ClipboardItem::new_string(
@@ -1048,7 +1202,11 @@ impl AgentCockpitApp {
                                                         ),
                                                     );
                                                     this.colab_notice = Some(
-                                                        "Comando de instalación de `google-colab-cli` copiado al portapapeles.".into(),
+                                                        crate::i18n::t(
+                                                            "Install command for `google-colab-cli` copied to clipboard.",
+                                                            "Comando de instalación de `google-colab-cli` copiado al portapapeles.",
+                                                        )
+                                                        .into(),
                                                     );
                                                     cx.notify();
                                                 })),
@@ -1058,7 +1216,7 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .ghost()
                                                 .icon(LucideIconName::ExternalLink)
-                                                .label("Abrir Colab")
+                                                .label(crate::i18n::t("Open Colab", "Abrir Colab"))
                                                 .on_click(cx.listener(|_, _, _, _| {
                                                     let _ = orchestrator_runtime::browser_open::open_url(
                                                         "https://colab.research.google.com/",
@@ -1073,8 +1231,14 @@ impl AgentCockpitApp {
                                 .gap_2()
                                 .flex_wrap()
                                 .child(colab_profile_explain_tile(
-                                    "1. LLM Adaptativo (T4 Gratis → G4 96GB)",
-                                    "En Auto detecta tu plan de Colab: Ligero 7B en T4 (Gratis/Pro), Medio 14B en L4, Grande 32B en A100/H100 o Ultra GLM-5.3 en G4. Pesos en /content (0 GB en PC), solo túnel 127.0.0.1:18100.",
+                                    crate::i18n::t(
+                                        "1. Adaptive LLM (Free T4 → G4 96GB)",
+                                        "1. LLM Adaptativo (T4 Gratis → G4 96GB)",
+                                    ),
+                                    crate::i18n::t(
+                                        "In Auto mode, detects your Colab plan: Light 7B on T4 (Free/Pro), Medium 14B on L4, Large 32B on A100/H100, or Ultra GLM-5.3 on G4. Weights in /content (0 GB on PC), tunnel only on 127.0.0.1:18100.",
+                                        "En Auto detecta tu plan de Colab: Ligero 7B en T4 (Gratis/Pro), Medio 14B en L4, Grande 32B en A100/H100 o Ultra GLM-5.3 en G4. Pesos en /content (0 GB en PC), solo túnel 127.0.0.1:18100.",
+                                    ),
                                     "/colab start auto",
                                     surface,
                                     pal.hairline,
@@ -1082,8 +1246,14 @@ impl AgentCockpitApp {
                                     muted,
                                 ))
                                 .child(colab_profile_explain_tile(
-                                    "2. 3D Efímero (Hunyuan3D-2 / TRELLIS)",
-                                    "Genera .glb desde imagen o prompt adaptando GPU según tu cuenta (L4/A100/G4 o T4), descarga al proyecto, aplica polish Roblox opcional y apaga la VM sola.",
+                                    crate::i18n::t(
+                                        "2. Ephemeral 3D (Hunyuan3D-2 / TRELLIS)",
+                                        "2. 3D Efímero (Hunyuan3D-2 / TRELLIS)",
+                                    ),
+                                    crate::i18n::t(
+                                        "Generates .glb from image or prompt adapting GPU to your account (L4/A100/G4 or T4), downloads to project, applies optional Roblox polish, and shuts down the VM automatically.",
+                                        "Genera .glb desde imagen o prompt adaptando GPU según tu cuenta (L4/A100/G4 o T4), descarga al proyecto, aplica polish Roblox opcional y apaga la VM sola.",
+                                    ),
                                     "/colab run 3d hero.png out.glb",
                                     surface,
                                     pal.hairline,
@@ -1091,8 +1261,14 @@ impl AgentCockpitApp {
                                     muted,
                                 ))
                                 .child(colab_profile_explain_tile(
-                                    "3. Audio Efímero (SFX / Música / TTS / Stems)",
-                                    "Corre AudioGen, Stable Audio, ACE-Step, Chatterbox, F5-TTS o Demucs en T4/L4 (apto para cuenta gratis), descarga .wav/.ogg y apaga la VM sola.",
+                                    crate::i18n::t(
+                                        "3. Ephemeral Audio (SFX / Music / TTS / Stems)",
+                                        "3. Audio Efímero (SFX / Música / TTS / Stems)",
+                                    ),
+                                    crate::i18n::t(
+                                        "Runs AudioGen, Stable Audio, ACE-Step, Chatterbox, F5-TTS, or Demucs on T4/L4 (works on free accounts), downloads .wav/.ogg, and shuts down the VM automatically.",
+                                        "Corre AudioGen, Stable Audio, ACE-Step, Chatterbox, F5-TTS o Demucs en T4/L4 (apto para cuenta gratis), descarga .wav/.ogg y apaga la VM sola.",
+                                    ),
                                     "/colab run audio sfx laser_zap",
                                     surface,
                                     pal.hairline,
@@ -1104,10 +1280,17 @@ impl AgentCockpitApp {
                             div()
                                 .text_size(px(10.5))
                                 .text_color(muted)
-                                .child(format!(
-                                    "Seguridad y ahorro: auto-stop a los {} min sin requests · solo túnel SSH 127.0.0.1 (nunca ngrok) · 0 GB en tu disco ni Google Drive. Setup: {}",
-                                    current_idle, snap.cli_install_hint
-                                )),
+                                .child(if is_en {
+                                    format!(
+                                        "Safety & savings: auto-stop after {} min idle · SSH tunnel 127.0.0.1 only (never ngrok) · 0 GB on your disk or Google Drive. Setup: {}",
+                                        current_idle, snap.cli_install_hint
+                                    )
+                                } else {
+                                    format!(
+                                        "Seguridad y ahorro: auto-stop a los {} min sin requests · solo túnel SSH 127.0.0.1 (nunca ngrok) · 0 GB en tu disco ni Google Drive. Setup: {}",
+                                        current_idle, snap.cli_install_hint
+                                    )
+                                }),
                         ),
                 )
             })

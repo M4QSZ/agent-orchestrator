@@ -741,6 +741,8 @@ impl AgentCockpitApp {
         };
         let f_more = folder.clone();
         let f_toggle = folder.clone();
+        let f_dbl = folder.clone();
+        let f_hub = folder.clone();
         let f_new = folder.clone();
         let f_close = folder.clone();
         let f_drop = folder.clone();
@@ -782,8 +784,13 @@ impl AgentCockpitApp {
                     .gap_1p5()
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
+                        let hint = crate::i18n::tr(
+                            lang,
+                            "Double-click to open Project Hub",
+                            "Doble clic para abrir Project Hub",
+                        );
                         make_wrapped_tooltip(
-                            format!("{folder_path_tip} · {total_in_folder} chats"),
+                            format!("{folder_path_tip} · {total_in_folder} chats\n{hint}"),
                             w,
                             cx,
                         )
@@ -812,7 +819,13 @@ impl AgentCockpitApp {
                     .on_drop(cx.listener(move |this, dragged: &DraggedThread, _, cx| {
                         this.move_thread_to_dir(dragged.thread_id, f_drop.clone(), cx);
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _window, cx| {
+                        // Double-click is handled on `on_mouse_down` (before `.on_drag` can
+                        // swallow `ClickEvent::click_count`); ignore the 2nd click here so it
+                        // does not collapse the folder right after opening Project Hub.
+                        if ev.click_count() >= 2 {
+                            return;
+                        }
                         if this.working_dir != f_toggle {
                             this.working_dir = f_toggle.clone();
                             this.collapsed_folders.remove(&f_toggle);
@@ -829,6 +842,17 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_2()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                                    if ev.click_count >= 2 {
+                                        cx.stop_propagation();
+                                        this.collapsed_folders.remove(&f_dbl);
+                                        this.open_project_hub(f_dbl.clone(), window, cx);
+                                        this.save_workspace_snapshot();
+                                    }
+                                }),
+                            )
                             .child(
                                 gpui::svg()
                                     .data(if is_expanded {
@@ -954,11 +978,30 @@ impl AgentCockpitApp {
                                 )
                             })
                             .child(
+                                Button::new(("folder-open-hub", f_ix))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::SlidersHorizontal)
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Project hub (files, cloud, memory, instructions)",
+                                        "Menú del proyecto (archivos, cloud, memoria, instrucciones)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_project_hub(f_hub.clone(), window, cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new(("folder-new-chat", f_ix))
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Plus)
-                                    .tooltip("Nuevo chat en este proyecto")
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "New chat in this project",
+                                        "Nuevo chat en este proyecto",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.new_chat_in_folder(f_new.clone(), window, cx);
@@ -970,7 +1013,11 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Close)
-                                        .tooltip("Quitar proyecto vacío")
+                                        .tooltip(crate::i18n::tr(
+                                            lang,
+                                            "Remove empty project",
+                                            "Quitar proyecto vacío",
+                                        ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.close_project(&f_close, cx);
@@ -1013,9 +1060,13 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     }))
                                     .child(if hidden_count > 0 {
-                                        format!("Ver todos ({count})")
+                                        if lang == crate::i18n::UiLanguage::En {
+                                            format!("Show all ({count})")
+                                        } else {
+                                            format!("Ver todos ({count})")
+                                        }
                                     } else {
-                                        "Mostrar menos".to_string()
+                                        crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
                                     }),
                             )
                         }),

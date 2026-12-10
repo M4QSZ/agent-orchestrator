@@ -55,7 +55,7 @@ impl AgentCockpitApp {
             if is_err {
                 let err_snip = last_ai
                     .and_then(|t| t.error_text.as_deref())
-                    .unwrap_or("Error en último turno");
+                    .unwrap_or(crate::i18n::t("Error on last turn", "Error en último turno"));
                 items.push(TriageItem {
                     tid: th.id,
                     title: th.title.clone(),
@@ -70,7 +70,7 @@ impl AgentCockpitApp {
                     tid: th.id,
                     title: th.title.clone(),
                     project: proj,
-                    status_tag: "Atención".into(),
+                    status_tag: crate::i18n::t("Attention", "Atención").into(),
                     summary: clip_chars(attn, 140),
                     priority: 1,
                     has_diff: mod_count > 0,
@@ -80,8 +80,13 @@ impl AgentCockpitApp {
                     tid: th.id,
                     title: th.title.clone(),
                     project: proj,
-                    status_tag: format!("Diff listo ({mod_count})"),
-                    summary: format!("{} · {} turnos", th.last_model_label, th.turns.len()),
+                    status_tag: format!("{} ({mod_count})", crate::i18n::t("Diff ready", "Diff listo")),
+                    summary: format!(
+                        "{} · {} {}",
+                        th.last_model_label,
+                        th.turns.len(),
+                        crate::i18n::t("turns", "turnos")
+                    ),
                     priority: 2,
                     has_diff: true,
                 });
@@ -91,9 +96,9 @@ impl AgentCockpitApp {
                     title: th.title.clone(),
                     project: proj,
                     status_tag: if running {
-                        "En curso".into()
+                        crate::i18n::t("Running", "En curso").into()
                     } else {
-                        format!("{queued} en fila")
+                        format!("{queued} {}", crate::i18n::t("queued", "en fila"))
                     },
                     summary: th.last_model_label.clone(),
                     priority: 3,
@@ -111,7 +116,16 @@ impl AgentCockpitApp {
                     .text_xs()
                     .text_color(muted)
                     .child(if items.is_empty() {
-                        "Todo limpio: ningún chat con errores, aprobaciones pendientes ni diffs sin revisar.".into()
+                        crate::i18n::t(
+                            "All clear: no chats with errors, pending approvals, or unreviewed diffs.",
+                            "Todo limpio: ningún chat con errores, aprobaciones pendientes ni diffs sin revisar.",
+                        )
+                        .into()
+                    } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                        format!(
+                            "{} thread(s) in triage · click to jump straight to the chat or open its Diff.",
+                            items.len()
+                        )
                     } else {
                         format!(
                             "{} hilo(s) en triage · clic para saltar directo al chat o abrir su Diff.",
@@ -235,10 +249,17 @@ impl AgentCockpitApp {
             self.set_model_selection(None, self.automatic_model(), eff);
         }
         self.command_result(
-            format!(
-                "Preset activo: {} (esfuerzo: {}, modo: {}).",
-                preset.name, preset.effort, preset.mode
-            ),
+            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!(
+                    "Active preset: {} (effort: {}, mode: {}).",
+                    preset.name, preset.effort, preset.mode
+                )
+            } else {
+                format!(
+                    "Preset activo: {} (esfuerzo: {}, modo: {}).",
+                    preset.name, preset.effort, preset.mode
+                )
+            },
             cx,
         );
     }
@@ -270,9 +291,15 @@ impl AgentCockpitApp {
                             .text_xs()
                             .text_color(muted)
                             .child(if self.simple_mode {
-                                "Presets 1-clic para Modo Simple (asistente diario, redacción, PDF/Office e investigación)."
+                                crate::i18n::t(
+                                    "1-click presets for Simple Mode (daily assistant, writing, PDF/Office, and research).",
+                                    "Presets 1-clic para Modo Simple (asistente diario, redacción, PDF/Office e investigación).",
+                                )
                             } else {
-                                "Presets 1-clic para Modo Pro y Modo Simple (modelo, esfuerzo e instrucciones)."
+                                crate::i18n::t(
+                                    "1-click presets for Pro Mode and Simple Mode (model, effort, and instructions).",
+                                    "Presets 1-clic para Modo Pro y Modo Simple (modelo, esfuerzo e instrucciones).",
+                                )
                             }),
                     )
                     .when(active_id.is_some(), |hdr| {
@@ -280,7 +307,7 @@ impl AgentCockpitApp {
                             Button::new("preset-clear-btn")
                                 .xsmall()
                                 .ghost()
-                                .label("Quitar preset")
+                                .label(crate::i18n::t("Clear preset", "Quitar preset"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.active_preset_id = None;
                                     this.active_preset_instructions = None;
@@ -339,7 +366,11 @@ impl AgentCockpitApp {
                             .child(div().text_size(px(11.)).text_color(muted).child(preset.description.clone())),
                     )
                     .child(menu_pill_badge(
-                        if is_active { "Activo" } else { "Aplicar" },
+                        if is_active {
+                            crate::i18n::t("Active", "Activo")
+                        } else {
+                            crate::i18n::t("Apply", "Aplicar")
+                        },
                         is_active,
                         true,
                         is_dark,

@@ -28,14 +28,27 @@ impl AgentCockpitApp {
             .unwrap_or_default();
         let current_hover = if auto_mode {
             if let Some(d) = &auto_dec {
-                format!(
-                    "Modo Automático ON (Ahorro + Más Capaz)\n• Usará: {} · {}\n• Razón: {}\n• Cambia al instante según lo que escribas y los tokens libres de cada IA.",
-                    kind_short(d.kind),
-                    d.label,
-                    d.reason
-                )
+                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!(
+                        "Auto Mode ON (Cost-saving + Most Capable)\n• Will use: {} · {}\n• Reason: {}\n• Switches instantly based on what you type and each AI's available tokens.",
+                        kind_short(d.kind),
+                        d.label,
+                        d.reason
+                    )
+                } else {
+                    format!(
+                        "Modo Automático ON (Ahorro + Más Capaz)\n• Usará: {} · {}\n• Razón: {}\n• Cambia al instante según lo que escribas y los tokens libres de cada IA.",
+                        kind_short(d.kind),
+                        d.label,
+                        d.reason
+                    )
+                }
             } else {
-                "Modo Automático ON\nElige la IA más capaz y económica según cuotas reales.".into()
+                crate::i18n::t(
+                    "Auto Mode ON\nPicks the most capable and cost-effective AI based on real quotas.",
+                    "Modo Automático ON\nElige la IA más capaz y económica según cuotas reales.",
+                )
+                .into()
             }
         } else {
             String::new()

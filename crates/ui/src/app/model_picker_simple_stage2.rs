@@ -30,8 +30,8 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             AgentKind::Antigravity => "Google Gemini",
             AgentKind::OpenCode => {
                 if m.id.starts_with("github-copilot/") { "GitHub Copilot" }
-                else if m.id.starts_with("openrouter/") { "OpenRouter (gratis)" }
-                else { "IA gratis" }
+                else if m.id.starts_with("openrouter/") { crate::i18n::t("OpenRouter (free)", "OpenRouter (gratis)") }
+                else { crate::i18n::t("Free AI", "IA gratis") }
             }
         }
     };
@@ -202,7 +202,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                         .line_height(px(12.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(free_col)
-                                        .child("Gratis"),
+                                        .child(crate::i18n::t("Free", "Gratis")),
                                 )
                             })
                             .when_some(low_rem, |row, rem| {
@@ -334,14 +334,18 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                     .line_height(px(16.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child("Tus IAs disponibles"),
+                                    .child(crate::i18n::t("Your available AIs", "Tus IAs disponibles")),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.))
                                     .line_height(px(14.))
                                     .text_color(muted)
-                                    .child(format!("{total_connected} activas")),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("{total_connected} active")
+                                    } else {
+                                        format!("{total_connected} activas")
+                                    }),
                             )
                         }),
                 )
@@ -427,7 +431,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                                 .line_height(px(16.))
                                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                                 .text_color(fg)
-                                                                .child("Automático"),
+                                                                .child(crate::i18n::t("Automatic", "Automático")),
                                                         )
                                                         .child(
                                                             div()
@@ -435,7 +439,10 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                                 .line_height(px(13.5))
                                                                 .text_color(muted)
                                                                 .truncate()
-                                                                .child("Elige tu mejor IA y subagentes según la tarea"),
+                                                                .child(crate::i18n::t(
+                                                                    "Picks your best AI and subagents for the task",
+                                                                    "Elige tu mejor IA y subagentes según la tarea",
+                                                                )),
                                                         ),
                                                 ),
                                         )
@@ -457,7 +464,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                     col.child(render_group("ChatGPT", "openai", kind_accent(AgentKind::CodexCli, is_dark), codex_list))
                                 })
                                 .when(!free_list.is_empty(), |col| {
-                                    col.child(render_group("Gratis", "free", free_col, free_list))
+                                    col.child(render_group(crate::i18n::t("Free", "Gratis"), "free", free_col, free_list))
                                 })
                                 .when(total_connected == 0, |col| {
                                     col.child(
@@ -470,14 +477,14 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                 div()
                                                     .text_xs()
                                                     .text_color(muted)
-                                                    .child("Aún no tienes cuentas conectadas"),
+                                                    .child(crate::i18n::t("No connected accounts yet", "Aún no tienes cuentas conectadas")),
                                             )
                                             .child(
                                                 Button::new("simple-connect-accounts")
                                                     .xsmall()
                                                     .rounded_full()
                                                     .outline()
-                                                    .label("Conectar cuentas")
+                                                    .label(crate::i18n::t("Connect accounts", "Conectar cuentas"))
                                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                                         v_acc.update(cx, |this, cx| {
                                                             this.model_picker_browse = false;

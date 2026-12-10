@@ -334,34 +334,24 @@ pub(super) fn emit_normalized_line(
                 }
             }
         }
-        if channel == StreamChannel::Stderr
-            && (trimmed.starts_with("Warning: no stdin data")
-                || trimmed.starts_with("Reading additional input")
-                || trimmed.contains("UV_HANDLE_CLOSING"))
-        {
+        if channel == StreamChannel::Stderr {
+            if kind == AgentKind::OpenCode {
+                if let Some(msg) = extract_opencode_stderr_error(trimmed) {
+                    let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
+                        agent_id,
+                        message: msg,
+                        timestamp: now,
+                    }));
+                }
+            }
+            // Keep raw CLI stderr (MCP startup warnings, tracing logs, etc.) out of the
+            // assistant's Markdown output; it is already delivered via AnsiOutput(Stderr)
+            // for the collapsible process/logs dropdown.
             return;
         }
-        if kind == AgentKind::OpenCode && channel == StreamChannel::Stderr {
-            if let Some(msg) = extract_opencode_stderr_error(trimmed) {
-                let _ = tx.send(RuntimeEvent::Agent(AgentEvent::Error {
-                    agent_id,
-                    message: msg,
-                    timestamp: now,
-                }));
-                return;
-            }
-            if trimmed.starts_with("timestamp=") {
-                return;
-            }
-        }
-        let prefix = if channel == StreamChannel::Stderr {
-            format!("\n> `{trimmed}`\n")
-        } else {
-            format!("{cleaned}\n")
-        };
         let _ = tx.send(RuntimeEvent::Agent(AgentEvent::MarkdownDelta {
             agent_id,
-            markdown: prefix,
+            markdown: format!("{cleaned}\n"),
             timestamp: now,
         }));
     }

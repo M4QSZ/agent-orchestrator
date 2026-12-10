@@ -139,11 +139,11 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     v_flex()
                                         .w(px(252.))
                                         .gap(px(2.))
-                                        .child(menu_section_header("PANELES Y VISTAS", pm))
+                                        .child(menu_section_header(crate::i18n::t("PANELS & VIEWS", "PANELES Y VISTAS"), pm))
                                         .child(panel_row(
                                             "rp-menu-preview",
                                             LucideIconName::Monitor,
-                                            "Navegador interno".into(),
+                                            crate::i18n::t("Built-in browser", "Navegador interno").into(),
                                             Some(if preview_active { "ON".into() } else { "Web".into() }),
                                             preview_active,
                                             std::rc::Rc::new(move |_, cx| {
@@ -153,7 +153,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-diff",
                                             LucideIconName::FileText,
-                                            "Revisión de código (Diff)".into(),
+                                            crate::i18n::t("Code review (Diff)", "Revisión de código (Diff)").into(),
                                             None,
                                             changes_active,
                                             std::rc::Rc::new(move |_, cx| {
@@ -163,7 +163,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-terminal",
                                             LucideIconName::Terminal,
-                                            "Terminal interactivo".into(),
+                                            crate::i18n::t("Interactive terminal", "Terminal interactivo").into(),
                                             None,
                                             terminal_active,
                                             std::rc::Rc::new(move |_, cx| {
@@ -173,7 +173,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-timeline",
                                             LucideIconName::List,
-                                            "Línea temporal".into(),
+                                            crate::i18n::t("Timeline", "Línea temporal").into(),
                                             (user_turns > 0).then(|| user_turns.to_string()),
                                             timeline_open,
                                             std::rc::Rc::new(move |_, cx| {
@@ -187,7 +187,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             col.child(panel_row(
                                                 "rp-menu-roblox-explorer",
                                                 LucideIconName::FolderOpen,
-                                                "Explorador de archivos".into(),
+                                                crate::i18n::t("File explorer", "Explorador de archivos").into(),
                                                 roblox_studio_live.then(|| "Roblox live".into()),
                                                 roblox_active,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -201,7 +201,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             col.child(panel_row(
                                                 "rp-menu-media",
                                                 LucideIconName::Image,
-                                                "Capturas e imágenes".into(),
+                                                crate::i18n::t("Screenshots & images", "Capturas e imágenes").into(),
                                                 Some(media_count.to_string()),
                                                 media_active,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -230,7 +230,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             col.child(panel_row(
                                                 "rp-menu-subagents",
                                                 LucideIconName::Bot,
-                                                "Subagentes en vivo".into(),
+                                                crate::i18n::t("Live subagents", "Subagentes en vivo").into(),
                                                 Some(subagent_count.to_string()),
                                                 subagent_active,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -256,7 +256,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-account",
                                             LucideIconName::User,
-                                            "Cuenta y cuotas".into(),
+                                            crate::i18n::t("Account & quotas", "Cuenta y cuotas").into(),
                                             None,
                                             account_active,
                                             std::rc::Rc::new(move |_, cx| {
@@ -280,7 +280,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-triage-inbox",
                                             LucideIconName::List,
-                                            "Bandeja Triage (Inbox)".into(),
+                                            crate::i18n::t("Triage Inbox", "Bandeja Triage (Inbox)").into(),
                                             None,
                                             false,
                                             std::rc::Rc::new(move |_, cx| {
@@ -293,7 +293,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-blind-compare",
                                             LucideIconName::Zap,
-                                            "Comparativa A/B ciega".into(),
+                                            crate::i18n::t("Blind A/B comparison", "Comparativa A/B ciega").into(),
                                             None,
                                             false,
                                             std::rc::Rc::new(move |window, cx| {
@@ -323,9 +323,9 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                 LucideIconName::Maximize
                                             },
                                             if is_fullscreen {
-                                                "Salir de pantalla completa".into()
+                                                crate::i18n::t("Exit full screen", "Salir de pantalla completa").into()
                                             } else {
-                                                "Pantalla completa".into()
+                                                crate::i18n::t("Full screen", "Pantalla completa").into()
                                             },
                                             Some(if is_fullscreen { "ON".into() } else { "F11".into() }),
                                             is_fullscreen,
@@ -337,7 +337,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             col.child(panel_row(
                                                 "rp-menu-split-fork",
                                                 LucideIconName::Copy,
-                                                "Vista dividida (Bifurcar)".into(),
+                                                crate::i18n::t("Split view (Fork)", "Vista dividida (Bifurcar)").into(),
                                                 None,
                                                 is_split,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -350,7 +350,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         .child(panel_row(
                                             "rp-menu-wt-toggle",
                                             LucideIconName::FolderOpen,
-                                            "Aislar próximo chat (Worktree)".into(),
+                                            crate::i18n::t("Isolate next chat (Worktree)", "Aislar próximo chat (Worktree)").into(),
                                             Some(if wt_isolate { "ON".into() } else { "OFF".into() }),
                                             wt_isolate,
                                             std::rc::Rc::new(move |_, cx| {

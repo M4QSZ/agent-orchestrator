@@ -106,6 +106,79 @@ pub(in crate::app) fn has_verifiable_code_files(files: &[String]) -> bool {
     })
 }
 
+/// Builds an augmented `PATH` (including `~/.cargo/bin`, Homebrew, `/usr/local/bin`, etc.)
+/// and resolves `prog` so macOS/Linux GUI launches with a minimal `PATH` still find `cargo`,
+/// `rustc`, `npx`, `python3`, etc.
+fn resolve_verify_program_and_path(
+    prog: &str,
+    base_path: Option<&std::ffi::OsStr>,
+    home_dir: Option<&Path>,
+) -> (PathBuf, Option<std::ffi::OsString>) {
+    let mut dirs: Vec<PathBuf> = base_path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+
+    #[cfg(not(windows))]
+    {
+        let mut extras: Vec<PathBuf> = Vec::new();
+        if let Some(home) = home_dir {
+            extras.push(home.join(".cargo").join("bin"));
+            extras.push(home.join(".local").join("bin"));
+            extras.push(home.join(".volta").join("bin"));
+            extras.push(home.join(".bun").join("bin"));
+            extras.push(home.join(".asdf").join("shims"));
+            extras.push(home.join(".mise").join("shims"));
+        }
+        extras.push(PathBuf::from("/opt/homebrew/bin"));
+        extras.push(PathBuf::from("/opt/homebrew/sbin"));
+        extras.push(PathBuf::from("/usr/local/bin"));
+        for d in extras {
+            if d.is_dir() && !dirs.iter().any(|existing| existing == &d) {
+                dirs.push(d);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(home) = home_dir {
+            let cargo_bin = home.join(".cargo").join("bin");
+            if cargo_bin.is_dir() && !dirs.iter().any(|existing| existing == &cargo_bin) {
+                dirs.push(cargo_bin);
+            }
+        }
+    }
+
+    let find_in_dirs = |name: &str| -> Option<PathBuf> {
+        for dir in &dirs {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            #[cfg(windows)]
+            {
+                let exe = dir.join(format!("{name}.exe"));
+                if exe.is_file() {
+                    return Some(exe);
+                }
+            }
+        }
+        None
+    };
+
+    let resolved = if Path::new(prog).is_absolute() {
+        PathBuf::from(prog)
+    } else if let Some(found) = find_in_dirs(prog) {
+        found
+    } else if !cfg!(windows) && prog == "python" {
+        find_in_dirs("python3").unwrap_or_else(|| PathBuf::from(prog))
+    } else {
+        PathBuf::from(prog)
+    };
+
+    let joined_path = std::env::join_paths(&dirs).ok();
+    (resolved, joined_path)
+}
+
 impl AgentCockpitApp {
     /// Manual trigger from turn menu ("Verificar compilación").
     pub(in crate::app) fn run_turn_verification(
@@ -272,8 +345,19 @@ impl AgentCockpitApp {
                         None
                     };
 
-                    let mut cmd = std::process::Command::new(prog);
+                    let home_dir = std::env::var_os("HOME")
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .map(PathBuf::from);
+                    let (resolved_prog, augmented_path) = resolve_verify_program_and_path(
+                        prog,
+                        std::env::var_os("PATH").as_deref(),
+                        home_dir.as_deref(),
+                    );
+                    let mut cmd = std::process::Command::new(&resolved_prog);
                     cmd.args(&args).current_dir(&run_cwd);
+                    if let Some(path_env) = augmented_path {
+                        cmd.env("PATH", path_env);
+                    }
                     #[cfg(windows)]
                     {
                         use std::os::windows::process::CommandExt;
@@ -499,6 +583,29 @@ mod tests {
             false,
         );
         assert_eq!(ts_root.as_deref(), Some(base.join("web").as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn resolve_verify_program_finds_cargo_when_gui_path_omits_cargo_bin() {
+        let base = std::env::temp_dir().join(format!(
+            "cockpit-verify-path-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let cargo_bin = base.join(".cargo").join("bin");
+        std::fs::create_dir_all(&cargo_bin).unwrap();
+        let fake_cargo = cargo_bin.join("cargo");
+        std::fs::write(&fake_cargo, "#!/bin/sh\n").unwrap();
+
+        let minimal_path = std::ffi::OsStr::new("/usr/bin:/bin");
+        let (resolved, aug_path) =
+            resolve_verify_program_and_path("cargo", Some(minimal_path), Some(&base));
+        assert_eq!(resolved, fake_cargo);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&aug_path.unwrap()).collect();
+        assert!(dirs.iter().any(|d| d == &cargo_bin));
 
         let _ = std::fs::remove_dir_all(&base);
     }

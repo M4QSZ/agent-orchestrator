@@ -230,8 +230,9 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_in_hub = self.project_hub_dir.take().is_some();
         if self.active_thread == Some(tid) {
-            if self.active_modal.is_some() {
+            if self.active_modal.is_some() || was_in_hub {
                 self.active_modal = None;
                 cx.notify();
             }
@@ -320,6 +321,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_modal = None;
+        self.project_hub_dir = None;
         self.store_current_draft_before_switch(cx);
         if self.simple_mode && !usable_working_dir(&self.working_dir) {
             self.working_dir = general_chat_dir();
@@ -341,6 +343,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn new_chat_in_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.active_modal = None;
+        self.project_hub_dir = None;
         self.store_current_draft_before_switch(cx);
         self.ensure_project_open(&dir);
         self.working_dir = dir.clone();

@@ -78,9 +78,9 @@ impl AgentCockpitApp {
         } else if let Some(ref email) = detected_email {
             email.clone()
         } else if connected_count > 0 {
-            "Mi sesión".to_string()
+            crate::i18n::t("My session", "Mi sesión").to_string()
         } else {
-            "Iniciar sesión".to_string()
+            crate::i18n::t("Sign in", "Iniciar sesión").to_string()
         };
 
         let subtitle = if !custom_email.is_empty() && custom_email != primary_label {
@@ -91,12 +91,14 @@ impl AgentCockpitApp {
             email.clone()
         } else if connected_count > 0 {
             if connected_count == 1 {
-                "1 cuenta conectada".to_string()
+                crate::i18n::t("1 connected account", "1 cuenta conectada").to_string()
+            } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!("{connected_count} connected accounts")
             } else {
                 format!("{connected_count} cuentas conectadas")
             }
         } else {
-            "Conectar Google, ChatGPT o Claude".to_string()
+            crate::i18n::t("Connect Google, ChatGPT, or Claude", "Conectar Google, ChatGPT o Claude").to_string()
         };
 
         let initial = primary_label
@@ -143,8 +145,18 @@ impl AgentCockpitApp {
         self.user_profile.display_name = self.profile_name_input.read(cx).value().trim().to_string();
         self.user_profile.account_email = self.profile_email_input.read(cx).value().trim().to_string();
         self.profile_notice = match user_profile::save_user_profile(&self.user_profile) {
-            Ok(()) => Some("Perfil guardado y listo para tus dispositivos emparejados.".into()),
-            Err(e) => Some(format!("No se pudo guardar el perfil: {e}")),
+            Ok(()) => Some(
+                crate::i18n::t(
+                    "Profile saved and ready for your paired devices.",
+                    "Perfil guardado y listo para tus dispositivos emparejados.",
+                )
+                .into(),
+            ),
+            Err(e) => Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!("Could not save profile: {e}")
+            } else {
+                format!("No se pudo guardar el perfil: {e}")
+            }),
         };
         cx.notify();
     }
@@ -154,7 +166,13 @@ impl AgentCockpitApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Selecciona tu foto de perfil (PNG, JPG o WEBP)".into()),
+            prompt: Some(
+                crate::i18n::t(
+                    "Select your profile photo (PNG, JPG, or WEBP)",
+                    "Selecciona tu foto de perfil (PNG, JPG o WEBP)",
+                )
+                .into(),
+            ),
         });
         cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -177,7 +195,13 @@ impl AgentCockpitApp {
                             Ok(_) => {
                                 this.user_profile = updated;
                                 this.avatar_revision = this.avatar_revision.wrapping_add(1);
-                                this.profile_notice = Some("Foto actualizada (recorte 1:1 listo para todos tus equipos).".into());
+                                this.profile_notice = Some(
+                                    crate::i18n::t(
+                                        "Photo updated (1:1 crop ready for all your devices).",
+                                        "Foto actualizada (recorte 1:1 listo para todos tus equipos).",
+                                    )
+                                    .into(),
+                                );
                             }
                             Err(e) => {
                                 this.profile_notice = Some(e);
@@ -211,48 +235,63 @@ impl AgentCockpitApp {
             .then(|| tier.display_name());
 
         let nav_items: [(ProfileSection, LucideIconName, &'static str, Option<String>); 5] = [
-            (ProfileSection::Identity, LucideIconName::User, "Perfil", None),
+            (ProfileSection::Identity, LucideIconName::User, crate::i18n::t("Profile", "Perfil"), None),
             (
                 ProfileSection::SessionDevices,
                 LucideIconName::Monitor,
-                "Sesión y Equipos",
+                crate::i18n::t("Session & Devices", "Sesión y Equipos"),
                 cloud_active.then(|| "ON".to_string()),
             ),
             (
                 ProfileSection::AiAccounts,
                 LucideIconName::Bot,
-                "Cuentas IA",
+                crate::i18n::t("AI Accounts", "Cuentas IA"),
                 (connected_ai_count > 0).then(|| format!("{connected_ai_count}/4")),
             ),
             (
                 ProfileSection::PlanLicense,
                 LucideIconName::Zap,
-                "Plan y Licencia",
+                crate::i18n::t("Plan & License", "Plan y Licencia"),
                 plan_name.map(str::to_string),
             ),
-            (ProfileSection::PrivacyApp, LucideIconName::ShieldCheck, "Privacidad y App", None),
+            (ProfileSection::PrivacyApp, LucideIconName::ShieldCheck, crate::i18n::t("Privacy & App", "Privacidad y App"), None),
         ];
 
         let (sec_title, sec_desc) = match section {
             ProfileSection::Identity => (
-                "Perfil",
-                "Tu nombre, correo y avatar visibles en la barra lateral y dispositivos emparejados.",
+                crate::i18n::t("Profile", "Perfil"),
+                crate::i18n::t(
+                    "Your display name, email, and avatar shown in the sidebar and paired devices.",
+                    "Tu nombre, correo y avatar visibles en la barra lateral y dispositivos emparejados.",
+                ),
             ),
             ProfileSection::SessionDevices => (
-                "Sesión y Equipos",
-                "Conecta tu PC y teléfono con el mismo correo por Wi-Fi o 4G sin escanear QR.",
+                crate::i18n::t("Session & Devices", "Sesión y Equipos"),
+                crate::i18n::t(
+                    "Connect your PC and phone with the same email over Wi-Fi or 4G without scanning a QR.",
+                    "Conecta tu PC y teléfono con el mismo correo por Wi-Fi o 4G sin escanear QR.",
+                ),
             ),
             ProfileSection::AiAccounts => (
-                "Cuentas de IA",
-                "Estado de las sesiones locales detectadas en este equipo.",
+                crate::i18n::t("AI Accounts", "Cuentas de IA"),
+                crate::i18n::t(
+                    "Status of local sessions detected on this machine.",
+                    "Estado de las sesiones locales detectadas en este equipo.",
+                ),
             ),
             ProfileSection::PlanLicense => (
-                "Plan y Licencia",
-                "Activa o sincroniza tu licencia de Cockpit y revisa tus beneficios activos.",
+                crate::i18n::t("Plan & License", "Plan y Licencia"),
+                crate::i18n::t(
+                    "Activate or sync your Cockpit license and review your active benefits.",
+                    "Activa o sincroniza tu licencia de Cockpit y revisa tus beneficios activos.",
+                ),
             ),
             ProfileSection::PrivacyApp => (
-                "Privacidad y Aplicación",
-                "Control de telemetría transparente y actualizaciones automáticas de Cockpit.",
+                crate::i18n::t("Privacy & App", "Privacidad y Aplicación"),
+                crate::i18n::t(
+                    "Transparent telemetry controls and automatic Cockpit updates.",
+                    "Control de telemetría transparente y actualizaciones automáticas de Cockpit.",
+                ),
             ),
         };
 
@@ -311,7 +350,7 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_size(px(10.5))
                                                     .text_color(gpui::Hsla { alpha: 0.72, ..muted })
-                                                    .child("PNG, JPG o WEBP · recorte 1:1 automático"),
+                                                    .child(crate::i18n::t("PNG, JPG, or WEBP · automatic 1:1 crop", "PNG, JPG o WEBP · recorte 1:1 automático")),
                                             ),
                                     ),
                             )
@@ -325,7 +364,11 @@ impl AgentCockpitApp {
                                             .small()
                                             .outline()
                                             .icon(LucideIconName::Image)
-                                            .label(if has_avatar { "Cambiar foto" } else { "Elegir foto" })
+                                            .label(if has_avatar {
+                                                crate::i18n::t("Change photo", "Cambiar foto")
+                                            } else {
+                                                crate::i18n::t("Choose photo", "Elegir foto")
+                                            })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.pick_profile_avatar(cx);
                                             })),
@@ -335,7 +378,7 @@ impl AgentCockpitApp {
                                             Button::new("profile-remove-avatar")
                                                 .small()
                                                 .ghost()
-                                                .label("Quitar")
+                                                .label(crate::i18n::t("Remove", "Quitar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     let _ = user_profile::remove_avatar_image(
                                                         &mut this.user_profile,
@@ -343,7 +386,7 @@ impl AgentCockpitApp {
                                                     this.avatar_revision =
                                                         this.avatar_revision.wrapping_add(1);
                                                     this.profile_notice =
-                                                        Some("Foto eliminada.".into());
+                                                        Some(crate::i18n::t("Photo removed.", "Foto eliminada.").into());
                                                     cx.notify();
                                                 })),
                                         )
@@ -365,7 +408,7 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(fg)
-                                            .child("Nombre visible"),
+                                            .child(crate::i18n::t("Display name", "Nombre visible")),
                                     )
                                     .child(Input::new(&self.profile_name_input)),
                             )
@@ -377,7 +420,7 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(fg)
-                                            .child("Correo o cuenta (opcional)"),
+                                            .child(crate::i18n::t("Email or account (optional)", "Correo o cuenta (opcional)")),
                                     )
                                     .child(Input::new(&self.profile_email_input)),
                             ),
@@ -402,7 +445,7 @@ impl AgentCockpitApp {
                                 Button::new("profile-save-btn")
                                     .small()
                                     .primary()
-                                    .label("Guardar perfil")
+                                    .label(crate::i18n::t("Save profile", "Guardar perfil"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.save_user_profile_from_inputs(cx);
                                     })),
@@ -438,9 +481,9 @@ impl AgentCockpitApp {
                                     .and_then(|t| t.email.clone().or_else(|| t.plan_label.clone()))
                                     .unwrap_or_else(|| {
                                         if logged {
-                                            "Conectada".into()
+                                            crate::i18n::t("Connected", "Conectada").into()
                                         } else {
-                                            "Sin sesión".into()
+                                            crate::i18n::t("Signed out", "Sin sesión").into()
                                         }
                                     });
                                 let accent = kind_accent(kind, is_dark);
@@ -501,7 +544,7 @@ impl AgentCockpitApp {
                                             ),
                                     )
                                     .child(menu_pill_badge(
-                                        if logged { "Activa" } else { "Off" },
+                                        if logged { crate::i18n::t("Active", "Activa") } else { "Off" },
                                         logged,
                                         true,
                                         is_dark,
@@ -520,7 +563,7 @@ impl AgentCockpitApp {
                                     .small()
                                     .primary()
                                     .icon(LucideIconName::LogIn)
-                                    .label("Gestionar sesiones y cuotas")
+                                    .label(crate::i18n::t("Manage sessions & quotas", "Gestionar sesiones y cuotas"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Accounts);
                                         this.refresh_all_accounts_telemetry(cx);
@@ -612,9 +655,9 @@ impl AgentCockpitApp {
                                                             .child(if let Some(p) = plan_name {
                                                                 p.to_string()
                                                             } else if cloud_active {
-                                                                "Sesión activa".into()
+                                                                crate::i18n::t("Active session", "Sesión activa").into()
                                                             } else {
-                                                                "Modo local".into()
+                                                                crate::i18n::t("Local mode", "Modo local").into()
                                                             }),
                                                     ),
                                             ),

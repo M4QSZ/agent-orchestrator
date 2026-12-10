@@ -27,30 +27,30 @@ impl AgentCockpitApp {
         let engines: [(&str, &str, &str, AgentKind, bool); 4] = if simple {
             [
                 (
-                    "IA Gratis (sin crear cuenta)",
-                    "Funciona al instante sin registrarte ni pagar ($0)",
-                    "Activar",
+                    crate::i18n::t("Free AI (no account needed)", "IA Gratis (sin crear cuenta)"),
+                    crate::i18n::t("Works instantly with no signup or payment ($0)", "Funciona al instante sin registrarte ni pagar ($0)"),
+                    crate::i18n::t("Enable", "Activar"),
                     AgentKind::OpenCode,
                     true,
                 ),
                 (
                     "Google Gemini",
-                    "Inicia sesión con tu cuenta de Google",
-                    "Conectar",
+                    crate::i18n::t("Sign in with your Google account", "Inicia sesión con tu cuenta de Google"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::Antigravity,
                     false,
                 ),
                 (
                     "ChatGPT",
-                    "Inicia sesión con tu cuenta de OpenAI",
-                    "Conectar",
+                    crate::i18n::t("Sign in with your OpenAI account", "Inicia sesión con tu cuenta de OpenAI"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::CodexCli,
                     false,
                 ),
                 (
                     "Claude",
-                    "Inicia sesión con tu cuenta de Anthropic",
-                    "Conectar",
+                    crate::i18n::t("Sign in with your Anthropic account", "Inicia sesión con tu cuenta de Anthropic"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::ClaudeCode,
                     false,
                 ),
@@ -58,30 +58,30 @@ impl AgentCockpitApp {
         } else {
             [
                 (
-                    "OpenCode Zen (Gratis)",
-                    "Listo sin cuenta ni suscripción ($0)",
-                    "Activar",
+                    crate::i18n::t("OpenCode Zen (Free)", "OpenCode Zen (Gratis)"),
+                    crate::i18n::t("Ready with no account or subscription ($0)", "Listo sin cuenta ni suscripción ($0)"),
+                    crate::i18n::t("Enable", "Activar"),
                     AgentKind::OpenCode,
                     true,
                 ),
                 (
                     "Google Gemini (Antigravity)",
-                    "Acceso con tu cuenta de Google",
-                    "Conectar",
+                    crate::i18n::t("Access with your Google account", "Acceso con tu cuenta de Google"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::Antigravity,
                     false,
                 ),
                 (
                     "ChatGPT (Codex)",
-                    "Acceso con tu cuenta de OpenAI",
-                    "Conectar",
+                    crate::i18n::t("Access with your OpenAI account", "Acceso con tu cuenta de OpenAI"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::CodexCli,
                     false,
                 ),
                 (
                     "Claude",
-                    "Acceso con tu cuenta de Anthropic",
-                    "Conectar",
+                    crate::i18n::t("Access with your Anthropic account", "Acceso con tu cuenta de Anthropic"),
+                    crate::i18n::t("Connect", "Conectar"),
                     AgentKind::ClaudeCode,
                     false,
                 ),
@@ -94,7 +94,7 @@ impl AgentCockpitApp {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(modal_section_label("1 · MODO DE USO", muted))
+                    .child(modal_section_label(crate::i18n::t("1 · USAGE MODE", "1 · MODO DE USO"), muted))
                     .child(
                         h_flex()
                             .w_full()
@@ -131,11 +131,11 @@ impl AgentCockpitApp {
                                                             .text_sm()
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                                             .text_color(fg)
-                                                            .child("Uso diario (Sencillo)"),
+                                                            .child(crate::i18n::t("Everyday (Simple)", "Uso diario (Sencillo)")),
                                                     ),
                                             )
                                             .when(simple, |row| {
-                                                row.child(menu_pill_badge("Activo", true, false, is_dark, fg, muted))
+                                                row.child(menu_pill_badge(crate::i18n::t("Active", "Activo"), true, false, is_dark, fg, muted))
                                             }),
                                     )
                                     .child(
@@ -143,7 +143,10 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .text_color(muted)
                                             .whitespace_normal()
-                                            .child("Interfaz limpia sin jerga técnica. Listo para redactar, leer archivos y ayudarte en tu PC."),
+                                            .child(crate::i18n::t(
+                                                "Clean interface without technical jargon. Ready to write, read files, and help on your PC.",
+                                                "Interfaz limpia sin jerga técnica. Listo para redactar, leer archivos y ayudarte en tu PC.",
+                                            )),
                                     ),
                             )
                             .child(
@@ -177,11 +180,11 @@ impl AgentCockpitApp {
                                                             .text_sm()
                                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                                             .text_color(fg)
-                                                            .child("Programador (Completo)"),
+                                                            .child(crate::i18n::t("Developer (Full)", "Programador (Completo)")),
                                                     ),
                                             )
                                             .when(!simple, |row| {
-                                                row.child(menu_pill_badge("Activo", true, false, is_dark, fg, muted))
+                                                row.child(menu_pill_badge(crate::i18n::t("Active", "Activo"), true, false, is_dark, fg, muted))
                                             }),
                                     )
                                     .child(
@@ -189,7 +192,10 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .text_color(muted)
                                             .whitespace_normal()
-                                            .child("Proyectos, diffs, terminal, selector de modelos, cuotas, puentes MCP y herramientas avanzadas."),
+                                            .child(crate::i18n::t(
+                                                "Projects, diffs, terminal, model selector, quotas, MCP bridges, and advanced tools.",
+                                                "Proyectos, diffs, terminal, selector de modelos, cuotas, puentes MCP y herramientas avanzadas.",
+                                            )),
                                     ),
                             ),
                     ),
@@ -202,13 +208,13 @@ impl AgentCockpitApp {
                         h_flex()
                             .justify_between()
                             .items_center()
-                            .child(modal_section_label("2 · CONECTA UNA IA", muted))
+                            .child(modal_section_label(crate::i18n::t("2 · CONNECT AN AI", "2 · CONECTA UNA IA"), muted))
                             .when(!simple, |row| {
                                 row.child(
                                     Button::new("onboard-open-accounts")
                                         .xsmall()
                                         .ghost()
-                                        .label("Gestionar cuentas")
+                                        .label(crate::i18n::t("Manage accounts", "Gestionar cuentas"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.active_modal = Some(ActiveModal::Accounts);
                                             this.refresh_all_accounts_telemetry(cx);
@@ -291,11 +297,11 @@ impl AgentCockpitApp {
                                                                     div()
                                                                         .text_size(px(10.5))
                                                                         .text_color(gpui::rgb_to_hsla(theme_pal.ok))
-                                                                        .child("Listo"),
+                                                                        .child(crate::i18n::t("Ready", "Listo")),
                                                                 )
                                                             })
                                                             .when(!any_ready && free_zero && !ready, |r| {
-                                                                r.child(menu_pill_badge("Más fácil", true, false, is_dark, fg, muted))
+                                                                r.child(menu_pill_badge(crate::i18n::t("Easiest", "Más fácil"), true, false, is_dark, fg, muted))
                                                             }),
                                                     )
                                                     .child(
@@ -315,9 +321,9 @@ impl AgentCockpitApp {
                                             .when(!ready && !(free_zero && !any_ready), |b| b.outline())
                                             .when(ready, |b| b.ghost())
                                             .label(if is_busy {
-                                                "Preparando…"
+                                                crate::i18n::t("Preparing…", "Preparando…")
                                             } else if ready {
-                                                "Reconectar"
+                                                crate::i18n::t("Reconnect", "Reconectar")
                                             } else {
                                                 btn_label
                                             })
@@ -365,7 +371,7 @@ impl AgentCockpitApp {
                 col.child(
                     v_flex()
                         .gap_2()
-                        .child(modal_section_label("3 · CONEXIONES OPCIONALES", muted))
+                        .child(modal_section_label(crate::i18n::t("3 · OPTIONAL CONNECTIONS", "3 · CONEXIONES OPCIONALES"), muted))
                         .child(
                             h_flex()
                                 .w_full()
@@ -393,22 +399,22 @@ impl AgentCockpitApp {
                                                         .items_center()
                                                         .gap_1p5()
                                                         .child(Icon::new(LucideIconName::Plug).size(px(13.)).text_color(muted))
-                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child("Puentes MCP")),
+                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(crate::i18n::t("MCP Bridges", "Puentes MCP"))),
                                                 )
-                                                .child(div().text_size(px(11.)).text_color(muted).child("Sincroniza herramientas en todos tus motores.")),
+                                                .child(div().text_size(px(11.)).text_color(muted).child(crate::i18n::t("Sync tools across all your engines.", "Sincroniza herramientas en todos tus motores."))),
                                         )
                                         .child(
                                             Button::new("onboard-sync-mcp")
                                                 .xsmall()
                                                 .outline()
-                                                .label("Sincronizar")
+                                                .label(crate::i18n::t("Sync", "Sincronizar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     let _ = bridges::regenerate_mcp_file(
                                                         &this.bridge_state,
                                                         &this.custom_bridges,
                                                         this.pc_control,
                                                     );
-                                                    this.onboarding_notice = Some("Puentes MCP sincronizados.".into());
+                                                    this.onboarding_notice = Some(crate::i18n::t("MCP bridges synced.", "Puentes MCP sincronizados.").into());
                                                     cx.notify();
                                                 })),
                                         ),
@@ -435,17 +441,21 @@ impl AgentCockpitApp {
                                                         .items_center()
                                                         .gap_1p5()
                                                         .child(Icon::new(LucideIconName::QrCode).size(px(13.)).text_color(muted))
-                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child("Teléfono y Laptop")),
+                                                        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg).child(crate::i18n::t("Phone & Laptop", "Teléfono y Laptop"))),
                                                 )
                                                 .child(div().text_size(px(11.)).text_color(muted).child(
-                                                    if lan_ready { "Empareja en 1 escaneo por Wi-Fi o 4G." } else { "Vincula tu teléfono con código QR." }
+                                                    if lan_ready {
+                                                        crate::i18n::t("Pair in 1 scan over Wi-Fi or 4G.", "Empareja en 1 escaneo por Wi-Fi o 4G.")
+                                                    } else {
+                                                        crate::i18n::t("Link your phone with a QR code.", "Vincula tu teléfono con código QR.")
+                                                    }
                                                 )),
                                         )
                                         .child(
                                             Button::new("onboard-open-qr")
                                                 .xsmall()
                                                 .outline()
-                                                .label("Abrir QR")
+                                                .label(crate::i18n::t("Open QR", "Abrir QR"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.active_modal = Some(ActiveModal::RemotePairing);
                                                     this.check_pairing(cx);
@@ -468,11 +478,20 @@ impl AgentCockpitApp {
                             .text_size(px(11.))
                             .text_color(muted)
                             .child(if any_ready {
-                                "Todo listo. Puedes cambiar de modo cuando quieras desde tu perfil."
+                                crate::i18n::t(
+                                    "All set. You can switch modes anytime from your profile.",
+                                    "Todo listo. Puedes cambiar de modo cuando quieras desde tu perfil.",
+                                )
                             } else if simple {
-                                "Tus chats se guardan en tu equipo. Puedes empezar gratis en 1 clic."
+                                crate::i18n::t(
+                                    "Your chats are stored on your device. You can start free in 1 click.",
+                                    "Tus chats se guardan en tu equipo. Puedes empezar gratis en 1 clic.",
+                                )
                             } else {
-                                "Activa la IA Gratis arriba en 1 clic o conecta tu cuenta favorita."
+                                crate::i18n::t(
+                                    "Enable Free AI above in 1 click or connect your favorite account.",
+                                    "Activa la IA Gratis arriba en 1 clic o conecta tu cuenta favorita.",
+                                )
                             }),
                     )
                     .child(
@@ -484,7 +503,7 @@ impl AgentCockpitApp {
                                     Button::new("onboard-quick-free")
                                         .small()
                                         .primary()
-                                        .label("Empezar gratis ($0)")
+                                        .label(crate::i18n::t("Start free ($0)", "Empezar gratis ($0)"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.start_onboarding_engine_connect(AgentKind::OpenCode, true, cx);
                                             let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
@@ -501,11 +520,11 @@ impl AgentCockpitApp {
                                     .when(any_ready || !simple, |b| b.primary())
                                     .when(!any_ready && simple, |b| b.ghost())
                                     .label(if any_ready {
-                                        "Empezar a chatear"
+                                        crate::i18n::t("Start chatting", "Empezar a chatear")
                                     } else if simple {
-                                        "Ahora no"
+                                        crate::i18n::t("Not now", "Ahora no")
                                     } else {
-                                        "Empezar"
+                                        crate::i18n::t("Get started", "Empezar")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");

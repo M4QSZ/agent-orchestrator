@@ -179,8 +179,11 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .icon(LucideIconName::PanelRightOpen)
-                                            .label("Revisar")
-                                            .tooltip("Abrir panel de code review a la derecha")
+                                            .label(crate::i18n::t("Review", "Revisar"))
+                                            .tooltip(crate::i18n::t(
+                                                "Open code review panel on the right",
+                                                "Abrir panel de code review a la derecha",
+                                            ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.open_file_in_changes_panel(first_file.clone(), cx);
                                             })),
@@ -189,7 +192,7 @@ impl AgentCockpitApp {
                                 .child(
                                     Clipboard::new((id_prefix, 9999usize))
                                         .xsmall()
-                                        .tooltip("Copiar lista de archivos")
+                                        .tooltip(crate::i18n::t("Copy file list", "Copiar lista de archivos"))
                                         .value(copy_all),
                                 ),
                         ),
@@ -218,7 +221,7 @@ impl AgentCockpitApp {
                                     .map(|(dir, _)| compact_display_dir(dir))
                                     .filter(|s| !s.is_empty());
                                 let tip_text = if is_modified {
-                                    format!("{rel_path}\nClic para revisar diff")
+                                    format!("{rel_path}\n{}", crate::i18n::t("Click to review diff", "Clic para revisar diff"))
                                 } else {
                                     rel_path.clone()
                                 };
@@ -280,7 +283,7 @@ impl AgentCockpitApp {
                                             .child(
                                                 Clipboard::new((id_prefix, ix + 1000))
                                                     .xsmall()
-                                                    .tooltip("Copiar ruta")
+                                                    .tooltip(crate::i18n::t("Copy path", "Copiar ruta"))
                                                     .value(rel_copy),
                                             ),
                                     )
@@ -291,10 +294,22 @@ impl AgentCockpitApp {
         let mod_files = dedup_subagent_files(&session.modified_files, &ws_root_norm);
         let rev_files = dedup_subagent_files(&session.active_files, &ws_root_norm);
         let mod_card = (!mod_files.is_empty()).then(|| {
-            render_file_card("Archivos modificados", "sub-mod-file", mod_files, true, cx)
+            render_file_card(
+                crate::i18n::t("Modified files", "Archivos modificados"),
+                "sub-mod-file",
+                mod_files,
+                true,
+                cx,
+            )
         });
         let rev_card = (!rev_files.is_empty()).then(|| {
-            render_file_card("Archivos revisados", "sub-read-file", rev_files, false, cx)
+            render_file_card(
+                crate::i18n::t("Reviewed files", "Archivos revisados"),
+                "sub-read-file",
+                rev_files,
+                false,
+                cx,
+            )
         });
 
         let pal = floating_palette(is_dark);
@@ -340,7 +355,7 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(format!("Subagente · {}", session.model)),
+                                    .child(format!("{} · {}", crate::i18n::t("Subagent", "Subagente"), session.model)),
                             ),
                     )
                     .child(
@@ -351,7 +366,7 @@ impl AgentCockpitApp {
                             .child(
                                 Clipboard::new("subagent-report-copy")
                                     .xsmall()
-                                    .tooltip("Copiar reporte del subagente")
+                                    .tooltip(crate::i18n::t("Copy subagent report", "Copiar reporte del subagente"))
                                     .value(format_subagent_session_report(session)),
                             )
                             .child(
@@ -359,7 +374,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar panel derecho")
+                                    .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.subagent_view = None;
                                         this.right_panel_open = false;
@@ -497,7 +512,7 @@ impl AgentCockpitApp {
                                     .border_1()
                                     .border_color(if is_dark { rgba(0xffffff10) } else { rgba(0x0000000e) })
                                     .bg(if is_dark { rgba(0xffffff05) } else { rgba(0x00000003) })
-                                    .child(row("Motor", format!("{} · {}", session.engine, session.model)))
+                                    .child(row(crate::i18n::t("Engine", "Motor"), format!("{} · {}", session.engine, session.model)))
                                     .child(row(
                                         "Tokens",
                                         format!(
@@ -506,11 +521,14 @@ impl AgentCockpitApp {
                                             fmt_tokens(session.output_tokens)
                                         ),
                                     ))
-                                    .child(row("Carpeta", short_file_label(&session.working_dir.to_string_lossy()))),
+                                    .child(row(crate::i18n::t("Folder", "Carpeta"), short_file_label(&session.working_dir.to_string_lossy()))),
                             )
-                            .child(section("Actividad en vivo"))
+                            .child(section(crate::i18n::t("Live activity", "Actividad en vivo")))
                             .when(session.activity.is_empty(), |c| {
-                                c.child(div().text_xs().text_color(muted).child("Sin actividad registrada todavía."))
+                                c.child(div().text_xs().text_color(muted).child(crate::i18n::t(
+                                    "No activity recorded yet.",
+                                    "Sin actividad registrada todavía.",
+                                )))
                             })
                             .when(!session.activity.is_empty(), |c| {
                                 c.child(
@@ -541,7 +559,7 @@ impl AgentCockpitApp {
                                 )
                             })
                             .when_some(result_preview, |c, preview| {
-                                c.child(section("Resultado")).child(
+                                c.child(section(crate::i18n::t("Result", "Resultado"))).child(
                                     div()
                                         .w_full()
                                         .flex_shrink_0()

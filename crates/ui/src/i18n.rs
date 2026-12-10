@@ -1,5 +1,9 @@
 //! Infraestructura i18n ultraligera (0 dependencias, compile-time safe) para EN / ES.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
+static CURRENT_LANG: AtomicU8 = AtomicU8::new(0);
+
 /// Idioma de interfaz soportado por Cockpit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum UiLanguage {
@@ -31,6 +35,25 @@ impl UiLanguage {
     }
 }
 
+/// Actualiza el idioma activo global para helpers de UI sin referencia directa a `AgentCockpitApp`.
+#[inline]
+pub(crate) fn set_current(lang: UiLanguage) {
+    let val = match lang {
+        UiLanguage::Es => 0,
+        UiLanguage::En => 1,
+    };
+    CURRENT_LANG.store(val, Ordering::Relaxed);
+}
+
+/// Lee el idioma activo global de la interfaz.
+#[inline]
+pub(crate) fn current() -> UiLanguage {
+    match CURRENT_LANG.load(Ordering::Relaxed) {
+        1 => UiLanguage::En,
+        _ => UiLanguage::Es,
+    }
+}
+
 /// Selector compile-time safe para cadenas estáticas `(en, es)` sin archivos externos.
 #[inline]
 pub(crate) const fn tr(lang: UiLanguage, en: &'static str, es: &'static str) -> &'static str {
@@ -38,6 +61,12 @@ pub(crate) const fn tr(lang: UiLanguage, en: &'static str, es: &'static str) -> 
         UiLanguage::En => en,
         UiLanguage::Es => es,
     }
+}
+
+/// Atajo sin asignaciones que usa el idioma activo global (`current()`).
+#[inline]
+pub(crate) fn t(en: &'static str, es: &'static str) -> &'static str {
+    tr(current(), en, es)
 }
 
 #[cfg(test)]
@@ -51,5 +80,9 @@ mod tests {
         assert_eq!(UiLanguage::from_code("es"), UiLanguage::Es);
         assert_eq!(tr(UiLanguage::En, "Settings", "Ajustes"), "Settings");
         assert_eq!(tr(UiLanguage::Es, "Settings", "Ajustes"), "Ajustes");
+        set_current(UiLanguage::En);
+        assert_eq!(t("Copy", "Copiar"), "Copy");
+        set_current(UiLanguage::Es);
+        assert_eq!(t("Copy", "Copiar"), "Copiar");
     }
 }

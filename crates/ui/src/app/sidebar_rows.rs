@@ -18,7 +18,11 @@ impl AgentCockpitApp {
             None => (
                 false,
                 false,
-                "El modo estricto requiere el túnel de Cockpit para Claude y Codex. Los demás motores siguen sin el proxy interno.".to_string(),
+                crate::i18n::t(
+                    "Strict mode requires the Cockpit tunnel for Claude and Codex. Other engines continue without the internal proxy.",
+                    "El modo estricto requiere el túnel de Cockpit para Claude y Codex. Los demás motores siguen sin el proxy interno.",
+                )
+                .to_string(),
             ),
         };
         let pal = floating_palette(is_dark);
@@ -123,7 +127,7 @@ impl AgentCockpitApp {
                                         Button::new("banner-get-conf")
                                             .xsmall()
                                             .outline()
-                                            .label("Conseguir .conf")
+                                            .label(crate::i18n::t("Get .conf", "Conseguir .conf"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.handle_vpn_action(
                                                     VpnBadgeAction::OpenProtonDownloads,
@@ -136,7 +140,7 @@ impl AgentCockpitApp {
                                         Button::new("banner-import-conf")
                                             .xsmall()
                                             .primary()
-                                            .label("Importar .conf")
+                                            .label(crate::i18n::t("Import .conf", "Importar .conf"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.handle_vpn_action(
                                                     VpnBadgeAction::ImportConf,
@@ -189,17 +193,20 @@ impl AgentCockpitApp {
         let attention = t.needs_attention.clone();
         let attention_is_err = attention.as_deref() == Some("Error");
         let activity = if t.interrupting {
-            Some("Interrumpiendo…".to_string())
+            Some(crate::i18n::t("Interrupting…", "Interrumpiendo…").to_string())
         } else if t.is_running() {
-            Some("Trabajando".to_string())
+            Some(crate::i18n::t("Working", "Trabajando").to_string())
         } else if let Some(ref att) = attention {
             Some(format!("● {att}"))
         } else if q_len > 0 {
-            Some(format!("{q_len} en fila"))
+            Some(format!(
+                "{q_len} {}",
+                crate::i18n::t("queued", "en fila")
+            ))
         } else if status == Some(AgentStatus::Error) {
             Some("Error".to_string())
         } else if t.worktree.is_some() {
-            Some("En revisión (wt)".to_string())
+            Some(crate::i18n::t("In review (wt)", "En revisión (wt)").to_string())
         } else {
             None
         };

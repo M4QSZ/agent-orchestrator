@@ -86,12 +86,12 @@ impl AgentCockpitApp {
                                         .text_size(px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
-                                        .child("PENSAMIENTO DEL MODELO"),
+                                        .child(crate::i18n::t("MODEL THINKING", "PENSAMIENTO DEL MODELO")),
                                 )
                                 .child(
                                     Clipboard::new(("copy-think", turn.id))
                                         .xsmall()
-                                        .tooltip("Copiar pensamiento")
+                                        .tooltip(crate::i18n::t("Copy thinking", "Copiar pensamiento"))
                                         .value(turn.thinking_text.clone()),
                                 ),
                         )
@@ -130,12 +130,15 @@ impl AgentCockpitApp {
                                         .text_size(px(10.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
-                                        .child(format!("ARCHIVOS ANALIZADOS ({analyzed_count})")),
+                                        .child(format!(
+                                            "{} ({analyzed_count})",
+                                            crate::i18n::t("ANALYZED FILES", "ARCHIVOS ANALIZADOS")
+                                        )),
                                 )
                                 .child(
                                     Clipboard::new(("copy-analyzed", turn.id))
                                         .xsmall()
-                                        .tooltip("Copiar lista de archivos")
+                                        .tooltip(crate::i18n::t("Copy file list", "Copiar lista de archivos"))
                                         .value(turn.analyzed_files.join("\n")),
                                 ),
                         )

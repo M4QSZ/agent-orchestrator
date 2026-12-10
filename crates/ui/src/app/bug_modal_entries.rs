@@ -210,11 +210,20 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Sparkles)
-                                        .tooltip("Enviar este error al chat para que la IA lo analice")
+                                        .tooltip(crate::i18n::t(
+                                            "Send this error to chat for AI analysis",
+                                            "Enviar este error al chat para que la IA lo analice",
+                                        ))
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            let prompt = format!(
-                                                "Diagnostica este error de Cockpit y dime cómo resolverlo:\n\n{single_rep_ai}"
-                                            );
+                                            let prompt = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                format!(
+                                                    "Diagnose this Cockpit error and tell me how to fix it:\n\n{single_rep_ai}"
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Diagnostica este error de Cockpit y dime cómo resolverlo:\n\n{single_rep_ai}"
+                                                )
+                                            };
                                             this.active_modal = None;
                                             this.draft_was_empty = false;
                                             this.prompt_input.update(cx, |i, cx| {
@@ -233,8 +242,11 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::Copy
                                         })
-                                        .label(if copied_this { "✓" } else { "Copiar" })
-                                        .tooltip("Copiar reporte compacto (ahorra tokens)")
+                                        .label(if copied_this { "✓" } else { crate::i18n::t("Copy", "Copiar") })
+                                        .tooltip(crate::i18n::t(
+                                            "Copy compact report (saves tokens)",
+                                            "Copiar reporte compacto (ahorra tokens)",
+                                        ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                                 single_rep.clone(),
@@ -249,7 +261,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Delete)
-                                        .tooltip("Borrar este diagnóstico")
+                                        .tooltip(crate::i18n::t("Delete this diagnostic", "Borrar este diagnóstico"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(index) = this
                                                 .bug_logs
@@ -269,9 +281,11 @@ impl AgentCockpitApp {
                                                         this.bug_notice = None;
                                                     }
                                                     Err(error) => {
-                                                        this.bug_notice = Some(format!(
-                                                            "No se pudo borrar el diagnóstico: {error}"
-                                                        ));
+                                                        this.bug_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                            format!("Could not delete diagnostic: {error}")
+                                                        } else {
+                                                            format!("No se pudo borrar el diagnóstico: {error}")
+                                                        });
                                                     }
                                                 }
                                                 cx.notify();
@@ -306,7 +320,11 @@ impl AgentCockpitApp {
                                     .whitespace_normal()
                                     .text_xs()
                                     .text_color(cx.theme().foreground)
-                                    .child(format!("Qué hacer: {}", human.hint)),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("What to do: {}", human.hint)
+                                    } else {
+                                        format!("Qué hacer: {}", human.hint)
+                                    }),
                             )
                             .when(
                                 d.category == Category::Delegation
@@ -319,9 +337,9 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .primary()
                                             .label(if active {
-                                                "Coordinador activo ✓"
+                                                crate::i18n::t("Coordinator active ✓", "Coordinador activo ✓")
                                             } else {
-                                                "Activar Coordinador"
+                                                crate::i18n::t("Enable Coordinator", "Activar Coordinador")
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.set_composer_mode(
@@ -358,14 +376,14 @@ impl AgentCockpitApp {
                             })
                             .child(clean_err),
                     )
-                    .child(detail("Modo", d.mode.clone()))
-                    .child(detail("Proyecto", d.project.clone()))
-                    .when_some(d.tool.clone(), |b, tool| b.child(detail("Herramienta", tool)))
+                    .child(detail(crate::i18n::t("Mode", "Modo"), d.mode.clone()))
+                    .child(detail(crate::i18n::t("Project", "Proyecto"), d.project.clone()))
+                    .when_some(d.tool.clone(), |b, tool| b.child(detail(crate::i18n::t("Tool", "Herramienta"), tool)))
                     .when_some(d.arguments.as_deref(), |b, args| {
-                        b.child(detail("Argumentos", sanitize_error_snippet(args, 260)))
+                        b.child(detail(crate::i18n::t("Arguments", "Argumentos"), sanitize_error_snippet(args, 260)))
                     })
                     .when(!d.turn_prompt.is_empty(), |b| {
-                        b.child(detail("Turno", sanitize_error_snippet(&d.turn_prompt, 220)))
+                        b.child(detail(crate::i18n::t("Turn", "Turno"), sanitize_error_snippet(&d.turn_prompt, 220)))
                     });
 
                 if !d.raw_tail.is_empty() {

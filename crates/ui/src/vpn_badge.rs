@@ -43,7 +43,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             } else {
                 rgb(0x15803d)
             },
-            "Conectada",
+            crate::i18n::t("Connected", "Conectada"),
         ),
         VpnConnectionState::Connecting | VpnConnectionState::Disconnecting => (
             LucideIconName::ShieldAlert,
@@ -52,7 +52,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             } else {
                 rgb(0xa16207)
             },
-            "Conectando o desconectando",
+            crate::i18n::t("Connecting or disconnecting", "Conectando o desconectando"),
         ),
         VpnConnectionState::Error => (
             LucideIconName::ShieldAlert,
@@ -61,7 +61,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             } else {
                 rgb(0xb91c1c)
             },
-            "Error de conexión",
+            crate::i18n::t("Connection error", "Error de conexión"),
         ),
         VpnConnectionState::Disconnected => (
             LucideIconName::Shield,
@@ -70,7 +70,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             } else {
                 rgb(0x64748b)
             },
-            "Desconectada",
+            crate::i18n::t("Disconnected", "Desconectada"),
         ),
         VpnConnectionState::NotInstalled | VpnConnectionState::Unknown => (
             LucideIconName::Shield,
@@ -79,7 +79,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
             } else {
                 rgb(0x64748b)
             },
-            "Sin conexión detectada",
+            crate::i18n::t("No connection detected", "Sin conexión detectada"),
         ),
     };
 
@@ -97,15 +97,23 @@ pub fn render_vpn_sidebar_button<V: 'static>(
         (_, Some(ip), _) => format!("Proton VPN · {ip}"),
         _ => vpn.note.clone().unwrap_or_else(|| {
             if has_profiles {
-                "WireGuard integrado listo: conecta solo Cockpit sin afectar al resto del sistema.".into()
+                crate::i18n::t(
+                    "Built-in WireGuard ready: connects only Cockpit without affecting the rest of the system.",
+                    "WireGuard integrado listo: conecta solo Cockpit sin afectar al resto del sistema.",
+                )
+                .into()
             } else {
-                "Descarga un .conf gratis de Proton (WireGuard) e impórtalo aquí para VPN SOLO en este editor.".into()
+                crate::i18n::t(
+                    "Download a free Proton WireGuard .conf and import it here for app-only VPN.",
+                    "Descarga un .conf gratis de Proton (WireGuard) e impórtalo aquí para VPN SOLO en este editor.",
+                )
+                .into()
             }
         }),
     };
     let state_title = match (is_connected, vpn.isolation_mode.is_app_isolated()) {
-        (true, true) => "Proton VPN (Solo App)".to_string(),
-        (true, false) => "Proton VPN (Tu PC)".to_string(),
+        (true, true) => crate::i18n::t("Proton VPN (App Only)", "Proton VPN (Solo App)").to_string(),
+        (true, false) => crate::i18n::t("Proton VPN (Your PC)", "Proton VPN (Tu PC)").to_string(),
         _ => format!("Proton VPN: {}", vpn.state.label()),
     };
     let policy_label = policy.label().to_string();
@@ -203,7 +211,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                                 Button::new("vpn-pop-disc")
                                     .xsmall()
                                     .outline()
-                                    .label("Desconectar Solo App")
+                                    .label(crate::i18n::t("Disconnect App Only", "Desconectar Solo App"))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v1.update(cx, |this, cx| {
                                             on_main(this, VpnBadgeAction::Disconnect, window, cx);
@@ -217,7 +225,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                                 Button::new("vpn-pop-conn")
                                     .xsmall()
                                     .primary()
-                                    .label("Conectar Solo App")
+                                    .label(crate::i18n::t("Connect App Only", "Conectar Solo App"))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v_conn.update(cx, |this, cx| {
                                             on_conn(this, VpnBadgeAction::Connect, window, cx);
@@ -231,7 +239,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                                 Button::new("vpn-pop-scan")
                                     .xsmall()
                                     .primary()
-                                    .label("Buscar .conf en Descargas")
+                                    .label(crate::i18n::t("Find .conf in Downloads", "Buscar .conf en Descargas"))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v6.update(cx, |this, cx| {
                                             on_scan(
@@ -249,7 +257,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                             Button::new("vpn-pop-import")
                                 .xsmall()
                                 .outline()
-                                .label("Importar .conf")
+                                .label(crate::i18n::t("Import .conf", "Importar .conf"))
                                 .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                     v2.update(cx, |this, cx| {
                                         on_import(this, VpnBadgeAction::ImportConf, window, cx);
@@ -262,7 +270,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                                 Button::new("vpn-pop-free")
                                     .xsmall()
                                     .ghost()
-                                    .label("Descargar .conf gratis")
+                                    .label(crate::i18n::t("Download free .conf", "Descargar .conf gratis"))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v3.update(cx, |this, cx| {
                                             on_free(
@@ -281,8 +289,11 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                                 Button::new("vpn-pop-desktop")
                                     .xsmall()
                                     .ghost()
-                                    .label("Proton App PC")
-                                    .tooltip("Abre el cliente de escritorio de Proton (usa Split Tunneling si quieres aislarlo solo a Cockpit)")
+                                    .label(crate::i18n::t("Proton Desktop App", "Proton App PC"))
+                                    .tooltip(crate::i18n::t(
+                                        "Opens the Proton desktop client (use Split Tunneling to isolate it to Cockpit only)",
+                                        "Abre el cliente de escritorio de Proton (usa Split Tunneling si quieres aislarlo solo a Cockpit)",
+                                    ))
                                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                         v7.update(cx, |this, cx| {
                                             on_desktop(
@@ -308,7 +319,7 @@ pub fn render_vpn_sidebar_button<V: 'static>(
                             div()
                                 .text_size(px(11.))
                                 .text_color(muted)
-                                .child("Modo"),
+                                .child(crate::i18n::t("Mode", "Modo")),
                         )
                         .child(
                             Button::new("vpn-pop-policy")

@@ -517,7 +517,7 @@ pub fn render_cockpit_table(
                     .child(
                         crate::app::CockpitClipboard::new(copy_key)
                             .xsmall()
-                            .tooltip("Copiar tabla (Markdown)")
+                            .tooltip(crate::i18n::t("Copy table (Markdown)", "Copiar tabla (Markdown)"))
                             .value(md_copy),
                     ),
             ),

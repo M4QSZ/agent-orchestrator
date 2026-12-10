@@ -8,7 +8,7 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let project = if is_general_chat_dir(&self.working_dir) {
-            "Sin proyecto".to_string()
+            crate::i18n::t("No project", "Sin proyecto").to_string()
         } else {
             short_file_label(&self.working_dir.to_string_lossy())
         };
@@ -29,9 +29,9 @@ impl AgentCockpitApp {
 
         let simple = self.simple_mode;
         let mode_badge = if self.game_mode {
-            "Modo Juego · Remoto".to_string()
+            crate::i18n::t("Game Mode · Remote", "Modo Juego · Remoto").to_string()
         } else if self.automatic_model() {
-            "Modo Automático".to_string()
+            crate::i18n::t("Automatic Mode", "Modo Automático").to_string()
         } else {
             self.current_model().label.to_string()
         };
@@ -87,9 +87,9 @@ impl AgentCockpitApp {
                                     .text_center()
                                     .whitespace_normal()
                                     .child(if simple {
-                                        "¿En qué te ayudo hoy?"
+                                        crate::i18n::t("How can I help today?", "¿En qué te ayudo hoy?")
                                     } else {
-                                        "¿En qué trabajamos?"
+                                        crate::i18n::t("What are we working on?", "¿En qué trabajamos?")
                                     }),
                             )
                             .child(
@@ -101,9 +101,15 @@ impl AgentCockpitApp {
                                     .text_center()
                                     .whitespace_normal()
                                     .child(if simple {
-                                        "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC."
+                                        crate::i18n::t(
+                                            "Type, attach a file, or speak with your mic. I can also help directly on your PC.",
+                                            "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC.",
+                                        )
                                     } else {
-                                        "Un solo lugar para coordinar Claude, Codex, Antigravity y OpenCode."
+                                        crate::i18n::t(
+                                            "One place to coordinate Claude, Codex, Antigravity, and OpenCode.",
+                                            "Un solo lugar para coordinar Claude, Codex, Antigravity y OpenCode.",
+                                        )
                                     }),
                             ),
                     )
@@ -160,10 +166,10 @@ impl AgentCockpitApp {
                         .justify_center()
                         .children(
                             [
-                                ("Opus 5.5", "Arquitectura", &["claude-opus-5-5", "claude-sonnet-5-5"][..], AgentKind::ClaudeCode),
-                                ("GPT-6.2 Sol", "Código diario", &["gpt-6.2-sol", "gpt-6.1-sol"][..], AgentKind::CodexCli),
-                                ("Gemini 4 Neon", "Multimodal", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
-                                ("DeepSeek V4.1", "Gratis $0", &["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"][..], AgentKind::OpenCode),
+                                ("Opus 5.5", crate::i18n::t("Architecture", "Arquitectura"), &["claude-opus-5-5", "claude-sonnet-5-5"][..], AgentKind::ClaudeCode),
+                                ("GPT-6.2 Sol", crate::i18n::t("Daily coding", "Código diario"), &["gpt-6.2-sol", "gpt-6.1-sol"][..], AgentKind::CodexCli),
+                                ("Gemini 4 Neon", crate::i18n::t("Multimodal", "Multimodal"), &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
+                                ("DeepSeek V4.1", crate::i18n::t("Free $0", "Gratis $0"), &["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"][..], AgentKind::OpenCode),
                             ]
                             .into_iter()
                             .enumerate()
@@ -268,26 +274,38 @@ impl AgentCockpitApp {
                             vec![
                                 (
                                     LucideIconName::Image,
-                                    "Plantillas para Canva",
-                                    "Crea, mejora diseños, recorta fondos y súbelos a Canva",
+                                    crate::i18n::t("Canva templates", "Plantillas para Canva"),
+                                    crate::i18n::t(
+                                        "Create or improve designs, remove backgrounds, and upload to Canva",
+                                        "Crea, mejora diseños, recorta fondos y súbelos a Canva",
+                                    ),
                                     "__CANVA__",
                                 ),
                                 (
                                     LucideIconName::Sparkles,
-                                    "Redactar o mejorar texto",
-                                    "Correos, cartas, mensajes o informes claros",
+                                    crate::i18n::t("Write or polish text", "Redactar o mejorar texto"),
+                                    crate::i18n::t(
+                                        "Clear emails, letters, messages, or reports",
+                                        "Correos, cartas, mensajes o informes claros",
+                                    ),
                                     "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
                                 ),
                                 (
                                     LucideIconName::FileText,
-                                    "Resumir archivo o PDF",
-                                    "Adjunta un documento o imagen y te lo explico",
+                                    crate::i18n::t("Summarize file or PDF", "Resumir archivo o PDF"),
+                                    crate::i18n::t(
+                                        "Attach a document or image and I'll explain it",
+                                        "Adjunta un documento o imagen y te lo explico",
+                                    ),
                                     "__ATTACH__",
                                 ),
                                 (
                                     LucideIconName::Monitor,
-                                    "Ayudarme en mi PC",
-                                    "Ve mi pantalla y me ayuda con mi trabajo",
+                                    crate::i18n::t("Help on my PC", "Ayudarme en mi PC"),
+                                    crate::i18n::t(
+                                        "See my screen and help me with my work",
+                                        "Ve mi pantalla y me ayuda con mi trabajo",
+                                    ),
                                     "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
                                 ),
                             ]
@@ -295,20 +313,29 @@ impl AgentCockpitApp {
                             vec![
                                 (
                                     LucideIconName::Search,
-                                    "Explorar proyecto",
-                                    "Resume arquitectura y archivos clave",
+                                    crate::i18n::t("Explore project", "Explorar proyecto"),
+                                    crate::i18n::t(
+                                        "Summarize architecture and key files",
+                                        "Resume arquitectura y archivos clave",
+                                    ),
                                     "Analiza el proyecto en @./ y explícame la estructura principal.",
                                 ),
                                 (
                                     LucideIconName::Bug,
-                                    "Buscar y corregir bugs",
-                                    "Audita errores y riesgos en el código",
+                                    crate::i18n::t("Find & fix bugs", "Buscar y corregir bugs"),
+                                    crate::i18n::t(
+                                        "Audit errors and risks in the codebase",
+                                        "Audita errores y riesgos en el código",
+                                    ),
                                     "Revisa el código de @./ en busca de errores o problemas potenciales.",
                                 ),
                                 (
                                     LucideIconName::MessageSquarePlus,
-                                    "Traer conversación",
-                                    "Importa historial de Claude, Codex o AGY",
+                                    crate::i18n::t("Import conversation", "Traer conversación"),
+                                    crate::i18n::t(
+                                        "Import history from Claude, Codex, or AGY",
+                                        "Importa historial de Claude, Codex o AGY",
+                                    ),
                                     "__IMPORT__",
                                 ),
                             ]
@@ -394,7 +421,10 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::Sparkles)
-                                    .label("Conectar tu IA en 1 clic")
+                                    .label(crate::i18n::t(
+                                        "Connect your AI in 1 click",
+                                        "Conectar tu IA en 1 clic",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Onboarding);
                                         cx.notify();
@@ -405,7 +435,10 @@ impl AgentCockpitApp {
                             Button::new("hero-switch-dev-mode")
                                 .xsmall()
                                 .ghost()
-                                .label("Cambiar a modo Programador")
+                                .label(crate::i18n::t(
+                                    "Switch to Developer mode",
+                                    "Cambiar a modo Programador",
+                                ))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_simple_mode(false, cx);
                                 })),
@@ -427,10 +460,10 @@ impl AgentCockpitApp {
                         .text_color(muted)
                         .children(
                             [
-                                ("Enter", "enviar"),
-                                ("/", "comandos"),
-                                ("@", "archivos"),
-                                ("Ctrl+K", "paleta"),
+                                ("Enter", crate::i18n::t("send", "enviar")),
+                                ("/", crate::i18n::t("commands", "comandos")),
+                                ("@", crate::i18n::t("files", "archivos")),
+                                ("Ctrl+K", crate::i18n::t("palette", "paleta")),
                             ]
                             .into_iter()
                             .map(|(key, action)| {

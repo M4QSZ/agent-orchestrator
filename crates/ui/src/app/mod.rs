@@ -130,6 +130,7 @@ mod onboarding_modal;
 mod persistence;
 mod preview_panel;
 mod profile_modal;
+mod project_hub;
 mod projects_modal;
 mod recovery_rules;
 mod remote_pairing;

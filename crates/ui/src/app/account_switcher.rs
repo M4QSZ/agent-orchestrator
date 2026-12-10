@@ -98,7 +98,7 @@ impl AgentCockpitApp {
                                                 AgentKind::ClaudeCode => "Claude",
                                                 AgentKind::CodexCli => "ChatGPT",
                                                 AgentKind::Antigravity => "Gemini",
-                                                AgentKind::OpenCode => "Gratis",
+                                                AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
                                             }
                                         } else if compact {
                                             kind_short(k)
@@ -195,7 +195,11 @@ impl AgentCockpitApp {
                     )
                     .when(!compact, |row| {
                         row.child(menu_pill_badge(
-                            if telemetry.logged_in { "Conectado" } else { "Sin sesión" },
+                            if telemetry.logged_in {
+                                crate::i18n::t("Connected", "Conectado")
+                            } else {
+                                crate::i18n::t("Signed out", "Sin sesión")
+                            },
                             telemetry.logged_in,
                             true,
                             is_dark,
@@ -295,7 +299,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Plus)
-                                    .tooltip("Añadir otra cuenta separada")
+                                    .tooltip(crate::i18n::t("Add another separate account", "Añadir otra cuenta separada"))
                                     .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
                             )
                             .into_any_element()
@@ -304,9 +308,9 @@ impl AgentCockpitApp {
                             .text_size(px(11.))
                             .text_color(muted)
                             .child(if kind == AgentKind::OpenCode {
-                                "Proveedores conectados"
+                                crate::i18n::t("Connected providers", "Proveedores conectados")
                             } else {
-                                "Sesión Google / Antigravity"
+                                crate::i18n::t("Google / Antigravity session", "Sesión Google / Antigravity")
                             })
                             .into_any_element()
                     })
@@ -325,14 +329,14 @@ impl AgentCockpitApp {
                                     .icon(LucideIconName::LogIn)
                                     .label(if kind == AgentKind::OpenCode {
                                         if telemetry.providers.iter().any(|p| p == "github-copilot") {
-                                            "Reconectar Copilot"
+                                            crate::i18n::t("Reconnect Copilot", "Reconectar Copilot")
                                         } else {
-                                            "Conectar Copilot Free"
+                                            crate::i18n::t("Connect Copilot Free", "Conectar Copilot Free")
                                         }
                                     } else if telemetry.logged_in {
-                                        "Cambiar"
+                                        crate::i18n::t("Switch", "Cambiar")
                                     } else {
-                                        "Entrar"
+                                        crate::i18n::t("Sign in", "Entrar")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.login_current_account(cx);
@@ -345,8 +349,8 @@ impl AgentCockpitApp {
                                     .loading(is_busy)
                                     .ghost()
                                     .icon(LucideIconName::LogOut)
-                                    .label("Salir")
-                                    .tooltip("Cerrar sesión de este servicio/perfil")
+                                    .label(crate::i18n::t("Sign out", "Salir"))
+                                    .tooltip(crate::i18n::t("Sign out of this service/profile", "Cerrar sesión de este servicio/perfil"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.logout_current_account(cx);
                                     })),
@@ -358,7 +362,7 @@ impl AgentCockpitApp {
                                     .loading(is_busy)
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label("Actualizar")
+                                    .label(crate::i18n::t("Refresh", "Actualizar"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.check_account_status(cx);
                                     })),
@@ -369,7 +373,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .danger()
                                         .icon(LucideIconName::Delete)
-                                        .tooltip("Borrar este perfil")
+                                        .tooltip(crate::i18n::t("Delete this profile", "Borrar este perfil"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.remove_current_account(cx);
                                         })),
@@ -413,21 +417,33 @@ impl AgentCockpitApp {
         let is_code = phase == accounts::AgyLoginPhase::WaitingForCode;
 
         let title = match phase {
-            accounts::AgyLoginPhase::WaitingForBrowser => "Esperando inicio de sesión con Google…",
-            accounts::AgyLoginPhase::WaitingForCode => "Código de Google (se detecta solo al copiarlo)",
-            accounts::AgyLoginPhase::ExchangingCode => "Conectando cuenta de Google…",
+            accounts::AgyLoginPhase::WaitingForBrowser => crate::i18n::t(
+                "Waiting for Google sign-in…",
+                "Esperando inicio de sesión con Google…",
+            ),
+            accounts::AgyLoginPhase::WaitingForCode => crate::i18n::t(
+                "Google code (auto-detected when copied)",
+                "Código de Google (se detecta solo al copiarlo)",
+            ),
+            accounts::AgyLoginPhase::ExchangingCode => crate::i18n::t(
+                "Connecting Google account…",
+                "Conectando cuenta de Google…",
+            ),
             _ => "",
         };
         let subtitle = match phase {
-            accounts::AgyLoginPhase::WaitingForBrowser => {
-                "Elige tu cuenta de Google en el navegador; Cockpit la conectará automáticamente."
-            }
-            accounts::AgyLoginPhase::WaitingForCode => {
-                "1. Inicia sesión en Google  ·  2. Pulsa «Copiar» en el código (o pégalo abajo y pulsa «Pegar y conectar»)."
-            }
-            accounts::AgyLoginPhase::ExchangingCode => {
-                "Verificando código con Google… esto tarda solo unos segundos."
-            }
+            accounts::AgyLoginPhase::WaitingForBrowser => crate::i18n::t(
+                "Choose your Google account in the browser; Cockpit will connect it automatically.",
+                "Elige tu cuenta de Google en el navegador; Cockpit la conectará automáticamente.",
+            ),
+            accounts::AgyLoginPhase::WaitingForCode => crate::i18n::t(
+                "1. Sign in to Google  ·  2. Click \"Copy\" on the code (or paste it below and click \"Paste & connect\").",
+                "1. Inicia sesión en Google  ·  2. Pulsa «Copiar» en el código (o pégalo abajo y pulsa «Pegar y conectar»).",
+            ),
+            accounts::AgyLoginPhase::ExchangingCode => crate::i18n::t(
+                "Verifying code with Google… this only takes a few seconds.",
+                "Verificando código con Google… esto tarda solo unos segundos.",
+            ),
             _ => "",
         };
 
@@ -478,7 +494,7 @@ impl AgentCockpitApp {
                                         Button::new((prefix, 4900usize))
                                             .xsmall()
                                             .ghost()
-                                            .label("¿Te dio un código?")
+                                            .label(crate::i18n::t("Got a code?", "¿Te dio un código?"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 accounts::request_agy_code_entry();
                                                 this.agy_login_status = accounts::agy_login_status();
@@ -492,7 +508,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .icon(LucideIconName::ExternalLink)
-                                            .label("Abrir navegador")
+                                            .label(crate::i18n::t("Open browser", "Abrir navegador"))
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.open_url(&url);
                                             })),
@@ -503,7 +519,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Close)
-                                        .label("Cancelar")
+                                        .label(crate::i18n::t("Cancel", "Cancelar"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.cancel_agy_auth_login(cx);
                                         })),
@@ -538,7 +554,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .primary()
                                     .icon(LucideIconName::Check)
-                                    .label("Pegar y conectar")
+                                    .label(crate::i18n::t("Paste & connect", "Pegar y conectar"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_agy_auth_code(true, window, cx);
                                     })),

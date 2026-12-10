@@ -57,6 +57,16 @@ impl AgentCockpitApp {
             }
         }
 
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+        let localize_sub_status = |raw: &str| -> String {
+            match raw {
+                "Interrumpido" => crate::i18n::t("Interrupted", "Interrumpido").to_string(),
+                "Listo" => crate::i18n::t("Done", "Listo").to_string(),
+                "Error" => "Error".to_string(),
+                other => other.to_string(),
+            }
+        };
+
         let stack_title = if sub_total == 1 {
             delegated[0]
                 .model
@@ -64,6 +74,8 @@ impl AgentCockpitApp {
                 .next()
                 .unwrap_or(&delegated[0].model)
                 .to_string()
+        } else if is_en {
+            format!("{sub_total} subagents")
         } else {
             format!("{sub_total} subagentes")
         };
@@ -82,16 +94,25 @@ impl AgentCockpitApp {
                         (line, muted)
                     })
             } else if any_error {
-                Some((s.status.clone(), err_col))
+                Some((localize_sub_status(&s.status), err_col))
             } else {
                 None
             }
         } else if any_running {
-            Some((format!("{running_n}/{sub_total} activos"), muted))
+            Some((
+                if is_en {
+                    format!("{running_n}/{sub_total} active")
+                } else {
+                    format!("{running_n}/{sub_total} activos")
+                },
+                muted,
+            ))
         } else if any_error {
             Some((
                 if error_n == 1 {
                     "1 error".to_string()
+                } else if is_en {
+                    format!("{error_n} errors")
                 } else {
                     format!("{error_n} errores")
                 },
@@ -103,7 +124,9 @@ impl AgentCockpitApp {
 
         let mut right_parts: Vec<String> = Vec::new();
         if total_mods > 0 {
-            right_parts.push(if total_mods == 1 {
+            right_parts.push(if is_en {
+                format!("{total_mods} edited")
+            } else if total_mods == 1 {
                 "1 editado".to_string()
             } else {
                 format!("{total_mods} editados")
@@ -352,10 +375,12 @@ impl AgentCockpitApp {
                                     }
                                 })
                             } else if sub_error {
-                                Some(session.status.clone())
+                                Some(localize_sub_status(&session.status))
                             } else if !session.modified_files.is_empty() {
                                 let n = session.modified_files.len();
-                                Some(if n == 1 {
+                                Some(if is_en {
+                                    format!("{n} edited")
+                                } else if n == 1 {
                                     "1 editado".to_string()
                                 } else {
                                     format!("{n} editados")

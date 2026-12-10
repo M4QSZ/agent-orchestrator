@@ -866,7 +866,7 @@ impl AgentCockpitApp {
                                 snippet: m.snippet.clone(),
                             })
                             .collect(),
-                        show_diffs: true,
+                        show_diffs: false,
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
@@ -875,6 +875,7 @@ impl AgentCockpitApp {
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools.clone(),
+                        process_logs: Vec::new(),
                         show_tools: false,
                         usage: UsageTotals {
                             input: tu.usage.input,
@@ -979,7 +980,7 @@ impl AgentCockpitApp {
                                 snippet: m.snippet,
                             })
                             .collect(),
-                        show_diffs: true,
+                        show_diffs: false,
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
@@ -988,6 +989,7 @@ impl AgentCockpitApp {
                         ansi_lines: Vec::new(),
                         show_raw: false,
                         tools: tu.tools,
+                        process_logs: Vec::new(),
                         show_tools: false,
                         usage: UsageTotals {
                             input: tu.usage.input,

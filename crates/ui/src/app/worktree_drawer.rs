@@ -11,7 +11,7 @@ impl AgentCockpitApp {
                     self.worktree_status_msg = None;
                 }
                 Err(e) => {
-                    self.worktree_status_msg = Some(format!("Error diff: {e}"));
+                    self.worktree_status_msg = Some(format!("{}: {e}", crate::i18n::t("Diff error", "Error diff")));
                 }
             }
         }
@@ -74,8 +74,16 @@ impl AgentCockpitApp {
             .unwrap_or_default();
         let totals_label = summary
             .as_ref()
-            .map(|s| format!("{} archivos · +{} / -{}", s.files.len(), s.total_additions, s.total_deletions))
-            .unwrap_or_else(|| "Sin cambios detectados".into());
+            .map(|s| {
+                format!(
+                    "{} {} · +{} / -{}",
+                    s.files.len(),
+                    crate::i18n::t("files", "archivos"),
+                    s.total_additions,
+                    s.total_deletions
+                )
+            })
+            .unwrap_or_else(|| crate::i18n::t("No changes detected", "Sin cambios detectados").into());
 
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
@@ -124,7 +132,7 @@ impl AgentCockpitApp {
                             Button::new("wt-drawer-close")
                                 .xsmall()
                                 .ghost()
-                                .label("Cerrar")
+                                .label(crate::i18n::t("Close", "Cerrar"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.worktree_diff_open = false;
                                     cx.notify();
@@ -139,7 +147,7 @@ impl AgentCockpitApp {
                             Button::new("wt-refresh-btn")
                                 .xsmall()
                                 .ghost()
-                                .label("Actualizar")
+                                .label(crate::i18n::t("Refresh", "Actualizar"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_active_worktree_diff();
                                     cx.notify();
@@ -149,12 +157,17 @@ impl AgentCockpitApp {
                             Button::new("wt-gate-btn")
                                 .xsmall()
                                 .secondary()
-                                .label("Verificar gate")
-                                .tooltip("Ejecuta cargo check / tsc / npm build / pytest en el worktree antes de mezclar")
+                                .label(crate::i18n::t("Verify gate", "Verificar gate"))
+                                .tooltip(crate::i18n::t(
+                                    "Runs cargo check / tsc / npm build / pytest in the worktree before merging",
+                                    "Ejecuta cargo check / tsc / npm build / pytest en el worktree antes de mezclar",
+                                ))
                                 .on_click(cx.listener({
                                     let wt_gate_path = wt.worktree_path.clone();
                                     move |this, _, _, cx| {
-                                        this.worktree_status_msg = Some("Ejecutando quality gate…".into());
+                                        this.worktree_status_msg = Some(
+                                            crate::i18n::t("Running quality gate…", "Ejecutando quality gate…").into(),
+                                        );
                                         cx.notify();
                                         let path = wt_gate_path.clone();
                                         cx.spawn(async move |weak, cx| {
@@ -180,11 +193,16 @@ impl AgentCockpitApp {
                             Button::new("wt-merge-btn")
                                 .xsmall()
                                 .primary()
-                                .label("Merge a rama base")
+                                .label(crate::i18n::t("Merge into base branch", "Merge a rama base"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     match orchestrator_runtime::worktree::merge_into_base(&wt_merge) {
                                         Ok(msg) => this.worktree_status_msg = Some(msg),
-                                        Err(e) => this.worktree_status_msg = Some(format!("Error merge: {e}")),
+                                        Err(e) => {
+                                            this.worktree_status_msg = Some(format!(
+                                                "{}: {e}",
+                                                crate::i18n::t("Merge error", "Error merge")
+                                            ))
+                                        }
                                     }
                                     this.refresh_active_worktree_diff();
                                     cx.notify();
@@ -194,11 +212,17 @@ impl AgentCockpitApp {
                             Button::new("wt-pr-btn")
                                 .xsmall()
                                 .secondary()
-                                .label("Crear PR (gh)")
+                                .label(crate::i18n::t("Create PR (gh)", "Crear PR (gh)"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     match orchestrator_runtime::worktree::create_pr_with_gh(&wt_pr, &title_for_pr) {
-                                        Ok(url) => this.worktree_status_msg = Some(format!("PR creado: {url}")),
-                                        Err(e) => this.worktree_status_msg = Some(format!("Error PR: {e}")),
+                                        Ok(url) => {
+                                            this.worktree_status_msg =
+                                                Some(format!("{}: {url}", crate::i18n::t("PR created", "PR creado")))
+                                        }
+                                        Err(e) => {
+                                            this.worktree_status_msg =
+                                                Some(format!("{}: {e}", crate::i18n::t("PR error", "Error PR")))
+                                        }
                                     }
                                     cx.notify();
                                 })),
@@ -207,7 +231,7 @@ impl AgentCockpitApp {
                             Button::new("wt-clean-btn")
                                 .xsmall()
                                 .danger()
-                                .label("Limpiar worktree")
+                                .label(crate::i18n::t("Clean up worktree", "Limpiar worktree"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let _ = orchestrator_runtime::worktree::remove_worktree(&wt_clean, false);
                                     if let Some(th) = this.active_thread_mut() {
@@ -216,7 +240,9 @@ impl AgentCockpitApp {
                                     }
                                     this.worktree_diff_open = false;
                                     this.worktree_diff_summary = None;
-                                    this.worktree_status_msg = Some("Worktree eliminado.".into());
+                                    this.worktree_status_msg = Some(
+                                        crate::i18n::t("Worktree removed.", "Worktree eliminado.").into(),
+                                    );
                                     this.save_workspace_snapshot();
                                     cx.notify();
                                 })),
@@ -256,7 +282,11 @@ impl AgentCockpitApp {
                         .font_family(crate::theme::MONO_FONT)
                         .text_color(muted)
                         .child(if excerpt.is_empty() {
-                            "Sin diferencias en el worktree todavía.".to_string()
+                            crate::i18n::t(
+                                "No differences in the worktree yet.",
+                                "Sin diferencias en el worktree todavía.",
+                            )
+                            .to_string()
                         } else {
                             excerpt
                         }),

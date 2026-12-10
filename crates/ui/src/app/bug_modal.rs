@@ -91,7 +91,11 @@ impl AgentCockpitApp {
             )
         });
         let model_now = if self.automatic_model() {
-            format!("Automático (último: {})", self.current_model().label)
+            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!("Automatic (last: {})", self.current_model().label)
+            } else {
+                format!("Automático (último: {})", self.current_model().label)
+            }
         } else {
             self.current_model().label.clone()
         };
@@ -122,11 +126,11 @@ impl AgentCockpitApp {
         };
 
         let all_cats = [
-            (None, "Todos"),
-            (Some(Category::Delegation), "Delegación"),
-            (Some(Category::Permission), "Permisos"),
+            (None, crate::i18n::t("All", "Todos")),
+            (Some(Category::Delegation), crate::i18n::t("Delegation", "Delegación")),
+            (Some(Category::Permission), crate::i18n::t("Permissions", "Permisos")),
             (Some(Category::Supabase), "Supabase"),
-            (Some(Category::Agent), "Agente"),
+            (Some(Category::Agent), crate::i18n::t("Agent", "Agente")),
         ];
 
         let mut column = v_flex()
@@ -146,10 +150,10 @@ impl AgentCockpitApp {
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
-                    .child(modal_section_label("ESTADO ACTUAL (SIN TOKENS)", muted))
-                    .child(status_row("Modo", self.mode_label()))
-                    .child(status_row("Proyecto", self.current_project().display().to_string()))
-                    .child(status_row("Modelo", model_now)),
+                    .child(modal_section_label(crate::i18n::t("CURRENT STATUS (NO TOKENS)", "ESTADO ACTUAL (SIN TOKENS)"), muted))
+                    .child(status_row(crate::i18n::t("Mode", "Modo"), self.mode_label()))
+                    .child(status_row(crate::i18n::t("Project", "Proyecto"), self.current_project().display().to_string()))
+                    .child(status_row(crate::i18n::t("Model", "Modelo"), model_now)),
             )
             .when_some(crash_info, |col, (crash_preview, crash_full)| {
                 let err_icon = gpui::rgb_to_hsla(theme_pal.err);
@@ -183,7 +187,10 @@ impl AgentCockpitApp {
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .child("Último cierre inesperado registrado (crash.log)"),
+                                                .child(crate::i18n::t(
+                                                    "Last recorded crash (crash.log)",
+                                                    "Último cierre inesperado registrado (crash.log)",
+                                                )),
                                         ),
                                 )
                                 .child(
@@ -192,14 +199,17 @@ impl AgentCockpitApp {
                                         .child(
                                             Clipboard::new("copy-crash-log")
                                                 .xsmall()
-                                                .tooltip("Copiar último backtrace de crash.log")
+                                                .tooltip(crate::i18n::t(
+                                                    "Copy last backtrace from crash.log",
+                                                    "Copiar último backtrace de crash.log",
+                                                ))
                                                 .value(crash_full),
                                         )
                                         .child(
                                             Button::new("clear-crash-log")
                                                 .xsmall()
                                                 .ghost()
-                                                .label("Limpiar crash.log")
+                                                .label(crate::i18n::t("Clear crash.log", "Limpiar crash.log"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     let path = orchestrator_runtime::skills::app_data_dir().join("crash.log");
                                                     let _ = std::fs::remove_file(path);
@@ -238,7 +248,13 @@ impl AgentCockpitApp {
                     .border_1()
                     .border_color(pal.hairline)
                     .bg(surface)
-                    .child(modal_section_label("ENVIAR REPORTE DIRECTO (SE REDACTAN SECRETOS)", muted))
+                    .child(modal_section_label(
+                        crate::i18n::t(
+                            "SEND DIRECT REPORT (SECRETS REDACTED)",
+                            "ENVIAR REPORTE DIRECTO (SE REDACTAN SECRETOS)",
+                        ),
+                        muted,
+                    ))
                     .child(
                         h_flex()
                             .w_full()
@@ -259,13 +275,16 @@ impl AgentCockpitApp {
                                     .loading(self.bug_sending)
                                     .disabled(self.bug_sending)
                                     .label(if self.bug_sending {
-                                        "Enviando…"
+                                        crate::i18n::t("Sending…", "Enviando…")
                                     } else if self.bug_sent_ok {
-                                        "Enviado ✓"
+                                        crate::i18n::t("Sent ✓", "Enviado ✓")
                                     } else {
-                                        "Enviar reporte"
+                                        crate::i18n::t("Send report", "Enviar reporte")
                                     })
-                                    .tooltip("Sube este reporte (sin claves ni secretos) directo a Supabase bug_reports")
+                                    .tooltip(crate::i18n::t(
+                                        "Uploads this report (without keys or secrets) directly to Supabase bug_reports",
+                                        "Sube este reporte (sin claves ni secretos) directo a Supabase bug_reports",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         let note = this.bug_note_input.read(cx).value().trim().to_string();
                                         let (engine, model, category, summary) = meta
@@ -303,9 +322,11 @@ impl AgentCockpitApp {
                                                 match res {
                                                     Ok(bytes) => {
                                                         this.bug_sent_ok = true;
-                                                        this.bug_notice = Some(format!(
-                                                            "Reporte enviado directo a soporte ({bytes} B · secretos redactados)."
-                                                        ));
+                                                        this.bug_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                            format!("Report sent directly to support ({bytes} B · secrets redacted).")
+                                                        } else {
+                                                            format!("Reporte enviado directo a soporte ({bytes} B · secretos redactados).")
+                                                        });
                                                     }
                                                     Err(err) => {
                                                         this.bug_sent_ok = false;
@@ -332,8 +353,15 @@ impl AgentCockpitApp {
                             .xsmall()
                             .when(self.bug_group_dupes, |b| b.secondary())
                             .when(!self.bug_group_dupes, |b| b.ghost())
-                            .label(if self.bug_group_dupes { "Agrupados" } else { "Sin agrupar" })
-                            .tooltip("Agrupar errores idénticos repetidos con contador ×N")
+                            .label(if self.bug_group_dupes {
+                                crate::i18n::t("Grouped", "Agrupados")
+                            } else {
+                                crate::i18n::t("Ungrouped", "Sin agrupar")
+                            })
+                            .tooltip(crate::i18n::t(
+                                "Group identical repeated errors with ×N counter",
+                                "Agrupar errores idénticos repetidos con contador ×N",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bug_group_dupes = !this.bug_group_dupes;
                                 cx.notify();
@@ -357,8 +385,21 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(if grouped.len() == filtered_entries.len() {
+                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!(
+                                                "{} error(s) · click any card to expand",
+                                                filtered_entries.len()
+                                            )
+                                        } else {
+                                            format!(
+                                                "{} error(es) · clic en cada tarjeta para expandir",
+                                                filtered_entries.len()
+                                            )
+                                        }
+                                    } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                         format!(
-                                            "{} error(es) · clic en cada tarjeta para expandir",
+                                            "{} groups ({} events) · click to expand",
+                                            grouped.len(),
                                             filtered_entries.len()
                                         )
                                     } else {
@@ -374,9 +415,15 @@ impl AgentCockpitApp {
                                     .text_size(px(10.5))
                                     .text_color(muted)
                                     .child(if cfg!(target_os = "macos") {
-                                        "Secretos redactados automáticamente · ⌘⇧E abre este panel."
+                                        crate::i18n::t(
+                                            "Secrets automatically redacted · ⌘⇧E opens this panel.",
+                                            "Secretos redactados automáticamente · ⌘⇧E abre este panel.",
+                                        )
                                     } else {
-                                        "Secretos redactados automáticamente · Ctrl+Shift+E abre este panel."
+                                        crate::i18n::t(
+                                            "Secrets automatically redacted · Ctrl+Shift+E opens this panel.",
+                                            "Secretos redactados automáticamente · Ctrl+Shift+E abre este panel.",
+                                        )
                                     }),
                             ),
                     )
@@ -390,12 +437,21 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::Sparkles)
-                                    .label("Analizar con IA")
-                                    .tooltip("Inserta el reporte compacto en el compositor para diagnosticarlo")
+                                    .label(crate::i18n::t("Analyze with AI", "Analizar con IA"))
+                                    .tooltip(crate::i18n::t(
+                                        "Inserts the compact report into the composer to diagnose it",
+                                        "Inserta el reporte compacto en el compositor para diagnosticarlo",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        let prompt = format!(
-                                            "Analiza estos errores capturados por Cockpit, identifica la causa raíz y propón la corrección:\n\n{rep_ai}"
-                                        );
+                                        let prompt = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!(
+                                                "Analyze these errors captured by Cockpit, identify the root cause, and propose a fix:\n\n{rep_ai}"
+                                            )
+                                        } else {
+                                            format!(
+                                                "Analiza estos errores capturados por Cockpit, identifica la causa raíz y propón la corrección:\n\n{rep_ai}"
+                                            )
+                                        };
                                         this.active_modal = None;
                                         this.draft_was_empty = false;
                                         this.prompt_input.update(cx, |i, cx| {
@@ -414,7 +470,11 @@ impl AgentCockpitApp {
                                     } else {
                                         LucideIconName::ChevronDown
                                     })
-                                    .label(if all_expanded { "Colapsar todo" } else { "Expandir todo" })
+                                    .label(if all_expanded {
+                                        crate::i18n::t("Collapse all", "Colapsar todo")
+                                    } else {
+                                        crate::i18n::t("Expand all", "Expandir todo")
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if all_expanded {
                                             for id in &visible_ids {
@@ -433,7 +493,11 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .primary()
                                     .icon(LucideIconName::Copy)
-                                    .label(if self.bug_copied { "Copiado ✓" } else { "Copiar compacto" })
+                                    .label(if self.bug_copied {
+                                        crate::i18n::t("Copied ✓", "Copiado ✓")
+                                    } else {
+                                        crate::i18n::t("Copy compact", "Copiar compacto")
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(rep.clone()));
                                         this.bug_copied = true;
@@ -445,7 +509,7 @@ impl AgentCockpitApp {
                                 Button::new("bug-clear-all")
                                     .xsmall()
                                     .outline()
-                                    .label("Limpiar")
+                                    .label(crate::i18n::t("Clear", "Limpiar"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         match orchestrator_runtime::diagnostics::clear() {
                                             Ok(()) => {
@@ -457,9 +521,11 @@ impl AgentCockpitApp {
                                                 this.bug_notice = None;
                                             }
                                             Err(error) => {
-                                                this.bug_notice = Some(format!(
-                                                    "No se pudo limpiar el historial: {error}"
-                                                ));
+                                                this.bug_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                    format!("Could not clear history: {error}")
+                                                } else {
+                                                    format!("No se pudo limpiar el historial: {error}")
+                                                });
                                             }
                                         }
                                         cx.notify();
@@ -533,9 +599,9 @@ impl AgentCockpitApp {
                     .text_xs()
                     .text_color(muted)
                     .child(if query.is_empty() {
-                        "Sin errores registrados en esta categoría."
+                        crate::i18n::t("No errors recorded in this category.", "Sin errores registrados en esta categoría.")
                     } else {
-                        "Sin errores que coincidan con el filtro de búsqueda."
+                        crate::i18n::t("No errors match the search filter.", "Sin errores que coincidan con el filtro de búsqueda.")
                     }),
             );
         }

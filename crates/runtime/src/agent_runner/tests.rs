@@ -518,3 +518,41 @@ fn augment_child_path_includes_program_parent_dir_without_duplication() {
     let count_tool = dirs.iter().filter(|d| *d == tool_dir.path()).count();
     assert_eq!(count_tool, 1);
 }
+
+#[test]
+fn codex_stderr_mcp_logs_do_not_leak_into_markdown_delta() {
+    let (tx, rx) = flume::unbounded();
+    let mut state = orchestrator_core::agent::StreamParseState::default();
+    let agent_id = orchestrator_core::AgentId::new();
+    let err_line = r#"2026-12-10T02:06:38.681973Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed"#;
+    let warn_line = r#"2026-12-10T02:06:38.682022Z  WARN codex_mcp_startup: MCP server unavailable server_name="slack""#;
+
+    super::pty::emit_normalized_line(
+        agent_id,
+        AgentKind::CodexCli,
+        orchestrator_core::StreamChannel::Stderr,
+        err_line,
+        &mut state,
+        &tx,
+    );
+    super::pty::emit_normalized_line(
+        agent_id,
+        AgentKind::CodexCli,
+        orchestrator_core::StreamChannel::Stderr,
+        warn_line,
+        &mut state,
+        &tx,
+    );
+
+    let events: Vec<_> = rx.try_iter().collect();
+    assert_eq!(events.len(), 2);
+    for ev in events {
+        match ev {
+            orchestrator_core::RuntimeEvent::Agent(orchestrator_core::AgentEvent::AnsiOutput {
+                channel,
+                ..
+            }) => assert_eq!(channel, orchestrator_core::StreamChannel::Stderr),
+            other => panic!("Expected only AnsiOutput(Stderr), got {other:?}"),
+        }
+    }
+}

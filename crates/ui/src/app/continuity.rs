@@ -23,21 +23,9 @@ impl AgentCockpitApp {
             })
             .cloned()
             .collect();
-        let visible_procs: Vec<&orchestrator_runtime::resource_guard::ActiveTerminalProcess> = self
-            .active_processes
-            .iter()
-            .filter(|p| {
-                if let Some(ref ptid) = p.thread_id {
-                    return active_tid_str.as_deref() == Some(ptid.as_str());
-                }
-                if active_is_general {
-                    return false;
-                }
-                p.cwd
-                    .as_deref()
-                    .is_some_and(|c| orchestrator_runtime::resource_guard::path_within_workspace(c, &active_dir))
-            })
-            .collect();
+        let _ = (&active_dir, active_is_general);
+        let visible_procs: Vec<&orchestrator_runtime::resource_guard::ActiveTerminalProcess> =
+            Vec::new();
 
         let active_queue: Vec<QueuedPrompt> = active_th
             .map(|t| t.queued_prompts.clone())
@@ -221,7 +209,10 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Close)
-                            .tooltip("Cancelar compactación pendiente")
+                            .tooltip(crate::i18n::t(
+                                "Cancel pending compaction",
+                                "Cancelar compactación pendiente",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(t) = this.active_thread_mut() {
                                     t.compact_pending = false;

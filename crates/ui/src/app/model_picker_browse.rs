@@ -131,11 +131,11 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                 let pal = crate::theme::current_palette();
                 let primary = pop_cx.theme().primary;
                 let provider_tabs: [(Option<&'static str>, &'static str, Option<&'static str>, Option<gpui::Rgba>); 5] = [
-                    (None, "Todos", None, None),
+                    (None, crate::i18n::t("All", "Todos"), None, None),
                     (Some("claude"), "Claude", Some("claude"), Some(kind_accent(AgentKind::ClaudeCode, is_dark))),
                     (Some("codex"), "Codex", Some("openai"), Some(kind_accent(AgentKind::CodexCli, is_dark))),
                     (Some("agy"), "AGY", Some("gemini"), Some(kind_accent(AgentKind::Antigravity, is_dark))),
-                    (Some("free"), "Gratis", Some("free"), Some(pal.ok)),
+                    (Some("free"), crate::i18n::t("Free", "Gratis"), Some("free"), Some(pal.ok)),
                 ];
                 let show_claude = matches!(active_provider, None | Some("claude"));
                 let show_codex = matches!(active_provider, None | Some("codex"));
@@ -201,7 +201,13 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .cursor_pointer()
                                     .text_color(muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
-                                    .tooltip(|w, cx| make_wrapped_tooltip("Volver a ajustes del modelo".into(), w, cx))
+                                    .tooltip(|w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::t("Back to model settings", "Volver a ajustes del modelo").into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
                                     .on_click(pop_cx.listener(move |_, _, _, cx| {
                                         view_back.update(cx, |this, cx| {
                                             this.model_picker_browse = false;
@@ -250,7 +256,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
                                     .tooltip(|w, cx| {
                                         make_wrapped_tooltip(
-                                            "Comparativa y cuotas reales".into(),
+                                            crate::i18n::t("Comparison & real quotas", "Comparativa y cuotas reales").into(),
                                             w,
                                             cx,
                                         )
@@ -363,7 +369,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                                         .line_height(px(13.))
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(muted)
-                                                        .child("ACTUAL"),
+                                                        .child(crate::i18n::t("CURRENT", "ACTUAL")),
                                                 )
                                                 .child(render_model_picker_row(
                                                     &col_ctx,
@@ -383,7 +389,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                                 .text_center()
                                                 .text_xs()
                                                 .text_color(muted)
-                                                .child("Sin modelos que coincidan"),
+                                                .child(crate::i18n::t("No matching models", "Sin modelos que coincidan")),
                                         )
                                     })
                                     .when(show_claude && !claude_items.is_empty(), |col| {
@@ -393,25 +399,25 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         col.child(render_model_picker_col(&col_ctx, "Codex CLI", "OpenAI · CLI", "openai", kind_accent(AgentKind::CodexCli, is_dark), codex_items, pop_cx))
                                     })
                                     .when(show_agy && !agy_items.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "Antigravity", "Cuenta Google · Gemini", "antigravity", kind_accent(AgentKind::Antigravity, is_dark), agy_items, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "Antigravity", crate::i18n::t("Google Account · Gemini", "Cuenta Google · Gemini"), "antigravity", kind_accent(AgentKind::Antigravity, is_dark), agy_items, pop_cx))
                                     })
                                     .when(show_free && !oc_zen_free.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", "Gratis ($0 · opencode/*)", "opencode", if pal.monochrome { pal.primary } else if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", crate::i18n::t("Free ($0 · opencode/*)", "Gratis ($0 · opencode/*)"), "opencode", if pal.monochrome { pal.primary } else if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))
                                     })
                                     .when(show_free && !oc_openrouter.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenRouter", "Gratis :free / API", "openrouter", if pal.monochrome { pal.fg } else if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "OpenRouter", crate::i18n::t("Free :free / API", "Gratis :free / API"), "openrouter", if pal.monochrome { pal.fg } else if is_dark { rgb(0xc084fc) } else { rgb(0x7e22ce) }, oc_openrouter, pop_cx))
                                     })
                                     .when(show_free && !oc_copilot.is_empty(), |col| {
                                         col.child(render_model_picker_col(&col_ctx, "GitHub Copilot", "Free 0x · github-copilot/*", "copilot", if pal.monochrome { pal.sel } else if is_dark { rgb(0x7dd3fc) } else { rgb(0x0369a1) }, oc_copilot, pop_cx))
                                     })
                                     .when(show_free && !oc_groq.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "Groq", "Inferencia rápida · groq/*", "groq", if pal.monochrome { pal.warn } else if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, "Groq", crate::i18n::t("Fast inference · groq/*", "Inferencia rápida · groq/*"), "groq", if pal.monochrome { pal.warn } else if is_dark { rgb(0xfb923c) } else { rgb(0xea580c) }, oc_groq, pop_cx))
                                     })
                                     .when(show_free && !oc_other_active.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "Google API / Otros", "google/* y rutas custom", "gemini", if pal.monochrome { pal.fg } else if is_dark { rgb(0x77a7ff) } else { rgb(0x2563eb) }, oc_other_active, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, crate::i18n::t("Google API / Others", "Google API / Otros"), crate::i18n::t("google/* and custom routes", "google/* y rutas custom"), "gemini", if pal.monochrome { pal.fg } else if is_dark { rgb(0x77a7ff) } else { rgb(0x2563eb) }, oc_other_active, pop_cx))
                                     })
                                     .when(show_free && !oc_go_inactive.is_empty(), |col| {
-                                        col.child(render_model_picker_col(&col_ctx, "OpenCode Go (opcional)", "Requiere plan OpenCode Go", "opencode", pal.warn, oc_go_inactive, pop_cx))
+                                        col.child(render_model_picker_col(&col_ctx, crate::i18n::t("OpenCode Go (optional)", "OpenCode Go (opcional)"), crate::i18n::t("Requires OpenCode Go plan", "Requiere plan OpenCode Go"), "opencode", pal.warn, oc_go_inactive, pop_cx))
                                     }),
                             ),
                     )
@@ -440,7 +446,11 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .hover(move |s| s.bg(hover_bg).text_color(fg))
                                     .tooltip(|w, cx| {
                                         make_wrapped_tooltip(
-                                            "Detecta modelos nuevos automáticamente desde agy models, Codex cache, OpenCode y Claude".into(),
+                                            crate::i18n::t(
+                                                "Automatically detects new models from agy models, Codex cache, OpenCode, and Claude",
+                                                "Detecta modelos nuevos automáticamente desde agy models, Codex cache, OpenCode y Claude",
+                                            )
+                                            .into(),
                                             w,
                                             cx,
                                         )
@@ -452,7 +462,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     }))
                                     .child(Icon::new(LucideIconName::RefreshCw).size(px(11.5)))
                                     .child(if models_syncing {
-                                        "Sincronizando…".to_string()
+                                        crate::i18n::t("Syncing…", "Sincronizando…").to_string()
                                     } else {
                                         format!("Sync ({discovered_count})")
                                     }),
@@ -480,7 +490,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         dismiss(pop, window, cx);
                                     }))
                                     .child(Icon::new(LucideIconName::Plus).size(px(11.5)))
-                                    .child("Añadir modelo"),
+                                    .child(crate::i18n::t("Add model", "Añadir modelo")),
                             ),
                     )
                     .into_any_element()

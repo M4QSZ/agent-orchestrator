@@ -56,7 +56,11 @@ impl AgentCockpitApp {
             .collect();
         if connected.len() < 2 {
             self.command_result(
-                "Necesitas al menos 2 modelos conectados para Comparativa A/B ciega.".into(),
+                crate::i18n::t(
+                    "You need at least 2 connected models for Blind A/B Compare.",
+                    "Necesitas al menos 2 modelos conectados para Comparativa A/B ciega.",
+                )
+                .into(),
                 cx,
             );
             return;
@@ -140,7 +144,7 @@ impl AgentCockpitApp {
                             Ok(del) => {
                                 let txt = del.output.trim().to_string();
                                 if txt.is_empty() {
-                                    side.error = Some("Respuesta vacía.".into());
+                                    side.error = Some(crate::i18n::t("Empty response.", "Respuesta vacía.").into());
                                 } else {
                                     side.answer = Some(txt);
                                 }
@@ -214,18 +218,31 @@ impl AgentCockpitApp {
         let Some(st) = self.blind_compare.clone() else {
             return;
         };
-        let ans_a = st.side_a.answer.unwrap_or_else(|| "(sin respuesta)".into());
-        let ans_b = st.side_b.answer.unwrap_or_else(|| "(sin respuesta)".into());
-        let synth_prompt = format!(
-            "[Síntesis de Comparativa A/B]\n\
-             Combina lo mejor de la Respuesta A y la Respuesta B en una sola solución clara, precisa y sin redundancias.\n\n\
-             Pregunta original:\n{}\n\n\
-             --- Respuesta A ---\n{}\n\n\
-             --- Respuesta B ---\n{}",
-            clip_chars(&st.prompt, 1200),
-            clip_chars(&ans_a, 3200),
-            clip_chars(&ans_b, 3200),
-        );
+        let ans_a = st.side_a.answer.unwrap_or_else(|| crate::i18n::t("(no response)", "(sin respuesta)").into());
+        let ans_b = st.side_b.answer.unwrap_or_else(|| crate::i18n::t("(no response)", "(sin respuesta)").into());
+        let synth_prompt = if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!(
+                "[A/B Comparison Synthesis]\n\
+                 Combine the best of Response A and Response B into one clear, accurate, non-redundant solution.\n\n\
+                 Original question:\n{}\n\n\
+                 --- Response A ---\n{}\n\n\
+                 --- Response B ---\n{}",
+                clip_chars(&st.prompt, 1200),
+                clip_chars(&ans_a, 3200),
+                clip_chars(&ans_b, 3200),
+            )
+        } else {
+            format!(
+                "[Síntesis de Comparativa A/B]\n\
+                 Combina lo mejor de la Respuesta A y la Respuesta B en una sola solución clara, precisa y sin redundancias.\n\n\
+                 Pregunta original:\n{}\n\n\
+                 --- Respuesta A ---\n{}\n\n\
+                 --- Respuesta B ---\n{}",
+                clip_chars(&st.prompt, 1200),
+                clip_chars(&ans_a, 3200),
+                clip_chars(&ans_b, 3200),
+            )
+        };
         self.active_modal = None;
         self.quick_send(&synth_prompt, window, cx);
     }
@@ -255,7 +272,7 @@ impl AgentCockpitApp {
                         Button::new("blind-cmp-run")
                             .small()
                             .primary()
-                            .label("Comparar A/B")
+                            .label(crate::i18n::t("Compare A/B", "Comparar A/B"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let p = this.blind_compare_prompt.read(cx).value().to_string();
                                 this.start_blind_compare(&p, cx);
@@ -267,13 +284,16 @@ impl AgentCockpitApp {
                     div()
                         .text_xs()
                         .text_color(muted)
-                        .child("Envía el mismo prompt a 2 modelos conectados en paralelo sin revelar identidades. Tu voto calibra el Auto Router de Cockpit."),
+                        .child(crate::i18n::t(
+                            "Sends the same prompt to 2 connected models in parallel without revealing identities. Your vote calibrates Cockpit's Auto Router.",
+                            "Envía el mismo prompt a 2 modelos conectados en paralelo sin revelar identidades. Tu voto calibra el Auto Router de Cockpit.",
+                        )),
                 )
             })
             .when_some(st_opt, |col, st| {
                 let revealed = st.verdict.is_some();
                 let both_done = !st.side_a.loading && !st.side_b.loading;
-                let render_side = |tag: &'static str, side: &BlindSide| {
+                let render_side = |is_a: bool, tag: &'static str, side: &BlindSide| {
                     let title = if revealed {
                         format!(
                             "{tag} · {} ({} · {})",
@@ -282,12 +302,18 @@ impl AgentCockpitApp {
                             side.model_id
                         )
                     } else {
-                        format!("{tag} · Modelo oculto")
+                        format!("{tag} · {}", crate::i18n::t("Hidden model", "Modelo oculto"))
                     };
                     let latency = side
                         .elapsed_ms
                         .map(|ms| format!("{:.1}s", ms as f64 / 1000.0))
-                        .unwrap_or_else(|| if side.loading { "ejecutando…".into() } else { "—".into() });
+                        .unwrap_or_else(|| {
+                            if side.loading {
+                                crate::i18n::t("running…", "ejecutando…").into()
+                            } else {
+                                "—".into()
+                            }
+                        });
                     v_flex()
                         .flex_1()
                         .min_w_0()
@@ -316,7 +342,7 @@ impl AgentCockpitApp {
                         )
                         .child(
                             div()
-                                .id(if tag == "Opción A" { "blind-ans-a" } else { "blind-ans-b" })
+                                .id(if is_a { "blind-ans-a" } else { "blind-ans-b" })
                                 .w_full()
                                 .max_h(px(340.))
                                 .overflow_y_scroll()
@@ -324,7 +350,11 @@ impl AgentCockpitApp {
                                 .text_color(if side.error.is_some() { err_col } else { fg })
                                 .whitespace_normal()
                                 .child(if side.loading {
-                                    "Generando respuesta en paralelo…".to_string()
+                                    crate::i18n::t(
+                                        "Generating response in parallel…",
+                                        "Generando respuesta en paralelo…",
+                                    )
+                                    .to_string()
                                 } else if let Some(ref e) = side.error {
                                     format!("Error: {e}")
                                 } else {
@@ -338,8 +368,8 @@ impl AgentCockpitApp {
                         .w_full()
                         .gap_3()
                         .items_stretch()
-                        .child(render_side("Opción A", &st.side_a))
-                        .child(render_side("Opción B", &st.side_b)),
+                        .child(render_side(true, crate::i18n::t("Option A", "Opción A"), &st.side_a))
+                        .child(render_side(false, crate::i18n::t("Option B", "Opción B"), &st.side_b)),
                 )
                 .child(
                     h_flex()
@@ -355,7 +385,7 @@ impl AgentCockpitApp {
                                         Button::new("blind-vote-a")
                                             .small()
                                             .primary()
-                                            .label("Gana A")
+                                            .label(crate::i18n::t("A wins", "Gana A"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.vote_blind_compare("A", cx);
                                             })),
@@ -364,7 +394,7 @@ impl AgentCockpitApp {
                                         Button::new("blind-vote-tie")
                                             .small()
                                             .outline()
-                                            .label("Empate")
+                                            .label(crate::i18n::t("Tie", "Empate"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.vote_blind_compare("tie", cx);
                                             })),
@@ -373,7 +403,7 @@ impl AgentCockpitApp {
                                         Button::new("blind-vote-b")
                                             .small()
                                             .primary()
-                                            .label("Gana B")
+                                            .label(crate::i18n::t("B wins", "Gana B"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.vote_blind_compare("B", cx);
                                             })),
@@ -385,9 +415,15 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(ok_col)
-                                            .child(format!(
-                                                "✓ Voto registrado ({v}) — identidades reveladas y calibración enviada al router."
-                                            )),
+                                            .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                format!(
+                                                    "✓ Vote recorded ({v}) — identities revealed and calibration sent to router."
+                                                )
+                                            } else {
+                                                format!(
+                                                    "✓ Voto registrado ({v}) — identidades reveladas y calibración enviada al router."
+                                                )
+                                            }),
                                     )
                                 }),
                         )
@@ -396,7 +432,7 @@ impl AgentCockpitApp {
                                 Button::new("blind-synth-btn")
                                     .small()
                                     .secondary()
-                                    .label("Sintetizar ambas en el chat")
+                                    .label(crate::i18n::t("Synthesize both in chat", "Sintetizar ambas en el chat"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.synthesize_blind_compare(window, cx);
                                     })),
