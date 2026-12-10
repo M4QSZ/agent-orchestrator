@@ -310,9 +310,9 @@ impl AgentCockpitApp {
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
                         let bottom_fade_max = if pal.glass && !pal.high_contrast {
                             if scrolled_up {
-                                0.78 * bg_solid.alpha
+                                0.68 * bg_solid.alpha
                             } else {
-                                0.55 * bg_solid.alpha
+                                0.36 * bg_solid.alpha
                             }
                         } else {
                             0.94 * bg_solid.alpha
@@ -488,7 +488,6 @@ impl AgentCockpitApp {
 
     fn render_scroll_to_bottom_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
-        let pal = floating_palette(is_dark);
         let active_palette = crate::theme::current_palette();
         let btn_bg = active_palette.glass_composer_scrolled_bg();
         let btn_hover = if is_dark {
@@ -506,11 +505,13 @@ impl AgentCockpitApp {
                 (btn_bg.alpha + 0.04).min(0.98),
             )
         };
-        let btn_border = pal.border;
+        let btn_border = active_palette.glass_border();
+        let show_sheen = active_palette.glass && !active_palette.high_contrast;
+        let glass_sheen = active_palette.glass_specular_sheen();
         let btn_hover_border = if is_dark {
-            rgba(0xffffff38)
+            rgba(0xffffff54)
         } else {
-            rgba(0x0000002e)
+            rgba(0x00000038)
         };
         let fg = cx.theme().foreground;
 
@@ -521,7 +522,9 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .id("chat-scroll-to-bottom-btn")
+                    .relative()
                     .occlude()
+                    .overflow_hidden()
                     .size(px(34.))
                     .rounded_full()
                     .items_center()
@@ -531,6 +534,17 @@ impl AgentCockpitApp {
                     .border_1()
                     .border_color(btn_border)
                     .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
+                    .when(show_sheen, |orb| {
+                        orb.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(7.))
+                                .right(px(7.))
+                                .h(px(1.))
+                                .bg(glass_sheen),
+                        )
+                    })
                     .tooltip(|window, cx| {
                         make_wrapped_tooltip(
                             crate::i18n::t(

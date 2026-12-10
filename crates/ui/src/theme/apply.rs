@@ -2,31 +2,60 @@
 
 use std::sync::{LazyLock, RwLock};
 
-use gpui::{Hsla, Rgba, WindowBackgroundAppearance, hsla, rgb, rgba};
+use gpui::{Background, Hsla, Rgba, hsla, linear_color_stop, linear_gradient, rgb, rgba};
 use gpui_kit::component::{Theme, ThemeMode};
 
-/// Opacidad por defecto (%) del modo vidrio/transparencia (0.82 = 82%).
-pub(crate) const DEFAULT_GLASS_OPACITY_PCT: u8 = 82;
+/// Opacidad mínima del modo Liquid Glass (Clear = 20%).
+pub(crate) const MIN_GLASS_OPACITY_PCT: u8 = 20;
+/// Opacidad máxima del modo Liquid Glass (Tinted = 90%).
+pub(crate) const MAX_GLASS_OPACITY_PCT: u8 = 90;
+/// Opacidad por defecto (%) del modo Liquid Glass (50% = Equilibrado).
+pub(crate) const DEFAULT_GLASS_OPACITY_PCT: u8 = 50;
 
-/// Normaliza el porcentaje de opacidad de vidrio al rango legible `65..=95` (`0` -> defecto `82`).
+/// Normaliza el porcentaje de opacidad de vidrio al rango `20..=90` (`0` -> defecto `50`).
 pub(crate) fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     if raw == 0 {
         DEFAULT_GLASS_OPACITY_PCT
     } else {
-        raw.clamp(65, 95)
+        raw.clamp(MIN_GLASS_OPACITY_PCT, MAX_GLASS_OPACITY_PCT)
     }
 }
 
-/// Calcula los alphas `(fondo_principal, sidebar)` para modo opaco o vidrio (blur nativo).
+/// Calcula los alphas `(fondo_principal, sidebar)` para modo opaco o Liquid Glass.
 ///
-/// Las superficies flotantes calculan su propia opacidad para conservar el contraste.
-pub(crate) fn glass_surface_alphas(glass: bool, opacity_pct: u8) -> (f32, f32) {
+/// Cuando `native_glass` es `true` (macOS 26 Tahoe `NSGlassEffectView`), el vidrio nativo
+/// aporta refracción óptica y contraste adaptativo, por lo que GPUI pinta un velo mucho más
+/// limpio (`0.08..=0.64`) para dejar brillar el vidrio real.
+pub(crate) fn glass_surface_alphas_for(
+    glass: bool,
+    opacity_pct: u8,
+    native_glass: bool,
+) -> (f32, f32) {
     if !glass {
         return (1.0, 1.0);
     }
-    let bg_a = (clamp_glass_opacity_pct(opacity_pct) as f32 / 100.0).clamp(0.65, 0.95);
-    let sidebar_a = (bg_a - 0.14).clamp(0.48, 0.88);
-    (bg_a, sidebar_a)
+    let pct = clamp_glass_opacity_pct(opacity_pct);
+    let t = (f32::from(pct - MIN_GLASS_OPACITY_PCT)
+        / f32::from(MAX_GLASS_OPACITY_PCT - MIN_GLASS_OPACITY_PCT))
+    .clamp(0.0, 1.0);
+    if native_glass {
+        let bg_a = (0.08 + 0.56 * t).clamp(0.08, 0.64);
+        let sidebar_a = (0.06 + 0.42 * t).clamp(0.06, 0.48);
+        (bg_a, sidebar_a)
+    } else {
+        let bg_a = (0.40 + 0.46 * t).clamp(0.40, 0.86);
+        let sidebar_a = (0.28 + 0.44 * t).clamp(0.28, 0.72);
+        (bg_a, sidebar_a)
+    }
+}
+
+/// Calcula los alphas `(fondo_principal, sidebar)` usando la capacidad nativa del SO actual.
+pub(crate) fn glass_surface_alphas(glass: bool, opacity_pct: u8) -> (f32, f32) {
+    glass_surface_alphas_for(
+        glass,
+        opacity_pct,
+        crate::macos_glass::has_native_liquid_glass(),
+    )
 }
 
 use super::presets::ThemePreset;
@@ -120,7 +149,10 @@ pub(crate) struct ActivePalette {
 impl ActivePalette {
     #[inline]
     fn glass_t(&self) -> f32 {
-        ((f32::from(self.glass_opacity_pct) / 100.0) - 0.65).clamp(0.0, 0.30) / 0.30
+        let pct = clamp_glass_opacity_pct(self.glass_opacity_pct);
+        (f32::from(pct - MIN_GLASS_OPACITY_PCT)
+            / f32::from(MAX_GLASS_OPACITY_PCT - MIN_GLASS_OPACITY_PCT))
+        .clamp(0.0, 1.0)
     }
 
     #[inline]
@@ -134,13 +166,82 @@ impl ActivePalette {
         )
     }
 
-    /// Capa 3: Popovers y menús flotantes sobre texto (alta legibilidad, 0.90–0.96).
+    /// Borde especular luminoso de Liquid Glass (atrapa luz en el bisel de paneles y cápsulas).
+    pub(crate) fn glass_border(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            if self.is_dark {
+                rgba(0xffffff36)
+            } else {
+                rgba(0xffffffb8)
+            }
+        } else {
+            self.border
+        }
+    }
+
+    /// Reflejo especular direccional de 1px en el borde superior interno de paneles Liquid Glass.
+    pub(crate) fn glass_specular_sheen(&self) -> Background {
+        if self.is_dark {
+            linear_gradient(
+                95.,
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.34), 0.0),
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.08), 1.0),
+            )
+        } else {
+            linear_gradient(
+                95.,
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.88), 0.0),
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.28), 1.0),
+            )
+        }
+    }
+
+    /// Material de panel flotante Liquid Glass (sidebar y panel derecho): gradiente refractivo
+    /// con brillo superior sutil y cuerpo cristalino para evitar opacidad doble sobre el vidrio.
+    pub(crate) fn glass_panel_bg(&self) -> Background {
+        if self.glass && !self.high_contrast {
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let (top, bot) = if self.is_dark {
+                let top_a = if native { 0.22 + 0.28 * t } else { 0.38 + 0.28 * t };
+                let bot_a = if native { 0.12 + 0.26 * t } else { 0.28 + 0.26 * t };
+                (
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                    Rgba { alpha: bot_a, ..self.card },
+                )
+            } else {
+                let top_a = if native { 0.38 + 0.30 * t } else { 0.52 + 0.28 * t };
+                let bot_a = if native { 0.22 + 0.30 * t } else { 0.38 + 0.28 * t };
+                (
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
+                )
+            };
+            linear_gradient(
+                168.,
+                linear_color_stop(top, 0.0),
+                linear_color_stop(bot, 1.0),
+            )
+        } else {
+            self.card.into()
+        }
+    }
+
+    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.72–0.92).
     pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let floor_a = if native {
+                (min_alpha - 0.16).max(0.68)
+            } else {
+                (min_alpha - 0.08).max(0.76)
+            };
+            let ceil_a = (min_alpha + 0.02).min(0.94);
+            let lifted = Self::lift_rgba(color, self.is_dark, if self.is_dark { 0.05 } else { 0.20 });
             Rgba {
-                alpha: (min_alpha + (0.96 - min_alpha).max(0.0) * t).clamp(0.0, 1.0),
-                ..color
+                alpha: (floor_a + (ceil_a - floor_a).max(0.0) * t).clamp(0.0, 1.0),
+                ..lifted
             }
         } else {
             color
@@ -148,11 +249,13 @@ impl ActivePalette {
     }
 
     /// Capa 1: Tarjetas integradas en el feed (Lista de tareas, pasos, pensamiento).
-    /// Tono ligeramente elevado y translúcido (0.36–0.56) para integrarse con el blur nativo.
+    /// Tono luminoso y translúcido para flotar limpiamente sobre el vidrio.
     pub(crate) fn glass_card_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.08 } else { 0.25 });
-            let alpha = 0.36 + 0.20 * self.glass_t();
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.11 } else { 0.35 });
+            let alpha = if native { 0.16 + 0.24 * t } else { 0.26 + 0.24 * t };
             Rgba { alpha, ..lifted }
         } else {
             self.card
@@ -165,11 +268,13 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante (vidrio escarchado medio, 0.54–0.74).
+    /// Capa 2: Composer flotante en reposo (cápsula Liquid Glass luminosa y cristalina).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.22 });
-            let alpha = 0.54 + 0.20 * self.glass_t();
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.10 } else { 0.38 });
+            let alpha = if native { 0.26 + 0.30 * t } else { 0.40 + 0.26 * t };
             Rgba { alpha, ..lifted }
         } else {
             self.card
@@ -177,15 +282,15 @@ impl ActivePalette {
     }
 
     /// Capa 2b: Composer flotante cuando el usuario sube en el chat y hay contenido detrás.
-    /// Se oscurece ligeramente y sube la opacidad para evitar que el texto detrás opaque la barra.
+    /// Se oscurece y sube la opacidad para evitar que el texto detrás opaque la barra.
     pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let darkened = if self.is_dark {
-                Self::darken_rgba(self.card, 0.22)
+                Self::darken_rgba(self.card, 0.26)
             } else {
                 Self::darken_rgba(self.card, 0.05)
             };
-            let alpha = (0.82 + 0.12 * self.glass_t()).clamp(0.82, 0.94);
+            let alpha = (0.78 + 0.14 * self.glass_t()).clamp(0.78, 0.92);
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card
@@ -194,11 +299,17 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 1b: Burbuja de mensaje del usuario en modo glass.
+    /// Capa 1b: Burbuja de mensaje del usuario en modo Liquid Glass.
     pub(crate) fn glass_user_bubble(&self, opaque: gpui::Hsla, is_steer: bool) -> gpui::Hsla {
         if self.glass && !self.high_contrast {
-            let base_a = if is_steer { 0.52 } else { 0.44 };
-            let alpha = (base_a + 0.18 * self.glass_t()).clamp(0.38, 0.72);
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let base_a = match (native, is_steer) {
+                (true, true) => 0.36,
+                (true, false) => 0.26,
+                (false, true) => 0.46,
+                (false, false) => 0.36,
+            };
+            let alpha = (base_a + 0.26 * self.glass_t()).clamp(0.24, 0.68);
             gpui::Hsla { alpha, ..opaque }
         } else {
             opaque
@@ -398,12 +509,22 @@ pub(crate) fn apply_theme_preset_full(
     } else {
         ThemeMode::Light
     };
+    let resolved_bg_hex = if preset == ThemePreset::CockpitGraphite
+        && !monochrome_accent
+        && !high_contrast
+    {
+        0x0d0d10
+    } else {
+        resolve_theme_spec(base, monochrome_accent, high_contrast).bg
+    };
     if let Some(w) = window.as_deref_mut() {
-        w.set_background_appearance(if glass {
-            WindowBackgroundAppearance::Blurred
-        } else {
-            WindowBackgroundAppearance::Opaque
-        });
+        crate::macos_glass::apply_window_liquid_glass(
+            w,
+            glass,
+            glass_opacity_pct,
+            base.is_dark,
+            resolved_bg_hex,
+        );
     }
     Theme::change(mode, window, cx);
     let pal = ActivePalette::from_preset_full(

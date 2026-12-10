@@ -370,12 +370,14 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
-        let card_bg = if is_dark {
+        let card_bg = if pal.glass && !pal.high_contrast {
+            gpui::rgb_to_hsla(pal.glass_card_bg())
+        } else if is_dark {
             gpui::Hsla { alpha: 0.52, ..cx.theme().sidebar }
         } else {
             gpui::Hsla { alpha: 0.72, ..cx.theme().sidebar }
         };
-        let card_border = pal.hairline;
+        let card_border = pal.glass_border();
         let row_hover = pal.row_hover;
         let pill_bg = pal.pill_active_bg;
         let ok_col = gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) });
@@ -475,10 +477,12 @@ impl AgentCockpitApp {
             .is_empty()
             || !self.attachments.is_empty();
         let hub_composer_bg = pal.glass_composer_bg();
+        let hub_show_sheen = pal.glass && !pal.high_contrast;
+        let hub_glass_sheen = pal.glass_specular_sheen();
         let hub_composer_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
-            gpui::rgb_to_hsla(floating_pal.border)
+            gpui::rgb_to_hsla(pal.glass_border())
         };
         let has_active_chat = self.active_thread.is_some();
 
@@ -705,6 +709,7 @@ impl AgentCockpitApp {
             .child(
                 v_flex()
                     .id("hub-composer-drop-zone")
+                    .relative()
                     .px(px(18.))
                     .pt_3p5()
                     .pb_2p5()
@@ -714,6 +719,17 @@ impl AgentCockpitApp {
                     .bg(hub_composer_bg)
                     .border_1()
                     .border_color(hub_composer_border)
+                    .when(hub_show_sheen, |card| {
+                        card.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(18.))
+                                .right(px(18.))
+                                .h(px(1.))
+                                .bg(hub_glass_sheen),
+                        )
+                    })
                     .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                         this.drop_external_paths(paths, cx);

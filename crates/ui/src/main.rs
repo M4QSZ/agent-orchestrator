@@ -20,6 +20,7 @@ mod assets;
 mod bridge_icons;
 mod catalog;
 mod i18n;
+mod macos_glass;
 mod markdown_table;
 mod pairing;
 mod probe;
@@ -213,12 +214,17 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 apply_macos_rounded_window_chrome(window);
                 if initial_glass {
-                    window.set_background_appearance(WindowBackgroundAppearance::Blurred);
+                    window.set_background_appearance(if macos_glass::has_native_liquid_glass() {
+                        WindowBackgroundAppearance::Transparent
+                    } else {
+                        WindowBackgroundAppearance::Blurred
+                    });
                 }
                 let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
                 let app_for_close = app_entity.clone();
-                window.on_window_should_close(cx, move |_window, cx| {
+                window.on_window_should_close(cx, move |window, cx| {
                     app_for_close.read(cx).save_workspace_on_close(cx);
+                    macos_glass::cleanup_window_glass(window);
                     #[cfg(target_os = "windows")]
                     {
                         if tray::allow_close_now() {

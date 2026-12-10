@@ -30,14 +30,17 @@ impl AgentCockpitApp {
         let card_bg_normal = active_palette.glass_composer_bg();
         let card_bg_scrolled = active_palette.glass_composer_scrolled_bg();
         let scroll_backdrop_target = if has_content_behind { 1.0_f32 } else { 0.0_f32 };
+        let show_glass_sheen = active_palette.glass && !active_palette.high_contrast;
+        let glass_sheen = active_palette.glass_specular_sheen();
         let card_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
-            gpui::rgb_to_hsla(pal.border)
+            gpui::rgb_to_hsla(active_palette.glass_border())
         };
 
         v_flex()
             .id("composer-drop-zone")
+            .relative()
             .occlude()
             .w_full()
             .px(px(18.))
@@ -48,6 +51,17 @@ impl AgentCockpitApp {
             .rounded_smoothing_ios()
             .border_1()
             .border_color(card_border)
+            .when(show_glass_sheen, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(18.))
+                        .right(px(18.))
+                        .h(px(1.))
+                        .bg(glass_sheen),
+                )
+            })
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_external_paths(paths, cx);

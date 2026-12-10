@@ -18,9 +18,9 @@ pub(in crate::app) struct FloatingPalette {
 pub(in crate::app) fn floating_palette(_is_dark: bool) -> FloatingPalette {
     let pal = crate::theme::current_palette();
     FloatingPalette {
-        menu_bg: pal.glass_surface(pal.popover, 0.93),
+        menu_bg: pal.glass_surface(pal.popover, 0.90),
         card_bg: pal.card,
-        border: pal.border,
+        border: pal.glass_border(),
         hairline: pal.hairline,
         row_hover: pal.row_hover,
         row_active: pal.row_active,

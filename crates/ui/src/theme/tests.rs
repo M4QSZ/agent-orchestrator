@@ -181,35 +181,49 @@ fn monochrome_mode_adapts_to_each_theme_and_desaturates_accents() {
 
 #[test]
 fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
-    use super::apply::{DEFAULT_GLASS_OPACITY_PCT, clamp_glass_opacity_pct, glass_surface_alphas};
+    use super::apply::{
+        DEFAULT_GLASS_OPACITY_PCT, MAX_GLASS_OPACITY_PCT, MIN_GLASS_OPACITY_PCT,
+        clamp_glass_opacity_pct, glass_surface_alphas, glass_surface_alphas_for,
+    };
 
     assert_eq!(clamp_glass_opacity_pct(0), DEFAULT_GLASS_OPACITY_PCT);
-    assert_eq!(clamp_glass_opacity_pct(10), 65);
-    assert_eq!(clamp_glass_opacity_pct(100), 95);
-    assert_eq!(clamp_glass_opacity_pct(75), 75);
+    assert_eq!(clamp_glass_opacity_pct(10), MIN_GLASS_OPACITY_PCT);
+    assert_eq!(clamp_glass_opacity_pct(100), MAX_GLASS_OPACITY_PCT);
+    assert_eq!(clamp_glass_opacity_pct(50), 50);
 
-    assert_eq!(glass_surface_alphas(false, 70), (1.0, 1.0));
-    let (bg_a, sb_a) = glass_surface_alphas(true, 82);
-    assert!((bg_a - 0.82).abs() < 0.001);
-    assert!((sb_a - 0.68).abs() < 0.001);
-    assert!(sb_a < bg_a);
+    assert_eq!(glass_surface_alphas(false, 50), (1.0, 1.0));
+    let (native_bg, native_sb) = glass_surface_alphas_for(true, 50, true);
+    let (fallback_bg, fallback_sb) = glass_surface_alphas_for(true, 50, false);
+    assert!(native_sb < native_bg && native_bg < fallback_bg);
+    assert!(fallback_sb < fallback_bg);
+    let (clear_bg, _) = glass_surface_alphas_for(true, MIN_GLASS_OPACITY_PCT, true);
+    let (tinted_bg, _) = glass_surface_alphas_for(true, MAX_GLASS_OPACITY_PCT, true);
+    assert!(clear_bg <= 0.10 && tinted_bg >= 0.60 && clear_bg < tinted_bg);
 
-    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 82);
+    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 50);
     assert!(active.glass);
-    assert_eq!(active.glass_opacity_pct, 82);
+    assert_eq!(active.glass_opacity_pct, 50);
     let card_a = active.glass_card_bg().alpha;
     let comp_a = active.glass_composer_bg().alpha;
     let comp_scrolled = active.glass_composer_scrolled_bg();
     let pop_a = active.glass_surface(active.popover, 0.90).alpha;
-    assert!(card_a < comp_a && comp_a < pop_a, "expected card({card_a}) < composer({comp_a}) < popover({pop_a})");
+    assert!(
+        card_a < comp_a && comp_a < pop_a,
+        "expected card({card_a}) < composer({comp_a}) < popover({pop_a})"
+    );
     assert!(
         comp_scrolled.alpha > comp_a && comp_scrolled.red < active.glass_composer_bg().red,
         "expected scrolled composer to be darker and more opaque than resting glass composer"
     );
+    assert!(
+        active.glass_border().alpha > active.border.alpha,
+        "expected Liquid Glass border rim to be more luminous than opaque border"
+    );
 
-    let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 82);
+    let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 50);
     assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_composer_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_composer_scrolled_bg().alpha - 1.0).abs() < 0.001);
     assert!(opaque.glass_composer_scrolled_bg().red < opaque.glass_composer_bg().red);
+    assert_eq!(opaque.glass_border(), opaque.border);
 }

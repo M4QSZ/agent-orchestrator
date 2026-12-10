@@ -436,14 +436,15 @@ impl AgentCockpitApp {
                     ),
             )
             .when(glass_now, |col| {
-                let frac = ((f32::from(glass_pct) - 65.0) / 30.0).clamp(0.0, 1.0);
-                let stage_label = if glass_pct <= 73 {
+                let frac = ((f32::from(glass_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
+                let stage_label = if glass_pct <= 39 {
                     crate::i18n::tr(lang, "Clear", "Claro")
-                } else if glass_pct >= 87 {
+                } else if glass_pct >= 69 {
                     crate::i18n::tr(lang, "Tinted", "Tintado")
                 } else {
                     crate::i18n::tr(lang, "Balanced", "Equilibrado")
                 };
+                let has_tahoe_glass = crate::macos_glass::has_native_liquid_glass();
                 let track_inactive = gpui::Hsla { alpha: 0.24, ..muted };
                 let tick_col = gpui::Hsla { alpha: 0.42, ..muted };
                 let thumb_bg = if pal.is_dark {
@@ -477,11 +478,35 @@ impl AgentCockpitApp {
                                 .justify_between()
                                 .gap_2()
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child("Liquid Glass"),
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(fg)
+                                                .child("Liquid Glass"),
+                                        )
+                                        .when(has_tahoe_glass, |row| {
+                                            row.child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.))
+                                                    .rounded_full()
+                                                    .bg(pal.pill_active_bg)
+                                                    .border_1()
+                                                    .border_color(pal.glass_border())
+                                                    .text_size(px(9.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(cx.theme().primary)
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Tahoe Native",
+                                                        "Nativo Tahoe",
+                                                    )),
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -509,7 +534,7 @@ impl AgentCockpitApp {
                                 .bg(pal.pill_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                // Left button: Clear (65%)
+                                // Left button: Clear (25%)
                                 .child(
                                     h_flex()
                                         .id("theme-glass-clear-btn")
@@ -519,7 +544,7 @@ impl AgentCockpitApp {
                                         .cursor_pointer()
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Clear (65%)", "Claro (65%)").into(),
+                                                crate::i18n::tr(lang, "Clear (25%)", "Claro (25%)").into(),
                                                 w,
                                                 cx,
                                             )
@@ -530,7 +555,7 @@ impl AgentCockpitApp {
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                65,
+                                                25,
                                                 window,
                                                 cx,
                                             );
@@ -567,11 +592,11 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
-                                                .text_color(if glass_pct <= 73 { fg } else { muted })
+                                                .text_color(if glass_pct <= 39 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Clear", "Claro")),
                                         ),
                                 )
-                                // Center interactive track (click or drag smoothly 65%..=95%)
+                                // Center interactive track (click or drag smoothly 20%..=90%)
                                 .child(
                                     div()
                                         .id("theme-glass-slider-track")
@@ -638,12 +663,12 @@ impl AgentCockpitApp {
                                                         .border_color(thumb_border),
                                                 ),
                                         )
-                                        // 31 fine hit-segments (65..=95) for instant click & smooth drag
+                                        // 36 fine hit-segments (20..=90 step 2) for instant click & smooth drag
                                         .child(
                                             h_flex()
                                                 .absolute()
                                                 .inset_0()
-                                                .children((65u8..=95u8).map(|pct| {
+                                                .children((20u8..=90u8).step_by(2).map(|pct| {
                                                     div()
                                                         .id(("theme-glass-seg", pct as usize))
                                                         .flex_1()
@@ -684,7 +709,7 @@ impl AgentCockpitApp {
                                                 })),
                                         ),
                                 )
-                                // Right button: Tinted (95%)
+                                // Right button: Tinted (85%)
                                 .child(
                                     h_flex()
                                         .id("theme-glass-tinted-btn")
@@ -694,7 +719,7 @@ impl AgentCockpitApp {
                                         .cursor_pointer()
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Tinted (95%)", "Tintado (95%)").into(),
+                                                crate::i18n::tr(lang, "Tinted (85%)", "Tintado (85%)").into(),
                                                 w,
                                                 cx,
                                             )
@@ -705,7 +730,7 @@ impl AgentCockpitApp {
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                95,
+                                                85,
                                                 window,
                                                 cx,
                                             );
@@ -713,7 +738,7 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
-                                                .text_color(if glass_pct >= 87 { fg } else { muted })
+                                                .text_color(if glass_pct >= 69 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Tinted", "Tintado")),
                                         )
                                         .child(

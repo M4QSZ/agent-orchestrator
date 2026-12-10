@@ -46,7 +46,7 @@ impl AgentCockpitApp {
                             let bubble_border = if steer_status.is_some() {
                                 pal.row_active_border
                             } else {
-                                pal.border
+                                pal.glass_border()
                             };
                             let bubble_bg_opaque: gpui::Hsla = if pal.preset == crate::theme::ThemePreset::CockpitGraphite {
                                 crate::hex_hsla(if steer_status.is_some() { 0x202028 } else { 0x1c1c22 }, 1.0)

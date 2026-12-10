@@ -187,14 +187,14 @@ fn default_effort() -> String {
 }
 
 pub fn default_glass_opacity_pct() -> u8 {
-    82
+    50
 }
 
 pub fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     if raw == 0 {
         default_glass_opacity_pct()
     } else {
-        raw.clamp(65, 95)
+        raw.clamp(20, 90)
     }
 }
 

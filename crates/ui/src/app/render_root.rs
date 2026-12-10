@@ -92,6 +92,9 @@ impl Render for AgentCockpitApp {
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
+        if eff_glass {
+            crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
+        }
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
         let draw_custom_traffic_lights = cfg!(target_os = "linux")
@@ -120,7 +123,7 @@ impl Render for AgentCockpitApp {
 
         let bg_solid = cx.theme().background;
         let top_fade_max = if pal.glass && !pal.high_contrast {
-            0.55 * bg_solid.alpha
+            0.38 * bg_solid.alpha
         } else {
             0.90 * bg_solid.alpha
         };
@@ -135,7 +138,7 @@ impl Render for AgentCockpitApp {
                 .is_some_and(|t| !t.turns.is_empty());
         let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
         let bottom_fade_max = if pal.glass && !pal.high_contrast {
-            0.55 * bg_solid.alpha
+            0.38 * bg_solid.alpha
         } else {
             0.94 * bg_solid.alpha
         };
@@ -226,17 +229,19 @@ impl Render for AgentCockpitApp {
                         .h_full()
                         .min_h_0()
                         // Match top & bottom background scrim behind the floating right panel card
-                        // so there is zero vertical color seam between the chat and the side panel.
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(52.))
-                                .bg(top_fade),
-                        )
-                        .when(has_chat_bottom_fade, |col| {
+                        // in opaque mode; in Liquid Glass mode let the pure glass shine through.
+                        .when(!pal.glass || pal.high_contrast, |col| {
+                            col.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(52.))
+                                    .bg(top_fade),
+                            )
+                        })
+                        .when(has_chat_bottom_fade && (!pal.glass || pal.high_contrast), |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -367,17 +372,19 @@ impl Render for AgentCockpitApp {
                         .min_h_0()
                         .overflow_hidden()
                         // Match top & bottom background scrim behind the floating left sidebar card
-                        // so the backdrop flows seamlessly edge-to-edge with zero vertical seam.
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(52.))
-                                .bg(top_fade),
-                        )
-                        .when(has_chat_bottom_fade, |col| {
+                        // in opaque mode; in Liquid Glass mode avoid double-stacking dark bands.
+                        .when(!pal.glass || pal.high_contrast, |col| {
+                            col.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(52.))
+                                    .bg(top_fade),
+                            )
+                        })
+                        .when(has_chat_bottom_fade && (!pal.glass || pal.high_contrast), |col| {
                             col.child(
                                 div()
                                     .absolute()

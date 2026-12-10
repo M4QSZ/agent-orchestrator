@@ -48,11 +48,10 @@ impl AgentCockpitApp {
 
         let pal = crate::theme::current_palette();
         let row_hover_bg = pal.row_hover;
-        let sidebar_card_bg = if pal.glass && !pal.high_contrast {
-            pal.glass_composer_bg()
-        } else {
-            pal.card
-        };
+        let sidebar_card_bg = pal.glass_panel_bg();
+        let sidebar_card_border = pal.glass_border();
+        let show_glass_sheen = pal.glass && !pal.high_contrast;
+        let glass_sheen = pal.glass_specular_sheen();
         let new_chat_pill_bg = pal.pill_bg;
         let new_chat_pill_hover = pal.pill_active_bg;
 
@@ -61,14 +60,26 @@ impl AgentCockpitApp {
         let search_shortcut = if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" };
 
         v_flex()
+            .relative()
             .size_full()
             .rounded(crate::theme::radius::panel())
             .rounded_smoothing_ios()
             .bg(sidebar_card_bg)
             .border_1()
-            .border_color(pal.border)
+            .border_color(sidebar_card_border)
             .when(!pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
             .overflow_hidden()
+            .when(show_glass_sheen, |panel| {
+                panel.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(14.))
+                        .right(px(14.))
+                        .h(px(1.))
+                        .bg(glass_sheen),
+                )
+            })
             .child(
                 // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)
                 // sit dead-center inside this 36px row, aligned with search + new chat + collapse on the right.
