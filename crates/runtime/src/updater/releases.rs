@@ -179,7 +179,7 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .chars()
-        .take(400)
+        .take(2000)
         .collect::<String>();
     let assets_slice = val
         .get("assets")

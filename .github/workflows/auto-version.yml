@@ -51,20 +51,31 @@ jobs:
           echo "next=$NEXT" >> "$GITHUB_OUTPUT"
           echo "Bumping $CUR -> $NEXT"
 
-      - name: Bump Cargo.toml workspace version
+      - name: Bump Cargo.toml & Cargo.lock workspace version
         env:
           NEXT: ${{ steps.ver.outputs.next }}
         run: |
           set -euo pipefail
           python3 -c "
           import os, re, pathlib
+          nxt = os.environ['NEXT']
           p = pathlib.Path('Cargo.toml')
           s = p.read_text()
           out = re.sub(r'(\[workspace\.package\][^\[]*?)^version = \"[^\"]+\"',
-                       lambda m: m.group(1) + 'version = \"' + os.environ['NEXT'] + '\"',
+                       lambda m: m.group(1) + 'version = \"' + nxt + '\"',
                        s, count=1, flags=re.M | re.S)
           assert out != s, 'version not found in [workspace.package]'
           p.write_text(out)
+          lock = pathlib.Path('Cargo.lock')
+          if lock.is_file():
+              ls = lock.read_text()
+              for pkg in ('orchestrator-core', 'orchestrator-runtime', 'orchestrator-ui'):
+                  ls = re.sub(
+                      r'(\[\[package\]\]\nname = \"' + re.escape(pkg) + r'\"\nversion = \")[^\"]+(\")',
+                      lambda m: m.group(1) + nxt + m.group(2),
+                      ls,
+                  )
+              lock.write_text(ls)
           "
           grep -n '^version = ' Cargo.toml | head -3
 
@@ -75,7 +86,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml
+          git add Cargo.toml Cargo.lock
           git commit -m "chore(release): v$NEXT [skip ci]"
           git tag -a "v$NEXT" -m "Cockpit v$NEXT"
           git push origin HEAD:main

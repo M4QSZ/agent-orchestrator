@@ -19,15 +19,17 @@ pub use onboarding::{
     is_engine_cli_installed, launch_agy_google_login,
 };
 pub use ota::{
-    StagedRelease, auto_update_enabled, download_and_stage_release, is_packaged_install,
-    run_apply_release_update_cli, set_auto_update_enabled, spawn_release_update_installer,
+    ExecutableStamp, StagedRelease, auto_update_enabled, capture_running_exe_stamp,
+    download_and_stage_release, is_packaged_install, probe_running_exe_change,
+    run_apply_release_update_cli, set_auto_update_enabled, spawn_relaunch_current_app,
+    spawn_release_update_installer,
 };
 pub use releases::{UpdateInfo, check_github_release, is_newer_semver};
 pub use self_update::{SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update};
 pub use whats_new::{
     RELEASE_NOTES, ReleaseHighlight, ReleaseNotesEntry, current_release_notes,
     last_seen_version_path_in, load_last_seen_version, load_last_seen_version_in,
-    mark_current_version_seen, mark_version_seen_in, should_show_whats_new,
+    mark_current_version_seen, mark_version_seen_in, recent_release_notes, should_show_whats_new,
     should_show_whats_new_in,
 };
 

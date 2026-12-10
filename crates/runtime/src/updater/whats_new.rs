@@ -26,6 +26,152 @@ pub struct ReleaseNotesEntry {
     pub items: &'static [ReleaseHighlight],
 }
 
+const V0_2_14_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Actualizador",
+        badge_en: "Auto-Update",
+        title_es: "Botón de actualizar y reiniciar automático siempre visible tras cada update",
+        title_en: "Always-visible 1-click Update & Auto-Restart button after every update",
+        detail_es: "Cockpit revisa GitHub Releases cada 10 minutos, pre-descarga en segundo plano y también detecta si la app en disco fue actualizada. En cuanto hay una versión lista aparece un botón destacado «Reiniciar y actualizar» en la barra superior, el sidebar, Ajustes y Novedades para reiniciar automáticamente sin perder tu sesión.",
+        detail_en: "Cockpit checks GitHub Releases every 10 minutes, pre-stages updates silently, and detects updated binaries on disk. Whenever an update is ready, a prominent “Restart to update” button appears in the top bar, sidebar footer, Settings, and What's New to relaunch automatically while preserving your session.",
+    },
+    ReleaseHighlight {
+        badge_es: "Novedades",
+        badge_en: "What's New",
+        title_es: "What's New completo con historial multi-versión y notas automáticas de release",
+        title_en: "Richer What's New modal with multi-version history & automated release notes",
+        detail_es: "El modal de Novedades ahora muestra todos los cambios recientes agrupados por versión, incluye vista previa de notas remotas cuando hay una actualización pendiente y el pipeline de GitHub Releases genera automáticamente el changelog detallado en cada versión.",
+        detail_en: "The What's New modal now lists complete multi-version release history, previews remote changelog notes when a newer release is available, and GitHub Releases auto-generates structured release notes on every version tag.",
+    },
+    ReleaseHighlight {
+        badge_es: "Chat",
+        badge_en: "Chat UX",
+        title_es: "Botón flotante ↓ para bajar al final + barra de chat inteligente al hacer scroll",
+        title_en: "Floating ↓ scroll-to-bottom button + smart composer darkening on scroll-up",
+        detail_es: "Al subir en una conversación larga aparece un botón circular ↓ centrado sobre el compositor para volver al final en 1 clic. La barra de chat se oscurece suavemente solo cuando hay texto o imágenes pasando por detrás, manteniendo su vidrio ligero al estar abajo.",
+        detail_en: "Scrolling up in long chats reveals a centered circular ↓ button above the composer for instant return to the bottom. The floating composer smoothly deepens its tint only while content scrolls behind it, keeping its airy glass look at rest.",
+    },
+    ReleaseHighlight {
+        badge_es: "Glass UI",
+        badge_en: "Glass UI",
+        title_es: "Tarjetas «Modified files» y «Thinking…» transparentes sobre Liquid Glass",
+        title_en: "Transparent “Modified files” and “Thinking…” bars over Liquid Glass",
+        detail_es: "Se eliminaron los fondos opacos de las barras de archivos modificados y pensamiento en el feed para que se integren limpiamente con el vidrio translúcido.",
+        detail_en: "Removed opaque background fills from the Modified files card and live Thinking… pill so they blend seamlessly over translucent Liquid Glass surfaces.",
+    },
+];
+
+const V0_2_13_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Chat",
+        badge_en: "Chat UX",
+        title_es: "Botón flotante para bajar al final de la conversación",
+        title_en: "Floating scroll-to-bottom button above the composer",
+        detail_es: "Un botón circular con flecha hacia abajo aparece al subir en el chat y vuelve al último mensaje reactivando el seguimiento automático.",
+        detail_en: "A circular down-arrow button appears whenever you scroll up and jumps right back to the latest message while re-engaging tail follow.",
+    },
+    ReleaseHighlight {
+        badge_es: "Compositor",
+        badge_en: "Composer",
+        title_es: "Oscurecimiento condicional del compositor solo con contenido detrás",
+        title_en: "Conditional composer backdrop darkening only when content is behind it",
+        detail_es: "Evita que mensajes o imágenes detrás del compositor reduzcan la legibilidad al leer historial arriba, con transición spring suave.",
+        detail_en: "Prevents scrolled text or images behind the floating composer from washing out readability, using a smooth spring transition.",
+    },
+];
+
+const V0_2_12_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Diseño Tahoe",
+        badge_en: "Tahoe UI",
+        title_es: "Esquinas concéntricas 26pt/18px con suavizado iOS squircle y pills completos",
+        title_en: "26pt/18px concentric Tahoe corners with iOS squircle smoothing & pill highlights",
+        detail_es: "Ventana macOS, paneles flotantes, barra lateral y compositor estilo Gemini (`26px`) unificados con radios concéntricos y resaltados `rounded_full` en todas las filas del sidebar.",
+        detail_en: "Unified macOS window corners, floating glass panels, Gemini-style rounded composer (`26px`), and full pill row highlighters across the entire sidebar.",
+    },
+    ReleaseHighlight {
+        badge_es: "Animaciones",
+        badge_en: "Motion",
+        title_es: "Transiciones físicas con resorte en sidebars, menús, modales y New Chat",
+        title_en: "Physics-spring transitions for sidebars, menus, modals & New Chat send",
+        detail_es: "Animaciones suaves con resorte al abrir/cerrar paneles, menú de perfil dentro del sidebar, popovers, cambio de vistas y envío desde el compositor centrado de New Chat.",
+        detail_en: "Fluid spring animations across sidebar slides, in-sidebar profile menu overlay, modals, popovers, view switches, and New Chat centered composer dock transitions.",
+    },
+    ReleaseHighlight {
+        badge_es: "Liquid Glass",
+        badge_en: "Liquid Glass",
+        title_es: "Slider Clear↔Tinted estilo Apple, Recientes plegable y botón Skills",
+        title_en: "Apple-style Liquid Glass Clear↔Tinted slider, collapsible Recents & Skills popover",
+        detail_es: "Nuevo deslizador Clear↔Tinted en Apariencia, sección Recientes desplegable en el sidebar, hover limpio sin ruido visual, autocompletado contextual y botón Skills junto a Edit.",
+        detail_en: "New Clear↔Tinted slider in Appearance, collapsible Recent chats section, cleaner hover states without badge clutter, contextual inline autocomplete, and user Skills popover next to Edit.",
+    },
+];
+
+const V0_2_11_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Proyectos",
+        badge_en: "Project Hub",
+        title_es: "Project Hub estilo Claude al hacer doble clic en cualquier proyecto",
+        title_en: "Claude-style Project Hub on double-clicking any sidebar project",
+        detail_es: "Vista dedicada por proyecto con descripción, instrucciones personalizadas, memoria persistente, historial de chats y contexto local/cloud.",
+        detail_en: "Dedicated per-project workspace hub with description, custom instructions, persistent memory, project chats, and local/cloud context.",
+    },
+    ReleaseHighlight {
+        badge_es: "Idioma",
+        badge_en: "i18n",
+        title_es: "Traducción completa Español / Inglés en toda la interfaz",
+        title_en: "Complete English / Spanish translation across the entire desktop UI",
+        detail_es: "Todos los menús, placeholders, botones, tooltips, banners y vistas principales se adaptan al idioma elegido en Ajustes.",
+        detail_en: "All menus, placeholders, labels, tooltips, banners, and main views adapt cleanly to the selected UI language.",
+    },
+    ReleaseHighlight {
+        badge_es: "Feed limpio",
+        badge_en: "Calm Feed",
+        title_es: "Archivos modificados plegables y estado «Pensando…» sin ruido técnico",
+        title_en: "Collapsible Modified files dropdown & quiet Thinking… status",
+        detail_es: "Los logs técnicos y stderr de los motores quedan ocultos en un desplegable opcional y los diffs de archivos se colapsan ordenadamente.",
+        detail_en: "CLI stderr/process logs tuck cleanly inside an optional collapsible dropdown while modified file diffs stay neatly collapsible.",
+    },
+];
+
+const V0_2_10_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Asistente",
+        badge_en: "Assistant",
+        title_es: "Chat único persistente para tu Asistente Personal con memoria continua",
+        title_en: "Single persistent Personal Assistant chat with continuous memory",
+        detail_es: "Tu asistente personal mantiene una conversación continua con memoria dedicada sin crear hilos duplicados.",
+        detail_en: "Your customizable personal assistant keeps one continuous conversation with dedicated memory instead of spawning duplicate threads.",
+    },
+    ReleaseHighlight {
+        badge_es: "Organización",
+        badge_en: "Workspace",
+        title_es: "Reordenamiento drag-and-drop de proyectos dentro y fuera de secciones",
+        title_en: "Drag-and-drop project reordering inside and outside sections",
+        detail_es: "Arrastra proyectos para reordenarlos o moverlos entre secciones y mejora en la detección de raíz Cargo/tsconfig al verificar cambios.",
+        detail_en: "Drag projects freely to reorder or move them across sections, plus smarter Cargo/tsconfig workspace root resolution during verification.",
+    },
+];
+
+const V0_2_9_ITEMS: &[ReleaseHighlight] = &[
+    ReleaseHighlight {
+        badge_es: "Organización",
+        badge_en: "Sections",
+        title_es: "Secciones de proyectos y arrastrar/soltar chats entre proyectos",
+        title_en: "Project sections & drag-and-drop chats across projects",
+        detail_es: "Agrupa tus proyectos por categorías plegables y arrastra cualquier conversación directamente al proyecto correspondiente.",
+        detail_en: "Group projects into collapsible sections and drag any conversation directly onto the project it belongs to.",
+    },
+    ReleaseHighlight {
+        badge_es: "Asistente",
+        badge_en: "Personal Bot",
+        title_es: "Asistente personal editable (nombre y personaje) estilo DOT",
+        title_en: "Editable personal assistant (custom name & persona) DOT-style",
+        detail_es: "Personaliza nombre, personalidad y estilo de respuesta de tu compañero permanente directamente desde el sidebar.",
+        detail_en: "Customize the name, persona, and communication style of your always-on companion right from the sidebar.",
+    },
+];
+
 const V0_2_8_ITEMS: &[ReleaseHighlight] = &[
     ReleaseHighlight {
         badge_es: "Transparencia",
@@ -136,6 +282,48 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.14",
+        date: "2026-12-09",
+        headline_es: "Botón de actualización y reinicio automático garantizado, What's New completo y UX de scroll inteligente",
+        headline_en: "Always-visible Auto-Restart update button, full multi-version What's New & smart scroll UX",
+        items: V0_2_14_ITEMS,
+    },
+    ReleaseNotesEntry {
+        version: "0.2.13",
+        date: "2026-12-09",
+        headline_es: "Botón flotante ↓ para bajar al final del chat y compositor inteligente al subir",
+        headline_en: "Floating ↓ scroll-to-bottom button & smart composer backdrop darkening on scroll-up",
+        items: V0_2_13_ITEMS,
+    },
+    ReleaseNotesEntry {
+        version: "0.2.12",
+        date: "2026-12-09",
+        headline_es: "Rediseño Tahoe 26pt/18px, pills redondeados, animaciones spring y Liquid Glass Clear↔Tinted",
+        headline_en: "Tahoe 26pt/18px redesign, pill highlighters, spring animations & Liquid Glass Clear↔Tinted",
+        items: V0_2_12_ITEMS,
+    },
+    ReleaseNotesEntry {
+        version: "0.2.11",
+        date: "2026-12-09",
+        headline_es: "Project Hub estilo Claude, traducción completa EN/ES y feed limpio sin ruido técnico",
+        headline_en: "Claude-style Project Hub, full EN/ES UI localization & calm noise-free chat feed",
+        items: V0_2_11_ITEMS,
+    },
+    ReleaseNotesEntry {
+        version: "0.2.10",
+        date: "2026-12-09",
+        headline_es: "Reordenamiento drag-and-drop de proyectos y chat único persistente del Asistente Personal",
+        headline_en: "Drag-and-drop project reordering & single persistent Personal Assistant chat",
+        items: V0_2_10_ITEMS,
+    },
+    ReleaseNotesEntry {
+        version: "0.2.9",
+        date: "2026-12-09",
+        headline_es: "Secciones de proyectos, drag-and-drop de chats y Asistente Personal editable estilo DOT",
+        headline_en: "Project sections, chat drag-and-drop & customizable DOT-style Personal Assistant",
+        items: V0_2_9_ITEMS,
+    },
+    ReleaseNotesEntry {
         version: "0.2.8",
         date: "2026-12-09",
         headline_es: "Transparencias 4 capas, línea del tiempo en borde derecho y Perfil moderno en 5 secciones",
@@ -170,6 +358,16 @@ pub fn current_release_notes() -> &'static ReleaseNotesEntry {
         .iter()
         .find(|entry| entry.version == CURRENT_VERSION)
         .unwrap_or(&RELEASE_NOTES[0])
+}
+
+/// Devuelve hasta `limit` versiones anteriores distintas a `current_release_notes()` para mostrar historial completo.
+pub fn recent_release_notes(limit: usize) -> Vec<&'static ReleaseNotesEntry> {
+    let current = current_release_notes().version;
+    RELEASE_NOTES
+        .iter()
+        .filter(|entry| entry.version != current)
+        .take(limit)
+        .collect()
 }
 
 pub fn last_seen_version_path_in(app_dir: &Path) -> PathBuf {
@@ -226,5 +424,21 @@ mod tests {
         assert!(!should_show_whats_new_in(dir.path(), "0.2.6"));
         assert!(should_show_whats_new_in(dir.path(), "0.2.7"));
         assert_eq!(load_last_seen_version_in(dir.path()).as_deref(), Some("0.2.6"));
+    }
+
+    #[test]
+    fn release_notes_are_descending_and_recent_history_excludes_current() {
+        for pair in RELEASE_NOTES.windows(2) {
+            assert!(
+                super::super::is_newer_semver(pair[1].version, pair[0].version),
+                "expected {} > {}",
+                pair[0].version,
+                pair[1].version
+            );
+        }
+        let cur = current_release_notes();
+        let history = recent_release_notes(4);
+        assert_eq!(history.len(), 4);
+        assert!(history.iter().all(|entry| entry.version != cur.version));
     }
 }

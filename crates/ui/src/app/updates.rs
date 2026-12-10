@@ -2,7 +2,8 @@
 
 use orchestrator_runtime::updater::{
     CURRENT_VERSION, UpdateInfo, check_github_release, download_and_stage_release,
-    is_packaged_install, set_auto_update_enabled, spawn_release_update_installer,
+    is_packaged_install, probe_running_exe_change, set_auto_update_enabled,
+    spawn_relaunch_current_app, spawn_release_update_installer,
 };
 
 use crate::i18n::tr;
@@ -55,7 +56,12 @@ impl AgentCockpitApp {
                         .available_update
                         .as_ref()
                         .is_none_or(|previous| previous.latest_version != update.latest_version);
-                    if changed_version {
+                    let asset_just_arrived = update.install_asset_url.is_some()
+                        && this
+                            .available_update
+                            .as_ref()
+                            .is_none_or(|previous| previous.install_asset_url.is_none());
+                    if changed_version || asset_just_arrived {
                         this.update_banner_dismissed = false;
                         if this
                             .staged_update
@@ -137,6 +143,8 @@ impl AgentCockpitApp {
                     Ok(staged) => {
                         let ver = staged.version.clone();
                         this.staged_update = Some(staged.clone());
+                        // Asegurar que el botón de "Reiniciar y actualizar" siempre sea visible al terminar de descargar.
+                        this.update_banner_dismissed = false;
                         if apply_immediately {
                             this.apply_staged_update(staged, cx);
                         } else {
@@ -144,7 +152,7 @@ impl AgentCockpitApp {
                                 "{} v{} — {}",
                                 tr(lang, "Ready to install", "Lista para instalar"),
                                 ver,
-                                tr(lang, "click Restart to update.", "haz clic en Reiniciar."),
+                                tr(lang, "click Restart to update.", "haz clic en Reiniciar y actualizar."),
                             ));
                         }
                     }
@@ -193,21 +201,115 @@ impl AgentCockpitApp {
         }
     }
 
+    /// Detecta en segundo plano si el binario de Cockpit en disco fue reemplazado mientras la app corre
+    /// (rebuild local, actualización externa o DMG) usando confirmación en 2 ticks para evitar lecturas parciales.
+    pub(in crate::app) fn tick_disk_binary_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.disk_binary_updated {
+            return;
+        }
+        let Some(stamp) = self.running_exe_stamp.as_ref() else {
+            return;
+        };
+        let Some(current_meta) = probe_running_exe_change(stamp) else {
+            self.disk_binary_pending_confirm = None;
+            return;
+        };
+        if self.disk_binary_pending_confirm == Some(current_meta) {
+            self.disk_binary_updated = true;
+            self.disk_binary_pending_confirm = None;
+            self.update_banner_dismissed = false;
+            let lang = self.ui_language;
+            self.update_check_status = Some(
+                tr(
+                    lang,
+                    "New build installed on disk — click Restart to update.",
+                    "Nueva versión instalada — haz clic en Reiniciar y actualizar.",
+                )
+                .into(),
+            );
+            cx.notify();
+        } else {
+            self.disk_binary_pending_confirm = Some(current_meta);
+        }
+    }
+
+    /// Guarda la sesión actual, lanza un relanzador desacoplado de Cockpit y cierra para reiniciar actualizado.
+    pub(in crate::app) fn restart_to_apply_disk_update(&mut self, cx: &mut Context<Self>) {
+        let lang = self.ui_language;
+        self.save_workspace_snapshot();
+        match spawn_relaunch_current_app() {
+            Ok(()) => {
+                self.update_check_status = Some(
+                    tr(
+                        lang,
+                        "Restarting Cockpit with the new version…",
+                        "Reiniciando Cockpit con la nueva versión…",
+                    )
+                    .into(),
+                );
+                cx.notify();
+                cx.quit();
+            }
+            Err(err) => {
+                self.update_check_status = Some(format!(
+                    "{}: {err}",
+                    tr(lang, "Could not restart Cockpit", "No se pudo reiniciar Cockpit"),
+                ));
+                cx.notify();
+            }
+        }
+    }
+
     pub(in crate::app) fn render_update_banner(
         &self,
+        slot: usize,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
+        let lang = self.ui_language;
+        let pal = crate::theme::current_palette();
+
+        // Caso 1: el binario/app en disco ya fue actualizado -> mostrar siempre botón de reinicio automático.
+        if self.disk_binary_updated {
+            return Some(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .p(px(2.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(pal.border)
+                    .bg(pal.pill_active_bg)
+                    .child(
+                        Button::new(("update-disk-restart", slot))
+                            .xsmall()
+                            .primary()
+                            .icon(LucideIconName::RefreshCw)
+                            .label(tr(lang, "Restart to update", "Reiniciar y actualizar"))
+                            .tooltip(tr(
+                                lang,
+                                "An updated version of Cockpit is ready — click to restart automatically",
+                                "Hay una versión actualizada de Cockpit lista — clic para reiniciar automáticamente",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.restart_to_apply_disk_update(cx);
+                            })),
+                    ),
+            );
+        }
+
         let update = self
             .available_update
             .as_ref()
-            .filter(|update| update.update_available && !self.update_banner_dismissed)?;
-        let lang = self.ui_language;
-        let pal = crate::theme::current_palette();
-        let can_ota = update.install_asset_url.is_some();
+            .filter(|update| update.update_available)?;
         let is_staged = self
             .staged_update
             .as_ref()
             .is_some_and(|s| s.version == update.latest_version);
+        // Cuando la actualización ya está descargada y lista para reiniciar, siempre mantener el botón visible.
+        if !is_staged && self.update_banner_dismissed {
+            return None;
+        }
+        let can_ota = update.install_asset_url.is_some();
 
         Some(
             h_flex()
@@ -215,40 +317,56 @@ impl AgentCockpitApp {
                 .gap_1()
                 .pl_2()
                 .pr_1()
+                .py(px(1.5))
                 .rounded_full()
                 .border_1()
                 .border_color(pal.border)
                 .bg(pal.pill_active_bg)
                 .child(
                     div()
+                        .id(("update-banner-ver", slot))
                         .min_w_0()
                         .max_w(px(90.))
                         .truncate()
+                        .cursor_pointer()
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(cx.theme().foreground)
+                        .tooltip(|w, cx| {
+                            make_wrapped_tooltip(
+                                crate::i18n::t("View What's New", "Ver Novedades").into(),
+                                w,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_modal = Some(ActiveModal::WhatsNew);
+                            cx.notify();
+                        }))
                         .child(format!("v{}", update.latest_version)),
                 )
                 .child(if can_ota {
-                    self.update_install_button("update-banner-install", is_staged, cx)
+                    self.update_install_button(("update-banner-install", slot), is_staged, cx)
                 } else {
-                    self.update_download_button("update-banner-download", update)
+                    self.update_download_button(("update-banner-download", slot), update)
                 })
-                .child(
-                    Button::new("update-banner-dismiss")
-                        .xsmall()
-                        .ghost()
-                        .label("×")
-                        .tooltip(tr(
-                            lang,
-                            "Dismiss update notice",
-                            "Ocultar aviso de actualización",
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.update_banner_dismissed = true;
-                            cx.notify();
-                        })),
-                ),
+                .when(!is_staged, |row| {
+                    row.child(
+                        Button::new(("update-banner-dismiss", slot))
+                            .xsmall()
+                            .ghost()
+                            .label("×")
+                            .tooltip(tr(
+                                lang,
+                                "Dismiss update notice",
+                                "Ocultar aviso de actualización",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.update_banner_dismissed = true;
+                                cx.notify();
+                            })),
+                    )
+                }),
         )
     }
 
@@ -342,6 +460,29 @@ impl AgentCockpitApp {
             .when_some(self.update_check_status.clone(), |card, status| {
                 card.child(div().text_xs().text_color(muted).child(status))
             })
+            .when(self.disk_binary_updated, |card| {
+                card.child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_xs().child(tr(
+                            lang,
+                            "Updated version ready on disk",
+                            "Versión actualizada lista para reiniciar",
+                        )))
+                        .child(
+                            Button::new("update-settings-disk-restart")
+                                .xsmall()
+                                .primary()
+                                .icon(LucideIconName::RefreshCw)
+                                .label(tr(lang, "Restart to update", "Reiniciar y actualizar"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.restart_to_apply_disk_update(cx);
+                                })),
+                        ),
+                )
+            })
             .when_some(update, |card, update| {
                 let is_staged = self
                     .staged_update
@@ -364,13 +505,13 @@ impl AgentCockpitApp {
                                 .gap_1()
                                 .when(can_ota, |row| {
                                     row.child(self.update_install_button(
-                                        "update-settings-install",
+                                        ("update-settings-install", 1usize),
                                         is_staged,
                                         cx,
                                     ))
                                 })
                                 .child(self.update_download_button(
-                                    "update-settings-download",
+                                    ("update-settings-download", 1usize),
                                     update,
                                 )),
                         ),
@@ -378,9 +519,9 @@ impl AgentCockpitApp {
             })
     }
 
-    fn update_install_button(
+    pub(in crate::app) fn update_install_button(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         is_staged: bool,
         cx: &mut Context<Self>,
     ) -> Button {
@@ -390,19 +531,33 @@ impl AgentCockpitApp {
         } else if is_staged {
             tr(lang, "Restart to update", "Reiniciar y actualizar")
         } else {
-            tr(lang, "Update", "Actualizar")
+            tr(lang, "Update & restart", "Actualizar y reiniciar")
         };
-        Button::new(id)
+        let icon = if is_staged {
+            LucideIconName::RefreshCw
+        } else {
+            LucideIconName::Download
+        };
+        let btn = Button::new(id)
             .xsmall()
-            .ghost()
+            .icon(icon)
             .label(label)
             .disabled(self.update_installing)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.start_update_install(true, cx);
-            }))
+            }));
+        if self.update_installing {
+            btn.outline()
+        } else {
+            btn.primary()
+        }
     }
 
-    fn update_download_button(&self, id: &'static str, update: &UpdateInfo) -> Button {
+    pub(in crate::app) fn update_download_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        update: &UpdateInfo,
+    ) -> Button {
         let url = update
             .asset_url
             .as_deref()

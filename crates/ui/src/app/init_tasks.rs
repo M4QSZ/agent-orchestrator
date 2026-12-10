@@ -48,6 +48,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
             let mut last_quota_refresh = std::time::Instant::now();
             let mut last_models_refresh = std::time::Instant::now();
             let mut last_update_check = std::time::Instant::now();
+            let mut last_disk_exe_check = std::time::Instant::now();
             let mut last_colab_watchdog = std::time::Instant::now();
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
@@ -198,9 +199,15 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     last_models_refresh = std::time::Instant::now();
                 }
                 let should_check_updates = !crate::showcase_mode()
-                    && last_update_check.elapsed() >= std::time::Duration::from_secs(14_400);
+                    && last_update_check.elapsed() >= std::time::Duration::from_secs(600);
                 if should_check_updates {
                     last_update_check = std::time::Instant::now();
+                }
+                let should_check_disk_exe = !crate::showcase_mode()
+                    && !hidden_after
+                    && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(3);
+                if should_check_disk_exe {
+                    last_disk_exe_check = std::time::Instant::now();
                 }
                 let ok = weak_self
                     .update(cx, |this, cx| {
@@ -212,6 +219,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         }
                         if should_check_updates {
                             this.check_for_updates(false, cx);
+                        }
+                        if should_check_disk_exe {
+                            this.tick_disk_binary_update_check(cx);
                         }
                         let procs_changed = if let Some(procs) = active_procs {
                             let changed = this.active_processes != procs;

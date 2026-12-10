@@ -72,6 +72,136 @@ pub fn set_auto_update_enabled(enabled: bool) -> Result<(), String> {
     crate::workspace_state::atomic_write_bytes(&path, &bytes)
 }
 
+/// Snapshot del binario actualmente en ejecución para detectar actualizaciones locales/externas en disco.
+#[derive(Debug, Clone)]
+pub struct ExecutableStamp {
+    pub path: PathBuf,
+    pub len: u64,
+    pub modified: std::time::SystemTime,
+}
+
+/// Captura ruta, tamaño y fecha de modificación del ejecutable actual al arrancar Cockpit.
+pub fn capture_running_exe_stamp() -> Option<ExecutableStamp> {
+    let path = std::env::current_exe().ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    let modified = meta.modified().ok()?;
+    Some(ExecutableStamp {
+        path,
+        len: meta.len(),
+        modified,
+    })
+}
+
+/// Comprueba si el binario en disco fue reemplazado desde el arranque (e.g. rebuild local o actualización externa).
+/// Devuelve `Some((len, modified))` cuando el archivo cambió y supera 1 MB (evita lecturas a mitad de copia).
+pub fn probe_running_exe_change(
+    stamp: &ExecutableStamp,
+) -> Option<(u64, std::time::SystemTime)> {
+    let meta = fs::metadata(&stamp.path).ok()?;
+    let len = meta.len();
+    if len < 1_000_000 {
+        return None;
+    }
+    let modified = meta.modified().ok()?;
+    if len != stamp.len || modified != stamp.modified {
+        Some((len, modified))
+    } else {
+        None
+    }
+}
+
+/// Relanza Cockpit de forma desacoplada esperando a que el proceso actual termine limpiamente.
+/// Usado cuando el binario/bundle en disco ya fue actualizado y el usuario pulsa "Reiniciar y actualizar".
+pub fn spawn_relaunch_current_app() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let pid = std::process::id();
+
+    #[cfg(target_os = "macos")]
+    {
+        // Si corre dentro de `<Algo>.app/Contents/MacOS/<bin>`, relanzar el `.app` bundle con `open -n`.
+        let mac_app_bundle = exe
+            .parent()
+            .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some("MacOS"))
+            .and_then(|p| p.parent())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some("Contents"))
+            .and_then(|p| p.parent())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".app"))
+            })
+            .map(Path::to_path_buf);
+
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("/bin/sh");
+        if let Some(app_bundle) = mac_app_bundle {
+            clear_macos_quarantine(&app_bundle);
+            cmd.args([
+                "-c",
+                "while kill -0 \"$1\" 2>/dev/null; do sleep 0.15; done; sleep 0.25; open -n \"$2\"",
+                "_",
+                &pid.to_string(),
+                &app_bundle.to_string_lossy(),
+            ]);
+        } else {
+            cmd.args([
+                "-c",
+                "while kill -0 \"$1\" 2>/dev/null; do sleep 0.15; done; sleep 0.25; exec \"$2\"",
+                "_",
+                &pid.to_string(),
+                &exe.to_string_lossy(),
+            ]);
+        }
+        cmd.process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo relanzar Cockpit: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        let exe_str = exe.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 150 }}; Start-Sleep -Milliseconds 250; Start-Process -FilePath '{exe_str}'"
+        );
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo relanzar Cockpit: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "while kill -0 \"$1\" 2>/dev/null; do sleep 0.15; done; sleep 0.25; exec \"$2\"",
+            "_",
+            &pid.to_string(),
+            &exe.to_string_lossy(),
+        ])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo relanzar Cockpit: {e}"))?;
+        Ok(())
+    }
+}
+
 /// Devuelve `true` cuando Cockpit corre desde una instalación empaquetada (`/Applications/Cockpit.app`,
 /// zip portable, etc.) y `false` cuando corre desde `target/debug` o `target/release` de un repo fuente.
 pub fn is_packaged_install() -> bool {

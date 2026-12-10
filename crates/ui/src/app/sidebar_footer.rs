@@ -20,9 +20,6 @@ impl AgentCockpitApp {
             .py_2()
             .border_t_1()
             .border_color(pal.hairline)
-            .when_some(self.render_update_banner(cx), |footer, banner| {
-                footer.child(div().mx_1().mb_1p5().child(banner))
-            })
             .child(
                 Button::new("sidebar-account-options-btn")
                     .ghost()

@@ -10,6 +10,77 @@ permissions:
   contents: write
 
 jobs:
+  publish-release-notes:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Generate structured What's New release notes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess, pathlib
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tags = subprocess.check_output(
+              ["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True
+          ).splitlines()
+          prev = next((t for t in tags if t != tag), None)
+          rev_range = f"{prev}..{tag}" if prev else tag
+          log_lines = subprocess.check_output(
+              ["git", "log", rev_range, "--no-merges", "--pretty=format:%h\t%s"], text=True
+          ).splitlines()
+
+          feats, ui, fixes, other = [], [], [], []
+          for line in log_lines:
+              if "\t" not in line:
+                  continue
+              sha, subj = line.split("\t", 1)
+              low = subj.lower()
+              if "chore(release)" in low or "[skip version]" in low:
+                  continue
+              bullet = f"- {subj} (`{sha}`)"
+              if low.startswith("fix"):
+                  fixes.append(bullet)
+              elif low.startswith("ui(") or "(ui)" in low or "(macos)" in low:
+                  ui.append(bullet)
+              elif low.startswith("feat"):
+                  feats.append(bullet)
+              else:
+                  other.append(bullet)
+
+          sections = [f"## What's New in Cockpit {tag}", ""]
+          if feats:
+              sections += ["### Features / Novedades", *feats, ""]
+          if ui:
+              sections += ["### UI & Design / Interfaz", *ui, ""]
+          if fixes:
+              sections += ["### Fixes / Correcciones", *fixes, ""]
+          if other:
+              sections += ["### Improvements / Mejoras", *other, ""]
+          if not (feats or ui or fixes or other):
+              sections += ["- Maintenance & build update.", ""]
+          if prev:
+              sections += [
+                  f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}",
+                  "",
+              ]
+          pathlib.Path("RELEASE_BODY.md").write_text("\n".join(sections))
+          PY
+          cat RELEASE_BODY.md
+
+      - name: Create or update GitHub Release with What's New
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Cockpit ${{ github.ref_name }}
+          body_path: RELEASE_BODY.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
   build-windows:
     runs-on: windows-latest
     steps:
