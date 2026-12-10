@@ -120,6 +120,17 @@ install_cockpit() {
             fi
             mv "$bundle" "$app"
             xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
+            # Preserve macOS TCC permissions across updates when local signing cert exists.
+            local_cert="${COCKPIT_SIGN_IDENTITY:-Cockpit Local Signer}"
+            local_keychain="$HOME/Library/Keychains/login.keychain-db"
+            if [ -f "$local_keychain" ]; then
+                local_sha="$(security find-certificate -a -c "$local_cert" -Z "$local_keychain" 2>/dev/null | awk '/SHA-1 hash:/ {print $3; exit}')"
+                if [ -n "$local_sha" ]; then
+                    codesign --force --deep --sign "$local_sha" "$app" >/dev/null 2>&1 \
+                        && codesign --verify --deep --strict "$app" >/dev/null 2>&1 \
+                        && printf 'Re-signed %s with local identity "%s" to preserve macOS permissions.\n' "$app" "$local_cert" || true
+                fi
+            fi
             ln -sfn "$app/Contents/MacOS/Cockpit" "$launcher"
             printf 'Installed %s (signature verified, Gatekeeper quarantine cleared).\n' "$app"
             if [ "${COCKPIT_OPEN:-0}" = "1" ]; then

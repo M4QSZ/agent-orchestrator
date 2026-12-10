@@ -494,6 +494,81 @@ fn verify_macos_codesign(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Extrae el primer hash SHA-1 válido (40 hex) de `security find-certificate -Z`.
+#[cfg(any(target_os = "macos", test))]
+fn parse_keychain_cert_sha1(output: &str) -> Option<String> {
+    for line in output.lines() {
+        if let Some(rest) = line.trim().strip_prefix("SHA-1 hash:") {
+            let hash = rest.trim();
+            if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Some(hash.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Re-firma el `.app` con el certificado local estable (`Cockpit Local Signer`) si existe en el
+/// Keychain del usuario, evitando que macOS TCC invalide permisos (Accesibilidad, Pantalla,
+/// Archivos, Micrófono) tras cada actualización OTA al cambiar el `cdhash` de firmas ad-hoc.
+#[cfg(target_os = "macos")]
+fn resign_mac_app_with_local_identity(app_path: &Path, log_path: &Path) {
+    let cert_name = std::env::var("COCKPIT_SIGN_IDENTITY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Cockpit Local Signer".to_string());
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let keychain = home.join("Library/Keychains/login.keychain-db");
+    if !keychain.is_file() {
+        return;
+    }
+    let mut find = Command::new("security");
+    find.args(["find-certificate", "-a", "-c", &cert_name, "-Z"])
+        .arg(&keychain);
+    let Ok(out) = run_hidden(&mut find) else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    let Some(sha1) = parse_keychain_cert_sha1(&String::from_utf8_lossy(&out.stdout)) else {
+        return;
+    };
+    let mut sign = Command::new("codesign");
+    sign.args(["--force", "--deep", "--sign", &sha1])
+        .arg(app_path);
+    match run_hidden(&mut sign) {
+        Ok(res) if res.status.success() => {
+            if let Err(err) = verify_macos_codesign(app_path) {
+                append_log(
+                    log_path,
+                    &format!("Local re-sign verification warning ({cert_name}): {err}"),
+                );
+            } else {
+                append_log(
+                    log_path,
+                    &format!("Re-signed macOS bundle with local identity {cert_name} ({sha1}) to preserve TCC permissions."),
+                );
+            }
+        }
+        Ok(res) => {
+            append_log(
+                log_path,
+                &format!(
+                    "Local re-sign skipped ({cert_name}): {}",
+                    String::from_utf8_lossy(&res.stderr).trim()
+                ),
+            );
+        }
+        Err(err) => {
+            append_log(log_path, &format!("Local re-sign skipped ({cert_name}): {err}"));
+        }
+    }
+}
+
 fn clear_macos_quarantine(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -1253,6 +1328,7 @@ fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Resul
         return Err("Ruta de actualización contiene caracteres de control no permitidos.".into());
     }
     verify_macos_codesign(src_app)?;
+    resign_mac_app_with_local_identity(src_app, log_path);
 
     if backup_app.exists() {
         let _ = fs::remove_dir_all(&backup_app);
@@ -1768,5 +1844,20 @@ mod unit_tests {
         fs::create_dir_all(&src).unwrap();
         symlink("/etc/passwd", src.join("leak")).unwrap();
         assert!(copy_dir_recursive(&src, &dst).is_err());
+    }
+
+    #[test]
+    fn parse_keychain_cert_sha1_extracts_valid_hash() {
+        let sample = "\
+SHA-256 hash: 234894110C0FDE40CA6631B8E9A40566F633DC7EF16BB51C4D71E5A4DE1B41A4
+SHA-1 hash: 1C017B8200360E4A44443DF73CD6671360AE6C10
+keychain: \"/Users/test/Library/Keychains/login.keychain-db\"
+";
+        assert_eq!(
+            parse_keychain_cert_sha1(sample).as_deref(),
+            Some("1C017B8200360E4A44443DF73CD6671360AE6C10")
+        );
+        assert_eq!(parse_keychain_cert_sha1("SHA-1 hash: not-a-hash"), None);
+        assert_eq!(parse_keychain_cert_sha1(""), None);
     }
 }
