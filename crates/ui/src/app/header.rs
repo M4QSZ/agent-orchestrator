@@ -339,6 +339,112 @@ impl AgentCockpitApp {
                                     ),
                             )
                         })
+                        .when_some(
+                            if hub_active {
+                                None
+                            } else {
+                                thread.filter(|t| !t.is_assistant_bot).map(|t| t.id)
+                            },
+                            |row, active_tid| {
+                                let lang = self.ui_language;
+                                let pal = crate::theme::current_palette();
+                                let row_hover = pal.row_hover;
+                                let ok_col = gpui::rgb_to_hsla(pal.ok);
+                                let (t_done, t_total) = self.chat_todo_counts(active_tid);
+                                let all_done = t_total > 0 && t_done == t_total;
+                                let bar_open = (t_total > 0
+                                    && !self.chat_tasks_collapsed.contains(&active_tid))
+                                    || self.chat_tasks_force_open.contains(&active_tid);
+                                let tip = if t_total == 0 {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Chat tasks — add subtasks to track progress",
+                                        "Tareas del chat — añade subtareas para llevar control",
+                                    )
+                                    .to_string()
+                                } else if all_done {
+                                    crate::i18n::tr(
+                                        lang,
+                                        "All subtasks completed — click to toggle tasks or complete chat",
+                                        "Todas las subtareas listas — clic para ver tareas o completar el chat",
+                                    )
+                                    .to_string()
+                                } else if lang == crate::i18n::UiLanguage::En {
+                                    format!("Chat tasks ({t_done}/{t_total} done)")
+                                } else {
+                                    format!("Tareas del chat ({t_done}/{t_total} listas)")
+                                };
+                                row.child(
+                                    h_flex()
+                                        .id("header-chat-tasks-btn")
+                                        .flex_shrink_0()
+                                        .h(px(24.))
+                                        .px_2()
+                                        .gap_1()
+                                        .rounded_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(all_done, |d| {
+                                            d.bg(ok_col.opacity(0.16))
+                                                .border_1()
+                                                .border_color(ok_col.opacity(0.4))
+                                        })
+                                        .when(!all_done && bar_open, |d| d.bg(pal.pill_active_bg))
+                                        .hover(move |s| {
+                                            if all_done {
+                                                s.bg(ok_col.opacity(0.24))
+                                            } else {
+                                                s.bg(row_hover)
+                                            }
+                                        })
+                                        .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let (_, tot) = this.chat_todo_counts(active_tid);
+                                            let currently_open = (tot > 0
+                                                && !this.chat_tasks_collapsed.contains(&active_tid))
+                                                || this.chat_tasks_force_open.contains(&active_tid);
+                                            if currently_open {
+                                                this.chat_tasks_collapsed.insert(active_tid);
+                                                this.chat_tasks_force_open.remove(&active_tid);
+                                            } else {
+                                                this.chat_tasks_collapsed.remove(&active_tid);
+                                                this.chat_tasks_force_open.insert(active_tid);
+                                                if tot == 0 {
+                                                    this.chat_todo_input
+                                                        .update(cx, |i, cx| i.focus(window, cx));
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::empty()
+                                                .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                .size(px(13.))
+                                                .text_color(if all_done {
+                                                    ok_col
+                                                } else if bar_open || t_total > 0 {
+                                                    cx.theme().foreground
+                                                } else {
+                                                    muted
+                                                }),
+                                        )
+                                        .when(t_total > 0, |pill| {
+                                            pill.child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(if all_done {
+                                                        ok_col
+                                                    } else {
+                                                        cx.theme().foreground
+                                                    })
+                                                    .child(format!("{t_done}/{t_total}")),
+                                            )
+                                        }),
+                                )
+                            },
+                        )
                         .when(!self.simple_mode, |row| {
                             row.when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
                                 .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))

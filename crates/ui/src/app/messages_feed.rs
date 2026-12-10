@@ -8,6 +8,7 @@ impl AgentCockpitApp {
         thread: &ChatThread,
         left_gutter: f32,
         right_gutter: f32,
+        has_top_tasks_bar: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id;
@@ -15,7 +16,14 @@ impl AgentCockpitApp {
 
         gpui::list(self.chat_list_state.clone(), move |turn_ix, _window, cx| {
             view.update(cx, |this, cx| {
-                this.render_single_chat_turn(thread_id, turn_ix, left_gutter, right_gutter, cx)
+                this.render_single_chat_turn(
+                    thread_id,
+                    turn_ix,
+                    left_gutter,
+                    right_gutter,
+                    has_top_tasks_bar,
+                    cx,
+                )
             })
         })
         .w_full()
@@ -31,6 +39,7 @@ impl AgentCockpitApp {
         turn_ix: usize,
         left_gutter: f32,
         right_gutter: f32,
+        has_top_tasks_bar: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
@@ -88,7 +97,9 @@ impl AgentCockpitApp {
             .justify_center()
             .pl(px(left_gutter))
             .pr(px(right_gutter))
-            .when(turn_ix == 0, |row| row.pt(px(62.)))
+            .when(turn_ix == 0, |row| {
+                row.pt(px(if has_top_tasks_bar { 10. } else { 62. }))
+            })
             .when(turn_ix + 1 < total_turns, |row| row.pb_5())
             .when(turn_ix + 1 == total_turns, |row| row.pb(px(last_turn_pb)))
             .child(

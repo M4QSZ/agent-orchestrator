@@ -470,6 +470,30 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let project_hub_todo_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add a project task or chat subtask…")
+        });
+        let _project_hub_todo_sub = cx.subscribe_in(
+            &project_hub_todo_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_todo_from_project_hub(false, window, cx);
+                }
+            },
+        );
+        let chat_todo_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add a subtask to this chat…")
+        });
+        let _chat_todo_sub = cx.subscribe_in(
+            &chat_todo_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_todo_for_active_chat(window, cx);
+                }
+            },
+        );
 
         let _input_sub = cx.subscribe_in(
             &prompt_input,
@@ -1128,7 +1152,15 @@ impl AgentCockpitApp {
             todo_title_input,
             _todo_title_sub,
             todo_selected_project: None,
+            todo_selected_chat: None,
             todo_link_picker_for: None,
+            project_hub_todo_input,
+            _project_hub_todo_sub,
+            project_hub_todo_target_chat: None,
+            chat_todo_input,
+            _chat_todo_sub,
+            chat_tasks_collapsed: HashSet::new(),
+            chat_tasks_force_open: HashSet::new(),
             sidebar_width: 280.0,
             sidebar_drag_preview: None,
             sidebar_auto_collapsed: false,

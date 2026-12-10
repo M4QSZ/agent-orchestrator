@@ -360,6 +360,14 @@ impl AgentCockpitApp {
                                 .composer_dock_anim_at
                                 .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
                         let anim_seq = self.composer_dock_anim_seq;
+                        let active_tasks_tid = active
+                            .filter(|t| !t.is_assistant_bot)
+                            .map(|t| t.id)
+                            .filter(|&tid| {
+                                let (_, tot) = self.chat_todo_counts(tid);
+                                (tot > 0 && !self.chat_tasks_collapsed.contains(&tid))
+                                    || self.chat_tasks_force_open.contains(&tid)
+                            });
 
                         div()
                             .relative()
@@ -369,8 +377,23 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
+                            .when_some(active_tasks_tid, |col, tid| {
+                                col.child(self.render_active_chat_tasks_bar(
+                                    tid,
+                                    left_gutter,
+                                    gutter,
+                                    split_peer.is_some(),
+                                    cx,
+                                ))
+                            })
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                let feed = self.render_messages_feed(thread, left_gutter, gutter, cx);
+                                let feed = self.render_messages_feed(
+                                    thread,
+                                    left_gutter,
+                                    gutter,
+                                    active_tasks_tid.is_some(),
+                                    cx,
+                                );
                                 if animate_dock_settle {
                                     div()
                                         .size_full()
@@ -770,6 +793,335 @@ impl AgentCockpitApp {
             offset_in_item: px(0.),
         });
         cx.notify();
+    }
+
+    /// Barra compacta de subtareas del chat activo (muestra varias tareas, progreso y
+    /// desbloquea el botón «Completar chat» cuando todas las subtareas están completas).
+    fn render_active_chat_tasks_bar(
+        &self,
+        tid: ThreadId,
+        left_gutter: f32,
+        right_gutter: f32,
+        in_split: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui_language;
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let ok_col = gpui::rgb_to_hsla(pal.ok);
+        let row_hover = pal.row_hover;
+        let tid_s = tid.to_string();
+        let is_archived = self
+            .threads
+            .iter()
+            .find(|t| t.id == tid)
+            .is_some_and(|t| t.archived);
+
+        let subtasks: Vec<orchestrator_runtime::workspace_state::TodoItem> = self
+            .todos
+            .iter()
+            .filter(|i| i.thread_id.as_deref() == Some(tid_s.as_str()))
+            .cloned()
+            .collect();
+        let total = subtasks.len();
+        let done = subtasks.iter().filter(|i| i.completed).count();
+        let all_done = total > 0 && done == total;
+        let remaining = total.saturating_sub(done);
+
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_center()
+            .pl(px(left_gutter))
+            .pr(px(right_gutter))
+            .pt(px(if in_split { 8. } else { 48. }))
+            .pb(px(6.))
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(780.))
+                    .p_2p5()
+                    .gap_2()
+                    .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
+                    .bg(gpui::rgb_to_hsla(pal.glass_hub_card_bg()))
+                    .border_1()
+                    .border_color(if all_done && !is_archived {
+                        ok_col.opacity(0.45)
+                    } else {
+                        gpui::rgb_to_hsla(pal.glass_border())
+                    })
+                    // Header row: title + progress + complete chat CTA + collapse
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Icon::empty()
+                                            .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                            .size(px(13.))
+                                            .text_color(if all_done { ok_col } else { muted }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Chat tasks",
+                                                "Tareas del chat",
+                                            )),
+                                    )
+                                    .when(total > 0, |row| {
+                                        row.child(
+                                            div()
+                                                .px_1p5()
+                                                .py(px(0.5))
+                                                .rounded_full()
+                                                .bg(if all_done {
+                                                    ok_col.opacity(0.16)
+                                                } else {
+                                                    gpui::rgb_to_hsla(pal.pill_active_bg)
+                                                })
+                                                .text_size(px(10.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(if all_done { ok_col } else { muted })
+                                                .child(format!("{done}/{total}")),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(is_archived, |row| {
+                                        row.child(
+                                            div()
+                                                .px_2()
+                                                .py(px(1.5))
+                                                .rounded_full()
+                                                .bg(ok_col.opacity(0.14))
+                                                .text_size(px(10.))
+                                                .text_color(ok_col)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Completed",
+                                                    "Completado",
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("chat-tasks-reopen-btn")
+                                                .xsmall()
+                                                .ghost()
+                                                .label(crate::i18n::tr(
+                                                    lang,
+                                                    "Reopen chat",
+                                                    "Reabrir chat",
+                                                ))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.reopen_chat_from_todos(tid, cx);
+                                                })),
+                                        )
+                                    })
+                                    .when(!is_archived && all_done, |row| {
+                                        row.child(
+                                            div()
+                                                .id("chat-tasks-complete-chat-btn")
+                                                .px_2p5()
+                                                .py(px(3.))
+                                                .rounded_full()
+                                                .bg(ok_col.opacity(0.20))
+                                                .border_1()
+                                                .border_color(ok_col.opacity(0.5))
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(ok_col)
+                                                .cursor_pointer()
+                                                .hover(move |s| s.bg(ok_col.opacity(0.30)))
+                                                .tooltip(move |w, cx| {
+                                                    make_wrapped_tooltip(
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "All subtasks are done — archive this chat and return to project",
+                                                            "Todas las subtareas listas — archivar este chat y volver al proyecto",
+                                                        )
+                                                        .to_string(),
+                                                        w,
+                                                        cx,
+                                                    )
+                                                })
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.complete_chat_from_todos(tid, window, cx);
+                                                }))
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "✓ Complete chat",
+                                                    "✓ Completar chat",
+                                                )),
+                                        )
+                                    })
+                                    .when(!is_archived && total > 0 && !all_done, |row| {
+                                        row.child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(muted)
+                                                .child(if lang == crate::i18n::UiLanguage::En {
+                                                    format!("{remaining} left to complete chat")
+                                                } else {
+                                                    format!(
+                                                        "Faltan {remaining} para completar el chat"
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new("chat-tasks-collapse-btn")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::ChevronUp)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Hide tasks bar",
+                                                "Ocultar barra de tareas",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.chat_tasks_collapsed.insert(tid);
+                                                this.chat_tasks_force_open.remove(&tid);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    // Subtasks list
+                    .when(!subtasks.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .id("chat-tasks-list-scroll")
+                                .w_full()
+                                .max_h(px(156.))
+                                .overflow_y_scroll()
+                                .gap(px(2.))
+                                .children(subtasks.into_iter().enumerate().map(|(ix, sub)| {
+                                    let id_toggle = sub.id.clone();
+                                    let id_del = sub.id.clone();
+                                    let completed = sub.completed;
+                                    h_flex()
+                                        .id(("chat-subtask-row", ix))
+                                        .w_full()
+                                        .px_1p5()
+                                        .py(px(3.))
+                                        .rounded(crate::theme::radius::compact())
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .hover(move |s| s.bg(row_hover))
+                                        .child(
+                                            h_flex()
+                                                .id(("chat-subtask-toggle", ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_todo_completed(&id_toggle, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .size(px(15.))
+                                                        .rounded(px(4.5))
+                                                        .border_1()
+                                                        .border_color(if completed {
+                                                            ok_col
+                                                        } else {
+                                                            muted
+                                                        })
+                                                        .bg(if completed {
+                                                            ok_col.opacity(0.22)
+                                                        } else {
+                                                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .when(completed, |b| {
+                                                            b.child(
+                                                                Icon::new(LucideIconName::Check)
+                                                                    .size(px(10.))
+                                                                    .text_color(ok_col),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(if completed {
+                                                            gpui::Hsla { alpha: 0.55, ..fg }
+                                                        } else {
+                                                            fg
+                                                        })
+                                                        .when(completed, |d| d.line_through())
+                                                        .child(sub.title),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(("chat-subtask-del", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::Close)
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Delete subtask",
+                                                    "Eliminar subtarea",
+                                                ))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.delete_todo_item(&id_del, cx);
+                                                })),
+                                        )
+                                })),
+                        )
+                    })
+                    // Inline add subtask bar
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Input::new(&self.chat_todo_input)
+                                            .small()
+                                            .bg(gpui::transparent_black()),
+                                    ),
+                            )
+                            .child(
+                                Button::new("chat-subtask-add-btn")
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::Plus)
+                                    .label(crate::i18n::tr(lang, "Add", "Añadir"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.add_todo_for_active_chat(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
     }
 
 }

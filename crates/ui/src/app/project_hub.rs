@@ -197,6 +197,9 @@ impl AgentCockpitApp {
         self.project_hub_editing_instr = false;
         self.project_hub_desc_expanded = false;
         self.project_hub_adding_cloud_link = false;
+        self.project_hub_todo_target_chat = None;
+        self.project_hub_todo_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
         if let Some(prev) = self.active_thread
             && let Some(prev_th) = self.threads.iter_mut().find(|x| x.id == prev)
             && prev_th.active_run_id.is_none()
@@ -956,7 +959,9 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
-            // 3. Recents / All chats in this project
+            // 3. Project Tasks (grouped by chat subtasks + unlinked project tasks)
+            .child(self.render_project_hub_tasks_card(&dir, cx))
+            // 4. Recents / All chats in this project
             .child(
                 v_flex()
                     .gap_2()
@@ -1033,6 +1038,17 @@ impl AgentCockpitApp {
                                 let model_lbl = t.last_model_label.clone();
                                 let pinned = t.pinned;
                                 let running = t.is_running();
+                                let (t_done, t_total) = self.chat_todo_counts(tid);
+                                let t_all_done = t_total > 0 && t_done == t_total;
+                                let tid_s = tid.to_string();
+                                let pending_subtasks: Vec<String> = self
+                                    .todos
+                                    .iter()
+                                    .filter(|item| {
+                                        !item.completed && item.thread_id.as_deref() == Some(tid_s.as_str())
+                                    })
+                                    .map(|item| item.title.clone())
+                                    .collect();
                                 div()
                                     .id(("hub-chat-row", ix))
                                     .px_2p5()
@@ -1074,6 +1090,59 @@ impl AgentCockpitApp {
                                                                     .truncate()
                                                                     .child(title),
                                                             )
+                                                            .when(t_total > 0, |r| {
+                                                                r.child(
+                                                                    h_flex()
+                                                                        .flex_shrink_0()
+                                                                        .items_center()
+                                                                        .gap_1()
+                                                                        .px_1p5()
+                                                                        .py(px(0.5))
+                                                                        .rounded_full()
+                                                                        .bg(if t_all_done {
+                                                                            ok_col.opacity(0.16)
+                                                                        } else {
+                                                                            gpui::rgb_to_hsla(pill_bg)
+                                                                        })
+                                                                        .text_size(px(9.5))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .text_color(if t_all_done { ok_col } else { muted })
+                                                                        .child(
+                                                                            Icon::empty()
+                                                                                .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                                                .size(px(9.5))
+                                                                                .text_color(if t_all_done { ok_col } else { muted }),
+                                                                        )
+                                                                        .child(format!("{t_done}/{t_total}")),
+                                                                )
+                                                            })
+                                                            .when(t_all_done, |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .id(("hub-chat-complete-btn", ix))
+                                                                        .flex_shrink_0()
+                                                                        .px_2()
+                                                                        .py(px(1.))
+                                                                        .rounded_full()
+                                                                        .bg(ok_col.opacity(0.20))
+                                                                        .border_1()
+                                                                        .border_color(ok_col.opacity(0.45))
+                                                                        .text_size(px(9.5))
+                                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                        .text_color(ok_col)
+                                                                        .cursor_pointer()
+                                                                        .hover(move |s| s.bg(ok_col.opacity(0.30)))
+                                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                                            cx.stop_propagation();
+                                                                            this.complete_chat_from_todos(tid, window, cx);
+                                                                        }))
+                                                                        .child(crate::i18n::tr(
+                                                                            lang,
+                                                                            "Complete chat",
+                                                                            "Completar chat",
+                                                                        )),
+                                                                )
+                                                            })
                                                             .when(running, |r| {
                                                                 r.child(
                                                                     div()
@@ -1087,7 +1156,39 @@ impl AgentCockpitApp {
                                                                 )
                                                             }),
                                                     )
-                                                    .when(!snippet.is_empty(), |col| {
+                                                    .when(!pending_subtasks.is_empty(), |col| {
+                                                        let shown: Vec<String> =
+                                                            pending_subtasks.iter().take(3).cloned().collect();
+                                                        let extra = pending_subtasks.len().saturating_sub(3);
+                                                        col.child(
+                                                            h_flex()
+                                                                .flex_wrap()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .pt(px(2.))
+                                                                .children(shown.into_iter().map(|st| {
+                                                                    div()
+                                                                        .max_w(px(180.))
+                                                                        .truncate()
+                                                                        .px_1p5()
+                                                                        .py(px(1.))
+                                                                        .rounded(crate::theme::radius::compact())
+                                                                        .bg(pill_bg)
+                                                                        .text_size(px(10.))
+                                                                        .text_color(muted)
+                                                                        .child(format!("○ {st}"))
+                                                                }))
+                                                                .when(extra > 0, |r| {
+                                                                    r.child(
+                                                                        div()
+                                                                            .text_size(px(10.))
+                                                                            .text_color(muted)
+                                                                            .child(format!("+{extra}")),
+                                                                    )
+                                                                }),
+                                                        )
+                                                    })
+                                                    .when(pending_subtasks.is_empty() && !snippet.is_empty(), |col| {
                                                         col.child(
                                                             div()
                                                                 .text_size(px(11.5))
@@ -2026,5 +2127,613 @@ impl AgentCockpitApp {
                             .into_any_element()
                     }),
             )
+    }
+
+    /// Tarjeta de tareas del proyecto dentro del Project Hub: agrupa subtareas por chat
+    /// (con progreso y botón «Completar chat» al terminar todas) + tareas sueltas del proyecto.
+    fn render_project_hub_tasks_card(
+        &self,
+        dir: &Path,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui_language;
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let primary = cx.theme().primary;
+        let card_bg = gpui::rgb_to_hsla(pal.glass_hub_card_bg());
+        let card_border = pal.glass_border();
+        let row_hover = pal.row_hover;
+        let pill_bg = pal.pill_active_bg;
+        let ok_col = gpui::rgb_to_hsla(pal.ok);
+
+        let proj_todos: Vec<orchestrator_runtime::workspace_state::TodoItem> = self
+            .todos
+            .iter()
+            .filter(|item| thread_manage::todo_belongs_to_project(item, &self.threads, dir))
+            .cloned()
+            .collect();
+
+        let total_tasks = proj_todos.len();
+        let done_tasks = proj_todos.iter().filter(|i| i.completed).count();
+
+        // Agrupar tareas vinculadas por chat (preservando orden y poniendo activos primero).
+        let mut chat_groups: Vec<(ThreadId, String, bool, Vec<orchestrator_runtime::workspace_state::TodoItem>)> =
+            Vec::new();
+        let mut unlinked_tasks: Vec<orchestrator_runtime::workspace_state::TodoItem> = Vec::new();
+        for item in proj_todos {
+            let linked = item.thread_id.as_deref().and_then(|tid_s| {
+                self.threads
+                    .iter()
+                    .find(|t| !t.is_trashed() && !t.is_assistant_bot && t.id.to_string() == tid_s)
+            });
+            if let Some(th) = linked {
+                if let Some((_, _, _, list)) = chat_groups.iter_mut().find(|(id, _, _, _)| *id == th.id) {
+                    list.push(item);
+                } else {
+                    let title = strip_recovered_project_prefix(&th.title, &th.working_dir);
+                    chat_groups.push((th.id, title, th.archived, vec![item]));
+                }
+            } else {
+                unlinked_tasks.push(item);
+            }
+        }
+        chat_groups.sort_by_key(|(_, _, archived, _)| *archived);
+
+        let target_chat_label: Option<(ThreadId, String)> = self
+            .project_hub_todo_target_chat
+            .and_then(|tid| {
+                self.threads
+                    .iter()
+                    .find(|t| t.id == tid && !t.is_trashed() && !t.is_assistant_bot)
+                    .map(|t| (tid, strip_recovered_project_prefix(&t.title, &t.working_dir)))
+            });
+
+        v_flex()
+            .w_full()
+            .p_3p5()
+            .gap_2p5()
+            .rounded(crate::theme::radius::surface())
+            .rounded_smoothing_ios()
+            .bg(card_bg)
+            .border_1()
+            .border_color(card_border)
+            // Header
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Icon::empty()
+                                    .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                    .size(px(13.5))
+                                    .text_color(if total_tasks > 0 && done_tasks == total_tasks {
+                                        ok_col
+                                    } else {
+                                        muted
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(crate::i18n::tr(lang, "Tasks", "Tareas")),
+                            )
+                            .when(total_tasks > 0, |row| {
+                                let all_done = done_tasks == total_tasks;
+                                row.child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(1.))
+                                        .rounded_full()
+                                        .bg(if all_done {
+                                            ok_col.opacity(0.16)
+                                        } else {
+                                            gpui::rgb_to_hsla(pill_bg)
+                                        })
+                                        .text_size(px(10.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(if all_done { ok_col } else { muted })
+                                        .child(format!("{done_tasks}/{total_tasks}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("hub-open-all-todos-btn")
+                            .xsmall()
+                            .ghost()
+                            .label(crate::i18n::tr(lang, "All tasks", "Todas"))
+                            .on_click(cx.listener({
+                                let proj_dir = dir.to_path_buf();
+                                move |this, _, window, cx| {
+                                    this.todo_selected_project = Some(proj_dir.clone());
+                                    this.todo_selected_chat = None;
+                                    this.todo_link_picker_for = None;
+                                    this.active_modal = Some(ActiveModal::TodoList);
+                                    this.todo_title_input.update(cx, |s, cx| s.focus(window, cx));
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            )
+            // Optional active target chat pill when adding subtasks to a specific chat
+            .when_some(target_chat_label, |col, (_, chat_title)| {
+                col.child(
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .child(crate::i18n::tr(
+                                    lang,
+                                    "Adding subtask to:",
+                                    "Añadiendo subtarea a:",
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .id("hub-todo-clear-target-chat")
+                                .px_2()
+                                .py(px(1.5))
+                                .rounded_full()
+                                .bg(primary.opacity(0.14))
+                                .border_1()
+                                .border_color(primary.opacity(0.35))
+                                .items_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.project_hub_todo_target_chat = None;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .max_w(px(220.))
+                                        .truncate()
+                                        .text_size(px(10.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(chat_title),
+                                )
+                                .child(
+                                    Icon::new(LucideIconName::Close)
+                                        .size(px(10.))
+                                        .text_color(muted),
+                                ),
+                        ),
+                )
+            })
+            // Inline quick-add bar
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Input::new(&self.project_hub_todo_input)
+                                    .small()
+                                    .bg(gpui::transparent_black()),
+                            ),
+                    )
+                    .child(
+                        Button::new("hub-todo-add-btn")
+                            .xsmall()
+                            .outline()
+                            .label(if self.project_hub_todo_target_chat.is_some() {
+                                crate::i18n::tr(lang, "+ Subtask", "+ Subtarea")
+                            } else {
+                                crate::i18n::tr(lang, "Add", "Añadir")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.add_todo_from_project_hub(false, window, cx);
+                            })),
+                    )
+                    .when(self.project_hub_todo_target_chat.is_none(), |row| {
+                        row.child(
+                            Button::new("hub-todo-add-chat-btn")
+                                .xsmall()
+                                .primary()
+                                .label("+ Chat")
+                                .tooltip(crate::i18n::tr(
+                                    lang,
+                                    "Add task and create a linked chat in this project",
+                                    "Añadir tarea y crear un chat vinculado en este proyecto",
+                                ))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.add_todo_from_project_hub(true, window, cx);
+                                })),
+                        )
+                    }),
+            )
+            // Body: empty state OR chat-grouped subtasks + unlinked tasks
+            .child(if chat_groups.is_empty() && unlinked_tasks.is_empty() {
+                div()
+                    .py_1()
+                    .text_size(px(11.5))
+                    .text_color(muted)
+                    .child(crate::i18n::tr(
+                        lang,
+                        "No tasks in this project yet. Add one above or create subtasks inside any chat.",
+                        "Aún no hay tareas en este proyecto. Añade una arriba o crea subtareas dentro de cualquier chat.",
+                    ))
+                    .into_any_element()
+            } else {
+                let has_both = !chat_groups.is_empty() && !unlinked_tasks.is_empty();
+                v_flex()
+                    .w_full()
+                    .gap_2p5()
+                    .children(chat_groups.into_iter().enumerate().map(
+                        |(cg_ix, (tid, chat_title, is_archived, subtasks))| {
+                            let done_n = subtasks.iter().filter(|s| s.completed).count();
+                            let total_n = subtasks.len();
+                            let all_done = total_n > 0 && done_n == total_n;
+                            let remaining = total_n.saturating_sub(done_n);
+
+                            v_flex()
+                                .id(("hub-todo-chat-grp", cg_ix))
+                                .w_full()
+                                .gap_1()
+                                .p_2()
+                                .rounded(crate::theme::radius::control())
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(if all_done && !is_archived {
+                                    ok_col.opacity(0.45)
+                                } else {
+                                    gpui::rgb_to_hsla(card_border)
+                                })
+                                // Chat group header
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .id(("hub-todo-open-chat", cg_ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .cursor_pointer()
+                                                .hover(|s| s.opacity(0.8))
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.switch_to_thread(tid, window, cx);
+                                                }))
+                                                .child(
+                                                    Icon::new(LucideIconName::MessageSquare)
+                                                        .size(px(11.5))
+                                                        .flex_shrink_0()
+                                                        .text_color(if is_archived { muted } else { primary }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(if is_archived { muted } else { fg })
+                                                        .when(is_archived, |d| d.line_through())
+                                                        .child(chat_title),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px_1p5()
+                                                        .py(px(0.5))
+                                                        .rounded_full()
+                                                        .bg(if all_done {
+                                                            ok_col.opacity(0.16)
+                                                        } else {
+                                                            gpui::rgb_to_hsla(pill_bg)
+                                                        })
+                                                        .text_size(px(10.))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(if all_done { ok_col } else { muted })
+                                                        .child(format!("{done_n}/{total_n}")),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new(("hub-todo-add-sub", cg_ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .icon(LucideIconName::Plus)
+                                                        .tooltip(crate::i18n::tr(
+                                                            lang,
+                                                            "Add subtask to this chat",
+                                                            "Añadir subtarea a este chat",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            this.project_hub_todo_target_chat = Some(tid);
+                                                            this.project_hub_todo_input
+                                                                .update(cx, |i, cx| i.focus(window, cx));
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                                .child(if is_archived {
+                                                    Button::new(("hub-todo-reopen-chat", cg_ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .label(crate::i18n::tr(lang, "Reopen", "Reabrir"))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.reopen_chat_from_todos(tid, cx);
+                                                        }))
+                                                        .into_any_element()
+                                                } else if all_done {
+                                                    div()
+                                                        .id(("hub-todo-complete-chat", cg_ix))
+                                                        .px_2()
+                                                        .py(px(2.5))
+                                                        .rounded_full()
+                                                        .bg(ok_col.opacity(0.20))
+                                                        .border_1()
+                                                        .border_color(ok_col.opacity(0.5))
+                                                        .text_size(px(10.5))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(ok_col)
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(ok_col.opacity(0.30)))
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            this.complete_chat_from_todos(tid, window, cx);
+                                                        }))
+                                                        .child(crate::i18n::tr(
+                                                            lang,
+                                                            "Complete chat",
+                                                            "Completar chat",
+                                                        ))
+                                                        .into_any_element()
+                                                } else {
+                                                    let rem_tip = if lang == crate::i18n::UiLanguage::En {
+                                                        format!(
+                                                            "Complete {remaining} remaining subtask(s) to finish this chat"
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Completa las {remaining} subtarea(s) pendientes para cerrar este chat"
+                                                        )
+                                                    };
+                                                    div()
+                                                        .id(("hub-todo-pending-hint", cg_ix))
+                                                        .px_1p5()
+                                                        .py(px(1.5))
+                                                        .rounded_full()
+                                                        .text_size(px(10.))
+                                                        .text_color(muted)
+                                                        .tooltip(move |w, cx| {
+                                                            make_wrapped_tooltip(rem_tip.clone(), w, cx)
+                                                        })
+                                                        .child(if lang == crate::i18n::UiLanguage::En {
+                                                            format!("{remaining} left")
+                                                        } else {
+                                                            format!("Faltan {remaining}")
+                                                        })
+                                                        .into_any_element()
+                                                }),
+                                        ),
+                                )
+                                // Subtask checklist rows
+                                .children(subtasks.into_iter().enumerate().map(|(s_ix, sub)| {
+                                    let id_toggle = sub.id.clone();
+                                    let id_del = sub.id.clone();
+                                    let completed = sub.completed;
+                                    h_flex()
+                                        .id(("hub-sub-row", cg_ix * 1000 + s_ix))
+                                        .w_full()
+                                        .pl_4()
+                                        .pr_1()
+                                        .py(px(3.))
+                                        .rounded(crate::theme::radius::compact())
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .hover(move |s| s.bg(row_hover))
+                                        .child(
+                                            h_flex()
+                                                .id(("hub-sub-toggle", cg_ix * 1000 + s_ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_todo_completed(&id_toggle, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .size(px(15.))
+                                                        .rounded(px(4.5))
+                                                        .border_1()
+                                                        .border_color(if completed { ok_col } else { muted })
+                                                        .bg(if completed {
+                                                            ok_col.opacity(0.22)
+                                                        } else {
+                                                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .when(completed, |b| {
+                                                            b.child(
+                                                                Icon::new(LucideIconName::Check)
+                                                                    .size(px(10.))
+                                                                    .text_color(ok_col),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(if completed {
+                                                            gpui::Hsla { alpha: 0.55, ..fg }
+                                                        } else {
+                                                            fg
+                                                        })
+                                                        .when(completed, |d| d.line_through())
+                                                        .child(sub.title),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(("hub-sub-del", cg_ix * 1000 + s_ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::Close)
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Delete subtask",
+                                                    "Eliminar subtarea",
+                                                ))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.delete_todo_item(&id_del, cx);
+                                                })),
+                                        )
+                                }))
+                        },
+                    ))
+                    .when(!unlinked_tasks.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .w_full()
+                                .gap_1()
+                                .when(has_both, |v| {
+                                    v.child(
+                                        div()
+                                            .px_1()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Project tasks",
+                                                "Tareas del proyecto",
+                                            )),
+                                    )
+                                })
+                                .children(unlinked_tasks.into_iter().enumerate().map(|(u_ix, item)| {
+                                    let id_toggle = item.id.clone();
+                                    let id_chat = item.id.clone();
+                                    let id_del = item.id.clone();
+                                    let completed = item.completed;
+                                    h_flex()
+                                        .id(("hub-unlinked-todo", u_ix))
+                                        .w_full()
+                                        .px_1p5()
+                                        .py(px(3.5))
+                                        .rounded(crate::theme::radius::compact())
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .hover(move |s| s.bg(row_hover))
+                                        .child(
+                                            h_flex()
+                                                .id(("hub-unlinked-toggle", u_ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_todo_completed(&id_toggle, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .size(px(15.5))
+                                                        .rounded(px(4.5))
+                                                        .border_1()
+                                                        .border_color(if completed { ok_col } else { muted })
+                                                        .bg(if completed {
+                                                            ok_col.opacity(0.22)
+                                                        } else {
+                                                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .when(completed, |b| {
+                                                            b.child(
+                                                                Icon::new(LucideIconName::Check)
+                                                                    .size(px(10.))
+                                                                    .text_color(ok_col),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(if completed {
+                                                            gpui::Hsla { alpha: 0.55, ..fg }
+                                                        } else {
+                                                            fg
+                                                        })
+                                                        .when(completed, |d| d.line_through())
+                                                        .child(item.title),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new(("hub-todo-start-chat", u_ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .label("+ Chat")
+                                                        .tooltip(crate::i18n::tr(
+                                                            lang,
+                                                            "Create linked chat for this task",
+                                                            "Crear chat vinculado para esta tarea",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                                            this.create_chat_for_todo(&id_chat, window, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new(("hub-todo-del-unlinked", u_ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .icon(LucideIconName::Close)
+                                                        .tooltip(crate::i18n::tr(
+                                                            lang,
+                                                            "Delete task",
+                                                            "Eliminar tarea",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.delete_todo_item(&id_del, cx);
+                                                        })),
+                                                ),
+                                        )
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            })
     }
 }

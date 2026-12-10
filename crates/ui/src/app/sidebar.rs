@@ -532,6 +532,7 @@ impl AgentCockpitApp {
                                     .hover(move |s| s.bg(row_hover_bg))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.todo_link_picker_for = None;
+                                        this.todo_selected_chat = None;
                                         this.active_modal = Some(ActiveModal::TodoList);
                                         this.todo_title_input.update(cx, |s, cx| {
                                             s.focus(window, cx);
