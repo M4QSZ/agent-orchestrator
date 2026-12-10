@@ -62,7 +62,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .size_full()
-            .rounded(px(16.))
+            .rounded(px(26.))
             .bg(sidebar_card_bg)
             .border_1()
             .border_color(pal.border)
@@ -77,7 +77,7 @@ impl AgentCockpitApp {
                     .h(px(36.))
                     .flex_shrink_0()
                     .pl(if left_traffic_inset { px(74.) } else { px(12.) })
-                    .pr_2()
+                    .pr_3()
                     .gap_1()
                     .items_center()
                     .justify_between()

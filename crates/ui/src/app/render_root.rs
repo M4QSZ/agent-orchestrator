@@ -41,7 +41,11 @@ impl Render for AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
-        let sidebar_w = self.sidebar_width.clamp(196., (vp_w * 0.30).clamp(196., 360.));
+        const SIDEBAR_MIN_W: f32 = 300.0;
+        const SIDEBAR_MAX_W: f32 = 440.0;
+        let sidebar_w = self
+            .sidebar_width
+            .clamp(SIDEBAR_MIN_W, (vp_w * 0.36).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W));
         let workspace_w = vp_w - if self.sidebar_open { sidebar_w } else { 0. };
         let min_right_panel_w = (workspace_w - 280.).clamp(200., 260.);
         let max_right_panel_w = (workspace_w - 280.)
@@ -308,7 +312,7 @@ impl Render for AgentCockpitApp {
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             if ev.click_count >= 2 {
-                                this.sidebar_width = 244.0;
+                                this.sidebar_width = SIDEBAR_MIN_W;
                                 this.sidebar_drag_preview = None;
                             } else {
                                 this.sidebar_drag_preview = Some(this.sidebar_width);
@@ -364,7 +368,7 @@ impl Render for AgentCockpitApp {
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         if let Some(p) = this.sidebar_drag_preview.take() {
-                            this.sidebar_width = p.clamp(196., 360.);
+                            this.sidebar_width = p.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                             cx.notify();
                         }
                     }))
@@ -373,9 +377,13 @@ impl Render for AgentCockpitApp {
                         cx.notify();
                     }))
                     .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-                        let next = ev.position.x.as_f32().clamp(196., 360.);
+                        let next = ev.position.x.as_f32().clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                         if ev.pressed_button != Some(MouseButton::Left) {
-                            this.sidebar_width = this.sidebar_drag_preview.take().unwrap_or(next).clamp(196., 360.);
+                            this.sidebar_width = this
+                                .sidebar_drag_preview
+                                .take()
+                                .unwrap_or(next)
+                                .clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                             cx.notify();
                             return;
                         }
@@ -385,14 +393,14 @@ impl Render for AgentCockpitApp {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
-                        let next = ev.position.x.as_f32().clamp(196., 360.);
+                        let next = ev.position.x.as_f32().clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                         this.sidebar_width = next;
                         this.sidebar_drag_preview = None;
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         if let Some(p) = this.sidebar_drag_preview.take() {
-                            this.sidebar_width = p.clamp(196., 360.);
+                            this.sidebar_width = p.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                             cx.notify();
                         }
                     }))

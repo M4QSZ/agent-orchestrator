@@ -606,7 +606,7 @@ impl AgentCockpitApp {
                     .size_full()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(px(16.))
+                    .rounded(px(26.))
                     .bg(card_bg)
                     .border_1()
                     .border_color(pal.border)

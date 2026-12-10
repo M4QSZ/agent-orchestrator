@@ -1057,7 +1057,7 @@ impl AgentCockpitApp {
             expanded_folder_all: HashSet::new(),
             show_all_recents: false,
             recents_collapsed: false,
-            sidebar_width: 244.0,
+            sidebar_width: 300.0,
             sidebar_drag_preview: None,
             right_panel_width: 380.0,
             right_panel_drag_preview: None,

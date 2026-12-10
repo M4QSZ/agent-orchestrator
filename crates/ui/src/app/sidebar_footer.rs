@@ -30,7 +30,7 @@ impl AgentCockpitApp {
                     .h(px(44.))
                     .px_2()
                     .py_1()
-                    .rounded(px(12.))
+                    .rounded(px(18.))
                     .tooltip(format!(
                         "{identity} · {subtitle}\n{}",
                         crate::i18n::t(
