@@ -174,14 +174,6 @@ impl AgentCockpitApp {
                                             cx.notify();
                                         })),
                                 )
-                                .child(
-                                    Button::new("new-general-chat-btn")
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::MessageSquare)
-                                        .tooltip(crate::i18n::tr(lang, "New chat without folder", "Nuevo chat sin carpeta"))
-                                        .on_click(cx.listener(|this, _, window, cx| this.new_general_chat(window, cx))),
-                                )
                             })
                             .child(
                                 Button::new("sidebar-collapse-btn")

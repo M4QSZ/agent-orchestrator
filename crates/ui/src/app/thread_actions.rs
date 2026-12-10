@@ -339,10 +339,6 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn new_general_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_chat_in_folder(general_chat_dir(), window, cx);
-    }
-
     pub(in crate::app) fn new_chat_in_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.active_modal = None;
         self.project_hub_dir = None;
