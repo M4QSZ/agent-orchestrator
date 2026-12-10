@@ -1,0 +1,1817 @@
+//! Menú interno por proyecto (`Project Hub`): vista panorámica estilo Claude Projects
+//! con descripción editable, compositor rápido, todos los chats del proyecto,
+//! instrucciones personalizadas, memoria persistente y acceso a contexto local y cloud.
+
+use super::*;
+use orchestrator_runtime::memory_db;
+use orchestrator_runtime::project_config::{
+    ProjectCloudLink, ProjectConfig, load_project_config, save_project_config,
+};
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct ProjectFileItem {
+    pub(in crate::app) name: String,
+    pub(in crate::app) path: PathBuf,
+    pub(in crate::app) is_dir: bool,
+    pub(in crate::app) is_image: bool,
+    pub(in crate::app) child_count: usize,
+    pub(in crate::app) size_bytes: u64,
+    pub(in crate::app) ext: String,
+}
+
+const MAX_HUB_SCAN_ITEMS: usize = 60;
+
+fn is_image_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg"
+    )
+}
+
+fn should_skip_entry(name: &str) -> bool {
+    matches!(
+        name,
+        ".git"
+            | ".DS_Store"
+            | "node_modules"
+            | "target"
+            | ".next"
+            | ".turbo"
+            | "__pycache__"
+            | ".venv"
+            | "dist"
+            | "build"
+    )
+}
+
+fn scan_project_files(dir: &Path) -> Vec<ProjectFileItem> {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Some(name) = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if should_skip_entry(&name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        let child_count = if is_dir {
+            std::fs::read_dir(&path)
+                .map(|rd| rd.flatten().take(999).count())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let ext = if is_dir {
+            String::new()
+        } else {
+            path.extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default()
+        };
+        let is_image = !is_dir && is_image_ext(&ext);
+        let size_bytes = if is_dir { 0 } else { meta.len() };
+        items.push(ProjectFileItem {
+            name,
+            path,
+            is_dir,
+            is_image,
+            child_count,
+            size_bytes,
+            ext,
+        });
+        if items.len() >= MAX_HUB_SCAN_ITEMS {
+            break;
+        }
+    }
+    // Order: folders first, then images, then other files (alphabetical within each group).
+    items.sort_by(|a, b| {
+        let rank = |it: &ProjectFileItem| -> u8 {
+            if it.is_dir {
+                0
+            } else if it.is_image {
+                1
+            } else {
+                2
+            }
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    items
+}
+
+fn detect_cloud_drive_provider(dir: &Path) -> Option<&'static str> {
+    let lower = dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    if lower.contains("mobile documents/com~apple~clouddocs") || lower.contains("icloud") {
+        Some("iCloud Drive")
+    } else if lower.contains("googledrive") || lower.contains("google drive") {
+        Some("Google Drive")
+    } else if lower.contains("onedrive") {
+        Some("OneDrive")
+    } else if lower.contains("dropbox") {
+        Some("Dropbox")
+    } else if lower.contains("/cloudstorage/") {
+        Some("CloudStorage")
+    } else {
+        None
+    }
+}
+
+fn format_human_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+fn thread_preview_snippet(thread: &ChatThread) -> String {
+    for turn in thread.turns.iter().rev() {
+        let raw = if !turn.is_user && !turn.markdown_text.trim().is_empty() {
+            turn.markdown_text.as_str()
+        } else if turn.is_user && !turn.user_text.trim().is_empty() {
+            turn.user_text.as_str()
+        } else {
+            continue;
+        };
+        let clean = raw
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("```"))
+            .unwrap_or("")
+            .trim_start_matches(['#', '-', '*', '>', ' ']);
+        if !clean.is_empty() {
+            let truncated: String = clean.chars().take(120).collect();
+            return if clean.chars().count() > 120 {
+                format!("{truncated}…")
+            } else {
+                truncated
+            };
+        }
+    }
+    String::new()
+}
+
+impl AgentCockpitApp {
+    pub(in crate::app) fn open_project_hub(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_general_chat_dir(&dir) {
+            self.open_projects_modal(None, window, cx);
+            return;
+        }
+        self.active_modal = None;
+        self.ensure_project_open(&dir);
+        if self.working_dir != dir {
+            self.working_dir = dir.clone();
+            self.collapsed_folders.remove(&dir);
+            self.refresh_workspace_entries(cx);
+        }
+        let cfg = load_project_config(&dir);
+        let desc = cfg.description.clone().unwrap_or_default();
+        let instr = cfg.custom_instructions.clone().unwrap_or_default();
+        self.project_hub_desc_input
+            .update(cx, |i, cx| i.set_value(desc, window, cx));
+        self.project_hub_instr_input
+            .update(cx, |i, cx| i.set_value(instr, window, cx));
+        self.project_hub_editing_desc = false;
+        self.project_hub_editing_instr = false;
+        self.project_hub_desc_expanded = false;
+        self.project_hub_adding_cloud_link = false;
+        self.project_hub_dir = Some(dir.clone());
+        self.refresh_project_hub_files(&dir);
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn refresh_project_hub_files(&mut self, dir: &Path) {
+        let items = scan_project_files(dir);
+        self.project_hub_cached_files = (Some(dir.to_path_buf()), items);
+    }
+
+    fn update_hub_project_config(
+        &mut self,
+        dir: &Path,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut ProjectConfig),
+    ) {
+        if is_general_chat_dir(dir) {
+            return;
+        }
+        let mut cfg = load_project_config(dir);
+        f(&mut cfg);
+        match save_project_config(dir, &cfg) {
+            Ok(()) => {
+                self.attach_notice = None;
+            }
+            Err(e) => {
+                self.attach_notice = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn save_project_hub_description(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_hub_dir.clone() else {
+            return;
+        };
+        let val = self.project_hub_desc_input.read(cx).value().trim().to_string();
+        self.update_hub_project_config(&dir, cx, |cfg| {
+            cfg.description = if val.is_empty() { None } else { Some(val) };
+        });
+        self.project_hub_editing_desc = false;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn save_project_hub_instructions(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_hub_dir.clone() else {
+            return;
+        };
+        let val = self.project_hub_instr_input.read(cx).value().trim().to_string();
+        self.update_hub_project_config(&dir, cx, |cfg| {
+            cfg.custom_instructions = if val.is_empty() { None } else { Some(val) };
+        });
+        self.project_hub_editing_instr = false;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn submit_project_hub_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.project_hub_dir.clone() else {
+            return;
+        };
+        let text = self
+            .project_hub_prompt_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.project_hub_prompt_input
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.new_chat_in_folder(dir, window, cx);
+        self.prompt_input
+            .update(cx, |i, cx| i.set_value(text, window, cx));
+        self.draft_was_empty = false;
+        self.submit_prompt(false, window, cx);
+    }
+
+    pub(in crate::app) fn submit_project_hub_memory(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.project_hub_dir.clone() else {
+            return;
+        };
+        let raw = self
+            .project_hub_memory_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let scope = memory_db::normalize_project_scope(&dir);
+        let title: String = raw.chars().take(64).collect();
+        match memory_db::remember(&scope, "project", &title, &raw, "project-hub") {
+            Ok(_) => {
+                self.project_hub_memory_input
+                    .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+                self.attach_notice = None;
+            }
+            Err(e) => {
+                self.attach_notice = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn submit_project_hub_cloud_link(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.project_hub_dir.clone() else {
+            return;
+        };
+        let label = self
+            .project_hub_cloud_label_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let url = self
+            .project_hub_cloud_url_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if url.is_empty() {
+            return;
+        }
+        let provider = ProjectCloudLink::inferred_provider(&url).to_string();
+        let final_label = if label.is_empty() {
+            provider.clone()
+        } else {
+            label
+        };
+        self.update_hub_project_config(&dir, cx, |cfg| {
+            cfg.cloud_links.push(ProjectCloudLink {
+                label: final_label,
+                url,
+                provider,
+            });
+        });
+        self.project_hub_cloud_label_input
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.project_hub_cloud_url_input
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
+        self.project_hub_adding_cloud_link = false;
+        cx.notify();
+    }
+
+    pub(in crate::app) fn render_project_hub(
+        &self,
+        dir: PathBuf,
+        chat_area_width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui_language;
+        let is_dark = cx.theme().is_dark();
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let primary = cx.theme().primary;
+        let card_bg = if is_dark {
+            gpui::Hsla { alpha: 0.52, ..cx.theme().sidebar }
+        } else {
+            gpui::Hsla { alpha: 0.72, ..cx.theme().sidebar }
+        };
+        let card_border = pal.hairline;
+        let row_hover = pal.row_hover;
+        let pill_bg = pal.pill_active_bg;
+        let ok_col = gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) });
+        let accent_blue = gpui::rgb_to_hsla(if is_dark { rgb(0x38bdf8) } else { rgb(0x0284c7) });
+
+        let project_name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| dir.display().to_string());
+        let cfg = load_project_config(&dir);
+        let cloud_drive_provider = detect_cloud_drive_provider(&dir);
+
+        // Threads belonging to this project (pinned first, then recent).
+        let chat_filter = self
+            .project_hub_chat_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let mut project_threads: Vec<&ChatThread> = self
+            .threads
+            .iter()
+            .filter(|t| !t.is_assistant_bot && t.working_dir == dir)
+            .filter(|t| {
+                if chat_filter.is_empty() {
+                    true
+                } else {
+                    t.title.to_ascii_lowercase().contains(&chat_filter)
+                        || thread_preview_snippet(t)
+                            .to_ascii_lowercase()
+                            .contains(&chat_filter)
+                }
+            })
+            .collect();
+        project_threads.sort_by_key(|t| std::cmp::Reverse(t.pinned));
+        let total_project_chats = self
+            .threads
+            .iter()
+            .filter(|t| !t.is_assistant_bot && t.working_dir == dir)
+            .count();
+
+        // Memory & learned rules for this project.
+        let mem_scope = memory_db::normalize_project_scope(&dir);
+        let project_memories: Vec<memory_db::MemoryEntry> = memory_db::list_memories(Some(&mem_scope), 30)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.scope == mem_scope)
+            .collect();
+        let learned_rules =
+            orchestrator_runtime::pinned_rules::load_project_learned_rules(&dir);
+        let total_memory_items = project_memories.len() + learned_rules.len();
+
+        // Cached local files for this project.
+        let cached_files: &[ProjectFileItem] = if self.project_hub_cached_files.0.as_ref() == Some(&dir) {
+            &self.project_hub_cached_files.1
+        } else {
+            &[]
+        };
+        let ctx_query = self
+            .project_hub_context_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
+        let filtered_files: Vec<&ProjectFileItem> = cached_files
+            .iter()
+            .filter(|f| ctx_query.is_empty() || f.name.to_ascii_lowercase().contains(&ctx_query))
+            .collect();
+        let filtered_links: Vec<(usize, &ProjectCloudLink)> = cfg
+            .cloud_links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                ctx_query.is_empty()
+                    || l.label.to_ascii_lowercase().contains(&ctx_query)
+                    || l.provider.to_ascii_lowercase().contains(&ctx_query)
+                    || l.url.to_ascii_lowercase().contains(&ctx_query)
+            })
+            .collect();
+
+        let total_local_bytes: u64 = cached_files.iter().map(|f| f.size_bytes).sum();
+        let capacity_pct = (((cached_files.len() + cfg.cloud_links.len()) as f32 / 60.0) * 100.0)
+            .clamp(if cached_files.is_empty() && cfg.cloud_links.is_empty() { 0.0 } else { 6.0 }, 100.0);
+
+        let is_wide = chat_area_width >= 840.0;
+        let current_model = self.current_model();
+        let current_model_label = compact_model_label(current_model.kind, &current_model.label);
+        let has_active_chat = self.active_thread.is_some();
+
+        let dir_for_modal = dir.clone();
+        let dir_for_pin = dir.clone();
+        let dir_for_new_chat = dir.clone();
+        let dir_for_open_folder = dir.clone();
+        let dir_for_refresh = dir.clone();
+        let dir_for_projects_crumb = dir.clone();
+        let is_pinned = cfg.pinned;
+
+        // Description display state
+        let desc_text = cfg.description.clone().unwrap_or_default();
+        let desc_is_long = desc_text.chars().count() > 220 || desc_text.lines().count() > 3;
+        let desc_preview = if !self.project_hub_desc_expanded && desc_is_long {
+            let cut: String = desc_text.chars().take(220).collect();
+            format!("{cut}…")
+        } else {
+            desc_text.clone()
+        };
+
+        // ---- LEFT COLUMN ----
+        let left_column = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_5()
+            // 1. Title + Description block
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(26.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .truncate()
+                                            .child(project_name.clone()),
+                                    )
+                                    .when_some(cloud_drive_provider, |row, prov| {
+                                        row.child(
+                                            div()
+                                                .px_2()
+                                                .py(px(2.))
+                                                .rounded_full()
+                                                .bg(accent_blue.opacity(0.14))
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(accent_blue)
+                                                .child(prov),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("hub-pin-project")
+                                            .small()
+                                            .ghost()
+                                            .icon(LucideIconName::Pin)
+                                            .tooltip(if is_pinned {
+                                                crate::i18n::tr(lang, "Unpin project", "Desfijar proyecto")
+                                            } else {
+                                                crate::i18n::tr(lang, "Pin project", "Fijar proyecto")
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let d = dir_for_pin.clone();
+                                                this.update_hub_project_config(&d, cx, |c| {
+                                                    c.pinned = !c.pinned;
+                                                });
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-edit-desc-icon")
+                                            .small()
+                                            .ghost()
+                                            .icon(LucideIconName::Pencil)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Edit project description",
+                                                "Editar descripción del proyecto",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.project_hub_editing_desc = !this.project_hub_editing_desc;
+                                                if this.project_hub_editing_desc {
+                                                    this.project_hub_desc_input
+                                                        .update(cx, |i, cx| i.focus(window, cx));
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-advanced-settings")
+                                            .small()
+                                            .ghost()
+                                            .icon(LucideIconName::SlidersHorizontal)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Advanced project settings (model, bridges, hooks)",
+                                                "Ajustes avanzados del proyecto (modelo, puentes, hooks)",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_projects_modal(
+                                                    Some(dir_for_modal.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            ),
+                    )
+                    // Project path subtitle
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(gpui::Hsla { alpha: 0.58, ..muted })
+                            .truncate()
+                            .child(dir.display().to_string()),
+                    )
+                    // Description display or inline editor
+                    .child(if self.project_hub_editing_desc {
+                        v_flex()
+                            .mt_1()
+                            .gap_2()
+                            .p_3()
+                            .rounded(px(10.))
+                            .bg(card_bg)
+                            .border_1()
+                            .border_color(primary.opacity(0.45))
+                            .child(
+                                div()
+                                    .h(px(88.))
+                                    .child(Textarea::new(&self.project_hub_desc_input)),
+                            )
+                            .child(
+                                h_flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("hub-desc-cancel")
+                                            .small()
+                                            .ghost()
+                                            .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.project_hub_editing_desc = false;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-desc-save")
+                                            .small()
+                                            .primary()
+                                            .label(crate::i18n::tr(lang, "Save", "Guardar"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.save_project_hub_description(cx);
+                                            })),
+                                    ),
+                            )
+                            .into_any_element()
+                    } else if !desc_text.is_empty() {
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
+                                    .text_color(gpui::Hsla { alpha: 0.84, ..fg })
+                                    .child(desc_preview),
+                            )
+                            .when(desc_is_long, |col| {
+                                col.child(
+                                    div()
+                                        .id("hub-desc-toggle")
+                                        .w_auto()
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.project_hub_desc_expanded = !this.project_hub_desc_expanded;
+                                            cx.notify();
+                                        }))
+                                        .child(if self.project_hub_desc_expanded {
+                                            crate::i18n::tr(lang, "Show less", "Mostrar menos")
+                                        } else {
+                                            crate::i18n::tr(lang, "Show more", "Mostrar más")
+                                        }),
+                                )
+                            })
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id("hub-desc-empty-cta")
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .text_color(gpui::Hsla { alpha: 0.65, ..muted })
+                            .hover(|s| s.text_color(fg))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.project_hub_editing_desc = true;
+                                this.project_hub_desc_input
+                                    .update(cx, |i, cx| i.focus(window, cx));
+                                cx.notify();
+                            }))
+                            .child(crate::i18n::tr(
+                                lang,
+                                "+ Add project description (category, tone, goals…)",
+                                "+ Añadir descripción del proyecto (categoría, tono, objetivos…)",
+                            ))
+                            .into_any_element()
+                    }),
+            )
+            // 2. Quick-start Composer card (starts a new chat in this project)
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_2p5()
+                    .rounded(px(14.))
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
+                    .child(
+                        Input::new(&self.project_hub_prompt_input)
+                            .appearance(false),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("hub-quick-new-chat")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::Plus)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Open full composer in this project",
+                                                "Abrir compositor completo en este proyecto",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.new_chat_in_folder(
+                                                    dir_for_new_chat.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.5))
+                                            .rounded(px(7.))
+                                            .bg(pill_bg)
+                                            .text_size(px(11.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child("Chat"),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(muted)
+                                            .child(current_model_label),
+                                    )
+                                    .child(
+                                        Button::new("hub-send-prompt")
+                                            .xsmall()
+                                            .primary()
+                                            .icon(LucideIconName::ArrowUp)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Start chat in this project",
+                                                "Iniciar chat en este proyecto",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.submit_project_hub_prompt(window, cx);
+                                            })),
+                                    ),
+                            ),
+                    ),
+            )
+            // 3. Recents / All chats in this project
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Recents",
+                                                "Chats recientes",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded_full()
+                                            .bg(pill_bg)
+                                            .text_size(px(10.5))
+                                            .text_color(muted)
+                                            .child(total_project_chats.to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(210.))
+                                    .child(Input::new(&self.project_hub_chat_search).small()),
+                            ),
+                    )
+                    .child(if project_threads.is_empty() {
+                        div()
+                            .p_5()
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(card_border)
+                            .text_size(px(12.5))
+                            .text_color(muted)
+                            .child(if chat_filter.is_empty() {
+                                crate::i18n::tr(
+                                    lang,
+                                    "No chats in this project yet. Type above to start one.",
+                                    "Todavía no hay chats en este proyecto. Escribe arriba para iniciar uno.",
+                                )
+                            } else {
+                                crate::i18n::tr(
+                                    lang,
+                                    "No chats match your filter.",
+                                    "Ningún chat coincide con el filtro.",
+                                )
+                            })
+                            .into_any_element()
+                    } else {
+                        v_flex()
+                            .children(project_threads.into_iter().enumerate().map(|(ix, t)| {
+                                let tid = t.id;
+                                let title = strip_recovered_project_prefix(&t.title, &t.working_dir);
+                                let snippet = thread_preview_snippet(t);
+                                let turn_count = t.turns.len();
+                                let model_lbl = t.last_model_label.clone();
+                                let pinned = t.pinned;
+                                let running = t.is_running();
+                                div()
+                                    .id(("hub-chat-row", ix))
+                                    .px_2p5()
+                                    .py_2p5()
+                                    .rounded(px(8.))
+                                    .border_b_1()
+                                    .border_color(card_border)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.switch_to_thread(tid, window, cx);
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .items_start()
+                                            .justify_between()
+                                            .gap_3()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .when(pinned, |r| {
+                                                                r.child(
+                                                                    Icon::new(LucideIconName::Pin)
+                                                                        .size(px(11.))
+                                                                        .text_color(primary),
+                                                                )
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(13.))
+                                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                                    .text_color(fg)
+                                                                    .truncate()
+                                                                    .child(title),
+                                                            )
+                                                            .when(running, |r| {
+                                                                r.child(
+                                                                    div()
+                                                                        .px_1p5()
+                                                                        .py(px(0.5))
+                                                                        .rounded_full()
+                                                                        .bg(primary.opacity(0.16))
+                                                                        .text_size(px(9.5))
+                                                                        .text_color(primary)
+                                                                        .child("En curso"),
+                                                                )
+                                                            }),
+                                                    )
+                                                    .when(!snippet.is_empty(), |col| {
+                                                        col.child(
+                                                            div()
+                                                                .text_size(px(11.5))
+                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                                                .truncate()
+                                                                .child(snippet),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_shrink_0()
+                                                    .items_end()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .text_color(muted)
+                                                            .child(format!("{turn_count} msgs")),
+                                                    )
+                                                    .when(!model_lbl.is_empty(), |col| {
+                                                        col.child(
+                                                            div()
+                                                                .text_size(px(10.))
+                                                                .text_color(gpui::Hsla { alpha: 0.62, ..muted })
+                                                                .child(model_lbl),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                            }))
+                            .into_any_element()
+                    }),
+            );
+
+        // ---- RIGHT COLUMN ----
+        let instr_text = cfg.custom_instructions.clone().unwrap_or_default();
+        let source_tab = self.project_hub_context_source;
+        let show_local = source_tab == 0 || source_tab == 1;
+        let show_cloud = source_tab == 0 || source_tab == 2;
+
+        let tab_pill = |id: &'static str, label: &'static str, active: bool, target: u8, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px_2()
+                .py(px(3.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(11.))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .bg(if active { pill_bg } else { rgba(0x00000000) })
+                .text_color(if active { fg } else { muted })
+                .hover(move |s| s.bg(row_hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.project_hub_context_source = target;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+
+        let right_column = v_flex()
+            .when(is_wide, |c| c.w(px(340.)).flex_shrink_0())
+            .when(!is_wide, |c| c.w_full())
+            .gap_3()
+            // Card 1: Instructions
+            .child(
+                v_flex()
+                    .p_3p5()
+                    .gap_2()
+                    .rounded(px(14.))
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(crate::i18n::tr(lang, "Instructions", "Instrucciones")),
+                            )
+                            .child(
+                                Button::new("hub-edit-instr-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if instr_text.is_empty() {
+                                        LucideIconName::Plus
+                                    } else {
+                                        LucideIconName::Pencil
+                                    })
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Edit project instructions",
+                                        "Editar instrucciones del proyecto",
+                                    ))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.project_hub_editing_instr = !this.project_hub_editing_instr;
+                                        if this.project_hub_editing_instr {
+                                            this.project_hub_instr_input
+                                                .update(cx, |i, cx| i.focus(window, cx));
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(if self.project_hub_editing_instr {
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h(px(96.))
+                                    .child(Textarea::new(&self.project_hub_instr_input)),
+                            )
+                            .child(
+                                h_flex()
+                                    .justify_end()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("hub-instr-cancel")
+                                            .xsmall()
+                                            .ghost()
+                                            .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.project_hub_editing_instr = false;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-instr-save")
+                                            .xsmall()
+                                            .primary()
+                                            .label(crate::i18n::tr(lang, "Save", "Guardar"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.save_project_hub_instructions(cx);
+                                            })),
+                                    ),
+                            )
+                            .into_any_element()
+                    } else if !instr_text.is_empty() {
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(17.5))
+                            .text_color(gpui::Hsla { alpha: 0.82, ..fg })
+                            .child(instr_text)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted)
+                            .child(crate::i18n::tr(
+                                lang,
+                                "Add instructions to tailor responses in this project",
+                                "Añade instrucciones para adaptar las respuestas en este proyecto",
+                            ))
+                            .into_any_element()
+                    }),
+            )
+            // Card 2: Memory
+            .child(
+                v_flex()
+                    .p_3p5()
+                    .gap_2()
+                    .rounded(px(14.))
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .child(crate::i18n::tr(lang, "Memory", "Memoria")),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(5.))
+                                            .border_1()
+                                            .border_color(card_border)
+                                            .text_size(px(10.))
+                                            .text_color(muted)
+                                            .child(crate::i18n::tr(lang, "Local only", "Solo tú")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("hub-toggle-memory")
+                                    .cursor_pointer()
+                                    .text_size(px(11.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .hover(|s| s.opacity(0.75))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.project_hub_memory_expanded = !this.project_hub_memory_expanded;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.project_hub_memory_expanded {
+                                        crate::i18n::tr(lang, "Hide", "Ocultar")
+                                    } else {
+                                        crate::i18n::tr(lang, "View memory", "Ver memoria")
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted)
+                            .child(if total_memory_items == 0 {
+                                crate::i18n::tr(
+                                    lang,
+                                    "Project memory will show here after a few chats or notes.",
+                                    "La memoria del proyecto aparecerá aquí tras algunos chats o notas.",
+                                )
+                                .to_string()
+                            } else {
+                                format!(
+                                    "{} {} · {} {}",
+                                    project_memories.len(),
+                                    crate::i18n::tr(lang, "memories", "memorias"),
+                                    learned_rules.len(),
+                                    crate::i18n::tr(lang, "rules", "reglas")
+                                )
+                            }),
+                    )
+                    .when(self.project_hub_memory_expanded, |col| {
+                        col.child(
+                            v_flex()
+                                .mt_1()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .child(Input::new(&self.project_hub_memory_input).small()),
+                                        )
+                                        .child(
+                                            Button::new("hub-add-memory-btn")
+                                                .small()
+                                                .ghost()
+                                                .icon(LucideIconName::Plus)
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Save memory",
+                                                    "Guardar en memoria",
+                                                ))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.submit_project_hub_memory(window, cx);
+                                                })),
+                                        ),
+                                )
+                                .children(project_memories.into_iter().enumerate().map(|(ix, mem)| {
+                                    let mem_id = mem.id;
+                                    h_flex()
+                                        .id(("hub-mem-row", ix))
+                                        .p_2()
+                                        .rounded(px(8.))
+                                        .bg(row_hover)
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(px(2.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.5))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .truncate()
+                                                        .child(mem.title),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(muted)
+                                                        .child(mem.content),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(("hub-mem-del", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::Close)
+                                                .tooltip(crate::i18n::tr(lang, "Forget", "Olvidar"))
+                                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                                    let _ = memory_db::forget(mem_id);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                }))
+                                .children(learned_rules.into_iter().enumerate().map(|(ix, rule)| {
+                                    h_flex()
+                                        .id(("hub-rule-row", ix))
+                                        .p_2()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(card_border)
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Icon::new(LucideIconName::ShieldCheck)
+                                                .size(px(12.))
+                                                .text_color(ok_col),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(11.))
+                                                .text_color(fg)
+                                                .child(rule),
+                                        )
+                                })),
+                        )
+                    }),
+            )
+            // Card 3: Context (Local + Cloud storage)
+            .child(
+                v_flex()
+                    .p_3p5()
+                    .gap_2p5()
+                    .rounded(px(14.))
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(card_border)
+                    // Header row
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(crate::i18n::tr(lang, "Context", "Contexto")),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        Button::new("hub-ctx-search-toggle")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::Search)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Search local & cloud files",
+                                                "Buscar archivos locales o cloud",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.project_hub_context_search_open =
+                                                    !this.project_hub_context_search_open;
+                                                if this.project_hub_context_search_open {
+                                                    this.project_hub_context_search
+                                                        .update(cx, |i, cx| i.focus(window, cx));
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-ctx-refresh")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::RefreshCw)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Refresh files",
+                                                "Actualizar archivos",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.refresh_project_hub_files(&dir_for_refresh);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-ctx-open-local")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::FolderOpen)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Open local folder",
+                                                "Abrir carpeta local",
+                                            ))
+                                            .on_click(cx.listener(move |_, _, _, _| {
+                                                open_path_in_system(&dir_for_open_folder);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hub-ctx-add-cloud")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(LucideIconName::Plus)
+                                            .tooltip(crate::i18n::tr(
+                                                lang,
+                                                "Link cloud resource (Drive, iCloud, Notion, GitHub…)",
+                                                "Vincular recurso cloud (Drive, iCloud, Notion, GitHub…)",
+                                            ))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.project_hub_adding_cloud_link =
+                                                    !this.project_hub_adding_cloud_link;
+                                                if this.project_hub_adding_cloud_link {
+                                                    this.project_hub_cloud_url_input
+                                                        .update(cx, |i, cx| i.focus(window, cx));
+                                                }
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    // Filter pills: All / Local / Cloud
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(tab_pill("hub-src-all", crate::i18n::tr(lang, "All", "Todo"), source_tab == 0, 0, cx))
+                            .child(tab_pill("hub-src-local", "Local", source_tab == 1, 1, cx))
+                            .child(tab_pill("hub-src-cloud", "Cloud", source_tab == 2, 2, cx)),
+                    )
+                    // Capacity progress bar
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(4.))
+                                    .rounded_full()
+                                    .bg(card_border)
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(capacity_pct / 100.0))
+                                            .rounded_full()
+                                            .bg(accent_blue),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .child(format!(
+                                        "{} local ({}) · {} cloud",
+                                        cached_files.len(),
+                                        format_human_bytes(total_local_bytes),
+                                        cfg.cloud_links.len()
+                                    )),
+                            ),
+                    )
+                    // Optional search bar
+                    .when(self.project_hub_context_search_open, |col| {
+                        col.child(Input::new(&self.project_hub_context_search).small())
+                    })
+                    // Optional Add Cloud Link form
+                    .when(self.project_hub_adding_cloud_link, |col| {
+                        col.child(
+                            v_flex()
+                                .p_2p5()
+                                .gap_2()
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_color(primary.opacity(0.45))
+                                .child(Input::new(&self.project_hub_cloud_label_input).small())
+                                .child(Input::new(&self.project_hub_cloud_url_input).small())
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("hub-cloud-cancel")
+                                                .xsmall()
+                                                .ghost()
+                                                .label(crate::i18n::tr(lang, "Cancel", "Cancelar"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.project_hub_adding_cloud_link = false;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("hub-cloud-save")
+                                                .xsmall()
+                                                .primary()
+                                                .label(crate::i18n::tr(lang, "Add", "Añadir"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.submit_project_hub_cloud_link(window, cx);
+                                                })),
+                                        ),
+                                ),
+                        )
+                    })
+                    // Cloud status & links
+                    .when(show_cloud, |col| {
+                        let cloud_connected = self.cloud_session.as_ref().map(|s| s.email.clone());
+                        let dir_for_rm = dir.clone();
+                        col.child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(
+                                    h_flex()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(card_border)
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.5))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .child("Cockpit Cloud"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(if cloud_connected.is_some() {
+                                                            ok_col
+                                                        } else {
+                                                            muted
+                                                        })
+                                                        .truncate()
+                                                        .child(
+                                                            cloud_connected.unwrap_or_else(|| {
+                                                                crate::i18n::tr(
+                                                                    lang,
+                                                                    "Not connected · Local sync",
+                                                                    "Sin conectar · Solo local",
+                                                                )
+                                                                .to_string()
+                                                            }),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("hub-open-cloud-profile")
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::ExternalLink)
+                                                .tooltip(crate::i18n::tr(
+                                                    lang,
+                                                    "Manage Cockpit Cloud",
+                                                    "Gestionar Cockpit Cloud",
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.profile_section = ProfileSection::SessionDevices;
+                                                    this.active_modal = Some(ActiveModal::Profile);
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .children(filtered_links.into_iter().map(|(link_ix, link)| {
+                                    let url_open = link.url.clone();
+                                    let url_rm = link.url.clone();
+                                    let d_rm = dir_for_rm.clone();
+                                    h_flex()
+                                        .id(("hub-cloud-link", link_ix))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(px(8.))
+                                        .bg(row_hover)
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .id(("hub-cloud-open", link_ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    if url_open.starts_with("http://")
+                                                        || url_open.starts_with("https://")
+                                                    {
+                                                        this.open_url_in_native_browser(
+                                                            url_open.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    } else {
+                                                        open_path_in_system(Path::new(&url_open));
+                                                    }
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.))
+                                                        .rounded(px(5.))
+                                                        .bg(accent_blue.opacity(0.15))
+                                                        .text_size(px(9.5))
+                                                        .text_color(accent_blue)
+                                                        .child(link.provider.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_size(px(11.5))
+                                                        .text_color(fg)
+                                                        .truncate()
+                                                        .child(link.label.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(("hub-cloud-del", link_ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(LucideIconName::Close)
+                                                .tooltip(crate::i18n::tr(lang, "Remove", "Quitar"))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let d = d_rm.clone();
+                                                    let target = url_rm.clone();
+                                                    this.update_hub_project_config(&d, cx, |c| {
+                                                        c.cloud_links.retain(|l| l.url != target);
+                                                    });
+                                                })),
+                                        )
+                                })),
+                        )
+                    })
+                    // Local files 2-column thumbnail/folder grid
+                    .when(show_local, |col| {
+                        if filtered_files.is_empty() {
+                            col.child(
+                                div()
+                                    .py_3()
+                                    .text_size(px(11.5))
+                                    .text_color(muted)
+                                    .child(crate::i18n::tr(
+                                        lang,
+                                        "No local files found in this folder.",
+                                        "No se encontraron archivos locales en esta carpeta.",
+                                    )),
+                            )
+                        } else {
+                            let pairs: Vec<Vec<&ProjectFileItem>> = filtered_files
+                                .chunks(2)
+                                .take(12)
+                                .map(|chunk| chunk.to_vec())
+                                .collect();
+                            col.child(
+                                v_flex()
+                                    .gap_2()
+                                    .children(pairs.into_iter().enumerate().map(|(row_ix, pair)| {
+                                        let is_single = pair.len() == 1;
+                                        h_flex()
+                                            .gap_2()
+                                            .items_stretch()
+                                            .children(pair.into_iter().enumerate().map(|(col_ix, item)| {
+                                                let item_id = row_ix * 2 + col_ix;
+                                                let p_open = item.path.clone();
+                                                let name = item.name.clone();
+                                                if item.is_image {
+                                                    div()
+                                                        .id(("hub-file-card", item_id))
+                                                        .relative()
+                                                        .flex_1()
+                                                        .h(px(88.))
+                                                        .rounded(px(10.))
+                                                        .overflow_hidden()
+                                                        .border_1()
+                                                        .border_color(card_border)
+                                                        .cursor_pointer()
+                                                        .hover(|s| s.opacity(0.9))
+                                                        .on_click(cx.listener(move |_, _, _, _| {
+                                                            open_path_in_system(&p_open);
+                                                        }))
+                                                        .child(
+                                                            gpui::img(item.path.clone())
+                                                                .size_full()
+                                                                .object_fit(gpui::ObjectFit::Cover),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .absolute()
+                                                                .left_0()
+                                                                .right_0()
+                                                                .bottom_0()
+                                                                .px_1p5()
+                                                                .py(px(2.))
+                                                                .bg(rgba(0x00000099))
+                                                                .text_size(px(9.5))
+                                                                .text_color(gpui::white())
+                                                                .truncate()
+                                                                .child(name),
+                                                        )
+                                                        .into_any_element()
+                                                } else if item.is_dir {
+                                                    let sub_lbl = format!(
+                                                        "{} {}",
+                                                        item.child_count,
+                                                        if item.child_count == 1 { "item" } else { "items" }
+                                                    );
+                                                    v_flex()
+                                                        .id(("hub-file-card", item_id))
+                                                        .flex_1()
+                                                        .h(px(88.))
+                                                        .p_2p5()
+                                                        .rounded(px(10.))
+                                                        .bg(row_hover)
+                                                        .border_1()
+                                                        .border_color(card_border)
+                                                        .justify_between()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.border_color(primary.opacity(0.5)))
+                                                        .on_click(cx.listener(move |_, _, _, _| {
+                                                            open_path_in_system(&p_open);
+                                                        }))
+                                                        .child(
+                                                            v_flex()
+                                                                .gap(px(2.))
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(12.))
+                                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                                        .text_color(fg)
+                                                                        .truncate()
+                                                                        .child(name),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(10.5))
+                                                                        .text_color(muted)
+                                                                        .child(sub_lbl),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            Icon::new(LucideIconName::Folder)
+                                                                .size(px(14.))
+                                                                .text_color(muted),
+                                                        )
+                                                        .into_any_element()
+                                                } else {
+                                                    let ext_lbl = if item.ext.is_empty() {
+                                                        "FILE".to_string()
+                                                    } else {
+                                                        item.ext.to_ascii_uppercase()
+                                                    };
+                                                    let size_lbl = format_human_bytes(item.size_bytes);
+                                                    v_flex()
+                                                        .id(("hub-file-card", item_id))
+                                                        .flex_1()
+                                                        .h(px(88.))
+                                                        .p_2p5()
+                                                        .rounded(px(10.))
+                                                        .bg(row_hover)
+                                                        .border_1()
+                                                        .border_color(card_border)
+                                                        .justify_between()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.border_color(primary.opacity(0.5)))
+                                                        .on_click(cx.listener(move |_, _, _, _| {
+                                                            open_path_in_system(&p_open);
+                                                        }))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(11.5))
+                                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                                .text_color(fg)
+                                                                .truncate()
+                                                                .child(name),
+                                                        )
+                                                        .child(
+                                                            h_flex()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .child(
+                                                                    h_flex()
+                                                                        .items_center()
+                                                                        .gap_1()
+                                                                        .child(
+                                                                            Icon::new(LucideIconName::FileText)
+                                                                                .size(px(12.))
+                                                                                .text_color(muted),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(9.5))
+                                                                                .text_color(muted)
+                                                                                .child(ext_lbl),
+                                                                        ),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(9.5))
+                                                                        .text_color(muted)
+                                                                        .child(size_lbl),
+                                                                ),
+                                                        )
+                                                        .into_any_element()
+                                                }
+                                            }))
+                                            .when(is_single, |r| {
+                                                r.child(div().flex_1())
+                                            })
+                                    })),
+                            )
+                        }
+                    }),
+            );
+
+        // ---- ROOT CONTAINER ----
+        div()
+            .id("project-hub-scroll")
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .overflow_x_hidden()
+            .when(cx.theme().background.alpha >= 0.999, |d| {
+                d.bg(cx.theme().background)
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(1160.))
+                    .mx_auto()
+                    .pt(px(48.))
+                    .pb(px(56.))
+                    .px_6()
+                    .gap_5()
+                    // Breadcrumb row: Projects / <Name> + Back to chat
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .pb_2()
+                            .border_b_1()
+                            .border_color(card_border)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(12.))
+                                    .child(
+                                        div()
+                                            .id("hub-crumb-projects")
+                                            .cursor_pointer()
+                                            .text_color(muted)
+                                            .hover(|s| s.text_color(fg))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_projects_modal(
+                                                    Some(dir_for_projects_crumb.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(crate::i18n::tr(lang, "Projects", "Proyectos")),
+                                    )
+                                    .child(div().text_color(gpui::Hsla { alpha: 0.45, ..muted }).child("/"))
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .child(project_name),
+                                    ),
+                            )
+                            .when(has_active_chat, |row| {
+                                row.child(
+                                    Button::new("hub-back-to-chat")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::ChevronLeft)
+                                        .label(crate::i18n::tr(lang, "Back to chat", "Volver al chat"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.project_hub_dir = None;
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    // Main responsive 2-column body
+                    .child(if is_wide {
+                        h_flex()
+                            .w_full()
+                            .items_start()
+                            .gap_6()
+                            .child(left_column)
+                            .child(right_column)
+                            .into_any_element()
+                    } else {
+                        v_flex()
+                            .w_full()
+                            .gap_5()
+                            .child(left_column)
+                            .child(right_column)
+                            .into_any_element()
+                    }),
+            )
+    }
+}

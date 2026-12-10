@@ -13,12 +13,17 @@ impl AgentCockpitApp {
     ) -> gpui::AnyElement {
         let muted = cx.theme().muted_foreground;
         let thread = self.active_thread_ref();
-        let cur_proj = self.current_project();
-        let project_name = if is_general_chat_dir(&cur_proj) {
+        let cur_proj = self
+            .project_hub_dir
+            .clone()
+            .unwrap_or_else(|| self.current_project());
+        let is_real_proj = !is_general_chat_dir(&cur_proj);
+        let project_name = if !is_real_proj {
             "Sin proyecto".to_string()
         } else {
             short_file_label(&cur_proj.to_string_lossy())
         };
+        let hub_active = self.project_hub_dir.is_some();
         let view = cx.entity().clone();
         let active_wt = thread.and_then(|t| t.worktree.as_ref()).cloned();
         let media_count = thread.map(|t| t.cached_images.len()).unwrap_or(0);
@@ -158,16 +163,48 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .text_size(px(11.5))
                                 .when(!self.simple_mode, |row| {
+                                    let cur_proj_click = cur_proj.clone();
+                                    let hover_bg = crate::theme::current_palette().row_hover;
                                     row.child(
                                         div()
+                                            .id("header-project-hub-btn")
                                             .flex_shrink_0()
-                                            .max_w(px(115.))
+                                            .max_w(px(130.))
+                                            .px_1p5()
+                                            .py(px(2.))
+                                            .rounded(px(5.))
                                             .truncate()
-                                            .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                            .text_color(if hub_active {
+                                                cx.theme().foreground
+                                            } else {
+                                                gpui::Hsla { alpha: 0.78, ..muted }
+                                            })
+                                            .when(is_real_proj, |d| {
+                                                d.cursor_pointer()
+                                                    .hover(move |s| s.bg(hover_bg))
+                                                    .tooltip(|w, cx| {
+                                                        make_wrapped_tooltip(
+                                                            "Abrir menú interno del proyecto".to_string(),
+                                                            w,
+                                                            cx,
+                                                        )
+                                                    })
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                    })
+                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                        if this.project_hub_dir.as_ref() == Some(&cur_proj_click) {
+                                                            this.project_hub_dir = None;
+                                                            cx.notify();
+                                                        } else {
+                                                            this.open_project_hub(cur_proj_click.clone(), window, cx);
+                                                        }
+                                                    }))
+                                            })
                                             .child(project_name),
                                     )
                                 })
-                                .when_some(active_chat_title, |row, title| {
+                                .when_some(if hub_active { None } else { active_chat_title }, |row, title| {
                                     row.when(!self.simple_mode, |r| {
                                         r.child(
                                             div()

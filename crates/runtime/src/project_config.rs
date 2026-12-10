@@ -13,11 +13,55 @@ use crate::bridges::normalize_bridge_id;
 use crate::workspace_state::atomic_write_bytes;
 
 const MAX_VERIFY_CMD_CHARS: usize = 300;
-const MAX_CUSTOM_INSTRUCTIONS_CHARS: usize = 1_200;
+const MAX_CUSTOM_INSTRUCTIONS_CHARS: usize = 4_000;
+const MAX_DESCRIPTION_CHARS: usize = 2_000;
 const MAX_BRIDGES: usize = 24;
+const MAX_CLOUD_LINKS: usize = 32;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectCloudLink {
+    pub label: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+}
+
+impl ProjectCloudLink {
+    pub fn inferred_provider(url: &str) -> &'static str {
+        let lower = url.to_ascii_lowercase();
+        if lower.contains("drive.google.com") || lower.contains("docs.google.com") {
+            "Google Drive"
+        } else if lower.contains("icloud.com") {
+            "iCloud"
+        } else if lower.contains("github.com") {
+            "GitHub"
+        } else if lower.contains("notion.so") || lower.contains("notion.site") {
+            "Notion"
+        } else if lower.contains("figma.com") {
+            "Figma"
+        } else if lower.contains("dropbox.com") {
+            "Dropbox"
+        } else if lower.contains("onedrive.live.com") || lower.contains("sharepoint.com") {
+            "OneDrive"
+        } else if lower.contains("canva.com") {
+            "Canva"
+        } else {
+            "Cloud"
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfig {
+    /// Descripción visible en el menú interno del proyecto (categoría, tono, objetivos, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Marca el proyecto como fijado/destacado en su menú interno.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Enlaces/recursos en la nube vinculados al proyecto (Google Drive, iCloud, Notion, GitHub, etc.).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloud_links: Vec<ProjectCloudLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,7 +87,10 @@ pub struct ProjectConfig {
 
 impl ProjectConfig {
     pub fn is_empty(&self) -> bool {
-        self.default_model.is_none()
+        self.description.is_none()
+            && !self.pinned
+            && self.cloud_links.is_empty()
+            && self.default_model.is_none()
             && self.default_effort.is_none()
             && self.permission_profile.is_none()
             && self.caveman_mode.is_none()
@@ -54,6 +101,41 @@ impl ProjectConfig {
     }
 
     pub fn sanitize(&mut self) {
+        self.description = self
+            .description
+            .take()
+            .map(|s| {
+                s.trim()
+                    .chars()
+                    .take(MAX_DESCRIPTION_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty());
+        let mut clean_links = Vec::new();
+        for mut link in std::mem::take(&mut self.cloud_links) {
+            link.url = link.url.trim().chars().take(500).collect();
+            if link.url.is_empty() {
+                continue;
+            }
+            link.label = link.label.trim().chars().take(120).collect();
+            if link.label.is_empty() {
+                link.label = link.url.clone();
+            }
+            link.provider = link.provider.trim().chars().take(40).collect();
+            if link.provider.is_empty() {
+                link.provider = ProjectCloudLink::inferred_provider(&link.url).to_string();
+            }
+            if !clean_links
+                .iter()
+                .any(|existing: &ProjectCloudLink| existing.url.eq_ignore_ascii_case(&link.url))
+            {
+                clean_links.push(link);
+                if clean_links.len() >= MAX_CLOUD_LINKS {
+                    break;
+                }
+            }
+        }
+        self.cloud_links = clean_links;
         self.default_model = self
             .default_model
             .take()
@@ -149,6 +231,11 @@ pub fn save_project_config(working_dir: &Path, cfg: &ProjectConfig) -> Result<()
 /// instrucciones personalizadas o comando de verificación configurado.
 pub fn format_project_harness_block(cfg: &ProjectConfig) -> Option<String> {
     let mut parts = Vec::new();
+    if let Some(desc) = cfg.description.as_deref()
+        && !desc.trim().is_empty()
+    {
+        parts.push(format!("Description: {}", desc.trim()));
+    }
     if let Some(instr) = cfg.custom_instructions.as_deref()
         && !instr.trim().is_empty()
     {
@@ -247,6 +334,13 @@ mod tests {
         assert!(load_project_config(&dir).is_empty());
 
         let cfg = ProjectConfig {
+            description: Some("  Asian fusion brand hub  ".into()),
+            pinned: true,
+            cloud_links: vec![ProjectCloudLink {
+                label: "Assets Drive".into(),
+                url: "https://drive.google.com/drive/folders/abc".into(),
+                provider: String::new(),
+            }],
             default_model: Some("  gpt-6.2-sol ".into()),
             default_effort: Some("alto".into()),
             permission_profile: Some("turbo".into()),
@@ -258,6 +352,10 @@ mod tests {
         };
         save_project_config(&dir, &cfg).unwrap();
         let loaded = load_project_config(&dir);
+        assert_eq!(loaded.description.as_deref(), Some("Asian fusion brand hub"));
+        assert!(loaded.pinned);
+        assert_eq!(loaded.cloud_links.len(), 1);
+        assert_eq!(loaded.cloud_links[0].provider, "Google Drive");
         assert_eq!(loaded.default_model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(loaded.default_effort.as_deref(), Some("high"));
         assert_eq!(loaded.permission_profile.as_deref(), Some("full_access"));

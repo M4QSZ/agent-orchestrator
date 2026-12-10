@@ -741,6 +741,7 @@ impl AgentCockpitApp {
         };
         let f_more = folder.clone();
         let f_toggle = folder.clone();
+        let f_hub = folder.clone();
         let f_new = folder.clone();
         let f_close = folder.clone();
         let f_drop = folder.clone();
@@ -953,6 +954,21 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
+                            .child(
+                                Button::new(("folder-open-hub", f_ix))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::SlidersHorizontal)
+                                    .tooltip(crate::i18n::tr(
+                                        lang,
+                                        "Project hub (files, cloud, memory, instructions)",
+                                        "Menú del proyecto (archivos, cloud, memoria, instrucciones)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_project_hub(f_hub.clone(), window, cx);
+                                    })),
+                            )
                             .child(
                                 Button::new(("folder-new-chat", f_ix))
                                     .xsmall()

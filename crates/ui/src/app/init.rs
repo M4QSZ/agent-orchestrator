@@ -55,6 +55,77 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let project_hub_desc_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Describe el proyecto: categoría, tono, objetivos, pilares…")
+        });
+        let project_hub_instr_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Añade instrucciones para adaptar las respuestas en este proyecto…")
+        });
+        let project_hub_prompt_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("¿Cómo puedo ayudarte hoy en este proyecto?")
+        });
+        let _project_hub_prompt_sub = cx.subscribe_in(
+            &project_hub_prompt_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_project_hub_prompt(window, cx);
+                }
+            },
+        );
+        let project_hub_chat_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filtrar chats del proyecto…")
+        });
+        let _project_hub_chat_search_sub = cx.subscribe_in(
+            &project_hub_chat_search,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let project_hub_context_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Buscar archivos locales o enlaces cloud…")
+        });
+        let _project_hub_context_search_sub = cx.subscribe_in(
+            &project_hub_context_search,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let project_hub_memory_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Guardar dato o decisión en memoria del proyecto…")
+        });
+        let _project_hub_memory_sub = cx.subscribe_in(
+            &project_hub_memory_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_project_hub_memory(window, cx);
+                }
+            },
+        );
+        let project_hub_cloud_label_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Nombre (ej. Carpeta Drive, Figma, Notion)")
+        });
+        let project_hub_cloud_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://drive.google.com/…")
+        });
+        let _project_hub_cloud_url_sub = cx.subscribe_in(
+            &project_hub_cloud_url_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_project_hub_cloud_link(window, cx);
+                }
+            },
+        );
         let new_bridge_cmd = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Comando (uvx / npx / exe) o https://.../mcp")
         });
@@ -522,6 +593,28 @@ impl AgentCockpitApp {
             _project_verify_sub,
             project_instr_input,
             _project_instr_sub,
+            project_hub_dir: None,
+            project_hub_desc_expanded: false,
+            project_hub_editing_desc: false,
+            project_hub_desc_input,
+            project_hub_editing_instr: false,
+            project_hub_instr_input,
+            project_hub_prompt_input,
+            _project_hub_prompt_sub,
+            project_hub_chat_search,
+            _project_hub_chat_search_sub,
+            project_hub_context_search,
+            _project_hub_context_search_sub,
+            project_hub_context_search_open: false,
+            project_hub_context_source: 0,
+            project_hub_memory_expanded: false,
+            project_hub_memory_input,
+            _project_hub_memory_sub,
+            project_hub_adding_cloud_link: false,
+            project_hub_cloud_label_input,
+            project_hub_cloud_url_input,
+            _project_hub_cloud_url_sub,
+            project_hub_cached_files: (None, Vec::new()),
             selected_model_ix,
             auto_mode,
             coordinator_mode,

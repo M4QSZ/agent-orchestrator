@@ -236,6 +236,11 @@ impl AgentCockpitApp {
         chat_area_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if let Some(hub_dir) = self.project_hub_dir.clone() {
+            return self
+                .render_project_hub(hub_dir, chat_area_width, cx)
+                .into_any_element();
+        }
         let active = self.active_thread_ref();
         let split_peer = self
             .split_thread
