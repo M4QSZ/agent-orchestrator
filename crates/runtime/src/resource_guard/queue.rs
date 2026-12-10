@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
-use super::metrics::{for_path, limits, persisted_snapshot, start};
+use super::metrics::{for_path, limits, persisted_snapshot, snapshot, start};
 
 /// Trabajo de terminal encolado o ejecutado por el coordinador FIFO de Cockpit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,20 +200,86 @@ pub struct HeavyPermit {
     _lock: std::fs::File,
 }
 
-/// Intenta adquirir el permiso exclusivo `heavy-work.lock` si el equipo tiene recursos disponibles.
-pub fn try_permit(cwd: &Path) -> Option<HeavyPermit> {
-    if for_path(persisted_snapshot(), cwd).blocked(&limits()) {
-        return None;
+/// Motivo por el cual no se pudo adquirir `heavy-work.lock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermitDenied {
+    /// Otro proceso pesado mantiene actualmente `heavy-work.lock`.
+    LockBusy,
+    /// Los recursos del equipo (CPU, RAM o disco) superan los límites o aún no hay muestra válida.
+    ResourcePressure(String),
+    /// Error de E/S al abrir o bloquear `heavy-work.lock`.
+    Io(String),
+}
+
+fn freshest_snapshot() -> super::metrics::Resources {
+    let mem = snapshot();
+    let disk = persisted_snapshot();
+    if mem.sampled_at >= disk.sampled_at {
+        mem
+    } else {
+        disk
     }
-    std::fs::create_dir_all(app_data_dir()).ok()?;
+}
+
+pub(super) fn try_lock_heavy_in(dir: &Path) -> Result<HeavyPermit, PermitDenied> {
+    std::fs::create_dir_all(dir).map_err(|e| PermitDenied::Io(e.to_string()))?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(app_data_dir().join("heavy-work.lock"))
-        .ok()?;
-    file.try_lock().ok()?;
-    Some(HeavyPermit { _lock: file })
+        .open(dir.join("heavy-work.lock"))
+        .map_err(|e| PermitDenied::Io(e.to_string()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(HeavyPermit { _lock: file }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(PermitDenied::LockBusy),
+        Err(std::fs::TryLockError::Error(e)) => Err(PermitDenied::Io(e.to_string())),
+    }
+}
+
+/// Intenta adquirir `heavy-work.lock` devolviendo el motivo exacto si no está disponible.
+pub fn try_permit_detailed(cwd: &Path) -> Result<HeavyPermit, PermitDenied> {
+    let resources = for_path(freshest_snapshot(), cwd);
+    if resources.blocked(&limits()) {
+        return Err(PermitDenied::ResourcePressure(resources.label()));
+    }
+    try_lock_heavy_in(&app_data_dir())
+}
+
+/// Intenta adquirir el permiso exclusivo `heavy-work.lock` si el equipo tiene recursos disponibles.
+pub fn try_permit(cwd: &Path) -> Option<HeavyPermit> {
+    try_permit_detailed(cwd).ok()
+}
+
+/// Espera hasta `max_wait` (sondeando cada `poll_interval`) a que `heavy-work.lock` y los recursos queden libres.
+pub(super) fn wait_permit_with<F>(
+    max_wait: std::time::Duration,
+    poll_interval: std::time::Duration,
+    mut attempt: F,
+) -> Result<HeavyPermit, PermitDenied>
+where
+    F: FnMut() -> Result<HeavyPermit, PermitDenied>,
+{
+    let deadline = std::time::Instant::now() + max_wait;
+    loop {
+        match attempt() {
+            Ok(permit) => return Ok(permit),
+            Err(err @ PermitDenied::Io(_)) => return Err(err),
+            Err(err) => {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Err(err);
+                }
+                std::thread::sleep(poll_interval.min(deadline - now));
+            }
+        }
+    }
+}
+
+/// Espera hasta `max_wait` a que `heavy-work.lock` y los recursos del sistema permitan ejecutar un trabajo pesado.
+pub fn wait_permit(cwd: &Path, max_wait: std::time::Duration) -> Result<HeavyPermit, PermitDenied> {
+    wait_permit_with(max_wait, std::time::Duration::from_millis(500), || {
+        try_permit_detailed(cwd)
+    })
 }
 
 fn drain(mut pipe: impl Read, path: PathBuf) {

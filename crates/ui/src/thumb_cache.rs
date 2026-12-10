@@ -7,18 +7,16 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::UNIX_EPOCH;
 
 use gpui::{ImageCacheError, Img, RenderImage};
 
-const MAX_CACHE_ENTRIES: usize = 24;
-const MAX_CACHE_BYTES: usize = 6 * 1024 * 1024; // 6 MB hard pixel budget
+const MAX_CACHE_ENTRIES: usize = 96;
+const MAX_CACHE_BYTES: usize = 24 * 1024 * 1024; // 24 MB pixel budget (prevents gallery thrashing on Retina)
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ThumbKey {
     path: PathBuf,
     max_dim: u32,
-    mtime_secs: u64,
 }
 
 struct CachedThumb {
@@ -77,20 +75,13 @@ static THUMB_STORE: LazyLock<Mutex<ThumbStore>> = LazyLock::new(|| Mutex::new(Th
 fn quantize_max_dim(px_target: u32) -> u32 {
     if px_target <= 96 {
         96
-    } else if px_target <= 360 {
+    } else if px_target <= 256 {
+        256
+    } else if px_target <= 384 {
         360
     } else {
         720
     }
-}
-
-fn file_mtime_secs(path: &Path) -> u64 {
-    std::fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn decode_downscaled_bgra(path: &Path, max_dim: u32) -> Result<(Arc<RenderImage>, usize), String> {
@@ -159,7 +150,6 @@ pub(crate) fn thumbnail_img(path: PathBuf, logical_max_px: f32) -> Img {
         let key = ThumbKey {
             path: path.clone(),
             max_dim,
-            mtime_secs: file_mtime_secs(&path),
         };
 
         let should_spawn = {
@@ -227,7 +217,6 @@ mod tests {
             let k = ThumbKey {
                 path: PathBuf::from(format!("img_{i}.png")),
                 max_dim: 96,
-                mtime_secs: 1,
             };
             store.insert(k, rendered.clone(), 4096);
         }

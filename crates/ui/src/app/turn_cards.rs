@@ -280,6 +280,29 @@ impl AgentCockpitApp {
                             .text_color(fg)
                             .child(crate::i18n::t("✓ Build OK", "✓ Compila OK")),
                     ),
+                    Some(TurnCheckState::Busy(reason)) => {
+                        let tip = clip_chars(&reason, 240);
+                        let retry_cwd = check_cwd.clone();
+                        let retry_files = verifiable_files.clone();
+                        bar.child(
+                            Button::new(("retry-verify-turn", turn_id))
+                                .xsmall()
+                                .outline()
+                                .label(crate::i18n::t(
+                                    "↻ Busy · Retry verify",
+                                    "↻ Ocupado · Reintentar",
+                                ))
+                                .tooltip(tip)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_turn_verification(
+                                        turn_id,
+                                        retry_cwd.clone(),
+                                        retry_files.clone(),
+                                        cx,
+                                    );
+                                })),
+                        )
+                    }
                     Some(TurnCheckState::Failed(err)) => {
                         let tip = clip_chars(&err, 240);
                         let fix_prompt = format!(

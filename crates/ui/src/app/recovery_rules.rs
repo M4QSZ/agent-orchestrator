@@ -610,6 +610,7 @@ impl AgentCockpitApp {
         self.bug_copied = false;
         self.bug_copied_id = None;
         self.unseen_bug_count = 0;
+        self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::BugReport);
         cx.notify();
     }

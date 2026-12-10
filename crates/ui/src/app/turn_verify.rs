@@ -330,13 +330,32 @@ impl AgentCockpitApp {
                     };
 
                     let _permit = if needs_heavy_lock {
-                        match orchestrator_runtime::resource_guard::try_permit(&run_cwd) {
-                            Some(p) => Some(p),
-                            None => {
+                        match orchestrator_runtime::resource_guard::wait_permit(
+                            &run_cwd,
+                            std::time::Duration::from_secs(45),
+                        ) {
+                            Ok(p) => Some(p),
+                            Err(orchestrator_runtime::resource_guard::PermitDenied::LockBusy) => {
                                 return (
-                                    TurnCheckState::Failed(
-                                        "Otro proceso pesado activo (heavy-work.lock); reintenta en unos segundos.".into(),
+                                    TurnCheckState::Busy(
+                                        "Otro proceso pesado sigue activo (heavy-work.lock); pulsa para reintentar.".into(),
                                     ),
+                                    false,
+                                );
+                            }
+                            Err(orchestrator_runtime::resource_guard::PermitDenied::ResourcePressure(label)) => {
+                                return (
+                                    TurnCheckState::Busy(format!(
+                                        "Recursos del equipo al límite ({label}); pulsa para reintentar."
+                                    )),
+                                    false,
+                                );
+                            }
+                            Err(orchestrator_runtime::resource_guard::PermitDenied::Io(e)) => {
+                                return (
+                                    TurnCheckState::Busy(format!(
+                                        "No se pudo adquirir heavy-work.lock ({e}); pulsa para reintentar."
+                                    )),
                                     false,
                                 );
                             }

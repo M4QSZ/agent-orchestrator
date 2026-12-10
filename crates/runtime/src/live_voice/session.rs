@@ -54,13 +54,9 @@ pub fn start_session(
     ctx: LiveVoiceContext,
 ) -> Result<LiveVoiceHandle, String> {
     let byok_key = resolve_api_key(&cfg).ok().map(|(k, _)| k);
-    let managed_lic = if byok_key.is_none() {
-        let lic = crate::license::load_license();
-        if lic.can_use_managed_voice() {
-            Some(lic)
-        } else {
-            None
-        }
+    let lic = crate::license::load_license();
+    let managed_lic = if lic.can_use_managed_voice() {
+        Some(lic)
     } else {
         None
     };
@@ -101,8 +97,8 @@ async fn run_session_loop(
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Connecting));
-    let (mut auth, mut managed_session_info) = if let Some(key) = byok_key {
-        (LiveVoiceAuth::ApiKey(key), None)
+    let (mut auth, mut managed_session_info, mut fallback_managed_lic) = if let Some(key) = byok_key {
+        (LiveVoiceAuth::ApiKey(key), None, managed_lic)
     } else if let Some(lic) = managed_lic {
         match crate::license::request_managed_voice_token(&lic) {
             Ok(grant) => {
@@ -117,6 +113,7 @@ async fn run_session_loop(
                         session_id: grant.session_id,
                     },
                     Some((lic, sid, std::time::Instant::now())),
+                    None,
                 )
             }
             Err(err) => {
@@ -206,6 +203,40 @@ async fn run_session_loop(
                 tokio::time::sleep(Duration::from_millis(450)).await;
             }
             ConnOutcome::Fatal(err) => {
+                if matches!(auth, LiveVoiceAuth::ApiKey(_))
+                    && let Some(lic) = fallback_managed_lic.take()
+                {
+                    let _ = ev_tx.send(LiveVoiceEvent::Notice(
+                        "Clave BYOK falló — cambiando a Voz en Vivo gestionada de Cockpit…".into(),
+                    ));
+                    let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Connecting));
+                    match crate::license::request_managed_voice_token(&lic) {
+                        Ok(grant) => {
+                            if !grant.model.trim().is_empty() {
+                                cfg.model = grant.model.clone();
+                            }
+                            let sid = grant.session_id.clone();
+                            auth = LiveVoiceAuth::EphemeralToken {
+                                token: grant.auth_token,
+                                ws_endpoint: grant.ws_endpoint,
+                                session_id: grant.session_id,
+                            };
+                            managed_session_info = Some((lic, sid, std::time::Instant::now()));
+                            resumption_handle = None;
+                            continue;
+                        }
+                        Err(managed_err) => {
+                            let combined = format!(
+                                "{} (fallback gestionado también falló: {managed_err})",
+                                redact_api_key(&err, auth.secret())
+                            );
+                            let _ = ev_tx.send(LiveVoiceEvent::Error(combined));
+                            let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+                            audio.clear_playback();
+                            return;
+                        }
+                    }
+                }
                 let _ = ev_tx.send(LiveVoiceEvent::Error(redact_api_key(&err, auth.secret())));
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
                 if let Some((lic, sid, started)) = managed_session_info.take() {
@@ -326,7 +357,7 @@ async fn run_single_ws(
                     Some(Ok(Message::Binary(bin))) => String::from_utf8_lossy(&bin).to_string(),
                     Some(Ok(Message::Ping(p))) => { let _ = ws_tx.send(Message::Pong(p)).await; continue; }
                     Some(Ok(Message::Close(f))) => {
-                        let r = f.map(|x| x.reason.to_string()).unwrap_or_else(|| "cierre del servidor".into());
+                        let r = format_ws_close_frame(f.as_ref());
                         return if resumption_handle.is_some() { ConnOutcome::Reconnect(r) } else { ConnOutcome::Fatal(format!("Sesión cerrada por Gemini Live: {r}")) };
                     }
                     Some(Ok(_)) => continue,
@@ -375,6 +406,23 @@ async fn run_single_ws(
                 }
             }
         }
+    }
+}
+
+pub(super) fn format_ws_close_frame(
+    frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>,
+) -> String {
+    match frame {
+        Some(f) => {
+            let code: u16 = f.code.into();
+            let reason = f.reason.trim();
+            if reason.is_empty() {
+                format!("código {code}")
+            } else {
+                format!("{code}: {reason}")
+            }
+        }
+        None => "cierre del servidor".into(),
     }
 }
 

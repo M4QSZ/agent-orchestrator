@@ -45,7 +45,8 @@ impl AgentCockpitApp {
             .filter(|t| !t.is_trashed())
             .flat_map(|t| t.turns.iter())
             .filter(|tu| !tu.is_user && tu.starred)
-            .count();
+            .count()
+            + self.favorite_images.len();
         let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
         let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
             + self.trashed_projects.len();
@@ -839,14 +840,23 @@ impl AgentCockpitApp {
                                                     matched.push((f_ix, folder.clone()));
                                                 }
                                             }
+                                            matched.sort_by_key(|(_, folder)| {
+                                                std::cmp::Reverse(self.pinned_projects.contains(folder))
+                                            });
                                             section_blocks.push((s_ix, matched));
                                         }
-                                        let unassigned_folders: Vec<(usize, PathBuf)> = project_folders
-                                            .iter()
-                                            .enumerate()
-                                            .filter(|(_, folder)| !assigned_paths.contains(&folder.display().to_string()))
-                                            .map(|(f_ix, folder)| (f_ix, folder.clone()))
-                                            .collect();
+                                        let mut pinned_unassigned: Vec<(usize, PathBuf)> = Vec::new();
+                                        let mut unassigned_folders: Vec<(usize, PathBuf)> = Vec::new();
+                                        for (f_ix, folder) in project_folders.iter().enumerate() {
+                                            if !assigned_paths.contains(&folder.display().to_string()) {
+                                                if self.pinned_projects.contains(folder) {
+                                                    pinned_unassigned.push((f_ix, folder.clone()));
+                                                } else {
+                                                    unassigned_folders.push((f_ix, folder.clone()));
+                                                }
+                                            }
+                                        }
+                                        let pinned_unassigned_len = pinned_unassigned.len();
                                         let unassigned_len = unassigned_folders.len();
                                         let total_sections = self.project_sections.len();
 
@@ -941,6 +951,20 @@ impl AgentCockpitApp {
                                                             ),
                                                     )
                                                 })
+                                                .children(pinned_unassigned.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
+                                                    self.render_sidebar_project_folder(
+                                                        f_ix,
+                                                        folder,
+                                                        None,
+                                                        p_ix,
+                                                        pinned_unassigned_len,
+                                                        can_close_project,
+                                                        is_dark,
+                                                        row_hover_bg,
+                                                        muted,
+                                                        cx,
+                                                    )
+                                                }))
                                                 .children(section_blocks.into_iter().map(|(s_ix, sec_folders)| {
                                                     self.render_sidebar_project_section(
                                                         s_ix,

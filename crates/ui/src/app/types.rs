@@ -208,6 +208,7 @@ pub(in crate::app) struct QueuedPrompt {
 pub(in crate::app) enum TurnCheckState {
     Running,
     Passed,
+    Busy(String),
     Failed(String),
 }
 

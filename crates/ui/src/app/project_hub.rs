@@ -187,6 +187,11 @@ impl AgentCockpitApp {
             self.refresh_workspace_entries(cx);
         }
         let cfg = load_project_config(&dir);
+        if cfg.pinned {
+            self.pinned_projects.insert(dir.clone());
+        } else {
+            self.pinned_projects.remove(&dir);
+        }
         let desc = cfg.description.clone().unwrap_or_default();
         let instr = cfg.custom_instructions.clone().unwrap_or_default();
         self.project_hub_desc_input
@@ -232,6 +237,11 @@ impl AgentCockpitApp {
         f(&mut cfg);
         match save_project_config(dir, &cfg) {
             Ok(()) => {
+                if cfg.pinned {
+                    self.pinned_projects.insert(dir.to_path_buf());
+                } else {
+                    self.pinned_projects.remove(dir);
+                }
                 self.attach_notice = None;
             }
             Err(e) => {
@@ -239,6 +249,12 @@ impl AgentCockpitApp {
             }
         }
         cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_pin_project(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        self.update_hub_project_config(dir, cx, |c| {
+            c.pinned = !c.pinned;
+        });
     }
 
     pub(in crate::app) fn save_project_hub_description(&mut self, cx: &mut Context<Self>) {
@@ -556,7 +572,8 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("hub-pin-project")
                                             .small()
-                                            .ghost()
+                                            .when(is_pinned, |b| b.primary())
+                                            .when(!is_pinned, |b| b.ghost())
                                             .icon(LucideIconName::Pin)
                                             .tooltip(if is_pinned {
                                                 crate::i18n::tr(lang, "Unpin project", "Desfijar proyecto")
@@ -565,9 +582,7 @@ impl AgentCockpitApp {
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 let d = dir_for_pin.clone();
-                                                this.update_hub_project_config(&d, cx, |c| {
-                                                    c.pinned = !c.pinned;
-                                                });
+                                                this.toggle_pin_project(&d, cx);
                                             })),
                                     )
                                     .child(

@@ -354,7 +354,9 @@ impl AgentCockpitApp {
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.active_modal == Some(ActiveModal::Usage) {
                     this.active_modal = None;
+                    this.modal_standalone = false;
                 } else {
+                    this.modal_standalone = true;
                     this.active_modal = Some(ActiveModal::Usage);
                     this.refresh_all_accounts_telemetry(cx);
                     this.refresh_colab_status_async(cx);

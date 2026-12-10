@@ -756,6 +756,19 @@ impl AgentCockpitApp {
             "full_access" => PermissionProfile::FullAutoBypass,
             _ => PermissionProfile::AcceptEdits,
         };
+        let mut initial_pinned_projects: HashSet<PathBuf> = HashSet::new();
+        for p in open_projects
+            .iter()
+            .chain(std::iter::once(&working_dir))
+            .chain(restored_threads.iter().map(|t| &t.working_dir))
+        {
+            if !is_general_chat_dir(p)
+                && !initial_pinned_projects.contains(p)
+                && orchestrator_runtime::project_config::load_project_config(p).pinned
+            {
+                initial_pinned_projects.insert(p.clone());
+            }
+        }
         let mut app = Self {
             orchestrator,
             threads: restored_threads,
@@ -814,6 +827,7 @@ impl AgentCockpitApp {
             media_indexing_threads: HashSet::new(),
             selected_change_file: None,
             chat_timeline_open: true,
+            pinned_projects: initial_pinned_projects,
             open_projects,
             project_sections,
             collapsed_folders,

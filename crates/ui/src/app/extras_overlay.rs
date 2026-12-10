@@ -10,7 +10,10 @@ use super::*;
 pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
     !matches!(
         modal,
-        ActiveModal::QuickSearch | ActiveModal::CommandPalette | ActiveModal::ProjectSettings
+        ActiveModal::QuickSearch
+            | ActiveModal::CommandPalette
+            | ActiveModal::ProjectSettings
+            | ActiveModal::BugReport
     )
 }
 
@@ -578,7 +581,14 @@ impl AgentCockpitApp {
         }
         items.sort_by(|a, b| b.turn_id.cmp(&a.turn_id));
 
-        if items.is_empty() {
+        let fav_images: Vec<PathBuf> = self
+            .favorite_images
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
+
+        if items.is_empty() && fav_images.is_empty() {
             return v_flex()
                 .w_full()
                 .py_10()
@@ -621,15 +631,118 @@ impl AgentCockpitApp {
                         .text_color(muted)
                         .child(crate::i18n::tr(
                             lang,
-                            "Click the star icon on any assistant response to save it here for quick access.",
-                            "Haz clic en la estrella de cualquier respuesta del asistente para guardarla aquí y volver rápido.",
+                            "Click the star icon on any assistant response or image to save it here for quick access.",
+                            "Haz clic en la estrella de cualquier respuesta o imagen para guardarla aquí y volver rápido.",
                         )),
                 );
         }
 
         v_flex()
             .w_full()
-            .gap_2p5()
+            .gap_3()
+            .when(!fav_images.is_empty(), |col| {
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(muted)
+                                .child(format!(
+                                    "★ {} ({})",
+                                    crate::i18n::tr(lang, "Starred images", "Imágenes favoritas"),
+                                    fav_images.len()
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(fav_images.into_iter().enumerate().map(|(ix, img_path)| {
+                                    let open_p = img_path.clone();
+                                    let unfav_p = img_path.clone();
+                                    let fname = img_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("image")
+                                        .to_string();
+                                    v_flex()
+                                        .id(("starred-fav-img", ix))
+                                        .w(px(148.))
+                                        .p_1p5()
+                                        .gap_1()
+                                        .rounded(crate::theme::radius::control())
+                                        .border_1()
+                                        .border_color(pal.hairline)
+                                        .bg(card_bg)
+                                        .child(
+                                            div()
+                                                .id(("starred-fav-img-open", ix))
+                                                .w_full()
+                                                .h(px(84.))
+                                                .rounded(crate::theme::radius::compact())
+                                                .overflow_hidden()
+                                                .cursor_pointer()
+                                                .on_click(move |_, _, _| {
+                                                    open_path_in_system(&open_p);
+                                                })
+                                                .child(
+                                                    crate::thumb_cache::thumbnail_img(img_path, 148.0)
+                                                        .w_full()
+                                                        .h_full()
+                                                        .object_fit(gpui::ObjectFit::Cover),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .w_full()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_size(px(10.5))
+                                                        .text_color(fg)
+                                                        .child(fname),
+                                                )
+                                                .child(
+                                                    Button::new(("starred-fav-img-unstar", ix))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(11.))
+                                                                .text_color(star_gold)
+                                                                .child("★"),
+                                                        )
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.toggle_favorite_image(&unfav_p, cx);
+                                                        })),
+                                                ),
+                                        )
+                                })),
+                        ),
+                )
+            })
+            .when(!items.is_empty(), |col| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(format!(
+                            "★ {} ({})",
+                            crate::i18n::tr(lang, "Starred responses", "Respuestas favoritas"),
+                            items.len()
+                        )),
+                )
+            })
             .children(items.into_iter().map(|item| {
                 let tid = item.thread_id;
                 let turn_ix = item.turn_ix;
@@ -785,14 +898,18 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::Projects));
         assert!(is_menu_hub_modal(ActiveModal::TriageInbox));
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
+        assert!(!is_menu_hub_modal(ActiveModal::BugReport));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
         assert!(!should_show_hub_sidebar(ActiveModal::TodoList, true));
         assert!(!should_show_hub_sidebar(ActiveModal::AssistantBot, true));
         assert!(!should_show_hub_sidebar(ActiveModal::StarredOutputs, true));
         assert!(!should_show_hub_sidebar(ActiveModal::Trash, true));
+        assert!(!should_show_hub_sidebar(ActiveModal::Usage, true));
+        assert!(!should_show_hub_sidebar(ActiveModal::BugReport, false));
         assert!(should_show_hub_sidebar(ActiveModal::TodoList, false));
         assert!(should_show_hub_sidebar(ActiveModal::AssistantBot, false));
+        assert!(should_show_hub_sidebar(ActiveModal::Usage, false));
         assert!(should_show_hub_sidebar(ActiveModal::Profile, false));
         assert!(!should_show_hub_sidebar(ActiveModal::ProjectSettings, false));
         assert_eq!(menu_group_for_modal(ActiveModal::Skills), None);

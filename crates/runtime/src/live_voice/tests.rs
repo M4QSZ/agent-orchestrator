@@ -173,3 +173,29 @@ fn ephemeral_token_ws_url_uses_constrained_endpoint_and_redacts_access_token() {
     assert!(!redacted.contains("eph_secret_999"));
     assert!(redacted.contains("access_token=[REDACTED_KEY]"));
 }
+
+#[test]
+fn format_ws_close_frame_preserves_code_and_reason() {
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+
+    let with_reason = CloseFrame {
+        code: CloseCode::Error,
+        reason: "Your prepayment credits are depleted.".into(),
+    };
+    assert_eq!(
+        super::session::format_ws_close_frame(Some(&with_reason)),
+        "1011: Your prepayment credits are depleted."
+    );
+    let empty_reason = CloseFrame {
+        code: CloseCode::Policy,
+        reason: "".into(),
+    };
+    assert_eq!(
+        super::session::format_ws_close_frame(Some(&empty_reason)),
+        "código 1008"
+    );
+    assert_eq!(
+        super::session::format_ws_close_frame(None),
+        "cierre del servidor"
+    );
+}

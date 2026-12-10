@@ -530,8 +530,10 @@ function renderDownloadPanel() {
   if (installBlock) installBlock.hidden = isMobile;
   if (linkEl) {
     linkEl.hidden = false;
-    linkEl.href = isIos ? state.iosIpa.url : pl.releaseUrl;
-    linkEl.textContent = isIos ? t("iosIpa") : t("downloadBtn")(pl.name);
+    const resolved = state.platformReleases?.[pl.id];
+    linkEl.href = isIos ? state.iosIpa.url : (resolved?.url || pl.releaseUrl);
+    const tagSuffix = !isIos && resolved?.tag ? ` (${resolved.tag})` : "";
+    linkEl.textContent = isIos ? t("iosIpa") : `${t("downloadBtn")(pl.name)}${tagSuffix}`;
   }
   if (iosToggle) {
     iosToggle.hidden = !isIos;
@@ -610,6 +612,19 @@ async function loadIosRelease() {
     if (!Array.isArray(releases) || releases.length === 0) return;
 
     const latestTag = releases[0]?.tag_name || null;
+    state.platformReleases = {};
+    for (const [pid, pl] of Object.entries(PLATFORMS)) {
+      for (const rel of releases) {
+        if (!Array.isArray(rel?.assets)) continue;
+        const match = rel.assets.find((asset) => asset.name === pl.artifact && asset.state === "uploaded");
+        if (match?.browser_download_url) {
+          state.platformReleases[pid] = { url: match.browser_download_url, tag: rel.tag_name };
+          break;
+        }
+      }
+    }
+    renderDownloadPanel();
+
     for (const rel of releases) {
       if (!Array.isArray(rel?.assets)) continue;
       const ipa = rel.assets.find((asset) => asset.name === "Cockpit-iOS.ipa" && asset.state === "uploaded");

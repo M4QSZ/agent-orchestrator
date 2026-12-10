@@ -239,3 +239,27 @@ fn exclusive_bridges_reserved_only_when_explicitly_requested() {
         vec!["blender"]
     );
 }
+
+#[test]
+fn wait_permit_retries_until_heavy_lock_is_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock_dir = dir.path().to_path_buf();
+    let held = super::queue::try_lock_heavy_in(&lock_dir).unwrap();
+    assert!(matches!(
+        super::queue::try_lock_heavy_in(&lock_dir),
+        Err(PermitDenied::LockBusy)
+    ));
+
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        drop(held);
+    });
+
+    let acquired = super::queue::wait_permit_with(
+        std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(20),
+        || super::queue::try_lock_heavy_in(&lock_dir),
+    );
+    releaser.join().unwrap();
+    assert!(acquired.is_ok());
+}

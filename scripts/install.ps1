@@ -21,9 +21,25 @@
         }
         catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
-                throw "No matching asset in the latest release. Build Cockpit from source at https://github.com/$repo#build-from-source"
+                Write-Host "Latest release is still building $asset; checking recent releases..."
+                $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=8" -Headers @{ 'User-Agent' = 'Cockpit-Installer' }
+                $fallbackUrl = $null
+                foreach ($rel in $releases) {
+                    $hit = $rel.assets | Where-Object { $_.name -eq $asset -and $_.state -eq 'uploaded' } | Select-Object -First 1
+                    if ($hit) {
+                        $fallbackUrl = $hit.browser_download_url
+                        Write-Host "Found $asset in $($rel.tag_name)..."
+                        break
+                    }
+                }
+                if (-not $fallbackUrl) {
+                    throw "No matching asset in recent releases. Build Cockpit from source at https://github.com/$repo#build-from-source"
+                }
+                Invoke-WebRequest -Uri $fallbackUrl -UseBasicParsing -OutFile $archive
             }
-            throw
+            else {
+                throw
+            }
         }
 
         Expand-Archive -LiteralPath $archive -DestinationPath $package

@@ -819,11 +819,13 @@ impl AgentCockpitApp {
         let f_more = folder.clone();
         let f_toggle = folder.clone();
         let f_dbl = folder.clone();
+        let f_pin = folder.clone();
         let f_hub = folder.clone();
         let f_new = folder.clone();
         let f_close = folder.clone();
         let f_drop = folder.clone();
         let f_drop_proj = folder.clone();
+        let is_pinned_folder = self.pinned_projects.contains(&folder);
         let _ = (section_id, pos_in_group, group_len);
         let drag_folder_payload = DraggedProjectFolder {
             path: folder.clone(),
@@ -976,6 +978,14 @@ impl AgentCockpitApp {
                                     .truncate()
                                     .child(folder_name),
                             )
+                            .when(is_pinned_folder && !is_folder_hovered, |r| {
+                                r.child(
+                                    Icon::new(LucideIconName::Pin)
+                                        .size(px(11.))
+                                        .flex_shrink_0()
+                                        .text_color(cx.theme().primary),
+                                )
+                            })
                             .when(!is_expanded && any_running && !is_folder_hovered, |r| {
                                 r.child(
                                     div()
@@ -1019,6 +1029,22 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_0p5()
+                            .child(
+                                Button::new(("folder-pin-proj", f_ix))
+                                    .xsmall()
+                                    .when(is_pinned_folder, |b| b.primary())
+                                    .when(!is_pinned_folder, |b| b.ghost())
+                                    .icon(LucideIconName::Pin)
+                                    .tooltip(if is_pinned_folder {
+                                        crate::i18n::tr(lang, "Unpin project", "Desfijar proyecto")
+                                    } else {
+                                        crate::i18n::tr(lang, "Pin project", "Fijar proyecto")
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_pin_project(&f_pin, cx);
+                                    })),
+                            )
                             .child(
                                 Button::new(("folder-open-hub", f_ix))
                                     .xsmall()

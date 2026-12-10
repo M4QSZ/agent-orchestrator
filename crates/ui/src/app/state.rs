@@ -65,6 +65,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) selected_change_file: Option<String>,
     pub(in crate::app) chat_timeline_open: bool,
     pub(in crate::app) open_projects: Vec<PathBuf>,
+    pub(in crate::app) pinned_projects: HashSet<PathBuf>,
     pub(in crate::app) project_sections: Vec<ProjectSection>,
     pub(in crate::app) collapsed_folders: HashSet<PathBuf>,
     pub(in crate::app) new_chat_draft: String,

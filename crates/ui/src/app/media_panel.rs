@@ -527,6 +527,7 @@ impl AgentCockpitApp {
                                             crate::thumb_cache::thumbnail_img(meta.path.clone(), 360.0)
                                                 .w_full()
                                                 .max_h(px(320.))
+                                                .object_fit(gpui::ObjectFit::Contain)
                                                 .rounded(crate::theme::radius::control()),
                                         ),
                                 )
@@ -745,9 +746,10 @@ impl AgentCockpitApp {
                                                     cx.notify();
                                                 }))
                                                 .child(
-                                                    crate::thumb_cache::thumbnail_img(item.path, 160.0)
+                                                    crate::thumb_cache::thumbnail_img(item.path, 124.0)
                                                         .w_full()
                                                         .h(px(74.))
+                                                        .object_fit(gpui::ObjectFit::Cover)
                                                         .rounded(crate::theme::radius::compact()),
                                                 )
                                                 .child(

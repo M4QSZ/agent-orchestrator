@@ -123,13 +123,14 @@ impl AgentCockpitApp {
             + usize::from(vpn_app_on);
 
         let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
-        let starred_count: usize = self
+        let _starred_count: usize = self
             .threads
             .iter()
             .filter(|t| !t.is_trashed())
             .flat_map(|t| t.turns.iter())
             .filter(|tu| !tu.is_user && tu.starred)
-            .count();
+            .count()
+            + self.favorite_images.len();
         let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
             + self.trashed_projects.len();
 
@@ -664,11 +665,12 @@ impl AgentCockpitApp {
                                         "opt-accounts",
                                         Some(ActiveModal::Accounts),
                                         LucideIconName::LogIn,
-                                        crate::i18n::tr(ui_language, "AI Accounts", "Cuentas de IA").into(),
+                                        crate::i18n::tr(ui_language, "Accounts", "Cuentas").into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_acc.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::Accounts);
                                                 this.refresh_all_accounts_telemetry(cx);
                                                 cx.notify();
@@ -679,11 +681,12 @@ impl AgentCockpitApp {
                                         "opt-usage",
                                         Some(ActiveModal::Usage),
                                         LucideIconName::Zap,
-                                        crate::i18n::tr(ui_language, "Usage & limits", "Usos y límites").into(),
+                                        crate::i18n::tr(ui_language, "Usage", "Uso").into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_use.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
                                                 this.active_modal = Some(ActiveModal::Usage);
                                                 this.refresh_all_accounts_telemetry(cx);
                                                 this.refresh_colab_status_async(cx);
@@ -695,16 +698,12 @@ impl AgentCockpitApp {
                                         "opt-remote-qr",
                                         Some(ActiveModal::RemotePairing),
                                         LucideIconName::Monitor,
-                                        crate::i18n::tr(
-                                            ui_language,
-                                            "Devices & mobile QR",
-                                            "Equipos y QR móvil",
-                                        )
-                                        .into(),
+                                        crate::i18n::tr(ui_language, "Devices & QR", "Equipos y QR").into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_eq.update(cx, |this, cx| {
+                                                this.modal_standalone = false;
                                                 this.open_equipos(remote_view::EquiposTab::Local, cx);
                                             });
                                         }),
@@ -841,64 +840,6 @@ impl AgentCockpitApp {
                                         std::rc::Rc::new(move |window, cx| {
                                             v_proj.update(cx, |this, cx| {
                                                 this.open_projects_modal(None, window, cx);
-                                            });
-                                        }),
-                                    ))
-                                    .child(menu_item(
-                                        "opt-todos",
-                                        Some(ActiveModal::TodoList),
-                                        LucideIconName::Check,
-                                        crate::i18n::tr(ui_language, "To-Do List", "Lista de tareas").into(),
-                                        if todo_pending_count > 0 {
-                                            format!("{todo_pending_count}")
-                                        } else {
-                                            "".into()
-                                        },
-                                        true,
-                                        std::rc::Rc::new(move |_, cx| {
-                                            v_todo.update(cx, |this, cx| {
-                                                this.todo_link_picker_for = None;
-                                                this.modal_standalone = false;
-                                                this.active_modal = Some(ActiveModal::TodoList);
-                                                cx.notify();
-                                            });
-                                        }),
-                                    ))
-                                    .child(menu_item(
-                                        "opt-starred",
-                                        Some(ActiveModal::StarredOutputs),
-                                        LucideIconName::Sparkles,
-                                        crate::i18n::tr(ui_language, "Starred", "Favoritos").into(),
-                                        if starred_count > 0 {
-                                            format!("{starred_count}")
-                                        } else {
-                                            "".into()
-                                        },
-                                        true,
-                                        std::rc::Rc::new(move |_, cx| {
-                                            v_star.update(cx, |this, cx| {
-                                                this.modal_standalone = false;
-                                                this.active_modal = Some(ActiveModal::StarredOutputs);
-                                                cx.notify();
-                                            });
-                                        }),
-                                    ))
-                                    .child(menu_item(
-                                        "opt-trash",
-                                        Some(ActiveModal::Trash),
-                                        LucideIconName::Delete,
-                                        crate::i18n::tr(ui_language, "Trash", "Papelera").into(),
-                                        if trash_count > 0 {
-                                            format!("{trash_count}")
-                                        } else {
-                                            "".into()
-                                        },
-                                        true,
-                                        std::rc::Rc::new(move |_, cx| {
-                                            v_trash.update(cx, |this, cx| {
-                                                this.modal_standalone = false;
-                                                this.active_modal = Some(ActiveModal::Trash);
-                                                cx.notify();
                                             });
                                         }),
                                     ))
