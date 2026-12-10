@@ -9,6 +9,8 @@ impl Render for AgentCockpitApp {
         let eff_glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
         if self.applied_window_glass != Some((eff_glass, eff_glass_pct)) {
             self.applied_window_glass = Some((eff_glass, eff_glass_pct));
+            self.applied_glass_fullscreen = None;
+            self.applied_glass_layout = None;
             crate::theme::apply_theme_preset_full(
                 self.theme_preset,
                 self.theme_monochrome_accent,
@@ -79,20 +81,28 @@ impl Render for AgentCockpitApp {
             if cur_view_key != self.prev_view_key {
                 self.prev_view_key = cur_view_key;
                 self.view_anim_seq = self.view_anim_seq.wrapping_add(1);
+                self.view_anim_at = Some(now);
             }
         }
+        let sidebar_animating = self
+            .sidebar_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
         let sidebar_closing = !self.sidebar_open
             && self
                 .sidebar_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
         let show_sidebar_inner = self.sidebar_open || sidebar_closing;
+        let right_panel_animating = self
+            .right_panel_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
         let right_panel_closing = !self.right_panel_open
             && self
                 .right_panel_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
-        if eff_glass {
+        if eff_glass && self.applied_glass_fullscreen != Some(is_fullscreen) {
+            self.applied_glass_fullscreen = Some(is_fullscreen);
             crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
         }
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
@@ -156,55 +166,38 @@ impl Render for AgentCockpitApp {
         // rise to the same 8px top margin as the left sidebar card.
         let right_panel_full_height = left_traffic_inset || is_fullscreen;
         let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
-        let header_top_inset = if left_traffic_inset {
-            if glass_panels_floating && right_panel_full_height {
-                px(0.)
-            } else {
-                px(9.)
-            }
-        } else {
-            px(0.)
-        };
+        let header_top_inset = if left_traffic_inset { px(9.) } else { px(0.) };
         if eff_glass {
-            let chat_left_x = if self.sidebar_open {
-                f64::from(sidebar_w) + 4.0
-            } else {
-                8.0
+            let next_layout = crate::macos_glass::GlassPanelLayout {
+                viewport_w: f64::from(vp_w),
+                viewport_h: f64::from(vp_h),
+                sidebar: self.sidebar_open.then(|| crate::macos_glass::GlassPanelRect {
+                    x: 8.0,
+                    y_top: 8.0,
+                    w: (f64::from(sidebar_w) - 12.0).max(0.0),
+                    h: (f64::from(vp_h) - 16.0).max(0.0),
+                }),
+                // Keep the main chat frameless (no floating box/rim around chat);
+                // only the floating sidebar and right panel get native per-panel glass frames.
+                chat: None,
+                right_panel: self.right_panel_open.then(|| crate::macos_glass::GlassPanelRect {
+                    x: f64::from(vp_w - right_panel_w) + 4.0,
+                    y_top: f64::from(right_panel_top_pad),
+                    w: (f64::from(right_panel_w) - 12.0).max(0.0),
+                    h: (f64::from(vp_h) - f64::from(right_panel_top_pad) - 8.0).max(0.0),
+                }),
             };
-            let chat_right_x = if self.right_panel_open {
-                f64::from(vp_w - right_panel_w) - 4.0
-            } else {
-                f64::from(vp_w) - 8.0
-            };
-            let chat_top_y = f64::from(right_panel_top_pad);
-            crate::macos_glass::sync_window_glass_panels(
-                window,
-                crate::macos_glass::GlassPanelLayout {
-                    viewport_w: f64::from(vp_w),
-                    viewport_h: f64::from(vp_h),
-                    sidebar: self.sidebar_open.then(|| crate::macos_glass::GlassPanelRect {
-                        x: 8.0,
-                        y_top: 8.0,
-                        w: (f64::from(sidebar_w) - 12.0).max(0.0),
-                        h: (f64::from(vp_h) - 16.0).max(0.0),
-                    }),
-                    chat: Some(crate::macos_glass::GlassPanelRect {
-                        x: chat_left_x,
-                        y_top: chat_top_y,
-                        w: (chat_right_x - chat_left_x).max(0.0),
-                        h: (f64::from(vp_h) - chat_top_y - 8.0).max(0.0),
-                    }),
-                    right_panel: self.right_panel_open.then(|| crate::macos_glass::GlassPanelRect {
-                        x: f64::from(vp_w - right_panel_w) + 4.0,
-                        y_top: f64::from(right_panel_top_pad),
-                        w: (f64::from(right_panel_w) - 12.0).max(0.0),
-                        h: (f64::from(vp_h) - f64::from(right_panel_top_pad) - 8.0).max(0.0),
-                    }),
-                },
-            );
+            if self.applied_glass_layout != Some(next_layout) {
+                self.applied_glass_layout = Some(next_layout);
+                crate::macos_glass::sync_window_glass_panels(window, next_layout);
+            }
         }
 
-        let main_chat_el = if self.view_anim_seq > 0 {
+        let view_animating = self.view_anim_seq > 0
+            && self
+                .view_anim_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+        let main_chat_el = if view_animating {
             div()
                 .size_full()
                 .min_w_0()
@@ -223,19 +216,12 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, cx).into_any_element()
         };
 
-        let chat_pane_inner = v_flex()
+        let chat_pane = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(glass_panels_floating, |card| {
-                card.rounded(crate::theme::radius::panel())
-                    .rounded_smoothing_ios()
-                    .bg(bg_solid)
-                    .border_1()
-                    .border_color(pal.glass_panel_border())
-                    .overflow_hidden()
-            })
+            .when(glass_panels_floating, |pane| pane.bg(bg_solid))
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
@@ -266,25 +252,11 @@ impl Render for AgentCockpitApp {
                                 cx,
                             )),
                     )
-            });
-
-        let chat_pane = if glass_panels_floating {
-            div()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .pt(px(right_panel_top_pad))
-                .pb(px(8.))
-                .pl(if self.sidebar_open { px(4.) } else { px(8.) })
-                .pr(if self.right_panel_open { px(4.) } else { px(8.) })
-                .child(chat_pane_inner)
-                .into_any_element()
-        } else {
-            chat_pane_inner.into_any_element()
-        };
+            })
+            .into_any_element();
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
-        let right_panel_slot = div()
+        let right_panel_slot_base = div()
             .relative()
             .flex()
             .justify_start()
@@ -332,16 +304,24 @@ impl Render for AgentCockpitApp {
                                 .child(self.render_right_panel(right_panel_top_pad, cx)),
                         ),
                 )
-            })
-            .with_spring(
-                "right-panel-slide-spring",
-                gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
-                move |slot, t| {
-                    let k = t.clamp(0.0, 1.0);
-                    slot.w(px(right_panel_w * k))
-                        .opacity((k * 1.15).clamp(0.0, 1.0))
-                },
-            );
+            });
+        let right_panel_slot = if right_panel_animating {
+            right_panel_slot_base
+                .with_spring(
+                    "right-panel-slide-spring",
+                    gpui::SpringAnimation::new(panel_slide_spring()).to(right_panel_target),
+                    move |slot, t| {
+                        let k = t.clamp(0.0, 1.0);
+                        slot.w(px(right_panel_w * k))
+                            .opacity((k * 1.15).clamp(0.0, 1.0))
+                    },
+                )
+                .into_any_element()
+        } else {
+            right_panel_slot_base
+                .w(px(if self.right_panel_open { right_panel_w } else { 0.0 }))
+                .into_any_element()
+        };
 
         let right_workspace = v_flex()
             .relative()
@@ -426,7 +406,7 @@ impl Render for AgentCockpitApp {
             });
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
-        let sidebar_slot = div()
+        let sidebar_slot_base = div()
             .relative()
             .flex()
             .justify_end()
@@ -479,16 +459,24 @@ impl Render for AgentCockpitApp {
                                 .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
                         ),
                 )
-            })
-            .with_spring(
-                "sidebar-slide-spring",
-                gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
-                move |slot, t| {
-                    let k = t.clamp(0.0, 1.0);
-                    slot.w(px(sidebar_w * k))
-                        .opacity((k * 1.15).clamp(0.0, 1.0))
-                },
-            );
+            });
+        let sidebar_slot = if sidebar_animating {
+            sidebar_slot_base
+                .with_spring(
+                    "sidebar-slide-spring",
+                    gpui::SpringAnimation::new(panel_slide_spring()).to(sidebar_target),
+                    move |slot, t| {
+                        let k = t.clamp(0.0, 1.0);
+                        slot.w(px(sidebar_w * k))
+                            .opacity((k * 1.15).clamp(0.0, 1.0))
+                    },
+                )
+                .into_any_element()
+        } else {
+            sidebar_slot_base
+                .w(px(if self.sidebar_open { sidebar_w } else { 0.0 }))
+                .into_any_element()
+        };
 
         // Smooth physics-spring floating sidebar layout over unified window background:
         // glides open/closed from the left edge while seamlessly displacing the chat area.

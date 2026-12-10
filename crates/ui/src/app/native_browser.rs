@@ -517,11 +517,24 @@ mod imp {
             let title_meta = Arc::clone(&meta);
             let newwin_meta = Arc::clone(&meta);
 
-            let webview = WebViewBuilder::new_with_web_context(web_context)
+            let mut builder = WebViewBuilder::new_with_web_context(web_context)
                 .with_url(&self.url)
                 .with_bounds(rect)
                 .with_visible(false)
                 .with_devtools(true)
+                .with_clipboard(true)
+                .with_autoplay(true)
+                .with_incognito(false);
+            // On macOS, WKWebView's default embedded User-Agent is rejected by Google OAuth
+            // ("This browser or app may not be secure"). Presenting standard macOS Safari UA
+            // lets Google, Canva, GitHub, and Notion sign-in flows work cleanly inside the panel.
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder.with_user_agent(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                );
+            }
+            let webview = builder
                 .with_navigation_handler(move |next_url| {
                     if let Ok(mut g) = nav_meta.lock()
                         && g.url != next_url

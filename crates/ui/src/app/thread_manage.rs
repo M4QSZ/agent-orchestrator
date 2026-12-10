@@ -980,7 +980,7 @@ impl AgentCockpitApp {
                 last_kind: item.kind,
                 last_model_label: model_label,
                 model_selection: None,
-                permission_profile: PermissionProfile::AcceptEdits,
+                permission_profile: self.access,
                 cli_sessions,
                 cli_synced_turns,
                 cli_epoch_start: [0, 0, 0, 0],

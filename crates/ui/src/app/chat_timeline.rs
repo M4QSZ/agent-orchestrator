@@ -1,6 +1,269 @@
 //! Línea de tiempo lateral del chat y recuperación de turnos interrumpidos.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+struct TimelineBarSpec {
+    slot_key: usize,
+    base_w: f32,
+    base_tick_h: f32,
+    prox: f32,
+    base_col: gpui::Rgba,
+    active_mono: gpui::Rgba,
+    row_op_idle: f32,
+    is_hidden: bool,
+    is_normal: bool,
+    is_running: bool,
+}
+
+#[derive(Clone, PartialEq)]
+struct TimelineBarsSpec {
+    bars: Vec<TimelineBarSpec>,
+    fixed_slot_h: f32,
+    tick_inset: f32,
+    max_tick_width: f32,
+    game_mode: bool,
+}
+
+struct TimelineAudioBarsView {
+    spec: Rc<RefCell<TimelineBarsSpec>>,
+    _audio_task: Task<()>,
+}
+
+impl TimelineAudioBarsView {
+    fn new(spec: Rc<RefCell<TimelineBarsSpec>>, cx: &mut Context<Self>) -> Self {
+        let _audio_task = cx.spawn(async move |weak, cx| {
+            let mut was_active = false;
+            loop {
+                let hidden = crate::tray::is_hidden_in_tray();
+                let (_, _, raw_active) = if hidden {
+                    ([0.0; orchestrator_runtime::system_audio::BAND_COUNT], 0.0, false)
+                } else {
+                    orchestrator_runtime::system_audio::snapshot()
+                };
+                if raw_active || was_active {
+                    let keep = weak
+                        .update(cx, |this, cx| {
+                            if !this.spec.borrow().game_mode {
+                                cx.notify();
+                            }
+                        })
+                        .is_ok();
+                    if !keep {
+                        break;
+                    }
+                } else if weak.upgrade().is_none() {
+                    break;
+                }
+                was_active = raw_active;
+                let delay = if raw_active {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_millis(380)
+                };
+                cx.background_executor().timer(delay).await;
+            }
+        });
+        Self { spec, _audio_task }
+    }
+}
+
+impl Render for TimelineAudioBarsView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let spec = self.spec.borrow();
+        let slot_count = spec.bars.len().max(1);
+        let (audio_bands, _audio_energy, audio_active) =
+            if spec.game_mode || crate::tray::is_hidden_in_tray() {
+                (
+                    [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
+                    0.0_f32,
+                    false,
+                )
+            } else {
+                orchestrator_runtime::system_audio::snapshot()
+            };
+        let fixed_slot_h = spec.fixed_slot_h;
+        let tick_inset = spec.tick_inset;
+        let max_tick_width = spec.max_tick_width;
+        let blend_rgba = |a: gpui::Rgba, b: gpui::Rgba, t: f32| -> gpui::Rgba {
+            let k = t.clamp(0.0, 1.0);
+            gpui::Rgba::new(
+                a.red + (b.red - a.red) * k,
+                a.green + (b.green - a.green) * k,
+                a.blue + (b.blue - a.blue) * k,
+                a.alpha + (b.alpha - a.alpha) * k,
+            )
+        };
+
+        v_flex()
+            .w_full()
+            .items_start()
+            .justify_center()
+            .children(spec.bars.iter().enumerate().map(|(idx, bar)| {
+                let band = if audio_active {
+                    orchestrator_runtime::system_audio::sample_band_for_slot(
+                        &audio_bands,
+                        idx,
+                        slot_count,
+                    )
+                } else {
+                    0.0
+                };
+                let wave_energy = bar.prox.max(band);
+                let w = (bar.base_w
+                    + bar.prox * 11.5
+                    + band * (1.0 - bar.prox * 0.45) * 14.5)
+                    .clamp(0.0, max_tick_width);
+                let bloom = ((w - bar.base_w) / 8.5).clamp(0.0, 1.0);
+                let h = bar.base_tick_h + bloom * 1.25;
+                let row_op = if bar.is_running || bar.row_op_idle >= 0.999 {
+                    1.0
+                } else if bar.is_hidden && bar.is_normal {
+                    (0.62 + wave_energy * 0.38).min(1.0)
+                } else {
+                    (0.86 + wave_energy * 0.14).min(1.0)
+                };
+                let tick_col = blend_rgba(bar.base_col, bar.active_mono, wave_energy * 0.88);
+                let bar_div = div()
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded_full()
+                    .bg(tick_col);
+
+                div()
+                    .w_full()
+                    .h(px(fixed_slot_h))
+                    .opacity(row_op)
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .pl(px(tick_inset))
+                    .child(if bar.is_running {
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(bar_div)
+                            .with_animation(
+                                ("chat-timeline-pulse", bar.slot_key),
+                                Animation::new(Duration::from_millis(1600))
+                                    .repeat_synced()
+                                    .with_max_fps(5.)
+                                    .with_easing(gpui::pulsating_between(0.48, 1.0)),
+                                |el, op| el.opacity(op),
+                            )
+                            .into_any_element()
+                    } else {
+                        bar_div.into_any_element()
+                    })
+            }))
+    }
+}
+
+struct TimelineAudioBarsSlot {
+    entity: Entity<TimelineAudioBarsView>,
+    spec: Rc<RefCell<TimelineBarsSpec>>,
+}
+
+struct TimelineAudioBarsElement {
+    id: gpui::ElementId,
+    spec: TimelineBarsSpec,
+}
+
+impl gpui::IntoElement for TimelineAudioBarsElement {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for TimelineAudioBarsElement {
+    type RequestLayoutState = gpui::AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let next_spec = self.spec.clone();
+        window.with_element_state::<TimelineAudioBarsSlot, _>(
+            global_id.unwrap(),
+            |existing, window| {
+                let slot = match existing {
+                    Some(slot) => {
+                        let changed = {
+                            let mut guard = slot.spec.borrow_mut();
+                            if *guard != next_spec {
+                                *guard = next_spec;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed {
+                            let ent = slot.entity.clone();
+                            cx.defer(move |cx| {
+                                ent.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                        slot
+                    }
+                    None => {
+                        let shared = Rc::new(RefCell::new(next_spec));
+                        let shared_for_view = shared.clone();
+                        let entity = cx.new(|cx| TimelineAudioBarsView::new(shared_for_view, cx));
+                        TimelineAudioBarsSlot {
+                            entity,
+                            spec: shared,
+                        }
+                    }
+                };
+                let mut child = slot.entity.clone().into_any_element();
+                let layout_id = child.request_layout(window, cx);
+                ((layout_id, child), slot)
+            },
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        child.paint(window, cx);
+    }
+}
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_chat_timeline(
@@ -14,22 +277,17 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let primary_rgb = pal.primary;
         let with_alpha = |c: gpui::Rgba, a: f32| gpui::Rgba { alpha: a, ..c };
-        let spine_col = pal.hairline;
         let tick_idle = with_alpha(pal.fg, if is_dark { 0.22 } else { 0.20 });
         let tick_landmark = with_alpha(pal.fg, if is_dark { 0.42 } else { 0.36 });
         let tick_modified = with_alpha(pal.fg, if is_dark { 0.56 } else { 0.48 });
         let tick_error = with_alpha(pal.err, if is_dark { 0.80 } else { 0.78 });
-        let hover_row_bg = pal.row_hover;
         let active_mono = primary_rgb;
-        let active_halo = with_alpha(primary_rgb, 0.16);
-        let chevron_hover = pal.row_hover;
 
         let near_bottom = self.chat_list_state.is_following_tail()
             || self.chat_list_state.is_scrolled_to_end().unwrap_or(false)
             || (self.chat_list_state.max_offset_for_scrollbar().y
                 + self.chat_list_state.scroll_px_offset_for_scrollbar().y
                 <= px(16.));
-        let is_running = thread.is_running();
         let markers: Vec<(usize, &ChatTurn)> = thread
             .turns
             .iter()
@@ -43,7 +301,6 @@ impl AgentCockpitApp {
             .logical_scroll_top()
             .item_ix
             .min(thread.turns.len().saturating_sub(1));
-        let first_marker_ix = markers.first().map(|(index, _)| *index).unwrap_or(0);
         let selected = if near_bottom {
             markers.last().map(|(index, _)| *index)
         } else {
@@ -54,11 +311,6 @@ impl AgentCockpitApp {
                 .map(|(index, _)| *index)
                 .or_else(|| markers.first().map(|(index, _)| *index))
         };
-        let active_pos = selected
-            .and_then(|sel| markers.iter().position(|(ix, _)| *ix == sel))
-            .map(|p| p + 1)
-            .unwrap_or(total);
-        let near_top = active_pos <= 1;
 
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         enum SlotKind {
@@ -75,10 +327,14 @@ impl AgentCockpitApp {
             kind: SlotKind,
             is_landmark: bool,
             is_hidden: bool,
-            tooltip: String,
+            pos_0: usize,
+            range_lo: usize,
+            range_hi: usize,
+            mod_count: usize,
+            tool_count: usize,
         }
 
-        let describe_turn = |pos_0: usize, turn_ix: usize, turn: &ChatTurn| -> (SlotKind, bool, usize, String) {
+        let classify_turn = |turn_ix: usize| -> (SlotKind, bool, usize, usize) {
             let next_reply = thread.turns.get(turn_ix + 1).filter(|t| !t.is_user);
             let reply_running = next_reply.is_some_and(|t| t.status.is_active());
             let reply_error = next_reply.is_some_and(|t| t.status == AgentStatus::Error);
@@ -94,46 +350,11 @@ impl AgentCockpitApp {
                 SlotKind::Normal
             };
             let is_landmark = mod_count > 0 || tool_count >= 3;
-            let first_line = turn
-                .user_text
-                .split("\n\n[Adjuntos:")
-                .next()
-                .unwrap_or(&turn.user_text)
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default()
-                .trim();
-            let snippet = if first_line.is_empty() {
-                "(adjunto)".to_string()
-            } else {
-                clip_chars(first_line, 110)
-            };
-            let mut tags = Vec::new();
-            if reply_running {
-                tags.push("● En curso".to_string());
-            } else if reply_error {
-                tags.push("● Error".to_string());
-            } else if mod_count > 0 {
-                tags.push(format!("● {mod_count} arch."));
-            }
-            if tool_count > 0 {
-                tags.push(format!("{tool_count} pasos"));
-            }
-            if turn_ix < start_ix {
-                tags.push("clic para cargar".to_string());
-            }
-            let suffix = if tags.is_empty() {
-                String::new()
-            } else {
-                format!(" · {}", tags.join(" · "))
-            };
-            let tip = format!("#{} de {total}{suffix}\n{snippet}", pos_0 + 1);
-            (kind, is_landmark, mod_count, tip)
+            (kind, is_landmark, mod_count, tool_count)
         };
 
         // Bounded density engine:
         // <= 22 turns -> 1:1 turns; > 22 turns -> 22 priority-pinned buckets (active/running/code/error preserved).
-        // Expanded band is capped at ~240px centered vertically so hover never explodes to full screen.
         const MAX_BUCKETS: usize = 22;
         let is_dense = total > MAX_BUCKETS;
         let slots: Vec<TimelineSlot> = if !is_dense {
@@ -141,7 +362,7 @@ impl AgentCockpitApp {
                 .iter()
                 .enumerate()
                 .map(|(pos_0, (turn_ix, turn))| {
-                    let (kind, is_landmark, _, tooltip) = describe_turn(pos_0, *turn_ix, turn);
+                    let (kind, is_landmark, mod_count, tool_count) = classify_turn(*turn_ix);
                     TimelineSlot {
                         slot_id: turn.id,
                         target_turn_ix: *turn_ix,
@@ -149,7 +370,11 @@ impl AgentCockpitApp {
                         kind,
                         is_landmark,
                         is_hidden: *turn_ix < start_ix,
-                        tooltip,
+                        pos_0,
+                        range_lo: pos_0,
+                        range_hi: pos_0 + 1,
+                        mod_count,
+                        tool_count,
                     }
                 })
                 .collect()
@@ -165,15 +390,16 @@ impl AgentCockpitApp {
                 let mut best_kind = SlotKind::Normal;
                 let mut best_landmark = false;
                 let mut best_active = false;
-                let mut best_tip = String::new();
+                let mut best_mod = 0usize;
+                let mut best_tools = 0usize;
                 let mut any_visible = false;
                 for pos in lo..hi {
-                    let (t_ix, turn) = markers[pos];
+                    let (t_ix, _) = markers[pos];
                     if t_ix >= start_ix {
                         any_visible = true;
                     }
                     let is_act = selected == Some(t_ix);
-                    let (k, lm, _, tip) = describe_turn(pos, t_ix, turn);
+                    let (k, lm, mc, tc) = classify_turn(t_ix);
                     let promote = is_act
                         || (!best_active && (k > best_kind || (k == best_kind && lm && !best_landmark)));
                     if pos == lo || promote {
@@ -181,15 +407,11 @@ impl AgentCockpitApp {
                         best_kind = k;
                         best_landmark = lm;
                         best_active = best_active || is_act;
-                        best_tip = tip;
+                        best_mod = mc;
+                        best_tools = tc;
                     }
                 }
                 let (target_turn_ix, _) = markers[best_pos];
-                let range_hdr = if hi - lo > 1 {
-                    format!("Turnos #{}–#{} ({} mensajes)\n", lo + 1, hi, hi - lo)
-                } else {
-                    String::new()
-                };
                 out.push(TimelineSlot {
                     slot_id: b,
                     target_turn_ix,
@@ -197,7 +419,11 @@ impl AgentCockpitApp {
                     kind: best_kind,
                     is_landmark: best_landmark,
                     is_hidden: !any_visible,
-                    tooltip: format!("{range_hdr}{best_tip}"),
+                    pos_0: best_pos,
+                    range_lo: lo,
+                    range_hi: hi,
+                    mod_count: best_mod,
+                    tool_count: best_tools,
                 });
             }
             out
@@ -205,38 +431,15 @@ impl AgentCockpitApp {
 
         let slot_count = slots.len().max(1);
         let hover_slot = if self.timeline_hovered { self.timeline_hover_slot } else { None };
+        let thread_id = thread.id;
         let thread_salt = {
             use std::hash::{Hash as _, Hasher as _};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             thread.id.hash(&mut h);
             (h.finish() as usize).wrapping_mul(1009)
         };
-        let _ = (near_top, is_running, first_marker_ix, active_pos, chevron_hover, spine_col, active_halo, hover_row_bg);
 
-        // Single exact vertical mode: all slots stay permanently visible at fixed uniform pitch
-        // (zero idle<->expanded jump), while keeping the smooth Gaussian proximity wave animation.
         let fixed_slot_h: f32 = (240.0 / slot_count as f32).clamp(10.0, 14.0);
-        let wave_spring = gpui::spring(420., 26., 1.);
-        let blend_rgba = |a: gpui::Rgba, b: gpui::Rgba, t: f32| -> gpui::Rgba {
-            let k = t.clamp(0.0, 1.0);
-            gpui::Rgba::new(
-                a.red + (b.red - a.red) * k,
-                a.green + (b.green - a.green) * k,
-                a.blue + (b.blue - a.blue) * k,
-                a.alpha + (b.alpha - a.alpha) * k,
-            )
-        };
-
-        let (audio_bands, _audio_energy, audio_active) = if self.game_mode {
-            (
-                [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
-                0.0_f32,
-                false,
-            )
-        } else {
-            orchestrator_runtime::system_audio::snapshot()
-        };
-
         let tick_inset = 6.0_f32;
         let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
         let capsule_bg = if self.timeline_hovered {
@@ -249,6 +452,75 @@ impl AgentCockpitApp {
         } else {
             rgba(0x00000000)
         };
+
+        let mut bar_specs = Vec::with_capacity(slots.len());
+        for (idx, slot) in slots.iter().enumerate() {
+            let is_act = slot.is_active;
+            let is_slot_running = slot.kind == SlotKind::Running;
+            let prox: f32 = match hover_slot {
+                Some(h_idx) => {
+                    let d = (idx as f32 - h_idx as f32).abs();
+                    (-0.5 * (d / 1.55_f32).powi(2)).exp()
+                }
+                None => 0.0,
+            };
+            let base_w: f32 = if is_act {
+                15.0
+            } else if is_slot_running {
+                13.5
+            } else if slot.kind == SlotKind::Modified {
+                10.5
+            } else if slot.kind == SlotKind::Error || slot.is_landmark {
+                9.5
+            } else {
+                7.5
+            };
+            let base_tick_h: f32 = if is_act || is_slot_running { 2.5 } else { 2.0 };
+            let base_col: gpui::Rgba = if is_slot_running {
+                primary_rgb
+            } else if is_act {
+                active_mono
+            } else {
+                match slot.kind {
+                    SlotKind::Running => active_mono,
+                    SlotKind::Error => tick_error,
+                    SlotKind::Modified => tick_modified,
+                    SlotKind::Normal => {
+                        if slot.is_landmark {
+                            tick_landmark
+                        } else {
+                            tick_idle
+                        }
+                    }
+                }
+            };
+            let slot_key = thread_salt.wrapping_add(slot.slot_id);
+            bar_specs.push(TimelineBarSpec {
+                slot_key,
+                base_w,
+                base_tick_h,
+                prox,
+                base_col,
+                active_mono,
+                row_op_idle: if is_act || is_slot_running { 1.0 } else { 0.86 },
+                is_hidden: slot.is_hidden,
+                is_normal: slot.kind == SlotKind::Normal,
+                is_running: is_slot_running,
+            });
+        }
+
+        let audio_bars_el = TimelineAudioBarsElement {
+            id: gpui::ElementId::Name("chat-timeline-audio-bars".into()),
+            spec: TimelineBarsSpec {
+                bars: bar_specs,
+                fixed_slot_h,
+                tick_inset,
+                max_tick_width,
+                game_mode: self.game_mode,
+            },
+        };
+        let app_weak = cx.weak_entity();
+
         v_flex()
             .id("chat-timeline-rail")
             .absolute()
@@ -260,8 +532,9 @@ impl AgentCockpitApp {
             .items_start()
             .justify_center()
             .child(
-                v_flex()
+                div()
                     .id("chat-timeline-hover-zone")
+                    .relative()
                     .w_full()
                     .py_2p5()
                     .rounded(crate::theme::radius::surface())
@@ -269,8 +542,6 @@ impl AgentCockpitApp {
                     .bg(capsule_bg)
                     .border_1()
                     .border_color(capsule_border)
-                    .items_start()
-                    .justify_center()
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         let changed = this.timeline_hovered != *hovered
                             || (!*hovered && this.timeline_hover_slot.is_some());
@@ -282,143 +553,127 @@ impl AgentCockpitApp {
                             cx.notify();
                         }
                     }))
-                    .children(slots.into_iter().enumerate().map(|(idx, slot)| {
-                        let target_ix = slot.target_turn_ix;
-                        let is_act = slot.is_active;
-                        let is_slot_running = slot.kind == SlotKind::Running;
+                    // Isolated audio-reactive visual bars layer (never notifies AgentCockpitApp).
+                    .child(audio_bars_el)
+                    // Transparent interactive hit-target stack with lazy tooltip formatting.
+                    .child(
+                        v_flex()
+                            .absolute()
+                            .inset_0()
+                            .py_2p5()
+                            .items_start()
+                            .justify_center()
+                            .children(slots.into_iter().enumerate().map(|(idx, slot)| {
+                                let target_ix = slot.target_turn_ix;
+                                let slot_key = thread_salt.wrapping_add(slot.slot_id);
+                                let weak_tip = app_weak.clone();
+                                let kind = slot.kind;
+                                let pos_0 = slot.pos_0;
+                                let range_lo = slot.range_lo;
+                                let range_hi = slot.range_hi;
+                                let mod_count = slot.mod_count;
+                                let tool_count = slot.tool_count;
+                                let is_hidden = slot.is_hidden;
 
-                        // Smooth Gaussian Dock proximity wave centered on the hovered tick.
-                        let prox: f32 = match hover_slot {
-                            Some(h_idx) => {
-                                let d = (idx as f32 - h_idx as f32).abs();
-                                (-0.5 * (d / 1.55_f32).powi(2)).exp()
-                            }
-                            None => 0.0,
-                        };
-
-                        let base_w: f32 = if is_act {
-                            15.0
-                        } else if is_slot_running {
-                            13.5
-                        } else if slot.kind == SlotKind::Modified {
-                            10.5
-                        } else if slot.kind == SlotKind::Error || slot.is_landmark {
-                            9.5
-                        } else {
-                            7.5
-                        };
-                        let base_tick_h: f32 = if is_act || is_slot_running { 2.5 } else { 2.0 };
-                        let band = if audio_active {
-                            orchestrator_runtime::system_audio::sample_band_for_slot(
-                                &audio_bands,
-                                idx,
-                                slot_count,
-                            )
-                        } else {
-                            0.0
-                        };
-                        let wave_energy = prox.max(band);
-                        let target_bar_w = (base_w
-                            + prox * 11.5
-                            + band * (1.0 - prox * 0.45) * 14.5)
-                            .min(max_tick_width);
-                        let row_op: f32 = if is_act || is_slot_running {
-                            1.0
-                        } else if slot.is_hidden && slot.kind == SlotKind::Normal {
-                            (0.62 + wave_energy * 0.38).min(1.0)
-                        } else {
-                            (0.86 + wave_energy * 0.14).min(1.0)
-                        };
-                        let base_col: gpui::Rgba = if is_slot_running {
-                            primary_rgb
-                        } else if is_act {
-                            active_mono
-                        } else {
-                            match slot.kind {
-                                SlotKind::Running => active_mono,
-                                SlotKind::Error => tick_error,
-                                SlotKind::Modified => tick_modified,
-                                SlotKind::Normal => {
-                                    if slot.is_landmark {
-                                        tick_landmark
-                                    } else {
-                                        tick_idle
-                                    }
-                                }
-                            }
-                        };
-                        let tick_col = blend_rgba(base_col, active_mono, wave_energy * 0.88);
-                        let tip = slot.tooltip;
-                        let slot_key = thread_salt.wrapping_add(slot.slot_id);
-
-                        let tick_bar = div()
-                            .rounded_full()
-                            .bg(tick_col)
-                            .with_spring(
-                                ("chat-timeline-tick", slot_key),
-                                gpui::SpringAnimation::new(wave_spring).to(target_bar_w),
-                                move |bar, raw_w| {
-                                    let w = raw_w.clamp(0.0, max_tick_width);
-                                    let bloom = ((w - base_w) / 8.5).clamp(0.0, 1.0);
-                                    let h = base_tick_h + bloom * 1.25;
-                                    bar.w(px(w)).h(px(h))
-                                },
-                            );
-
-                        div()
-                            .id(("chat-timeline-slot", slot_key))
-                            .w_full()
-                            .h(px(fixed_slot_h))
-                            .opacity(row_op)
-                            .overflow_hidden()
-                            .flex()
-                            .items_center()
-                            .justify_start()
-                            .pl(px(tick_inset))
-                            .cursor_pointer()
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                if *hovered {
-                                    if !this.timeline_hovered || this.timeline_hover_slot != Some(idx) {
-                                        this.timeline_hovered = true;
-                                        this.timeline_hover_slot = Some(idx);
-                                        cx.notify();
-                                    }
-                                } else if this.timeline_hover_slot == Some(idx) {
-                                    this.timeline_hover_slot = None;
-                                    cx.notify();
-                                }
-                            }))
-                            .tooltip(move |window, cx| make_wrapped_tooltip(tip.clone(), window, cx))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                this.timeline_hover_slot = Some(idx);
-                                this.jump_to_turn(target_ix, cx);
-                            }))
-                            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
-                                if ev.pressed_button == Some(MouseButton::Left)
-                                    && this.timeline_hover_slot != Some(idx)
-                                {
-                                    this.timeline_hover_slot = Some(idx);
-                                    this.jump_to_turn(target_ix, cx);
-                                }
-                            }))
-                            .child(if is_slot_running {
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .child(tick_bar)
-                                    .with_animation(
-                                        ("chat-timeline-pulse", slot_key),
-                                        Animation::new(Duration::from_millis(1500))
-                                            .repeat_synced()
-                                            .with_max_fps(8.)
-                                            .with_easing(gpui::pulsating_between(0.48, 1.0)),
-                                        |el, op| el.opacity(op),
+                                    .id(("chat-timeline-slot", slot_key))
+                                    .w_full()
+                                    .h(px(fixed_slot_h))
+                                    .cursor_pointer()
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            if !this.timeline_hovered
+                                                || this.timeline_hover_slot != Some(idx)
+                                            {
+                                                this.timeline_hovered = true;
+                                                this.timeline_hover_slot = Some(idx);
+                                                cx.notify();
+                                            }
+                                        } else if this.timeline_hover_slot == Some(idx) {
+                                            this.timeline_hover_slot = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .tooltip(move |window, cx| {
+                                        let snippet = weak_tip
+                                            .read_with(cx, |this, _| {
+                                                this.threads
+                                                    .iter()
+                                                    .find(|t| t.id == thread_id)
+                                                    .and_then(|t| t.turns.get(target_ix))
+                                                    .map(|turn| {
+                                                        let first = turn
+                                                            .user_text
+                                                            .split("\n\n[Adjuntos:")
+                                                            .next()
+                                                            .unwrap_or(&turn.user_text)
+                                                            .lines()
+                                                            .find(|line| !line.trim().is_empty())
+                                                            .unwrap_or_default()
+                                                            .trim();
+                                                        if first.is_empty() {
+                                                            "(adjunto)".to_string()
+                                                        } else {
+                                                            clip_chars(first, 110)
+                                                        }
+                                                    })
+                                                    .unwrap_or_default()
+                                            })
+                                            .unwrap_or_default();
+                                        let mut tags = Vec::new();
+                                        if kind == SlotKind::Running {
+                                            tags.push("● En curso".to_string());
+                                        } else if kind == SlotKind::Error {
+                                            tags.push("● Error".to_string());
+                                        } else if mod_count > 0 {
+                                            tags.push(format!("● {mod_count} arch."));
+                                        }
+                                        if tool_count > 0 {
+                                            tags.push(format!("{tool_count} pasos"));
+                                        }
+                                        if is_hidden {
+                                            tags.push("clic para cargar".to_string());
+                                        }
+                                        let suffix = if tags.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" · {}", tags.join(" · "))
+                                        };
+                                        let range_hdr = if range_hi.saturating_sub(range_lo) > 1 {
+                                            format!(
+                                                "Turnos #{}–#{} ({} mensajes)\n",
+                                                range_lo + 1,
+                                                range_hi,
+                                                range_hi - range_lo
+                                            )
+                                        } else {
+                                            String::new()
+                                        };
+                                        let tip = format!(
+                                            "{range_hdr}#{} de {total}{suffix}\n{snippet}",
+                                            pos_0 + 1
+                                        );
+                                        make_wrapped_tooltip(tip, window, cx)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.timeline_hover_slot = Some(idx);
+                                            this.jump_to_turn(target_ix, cx);
+                                        }),
                                     )
-                                    .into_any_element()
-                            } else {
-                                tick_bar.into_any_element()
-                            })
-                    })),
+                                    .on_mouse_move(cx.listener(
+                                        move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                                            if ev.pressed_button == Some(MouseButton::Left)
+                                                && this.timeline_hover_slot != Some(idx)
+                                            {
+                                                this.timeline_hover_slot = Some(idx);
+                                                this.jump_to_turn(target_ix, cx);
+                                            }
+                                        },
+                                    ))
+                            })),
+                    ),
             )
     }
 

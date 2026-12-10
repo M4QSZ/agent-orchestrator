@@ -266,7 +266,10 @@ pub(super) fn reconcile_chrome_devtools_args(
 
     if !has_unmanaged_url && !has_unmanaged_dir {
         args.retain(|a| {
-            !a.eq_ignore_ascii_case("--autoConnect") && !a.eq_ignore_ascii_case("--auto-connect")
+            !a.eq_ignore_ascii_case("--autoConnect")
+                && !a.eq_ignore_ascii_case("--auto-connect")
+                && a != "--ignore-default-chrome-arg=--enable-automation"
+                && a != "--chrome-arg=--disable-blink-features=AutomationControlled"
         });
         strip_flag_occurrences(args, &url_flags);
         strip_flag_occurrences(args, &dir_flags);
@@ -280,6 +283,10 @@ pub(super) fn reconcile_chrome_devtools_args(
             ChromeAttachMode::IsolatedProfile => {
                 args.push("--userDataDir".into());
                 args.push(work_dir.to_string_lossy().to_string());
+                // Remove Puppeteer's `--enable-automation` banner & `navigator.webdriver` flag so
+                // Google Sign-In and privacy-gated OAuth flows work without "browser may not be secure".
+                args.push("--ignore-default-chrome-arg=--enable-automation".into());
+                args.push("--chrome-arg=--disable-blink-features=AutomationControlled".into());
             }
         }
     }

@@ -902,9 +902,9 @@ impl AgentCockpitApp {
                                         .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .with_animation(
                                             ("sb-folder-eq", f_ix),
-                                            Animation::new(Duration::from_millis(1100))
+                                            Animation::new(Duration::from_millis(1200))
                                                 .repeat_synced()
-                                                .with_max_fps(10.),
+                                                .with_max_fps(6.),
                                             move |eq, delta| {
                                                 eq.children([0usize, 1, 2].into_iter().map(move |b_ix| {
                                                     let t = (delta + b_ix as f32 * 0.33) * std::f32::consts::TAU;

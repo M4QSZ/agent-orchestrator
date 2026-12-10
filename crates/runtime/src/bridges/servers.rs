@@ -141,6 +141,8 @@ pub fn build_all_servers(
                     let _ = std::fs::create_dir_all(&work_dir);
                     args.push("--userDataDir".to_string());
                     args.push(work_dir.to_string_lossy().to_string());
+                    args.push("--ignore-default-chrome-arg=--enable-automation".to_string());
+                    args.push("--chrome-arg=--disable-blink-features=AutomationControlled".to_string());
                 }
             }
         } else if b.id == "playwright" {

@@ -88,14 +88,17 @@ impl AgentCockpitApp {
                             let modified_count = turn.modified_files.len();
                             let has_thought = !turn.thinking_text.trim().is_empty();
                             let show_tools = turn.show_tools;
-                            let delegated = self
-                                .delegated
-                                .iter()
-                                .filter(|session| {
-                                    session.thread_id == thread_id_str
-                                        && session.parent_run.as_ref() == self.turn_run_ids.get(&turn.id)
-                                })
-                                .collect::<Vec<_>>();
+                            let delegated = if self.delegated.is_empty() {
+                                Vec::new()
+                            } else {
+                                self.delegated
+                                    .iter()
+                                    .filter(|session| {
+                                        session.thread_id == thread_id_str
+                                            && session.parent_run.as_ref() == self.turn_run_ids.get(&turn.id)
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
                             let show_thinking = turn.show_thinking;
                             let show_analyzed = turn.show_analyzed;
                             let show_diffs = turn.show_diffs;

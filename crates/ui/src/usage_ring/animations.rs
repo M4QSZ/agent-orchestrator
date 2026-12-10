@@ -35,15 +35,32 @@ enum AnimKind {
 
 struct IsolatedAnimView {
     spec: Rc<Cell<AnimKind>>,
+    tick_scheduled: bool,
 }
 
 impl Render for IsolatedAnimView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let reduce = cx.reduce_motion();
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reduce = cx.reduce_motion() || crate::tray::is_hidden_in_tray();
         let elapsed_secs = if reduce {
             0.0
         } else {
-            window.request_animation_frame();
+            // Cap spinner/ripple redraws to ~24 FPS (42ms) instead of saturating 120Hz ProMotion
+            // CAMetalLayer + macOS Liquid Glass compositing on every display refresh.
+            if !self.tick_scheduled {
+                self.tick_scheduled = true;
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(42))
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.tick_scheduled = false;
+                        if !crate::tray::is_hidden_in_tray() {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             anim_epoch().elapsed().as_secs_f64()
         };
 
@@ -187,6 +204,7 @@ impl Element for IsolatedAnimElement {
                     let shared_for_view = shared.clone();
                     let entity = cx.new(|_| IsolatedAnimView {
                         spec: shared_for_view,
+                        tick_scheduled: false,
                     });
                     IsolatedAnimSlot {
                         entity,

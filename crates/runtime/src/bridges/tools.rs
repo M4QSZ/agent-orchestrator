@@ -398,6 +398,7 @@ pub fn launch_chrome_work_profile() -> Result<String, String> {
         format!("--remote-debugging-port={CHROME_WORK_CDP_PORT}"),
         "--remote-debugging-address=127.0.0.1".to_string(),
         format!("--user-data-dir={}", profile_dir.display()),
+        "--disable-blink-features=AutomationControlled".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
     ])

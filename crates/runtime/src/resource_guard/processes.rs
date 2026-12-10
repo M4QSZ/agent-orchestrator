@@ -34,7 +34,29 @@ pub struct ActiveTerminalProcess {
     pub source: TerminalProcessSource,
 }
 
-static PROC_SYS: OnceLock<Mutex<System>> = OnceLock::new();
+static PROC_SYS: OnceLock<Mutex<(System, Option<std::time::Instant>)>> = OnceLock::new();
+
+fn lock_and_refresh_proc_sys() -> std::sync::MutexGuard<'static, (System, Option<std::time::Instant>)> {
+    let mut guard = PROC_SYS
+        .get_or_init(|| Mutex::new((System::new(), None)))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let should_refresh = guard
+        .1
+        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(2500));
+    if should_refresh {
+        guard.0.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cmd(UpdateKind::OnlyIfNotSet)
+                .with_cwd(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet),
+        );
+        guard.1 = Some(std::time::Instant::now());
+    }
+    guard
+}
 
 /// Devuelve los `thread_id` de sesiones activas (`Trabajando`) que tienen al menos un proceso
 /// hijo de compilación/script/shell vivo o un trabajo encolado en ejecución en su workspace.
@@ -63,18 +85,8 @@ pub fn active_threads_with_child_work() -> HashSet<String> {
         .map(|(pid, tid, _)| (*pid, tid.as_str()))
         .collect();
 
-    let mut sys = PROC_SYS
-        .get_or_init(|| Mutex::new(System::new()))
-        .lock()
-        .unwrap();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing()
-            .with_cmd(UpdateKind::OnlyIfNotSet)
-            .with_cwd(UpdateKind::OnlyIfNotSet)
-            .with_exe(UpdateKind::OnlyIfNotSet),
-    );
+    let sys_guard = lock_and_refresh_proc_sys();
+    let sys = &sys_guard.0;
 
     for job in jobs() {
         if job.state != "Ejecutando" || job_path(&job.id).with_extension("cancel").exists() {
@@ -148,18 +160,8 @@ pub fn active_terminal_processes(
     workspace: Option<&Path>,
     active_thread_id: Option<&str>,
 ) -> Vec<ActiveTerminalProcess> {
-    let mut sys = PROC_SYS
-        .get_or_init(|| Mutex::new(System::new()))
-        .lock()
-        .unwrap();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing()
-            .with_cmd(UpdateKind::OnlyIfNotSet)
-            .with_cwd(UpdateKind::OnlyIfNotSet)
-            .with_exe(UpdateKind::OnlyIfNotSet),
-    );
+    let sys_guard = lock_and_refresh_proc_sys();
+    let sys = &sys_guard.0;
 
     let self_pid = std::process::id();
     let now = chrono::Utc::now().timestamp();

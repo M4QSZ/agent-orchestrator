@@ -9,7 +9,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
         let rx = orchestrator.event_rx.clone();
         let _event_bridge_task = cx.spawn(async move |weak_self, cx| {
             while let Ok(first) = rx.recv_async().await {
-                cx.background_executor().timer(std::time::Duration::from_millis(66)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(80)).await;
                 let mut batch = Vec::with_capacity(128);
                 batch.push(first);
                 while batch.len() < 512 {
@@ -50,6 +50,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
             let mut last_update_check = std::time::Instant::now();
             let mut last_disk_exe_check = std::time::Instant::now();
             let mut last_colab_watchdog = std::time::Instant::now();
+            let mut last_proc_poll = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(20))
+                .unwrap_or_else(std::time::Instant::now);
             let mut last_roblox_probe = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(30))
                 .unwrap_or_else(std::time::Instant::now);
@@ -57,13 +60,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
                 let delay = if agy_active {
-                    std::time::Duration::from_millis(700)
+                    std::time::Duration::from_millis(750)
                 } else if fast_tick {
-                    std::time::Duration::from_millis(900)
+                    std::time::Duration::from_millis(1500)
                 } else if hidden_now {
-                    std::time::Duration::from_secs(5)
+                    std::time::Duration::from_secs(6)
                 } else {
-                    std::time::Duration::from_secs(3)
+                    std::time::Duration::from_secs(4)
                 };
                 cx.background_executor().timer(delay).await;
                 let hidden_after = crate::tray::is_hidden_in_tray();
@@ -72,13 +75,14 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     active_tid,
                     has_auto_resume,
                     has_running_threads,
+                    terminal_open,
                     rbx_focus,
                     wants_quota_tick,
                 ) = weak_self
                     .read_with(cx, |this, _| {
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
                         if hidden_after {
-                            return (None, None, false, running, false, false);
+                            return (None, None, false, running, false, false, false);
                         }
                         let ws = this
                             .active_thread_ref()
@@ -87,6 +91,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let tid = this.active_thread.map(|id| id.to_string());
                         let scoped_ws = (!is_general_chat_dir(&ws)).then_some(ws);
                         let waiting_resume = this.threads.iter().any(|t| t.auto_resume_at.is_some());
+                        let term_vis = this.right_panel_open && this.right_panel_terminal_open;
                         let rbx_focus = this.right_panel_roblox_open
                             || this.roblox_explorer.is_roblox_workspace;
                         let wants_quota = this.quota_dirty
@@ -94,17 +99,28 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                 this.active_modal,
                                 Some(ActiveModal::Usage | ActiveModal::Accounts)
                             );
-                        (scoped_ws, tid, waiting_resume, running, rbx_focus, wants_quota)
+                        (scoped_ws, tid, waiting_resume, running, term_vis, rbx_focus, wants_quota)
                     })
-                    .unwrap_or((None, None, false, false, false, false));
+                    .unwrap_or((None, None, false, false, false, false, false));
                 let rbx_interval = if rbx_focus {
-                    std::time::Duration::from_secs(6)
+                    std::time::Duration::from_secs(8)
                 } else {
-                    std::time::Duration::from_secs(20)
+                    std::time::Duration::from_secs(60)
                 };
-                let probe_roblox = !hidden_after && last_roblox_probe.elapsed() >= rbx_interval;
+                let probe_roblox = !hidden_after
+                    && (rbx_focus || active_ws.is_some())
+                    && last_roblox_probe.elapsed() >= rbx_interval;
                 if probe_roblox {
                     last_roblox_probe = std::time::Instant::now();
+                }
+                let proc_interval = if has_running_threads || terminal_open {
+                    std::time::Duration::from_secs(5)
+                } else {
+                    std::time::Duration::from_secs(15)
+                };
+                let poll_procs = !hidden_after && last_proc_poll.elapsed() >= proc_interval;
+                if poll_procs {
+                    last_proc_poll = std::time::Instant::now();
                 }
                 let check_colab_idle = last_colab_watchdog.elapsed() >= std::time::Duration::from_secs(30);
                 if check_colab_idle {
@@ -155,15 +171,23 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         }
                         let delegated =
                             orchestrator_runtime::coordination::recent_delegated_sessions(900);
-                        let procs = orchestrator_runtime::resource_guard::active_terminal_processes(
-                            active_ws.as_deref(),
-                            active_tid.as_deref(),
-                        );
+                        let procs = if poll_procs {
+                            Some(orchestrator_runtime::resource_guard::active_terminal_processes(
+                                active_ws.as_deref(),
+                                active_tid.as_deref(),
+                            ))
+                        } else {
+                            None
+                        };
                         let rbx = if probe_roblox {
                             let ws_is_rbx = active_ws
                                 .as_deref()
                                 .is_some_and(orchestrator_runtime::roblox_loop::is_roblox_project);
-                            let studio_live = orchestrator_runtime::bridges::is_roblox_studio_running();
+                            let studio_live = if rbx_focus || ws_is_rbx {
+                                orchestrator_runtime::bridges::is_roblox_studio_running()
+                            } else {
+                                false
+                            };
                             Some((studio_live, ws_is_rbx))
                         } else {
                             None
@@ -172,7 +196,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             Some(delegated),
                             due,
                             active,
-                            Some(procs),
+                            procs,
                             busy_children,
                             rbx,
                             colab_auto,
@@ -205,7 +229,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 }
                 let should_check_disk_exe = !crate::showcase_mode()
                     && !hidden_after
-                    && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(3);
+                    && last_disk_exe_check.elapsed() >= std::time::Duration::from_secs(15);
                 if should_check_disk_exe {
                     last_disk_exe_check = std::time::Instant::now();
                 }

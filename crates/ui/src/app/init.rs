@@ -765,6 +765,8 @@ impl AgentCockpitApp {
             theme_glass,
             theme_glass_opacity_pct,
             applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),
+            applied_glass_fullscreen: None,
+            applied_glass_layout: None,
             ui_language,
             onboarding_notice: None,
             onboarding_connecting: None,
@@ -787,7 +789,14 @@ impl AgentCockpitApp {
             last_cumulative_usage: HashMap::new(),
             turn_model_ids: HashMap::new(),
             effort_choice: None,
-            access: PermissionProfile::AcceptEdits,
+            access: match orchestrator_runtime::app_settings::load_snapshot()
+                .permission_profile
+                .as_str()
+            {
+                "read_only" => PermissionProfile::SafeReadOnly,
+                "full_access" => PermissionProfile::FullAutoBypass,
+                _ => PermissionProfile::AcceptEdits,
+            },
             browser: false,
             pc_control: true,
             lean_mcp: false,
@@ -973,6 +982,7 @@ impl AgentCockpitApp {
             modal_anim_seq: 0,
             prev_view_key: (None, None),
             view_anim_seq: 0,
+            view_anim_at: None,
             github_user: None,
             bridge_state: bridges::load_state(),
             custom_bridges: bridges::load_custom_bridges(),
@@ -1143,41 +1153,6 @@ impl AgentCockpitApp {
             app.refresh_all_accounts_telemetry(cx);
             app.sync_discovered_models_async(cx);
             orchestrator_runtime::system_audio::ensure_started();
-            cx.spawn(async move |weak_self, cx| {
-                let mut was_active = false;
-                loop {
-                    let (_, _, is_active) = orchestrator_runtime::system_audio::snapshot();
-                    let should_tick = is_active || was_active;
-                    if should_tick {
-                        let keep_going = weak_self
-                            .update(cx, |this, cx| {
-                                let timeline_visible = this.chat_timeline_open
-                                    && !this.game_mode
-                                    && this.project_hub_dir.is_none()
-                                    && this.active_thread_ref().is_some_and(|t| {
-                                        t.turns.iter().filter(|turn| turn.is_user).count() >= 2
-                                    });
-                                if timeline_visible {
-                                    cx.notify();
-                                }
-                            })
-                            .is_ok();
-                        if !keep_going {
-                            break;
-                        }
-                    } else if weak_self.upgrade().is_none() {
-                        break;
-                    }
-                    was_active = is_active;
-                    let delay = if is_active {
-                        Duration::from_millis(33)
-                    } else {
-                        Duration::from_millis(240)
-                    };
-                    cx.background_executor().timer(delay).await;
-                }
-            })
-            .detach();
         }
         app.check_for_updates(false, cx);
         app

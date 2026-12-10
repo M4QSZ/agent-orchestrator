@@ -313,6 +313,8 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
     ));
     assert!(!cd_args.iter().any(|a| a.contains("9222") || a.contains("autoConnect")));
     assert!(cd_args.iter().any(|a| a == "--userDataDir"));
+    assert!(cd_args.iter().any(|a| a == "--ignore-default-chrome-arg=--enable-automation"));
+    assert!(cd_args.iter().any(|a| a == "--chrome-arg=--disable-blink-features=AutomationControlled"));
     assert!(cd_args.iter().any(|a| a == "--no-usage-statistics"));
 
     // 2. Switches to `--autoConnect` when user's open Chrome has `chrome://inspect/#remote-debugging` ON.
@@ -322,7 +324,12 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
         work_dir
     ));
     assert!(cd_args.iter().any(|a| a == "--autoConnect"));
-    assert!(!cd_args.iter().any(|a| a == "--userDataDir" || a.starts_with("--browserUrl")));
+    assert!(!cd_args.iter().any(|a| {
+        a == "--userDataDir"
+            || a.starts_with("--browserUrl")
+            || a == "--ignore-default-chrome-arg=--enable-automation"
+            || a == "--chrome-arg=--disable-blink-features=AutomationControlled"
+    }));
 
     // 3. Switches cleanly to live `:9223` when Work Chrome is live.
     assert!(reconcile_chrome_devtools_args(

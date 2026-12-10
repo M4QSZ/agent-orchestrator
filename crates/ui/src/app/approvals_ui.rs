@@ -29,7 +29,11 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let _ = approvals::decide_approval(&id, decision, "PC (Cockpit)");
-        self.pending_approvals.retain(|it| it.id != id);
+        if decision == ApprovalDecision::AllowAllForever {
+            self.pending_approvals.clear();
+        } else {
+            self.pending_approvals.retain(|it| it.id != id);
+        }
         cx.notify();
     }
 
@@ -45,7 +49,8 @@ impl AgentCockpitApp {
         let is_high = req.risk == CommandRisk::High;
         let accent = if is_high { pal.err } else { pal.warn };
         let id_once = req.id.clone();
-        let id_sess = req.id.clone();
+        let id_forever = req.id.clone();
+        let id_all = req.id.clone();
         let id_deny = req.id.clone();
 
         let meta_line = if req.working_dir.is_empty() {
@@ -166,27 +171,40 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("approval-session-btn")
-                                        .xsmall()
-                                        .outline()
-                                        .label(crate::i18n::t("Allow session", "Permitir sesión"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.resolve_pending_approval(
-                                                id_sess.clone(),
-                                                ApprovalDecision::AllowSession,
-                                                cx,
-                                            );
-                                        })),
-                                )
-                                .child(
                                     Button::new("approval-allow-btn")
                                         .xsmall()
-                                        .primary()
+                                        .outline()
                                         .label(crate::i18n::t("Allow once", "Permitir una vez"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.resolve_pending_approval(
                                                 id_once.clone(),
                                                 ApprovalDecision::AllowOnce,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("approval-forever-btn")
+                                        .xsmall()
+                                        .outline()
+                                        .label(crate::i18n::t("Always allow", "Permitir siempre"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.resolve_pending_approval(
+                                                id_forever.clone(),
+                                                ApprovalDecision::AllowForever,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("approval-all-forever-btn")
+                                        .xsmall()
+                                        .primary()
+                                        .label(crate::i18n::t("Allow all forever", "Permitir todo siempre"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.resolve_pending_approval(
+                                                id_all.clone(),
+                                                ApprovalDecision::AllowAllForever,
                                                 cx,
                                             );
                                         })),

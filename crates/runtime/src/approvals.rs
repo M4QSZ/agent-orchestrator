@@ -18,8 +18,10 @@ use crate::workspace_state::atomic_write_bytes;
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 const APPROVALS_FILE: &str = "pending_approvals.json";
+const PERMANENT_APPROVALS_FILE: &str = "permanent_approvals.json";
 const MAX_STORED_APPROVALS: usize = 48;
 const MAX_SESSION_PREFIXES: usize = 64;
+const MAX_PERMANENT_PREFIXES: usize = 512;
 const PRUNE_AGE_MS: i64 = 5 * 60 * 1000;
 
 /// Nivel de riesgo determinista estimado para un comando de shell/herramienta.
@@ -47,6 +49,8 @@ impl CommandRisk {
 pub enum ApprovalDecision {
     AllowOnce,
     AllowSession,
+    AllowForever,
+    AllowAllForever,
     Deny,
 }
 
@@ -54,14 +58,19 @@ impl ApprovalDecision {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "allow" | "allow_once" | "once" | "approve" => Some(Self::AllowOnce),
-            "allow_session" | "session" | "always" => Some(Self::AllowSession),
+            "allow_session" | "session" => Some(Self::AllowSession),
+            "allow_forever" | "forever" | "always" | "permanent" => Some(Self::AllowForever),
+            "allow_all_forever" | "allow_all" | "always_all" => Some(Self::AllowAllForever),
             "deny" | "reject" | "block" => Some(Self::Deny),
             _ => None,
         }
     }
 
     pub fn is_allowed(self) -> bool {
-        matches!(self, Self::AllowOnce | Self::AllowSession)
+        matches!(
+            self,
+            Self::AllowOnce | Self::AllowSession | Self::AllowForever | Self::AllowAllForever
+        )
     }
 }
 
@@ -92,6 +101,14 @@ struct ApprovalStore {
     session_allow_prefixes: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PermanentApprovalStore {
+    #[serde(default)]
+    allow_all_forever: bool,
+    #[serde(default)]
+    forever_allow_prefixes: Vec<String>,
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -100,12 +117,34 @@ fn store_path_in(dir: &Path) -> PathBuf {
     dir.join(APPROVALS_FILE)
 }
 
+fn permanent_store_path_in(dir: &Path) -> PathBuf {
+    dir.join(PERMANENT_APPROVALS_FILE)
+}
+
 fn load_store_in(dir: &Path) -> ApprovalStore {
     let path = store_path_in(dir);
     std::fs::read(&path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
+}
+
+fn load_permanent_store_in(dir: &Path) -> PermanentApprovalStore {
+    let path = permanent_store_path_in(dir);
+    std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_permanent_store_in(dir: &Path, store: &mut PermanentApprovalStore) -> Result<(), String> {
+    if store.forever_allow_prefixes.len() > MAX_PERMANENT_PREFIXES {
+        let drop_n = store.forever_allow_prefixes.len() - MAX_PERMANENT_PREFIXES;
+        store.forever_allow_prefixes.drain(0..drop_n);
+    }
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    let path = permanent_store_path_in(dir);
+    atomic_write_bytes(&path, &bytes).map_err(|e| e.to_string())
 }
 
 fn save_store_in(dir: &Path, store: &mut ApprovalStore) -> Result<(), String> {
@@ -251,16 +290,36 @@ pub fn list_pending_approvals() -> Vec<PendingApproval> {
     list_pending_in(&app_data_dir())
 }
 
-/// Comprueba si el prefijo del comando ya fue autorizado para esta sesión.
+/// Comprueba si el comando ya fue autorizado de forma permanente o para esta sesión.
 pub fn is_session_allowed_in(dir: &Path, command: &str) -> bool {
+    let perm = load_permanent_store_in(dir);
+    if perm.allow_all_forever {
+        return true;
+    }
     let pref = command_session_prefix(command);
     if pref.is_empty() {
         return false;
+    }
+    if perm.forever_allow_prefixes.iter().any(|p| p == &pref) {
+        return true;
     }
     load_store_in(dir)
         .session_allow_prefixes
         .iter()
         .any(|p| p == &pref)
+}
+
+/// Activa o desactiva la aprobación permanente global (conceder 1 vez para siempre).
+pub fn set_allow_all_forever_in(dir: &Path, allow_all: bool) -> Result<(), String> {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut perm = load_permanent_store_in(dir);
+    perm.allow_all_forever = allow_all;
+    save_permanent_store_in(dir, &mut perm)
+}
+
+/// Activa o desactiva la aprobación permanente global en `app_data_dir()`.
+pub fn set_allow_all_forever(allow_all: bool) -> Result<(), String> {
+    set_allow_all_forever_in(&app_data_dir(), allow_all)
 }
 
 /// Limpia la lista de prefijos autorizados en la sesión.
@@ -315,10 +374,28 @@ pub fn decide_approval_in(
     item.decision = Some(decision);
     item.decided_by = Some(decided_by.chars().take(60).collect());
     let updated = item.clone();
-    if decision == ApprovalDecision::AllowSession {
+    if matches!(decision, ApprovalDecision::AllowSession | ApprovalDecision::AllowForever) {
         let pref = command_session_prefix(&updated.command);
         if !pref.is_empty() && !store.session_allow_prefixes.contains(&pref) {
-            store.session_allow_prefixes.push(pref);
+            store.session_allow_prefixes.push(pref.clone());
+        }
+        if decision == ApprovalDecision::AllowForever && !pref.is_empty() {
+            let mut perm = load_permanent_store_in(dir);
+            if !perm.forever_allow_prefixes.contains(&pref) {
+                perm.forever_allow_prefixes.push(pref);
+            }
+            let _ = save_permanent_store_in(dir, &mut perm);
+        }
+    } else if decision == ApprovalDecision::AllowAllForever {
+        let mut perm = load_permanent_store_in(dir);
+        perm.allow_all_forever = true;
+        let _ = save_permanent_store_in(dir, &mut perm);
+        // Auto-approve any other currently pending items in the queue too.
+        for other in &mut store.items {
+            if other.decision.is_none() {
+                other.decision = Some(ApprovalDecision::AllowAllForever);
+                other.decided_by = updated.decided_by.clone();
+            }
         }
     }
     save_store_in(dir, &mut store)?;
@@ -463,6 +540,25 @@ mod tests {
         );
         assert_eq!(dec, ApprovalDecision::Deny);
         assert!(list_pending_in(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allow_forever_and_allow_all_forever_survive_session_reset() {
+        let dir = temp_dir("forever");
+        let req = submit_approval_in(&dir, "git push origin main", "/repo", "Claude", Duration::from_secs(30))
+            .unwrap();
+        decide_approval_in(&dir, &req.id, ApprovalDecision::AllowForever, "PC").unwrap();
+        clear_session_allowlist_in(&dir);
+        assert!(is_session_allowed_in(&dir, "git push origin feature"));
+        assert!(!is_session_allowed_in(&dir, "rm -rf /tmp/foo"));
+
+        let req2 = submit_approval_in(&dir, "rm -rf /tmp/foo", "/repo", "Claude", Duration::from_secs(30))
+            .unwrap();
+        decide_approval_in(&dir, &req2.id, ApprovalDecision::AllowAllForever, "PC").unwrap();
+        clear_session_allowlist_in(&dir);
+        assert!(is_session_allowed_in(&dir, "rm -rf /tmp/anything"));
+        assert!(is_session_allowed_in(&dir, "sudo reboot"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
