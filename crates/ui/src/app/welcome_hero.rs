@@ -3,7 +3,7 @@
 use super::*;
 
 impl AgentCockpitApp {
-    /// Cabecera centrada de bienvenida (logo, titular y contexto de proyecto/modelo)
+    /// Cabecera centrada de bienvenida (titular y contexto de proyecto/modelo)
     /// pensada para mostrarse encima de la barra de chat en New Chat.
     pub(in crate::app) fn render_welcome_hero_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = cx.theme().foreground;
@@ -15,9 +15,6 @@ impl AgentCockpitApp {
         };
 
         let pal = crate::theme::current_palette();
-        let tile_bg = pal.card;
-        let tile_border = pal.border;
-        let tile_fg = pal.fg;
         let pill_bg = pal.pill_bg;
         let pill_border = pal.border;
 
@@ -36,24 +33,6 @@ impl AgentCockpitApp {
             .min_w_0()
             .items_center()
             .gap_3p5()
-            .child(
-                div()
-                    .w(px(54.))
-                    .h(px(54.))
-                    .rounded_2xl()
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(tile_border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::empty()
-                            .data(COCKPIT_LOGO_SVG)
-                            .size(px(28.))
-                            .text_color(tile_fg),
-                    ),
-            )
             .child(
                 v_flex()
                     .w_full()
