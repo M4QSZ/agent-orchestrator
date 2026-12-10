@@ -322,7 +322,6 @@ impl AgentCockpitApp {
                                                 .rounded(crate::theme::radius::compact())
                                                 .border_1()
                                                 .border_color(palette.hairline)
-                                                .bg(palette.glass_card_bg())
                                                 .when(has_thought, |row| {
                                                     row.cursor_pointer().on_click(cx.listener(
                                                         move |this, _, _, cx| {

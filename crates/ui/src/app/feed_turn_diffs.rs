@@ -46,7 +46,6 @@ impl AgentCockpitApp {
                                     let card_border = pal.border;
                                     let row_divider = pal.hairline;
                                     let row_hover = pal.row_hover;
-                                    let hdr_bg = pal.pill_bg;
                                     let count_bg = pal.pill_active_bg;
                                     let ok_col = pal.ok;
                                     let err_col = pal.err;
@@ -60,7 +59,7 @@ impl AgentCockpitApp {
                                     // Always render Modified Files inside the collapsible dropdown
                                     // (collapsed by default) so both 1-file and multi-file turns
                                     // can be expanded and collapsed cleanly.
-                                    let _ = (&ws_root_for_open, row_divider);
+                                    let _ = (&ws_root_for_open, row_divider, is_dark);
                                     col.child(
                                         v_flex()
                                             .w_full()
@@ -68,7 +67,6 @@ impl AgentCockpitApp {
                                             .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                                             .border_1()
                                             .border_color(card_border)
-                                            .bg(if is_dark { gpui::Hsla { alpha: 0.9, ..cx.theme().sidebar } } else { cx.theme().sidebar })
                                             .overflow_hidden()
                                             .child(
                                                 h_flex()
@@ -78,7 +76,6 @@ impl AgentCockpitApp {
                                                     .rounded_tl(crate::theme::radius::surface_inner())
                                                     .rounded_tr(crate::theme::radius::surface_inner())
                                                     .when(!show_diffs, |h| h.rounded_bl(crate::theme::radius::surface_inner()).rounded_br(crate::theme::radius::surface_inner()))
-                                                    .bg(hdr_bg)
                                                     .justify_between()
                                                     .items_center()
                                                     .gap_2()
@@ -311,7 +308,6 @@ impl AgentCockpitApp {
                                                                     ),
                                                             )
                                                             .when_some(mf.snippet.clone(), |bx, snip| {
-                                                                let snip_bg = cx.theme().sidebar;
                                                                 let tint_a = if pal.high_contrast { 0.16 } else { 0.11 };
                                                                 let bar_a = if pal.high_contrast { 0.90 } else { 0.72 };
                                                                 bx.child(
@@ -323,7 +319,6 @@ impl AgentCockpitApp {
                                                                         .when(is_last_row, |s| {
                                                                             s.rounded_bl(crate::theme::radius::surface_inner()).rounded_br(crate::theme::radius::surface_inner())
                                                                         })
-                                                                        .bg(snip_bg)
                                                                         .border_t_1()
                                                                         .border_color(row_divider)
                                                                         .py_1()
