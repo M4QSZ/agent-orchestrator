@@ -81,47 +81,45 @@ impl AgentCockpitApp {
                             }),
                     ),
             )
-            .when(!simple, |hero| {
-                hero.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_2()
-                        .flex_wrap()
-                        .justify_center()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .px_2p5()
-                                .py_1()
-                                .rounded_full()
-                                .bg(pill_bg)
-                                .border_1()
-                                .border_color(pill_border)
-                                .items_center()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(Icon::new(LucideIconName::FolderOpen).xsmall().text_color(muted))
-                                .child(project),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .px_2p5()
-                                .py_1()
-                                .rounded_full()
-                                .bg(pill_bg)
-                                .border_1()
-                                .border_color(pill_border)
-                                .items_center()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted))
-                                .child(mode_badge),
-                        ),
-                )
-            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_2()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(pill_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .items_center()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(Icon::new(LucideIconName::FolderOpen).xsmall().text_color(muted))
+                            .child(project),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(pill_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .items_center()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted))
+                            .child(mode_badge),
+                    ),
+            )
     }
 
     /// Tarjetas de accesos rápidos debajo de la barra de chat en Modo Simple.

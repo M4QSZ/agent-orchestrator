@@ -323,7 +323,7 @@ jobs:
           app="$RUNNER_TEMP/Cockpit.xcarchive/Products/Applications/Cockpit.app"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
-          xcrun lipo -verify_arch arm64 "$app/$executable"
+          xcrun lipo "$app/$executable" -verify_arch arm64
 
           stage=$(mktemp -d)
           mkdir -p "$stage/Payload" dist

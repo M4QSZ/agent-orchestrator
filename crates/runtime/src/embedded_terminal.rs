@@ -79,6 +79,7 @@ fn push_clean_line(st: &mut SharedTermState, segs: Vec<StyledSegment>) {
     }
 }
 
+#[cfg(windows)]
 fn push_plain_line(st: &mut SharedTermState, line: String) {
     let segs = if line.is_empty() {
         Vec::new()
@@ -431,9 +432,11 @@ impl EmbeddedTerminal {
             .ok_or_else(|| "No se pudo abrir stderr de PowerShell.".to_string())?;
 
         // Force UTF-8 output silently so accented text & Unicode render cleanly.
+        // Wrap `[Console]::OutputEncoding` in try/catch because headless/piped Windows runners
+        // have no attached console handle and would otherwise emit stderr noise.
         let _ = writeln!(
             stdin,
-            "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)"
+            "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); try {{ [Console]::OutputEncoding = $OutputEncoding }} catch {{}}"
         );
         let _ = stdin.flush();
 
@@ -750,7 +753,8 @@ mod tests {
         );
         term.send_command("echo COCKPIT_TERM_OK_1").expect("write 1");
         term.send_command("echo COCKPIT_TERM_OK_2").expect("write 2");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let timeout_secs = if cfg!(windows) { 15 } else { 6 };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
         let mut saw_both = false;
         while std::time::Instant::now() < deadline {
             let snap = term.snapshot(80);

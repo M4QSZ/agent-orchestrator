@@ -116,35 +116,20 @@ impl AgentCockpitApp {
         has_images: bool,
     ) -> (ActiveModel, Option<&'static str>, Option<RoutingDecision>) {
         let effort = self.current_effort();
-        let pace = self.simple_pace_index();
         if self.automatic_model() {
-            if self.simple_mode && pace == 0
-                && let Some((found, fast_eff)) = self.pick_fast_healthy_model()
-            {
-                return (found, fast_eff, None);
-            }
             if let Some(dec) = self.live_routing_preview(prompt, has_images) {
                 let avail = self.available_models();
                 if let Some(found) = avail
                     .into_iter()
                     .find(|m| m.kind == dec.kind && m.id == dec.model_id)
                 {
-                    let eff = if self.simple_mode {
-                        Self::map_simple_pace_effort(&found, pace).or(Some(dec.effort))
-                    } else {
-                        effort.or(Some(dec.effort))
-                    };
+                    let eff = effort.or(Some(dec.effort));
                     return (found, eff, Some(dec));
                 }
             }
         }
         let chosen = self.current_model();
-        let eff = if self.simple_mode {
-            Self::map_simple_pace_effort(&chosen, pace)
-        } else {
-            effort
-        };
-        (chosen, eff, None)
+        (chosen, effort, None)
     }
 
     pub(in crate::app) fn sync_discovered_models_async(&mut self, cx: &mut Context<Self>) {

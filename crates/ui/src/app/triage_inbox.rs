@@ -275,8 +275,7 @@ impl AgentCockpitApp {
             .active_thread_ref()
             .map(|t| t.working_dir.clone())
             .unwrap_or_else(|| self.working_dir.clone());
-        let mode_filter = if self.simple_mode { Some("simple") } else { None };
-        let list = orchestrator_runtime::presets::list_presets(Some(&proj), mode_filter);
+        let list = orchestrator_runtime::presets::list_presets(Some(&proj), None);
         let active_id = self.active_preset_id.clone();
 
         v_flex()
@@ -290,17 +289,10 @@ impl AgentCockpitApp {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child(if self.simple_mode {
-                                crate::i18n::t(
-                                    "1-click presets for Simple Mode (daily assistant, writing, PDF/Office, and research).",
-                                    "Presets 1-clic para Modo Simple (asistente diario, redacción, PDF/Office e investigación).",
-                                )
-                            } else {
-                                crate::i18n::t(
-                                    "1-click presets for Pro Mode and Simple Mode (model, effort, and instructions).",
-                                    "Presets 1-clic para Modo Pro y Modo Simple (modelo, esfuerzo e instrucciones).",
-                                )
-                            }),
+                            .child(crate::i18n::t(
+                                "1-click presets (model, effort, and instructions).",
+                                "Presets 1-clic (modelo, esfuerzo e instrucciones).",
+                            )),
                     )
                     .when(active_id.is_some(), |hdr| {
                         hdr.child(

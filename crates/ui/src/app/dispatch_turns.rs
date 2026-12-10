@@ -428,16 +428,7 @@ impl AgentCockpitApp {
             && remote_override.is_none_or(|p| p == PermissionProfile::SafeReadOnly);
         let thread_access = self.threads[t_ix].permission_profile;
         let run_id = AgentId::new();
-        // En Modo Simple, si el usuario no fijó esfuerzo explícito y el modelo soporta "low",
-        // prioriza respuesta rápida (menos pensamiento bloqueante) con dropdown opcional.
-        let effective_effort = effort_override.or_else(|| {
-            if self.simple_mode && model.efforts.iter().any(|e| e == "low") {
-                Some("low")
-            } else {
-                None
-            }
-        });
-        let (resolved_model, resolved_effort) = resolve_active_model(&model, effective_effort);
+        let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         if coordinating && !from_remote {
             base_env.push(("COCKPIT_COORDINATOR".into(), "1".into()));

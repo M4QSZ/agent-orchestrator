@@ -178,6 +178,9 @@ impl Render for AgentCockpitApp {
                     if !staying_in_hub {
                         self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
                     }
+                    if let Some(grp) = extras_overlay::menu_group_for_modal(next) {
+                        self.sidebar_menu_section = Some(grp);
+                    }
                 }
             }
             if cur_view_key != self.prev_view_key {
@@ -1245,7 +1248,7 @@ impl Render for AgentCockpitApp {
                     div()
                         .absolute()
                         .inset_0()
-                        .child(self.render_floating_modal_overlay(modal, cx)),
+                        .child(self.render_floating_modal_overlay(modal, is_fullscreen, cx)),
                 )
             })
             .when_some(drag_overlay, |root, ov| root.child(ov));

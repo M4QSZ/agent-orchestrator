@@ -770,6 +770,15 @@ impl AgentCockpitApp {
                                 let row_hover = pal.row_hover;
                                 let steer_bg = pal.pill_bg;
                                 let steer_border = pal.border;
+                                let send_key_label = if self.enter_starts_new_line {
+                                    if cfg!(target_os = "macos") {
+                                        "⌘+Enter"
+                                    } else {
+                                        "Ctrl+Enter"
+                                    }
+                                } else {
+                                    "Enter"
+                                };
                                 // Single adaptive action button: Save queued edit | Stop (running & empty) | Run next queued | Steer(compass) + Enqueue | Send (chat) | Live Voice (when input empty)
                                 if self.editing_queue_item.is_some() {
                                     Button::new("comp-action-save-edit")
@@ -779,10 +788,13 @@ impl AgentCockpitApp {
                                         .icon(LucideIconName::Check)
                                         .label(crate::i18n::tr(lang, "Save", "Guardar"))
                                         .disabled(preparing_attachments)
-                                        .tooltip(crate::i18n::tr(
-                                            lang,
-                                            "Save changes to queued message (Enter)",
-                                            "Guardar cambios en este mensaje en fila (Enter)",
+                                        .tooltip(format!(
+                                            "{} ({send_key_label})",
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Save changes to queued message",
+                                                "Guardar cambios en este mensaje en fila",
+                                            )
                                         ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.submit_prompt(false, window, cx);
@@ -870,12 +882,19 @@ impl AgentCockpitApp {
                                         "Guiar turno en curso\nInyecta texto o imágenes en vivo al siguiente paso sin detener la IA",
                                     )
                                     .into();
-                                    let queue_tip: String = crate::i18n::tr(
-                                        lang,
-                                        "Queue for next turn (Enter)\nRuns automatically right after this turn finishes",
-                                        "Encolar para el siguiente turno (Enter)\nSe envía al terminar la respuesta actual",
-                                    )
-                                    .into();
+                                    let queue_tip: String = format!(
+                                        "{} ({send_key_label})\n{}",
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Queue for next turn",
+                                            "Encolar para el siguiente turno",
+                                        ),
+                                        crate::i18n::tr(
+                                            lang,
+                                            "Runs automatically right after this turn finishes",
+                                            "Se envía al terminar la respuesta actual",
+                                        ),
+                                    );
                                     h_flex()
                                         .items_center()
                                         .gap_1p5()
@@ -931,19 +950,25 @@ impl AgentCockpitApp {
                                         .into_any_element()
                                 } else if has_draft {
                                     let send_tip: String = if should_enqueue {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Queue message (Enter)\nAdds to this chat's pending queue",
-                                            "Encolar mensaje (Enter)\nAñade a la cola pendiente de este chat",
+                                        format!(
+                                            "{} ({send_key_label})\n{}",
+                                            crate::i18n::tr(lang, "Queue message", "Encolar mensaje"),
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Adds to this chat's pending queue",
+                                                "Añade a la cola pendiente de este chat",
+                                            ),
                                         )
-                                        .into()
                                     } else {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Send to chat (Enter)\nSends directly as a chat message",
-                                            "Enviar por chat (Enter)\nEnvía esta conversación directamente por chat",
+                                        format!(
+                                            "{} ({send_key_label})\n{}",
+                                            crate::i18n::tr(lang, "Send to chat", "Enviar por chat"),
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Sends directly as a chat message",
+                                                "Envía esta conversación directamente por chat",
+                                            ),
                                         )
-                                        .into()
                                     };
                                     div()
                                         .id("comp-action-send")

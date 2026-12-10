@@ -10,8 +10,26 @@ impl AgentCockpitApp {
         is_fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.render_account_menu_contents(is_fullscreen, None, cx)
+    }
+
+    /// Unified account & settings menu rendered both in the sidebar profile dropdown
+    /// (`active_modal == None`) and inside every floating submenu/modal window's persistent
+    /// left navigation rail (`active_modal == Some(current)`), so every option is 1 click away.
+    pub(in crate::app) fn render_account_menu_contents(
+        &self,
+        is_fullscreen: bool,
+        active_modal: Option<ActiveModal>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let in_modal = active_modal.is_some();
+        let id_scope: usize = usize::from(in_modal);
         let view = cx.entity().clone();
-        let menu_scroll = self.sidebar_menu_scroll.clone();
+        let menu_scroll = if in_modal {
+            self.modal_menu_scroll.clone()
+        } else {
+            self.sidebar_menu_scroll.clone()
+        };
         let (profile_name, profile_subtitle, profile_initial, profile_avatar_path) =
             self.resolved_user_identity();
         let avatar_rev = self.avatar_revision as usize;
@@ -100,29 +118,58 @@ impl AgentCockpitApp {
             + usize::from(game_mode_now)
             + usize::from(is_claude_now && browser_now);
 
+        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
+        let starred_count: usize = self
+            .threads
+            .iter()
+            .filter(|t| !t.is_trashed())
+            .flat_map(|t| t.turns.iter())
+            .filter(|tu| !tu.is_user && tu.starred)
+            .count();
+        let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
+            + self.trashed_projects.len();
+        let lists_badge_count = todo_pending_count + starred_count + trash_count;
+
         let v_dismiss_item = view.clone();
         let menu_item = |id: &'static str,
+                         target_modal: Option<ActiveModal>,
                          icon: LucideIconName,
                          label: String,
                          badge: String,
                          dismiss_after: bool,
                          on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>| {
+            let is_active_row = in_modal && target_modal.is_some() && active_modal == target_modal;
             let is_active_badge =
                 badge == "ON" || badge.ends_with(" ON") || badge == "Activa" || badge == "Active";
             let v_close = v_dismiss_item.clone();
+            let close_modal_on_action = in_modal && dismiss_after && target_modal.is_none();
             div()
-                .id(id)
+                .id((id, id_scope))
                 .w_full()
-                .px_3()
+                .px_2p5()
                 .py(px(6.))
                 .rounded_full()
+                .when(is_active_row, |d| {
+                    d.bg(pal.row_active)
+                        .border_1()
+                        .border_color(pal.row_active_border)
+                })
+                .when(!is_active_row, |d| {
+                    d.border_1()
+                        .border_color(rgba(0x00000000))
+                        .hover(move |s| s.bg(row_hover))
+                })
                 .cursor_pointer()
-                .hover(move |s| s.bg(row_hover))
                 .on_click(move |_, window, cx| {
                     on_pick(window, cx);
-                    if dismiss_after {
+                    if !in_modal && dismiss_after {
                         v_close.update(cx, |this, cx| {
                             this.sidebar_menu_open = false;
+                            cx.notify();
+                        });
+                    } else if close_modal_on_action {
+                        v_close.update(cx, |this, cx| {
+                            this.active_modal = None;
                             cx.notify();
                         });
                     }
@@ -139,14 +186,27 @@ impl AgentCockpitApp {
                                 .min_w_0()
                                 .items_center()
                                 .gap_2()
-                                .child(Icon::new(icon).size(px(13.)).text_color(pm))
+                                .child(
+                                    Icon::new(icon)
+                                        .size(px(13.))
+                                        .flex_shrink_0()
+                                        .text_color(if is_active_row { pfg } else { pm }),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .text_xs()
-                                        .font_weight(gpui::FontWeight::NORMAL)
-                                        .text_color(gpui::Hsla { alpha: 0.92, ..pfg })
+                                        .font_weight(if is_active_row {
+                                            gpui::FontWeight::SEMIBOLD
+                                        } else {
+                                            gpui::FontWeight::NORMAL
+                                        })
+                                        .text_color(if is_active_row {
+                                            pfg
+                                        } else {
+                                            gpui::Hsla { alpha: 0.92, ..pfg }
+                                        })
                                         .truncate()
                                         .child(label),
                                 ),
@@ -166,9 +226,9 @@ impl AgentCockpitApp {
             let is_open = open_sec == Some(sec_key);
             let v_grp = view.clone();
             div()
-                .id(id)
+                .id((id, id_scope))
                 .w_full()
-                .px_3()
+                .px_2p5()
                 .py(px(6.))
                 .rounded_full()
                 .when(is_open, |d| d.bg(pal.row_active))
@@ -283,14 +343,21 @@ impl AgentCockpitApp {
         let v_md = view.clone();
         let v_bench = view.clone();
         let v_live_voice = view.clone();
+        let v_bot = view.clone();
+        let v_presets = view.clone();
         let v_imp = view.clone();
         let v_cmd = view.clone();
         let v_dir = view.clone();
         let v_self_dir = view.clone();
         let v_vpn = view.clone();
         let v_bug = view.clone();
+        let v_news = view.clone();
         let v_help = view.clone();
         let v_clr = view.clone();
+        let v_todo = view.clone();
+        let v_star = view.clone();
+        let v_trash = view.clone();
+        let v_triage = view.clone();
         let v_quit = view.clone();
 
         let gm_peer_name = peer_name_now.clone();
@@ -301,19 +368,21 @@ impl AgentCockpitApp {
         };
 
         let v_fs_close = view.clone();
+        let profile_active = active_modal == Some(ActiveModal::Profile);
+        let appearance_active = active_modal == Some(ActiveModal::Appearance);
         v_flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .w_full()
             .px_2p5()
-            .pt_0p5()
+            .pt(if in_modal { px(10.) } else { px(2.) })
             .pb_2p5()
             .gap(px(6.))
             .child(
                 // 1. Tarjeta de perfil (única: el pie inferior desaparece mientras el menú está abierto)
                 div()
-                    .id("opt-profile-card")
+                    .id(("opt-profile-card", id_scope))
                     .w_full()
                     .flex_shrink_0()
                     .rounded_full()
@@ -321,16 +390,24 @@ impl AgentCockpitApp {
                     .hover(move |s| s.bg(row_hover))
                     .on_click(move |_, window, cx| {
                         v_profile.update(cx, |this, cx| {
-                            this.sidebar_menu_open = false;
+                            if !in_modal {
+                                this.sidebar_menu_open = false;
+                            }
                             this.open_profile_modal(window, cx);
                         });
                     })
                     .child(sidebar_footer::render_footer_menu_chrome_top(
+                        if in_modal {
+                            "modal-menu-avatar"
+                        } else {
+                            "sb-menu-avatar"
+                        },
                         avatar_rev,
                         profile_avatar_path.clone(),
                         profile_initial.clone(),
                         profile_name.clone(),
                         profile_subtitle.clone(),
+                        profile_active,
                         dark_now,
                         pfg,
                         pm,
@@ -344,15 +421,23 @@ impl AgentCockpitApp {
                     .gap(px(4.))
                     .child(
                         h_flex()
-                            .id("opt-appearance-quick")
+                            .id(("opt-appearance-quick", id_scope))
                             .flex_1()
                             .min_w_0()
                             .h(px(28.))
-                            .px_3()
+                            .px_2p5()
                             .rounded_full()
-                            .bg(pal.pill_bg)
+                            .bg(if appearance_active {
+                                pal.row_active
+                            } else {
+                                pal.pill_bg
+                            })
                             .border_1()
-                            .border_color(pal.hairline)
+                            .border_color(if appearance_active {
+                                pal.row_active_border
+                            } else {
+                                pal.hairline
+                            })
                             .items_center()
                             .justify_between()
                             .gap_1p5()
@@ -372,7 +457,9 @@ impl AgentCockpitApp {
                             })
                             .on_click(move |_, _, cx| {
                                 v_theme_modal.update(cx, |this, cx| {
-                                    this.sidebar_menu_open = false;
+                                    if !in_modal {
+                                        this.sidebar_menu_open = false;
+                                    }
                                     this.active_modal = Some(ActiveModal::Appearance);
                                     cx.notify();
                                 });
@@ -407,7 +494,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .id("opt-theme-flip-quick")
+                            .id(("opt-theme-flip-quick", id_scope))
                             .flex_shrink_0()
                             .size(px(28.))
                             .rounded_full()
@@ -448,7 +535,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .id("opt-language-quick")
+                            .id(("opt-language-quick", id_scope))
                             .flex_shrink_0()
                             .h(px(28.))
                             .px_2p5()
@@ -484,7 +571,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .id("opt-fullscreen-quick")
+                            .id(("opt-fullscreen-quick", id_scope))
                             .flex_shrink_0()
                             .size(px(28.))
                             .rounded_full()
@@ -518,10 +605,12 @@ impl AgentCockpitApp {
                             })
                             .on_click(move |_, window, cx| {
                                 window.toggle_fullscreen();
-                                v_fs_close.update(cx, |this, cx| {
-                                    this.sidebar_menu_open = false;
-                                    cx.notify();
-                                });
+                                if !in_modal {
+                                    v_fs_close.update(cx, |this, cx| {
+                                        this.sidebar_menu_open = false;
+                                        cx.notify();
+                                    });
+                                }
                             })
                             .child(
                                 Icon::new(if is_fullscreen {
@@ -543,7 +632,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .child(
                         div()
-                            .id("sidebar-opt-scroll")
+                            .id(("sidebar-opt-scroll", id_scope))
                             .track_scroll(&menu_scroll)
                             .size_full()
                             .pr_1p5()
@@ -555,6 +644,7 @@ impl AgentCockpitApp {
                                     // ── ACCESOS DIRECTOS ───────────────────────────────────────
                                     .child(menu_item(
                                         "opt-accounts",
+                                        Some(ActiveModal::Accounts),
                                         LucideIconName::LogIn,
                                         crate::i18n::tr(
                                             ui_language,
@@ -574,6 +664,7 @@ impl AgentCockpitApp {
                                     ))
                                     .child(menu_item(
                                         "opt-usage",
+                                        Some(ActiveModal::Usage),
                                         LucideIconName::Zap,
                                         crate::i18n::tr(ui_language, "Usage & limits", "Usos y límites").into(),
                                         "".into(),
@@ -589,6 +680,7 @@ impl AgentCockpitApp {
                                     ))
                                     .child(menu_item(
                                         "opt-bridges",
+                                        Some(ActiveModal::Bridges),
                                         LucideIconName::Plug,
                                         crate::i18n::tr(ui_language, "MCP & PC bridges", "Puentes MCP y PC").into(),
                                         if bridges_on > 0 {
@@ -606,6 +698,7 @@ impl AgentCockpitApp {
                                     ))
                                     .child(menu_item(
                                         "opt-projects",
+                                        Some(ActiveModal::Projects),
                                         LucideIconName::FolderOpen,
                                         crate::i18n::tr(ui_language, "Projects", "Proyectos").into(),
                                         if projects_count > 0 {
@@ -622,6 +715,7 @@ impl AgentCockpitApp {
                                     ))
                                     .child(menu_item(
                                         "opt-remote-qr",
+                                        Some(ActiveModal::RemotePairing),
                                         LucideIconName::Monitor,
                                         crate::i18n::tr(
                                             ui_language,
@@ -644,7 +738,7 @@ impl AgentCockpitApp {
                                                 "grp-session-hdr",
                                                 "session",
                                                 LucideIconName::Flame,
-                                                crate::i18n::tr(ui_language, "Session & token saving", "Sesión y ahorro").into(),
+                                                crate::i18n::tr(ui_language, "Session & tokens", "Sesión y ahorro").into(),
                                                 if session_on_count > 0 {
                                                     format!("{session_on_count} ON")
                                                 } else {
@@ -676,6 +770,7 @@ impl AgentCockpitApp {
                                                     inset_group_box()
                                                         .child(menu_item(
                                                             "opt-caveman",
+                                                            None,
                                                             LucideIconName::Flame,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -695,6 +790,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-lean-mcp",
+                                                            None,
                                                             LucideIconName::Zap,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -714,6 +810,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-worktree",
+                                                            None,
                                                             LucideIconName::FolderOpen,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -733,6 +830,11 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-game-mode",
+                                                            if has_peer_now {
+                                                                None
+                                                            } else {
+                                                                Some(ActiveModal::RemotePairing)
+                                                            },
                                                             LucideIconName::SlidersHorizontal,
                                                             gm_label,
                                                             gm_badge,
@@ -773,6 +875,7 @@ impl AgentCockpitApp {
                                                         .when(is_claude_now, |box_c| {
                                                             box_c.child(menu_item(
                                                                 "opt-claude-chrome",
+                                                                None,
                                                                 LucideIconName::Eye,
                                                                 crate::i18n::tr(
                                                                     ui_language,
@@ -793,6 +896,7 @@ impl AgentCockpitApp {
                                                         })
                                                         .child(menu_item(
                                                             "opt-compact-now",
+                                                            None,
                                                             LucideIconName::Minimize2,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -829,6 +933,7 @@ impl AgentCockpitApp {
                                                     inset_group_box()
                                                         .child(menu_item(
                                                             "opt-skills",
+                                                            Some(ActiveModal::Skills),
                                                             LucideIconName::Sparkles,
                                                             crate::i18n::tr(ui_language, "Skills (/commands)", "Skills (/comandos)").into(),
                                                             format!("{skills_count}"),
@@ -843,6 +948,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-models",
+                                                            Some(ActiveModal::Models),
                                                             LucideIconName::SlidersHorizontal,
                                                             crate::i18n::tr(ui_language, "Custom models", "Modelos personalizados").into(),
                                                             "".into(),
@@ -856,6 +962,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-benchmarks",
+                                                            Some(ActiveModal::Benchmarks),
                                                             LucideIconName::Sparkles,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -874,6 +981,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-live-voice",
+                                                            Some(ActiveModal::LiveVoice),
                                                             LucideIconName::Mic,
                                                             crate::i18n::tr(ui_language, "Live Voice (Gemini Live)", "Voz en Vivo (Gemini Live)").into(),
                                                             if live_voice_active { "ON".into() } else { "BYOK".into() },
@@ -885,7 +993,36 @@ impl AgentCockpitApp {
                                                             }),
                                                         ))
                                                         .child(menu_item(
+                                                            "opt-assistant-bot",
+                                                            Some(ActiveModal::AssistantBot),
+                                                            LucideIconName::Bot,
+                                                            crate::i18n::tr(ui_language, "Personal Assistant", "Asistente Personal").into(),
+                                                            "".into(),
+                                                            true,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_bot.update(cx, |this, cx| {
+                                                                    this.active_modal = Some(ActiveModal::AssistantBot);
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
+                                                            "opt-presets",
+                                                            Some(ActiveModal::Presets),
+                                                            LucideIconName::Sparkles,
+                                                            crate::i18n::tr(ui_language, "1-Click Presets", "Presets 1-clic").into(),
+                                                            "".into(),
+                                                            true,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_presets.update(cx, |this, cx| {
+                                                                    this.active_modal = Some(ActiveModal::Presets);
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
                                                             "opt-import-chats",
+                                                            Some(ActiveModal::ImportHistory),
                                                             LucideIconName::Clock,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -902,6 +1039,7 @@ impl AgentCockpitApp {
                                                         .when(!simple_mode_now, |box_c| {
                                                             box_c.child(menu_item(
                                                                 "opt-cmd-queue",
+                                                                Some(ActiveModal::Commands),
                                                                 LucideIconName::SquareTerminal,
                                                                 crate::i18n::tr(
                                                                     ui_language,
@@ -920,6 +1058,7 @@ impl AgentCockpitApp {
                                                         })
                                                         .child(menu_item(
                                                             "opt-workdir",
+                                                            None,
                                                             LucideIconName::FolderOpen,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -936,6 +1075,7 @@ impl AgentCockpitApp {
                                                         .when_some(self_repo_for_menu, |box_c, repo| {
                                                             box_c.child(menu_item(
                                                                 "opt-self-repo",
+                                                                None,
                                                                 LucideIconName::Wrench,
                                                                 crate::i18n::tr(
                                                                     ui_language,
@@ -991,6 +1131,7 @@ impl AgentCockpitApp {
                                                     inset_group_box()
                                                         .child(menu_item(
                                                             "opt-simple-mode",
+                                                            None,
                                                             LucideIconName::Sparkles,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -1008,6 +1149,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-enter-behavior",
+                                                            None,
                                                             LucideIconName::Send,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -1036,6 +1178,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-onboarding",
+                                                            Some(ActiveModal::Onboarding),
                                                             LucideIconName::SlidersHorizontal,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -1056,6 +1199,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-vpn",
+                                                            None,
                                                             if vpn_app_on {
                                                                 LucideIconName::ShieldCheck
                                                             } else {
@@ -1081,6 +1225,7 @@ impl AgentCockpitApp {
                                                         ))
                                                         .child(menu_item(
                                                             "opt-bug-report",
+                                                            Some(ActiveModal::BugReport),
                                                             LucideIconName::Bug,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -1097,7 +1242,27 @@ impl AgentCockpitApp {
                                                             }),
                                                         ))
                                                         .child(menu_item(
+                                                            "opt-whats-new",
+                                                            Some(ActiveModal::WhatsNew),
+                                                            LucideIconName::Sparkles,
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "What's new",
+                                                                "Novedades",
+                                                            )
+                                                            .into(),
+                                                            "".into(),
+                                                            true,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_news.update(cx, |this, cx| {
+                                                                    this.active_modal = Some(ActiveModal::WhatsNew);
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
                                                             "opt-help",
+                                                            None,
                                                             LucideIconName::Wrench,
                                                             crate::i18n::tr(
                                                                 ui_language,
@@ -1116,6 +1281,7 @@ impl AgentCockpitApp {
                                                         .when(has_threads, |box_c| {
                                                             box_c.child(menu_item(
                                                                 "opt-clear-threads",
+                                                                None,
                                                                 LucideIconName::Delete,
                                                                 crate::i18n::tr(
                                                                     ui_language,
@@ -1132,10 +1298,98 @@ impl AgentCockpitApp {
                                                         }),
                                                 )
                                             })
+                                    // Grupo 4: Listas y archivos (To-Do, Favoritos, Papelera, Triage)
+                                    .child(group_header(
+                                        "grp-lists-hdr",
+                                        "lists",
+                                        LucideIconName::List,
+                                        crate::i18n::tr(ui_language, "Lists & archive", "Listas y archivo").into(),
+                                        if lists_badge_count > 0 {
+                                            format!("{lists_badge_count}")
+                                        } else {
+                                            String::new()
+                                        },
+                                        false,
+                                    ))
+                                    .when(open_sec == Some("lists"), |col| {
+                                        col.child(
+                                            inset_group_box()
+                                                .child(menu_item(
+                                                    "opt-todos",
+                                                    Some(ActiveModal::TodoList),
+                                                    LucideIconName::Check,
+                                                    crate::i18n::tr(ui_language, "To-Do List", "Lista de tareas").into(),
+                                                    if todo_pending_count > 0 {
+                                                        format!("{todo_pending_count}")
+                                                    } else {
+                                                        "".into()
+                                                    },
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_todo.update(cx, |this, cx| {
+                                                            this.todo_link_picker_for = None;
+                                                            this.active_modal = Some(ActiveModal::TodoList);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-starred",
+                                                    Some(ActiveModal::StarredOutputs),
+                                                    LucideIconName::Sparkles,
+                                                    crate::i18n::tr(ui_language, "Starred outputs", "Favoritos").into(),
+                                                    if starred_count > 0 {
+                                                        format!("{starred_count}")
+                                                    } else {
+                                                        "".into()
+                                                    },
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_star.update(cx, |this, cx| {
+                                                            this.active_modal = Some(ActiveModal::StarredOutputs);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-trash",
+                                                    Some(ActiveModal::Trash),
+                                                    LucideIconName::Delete,
+                                                    crate::i18n::tr(ui_language, "Trash", "Papelera").into(),
+                                                    if trash_count > 0 {
+                                                        format!("{trash_count}")
+                                                    } else {
+                                                        "".into()
+                                                    },
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_trash.update(cx, |this, cx| {
+                                                            this.active_modal = Some(ActiveModal::Trash);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                                .child(menu_item(
+                                                    "opt-triage",
+                                                    Some(ActiveModal::TriageInbox),
+                                                    LucideIconName::List,
+                                                    crate::i18n::tr(ui_language, "Triage inbox", "Bandeja Triage").into(),
+                                                    "".into(),
+                                                    true,
+                                                    std::rc::Rc::new(move |_, cx| {
+                                                        v_triage.update(cx, |this, cx| {
+                                                            this.active_modal = Some(ActiveModal::TriageInbox);
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                )),
+                                        )
+                                    })
                                     // ── SALIR ──────────────────────────────────────────────────
                                     .child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
                                     .child(menu_item(
                                         "opt-quit-app",
+                                        None,
                                         LucideIconName::Close,
                                         crate::i18n::tr(
                                             ui_language,
@@ -1161,7 +1415,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Scrollbar::vertical(&menu_scroll)
-                            .id("sidebar-opt-scrollbar")
+                            .id(("sidebar-opt-scrollbar", id_scope))
                             .mode(ScrollbarMode::Scrolling),
                     ),
             )

@@ -117,11 +117,13 @@ impl AgentCockpitApp {
 
 /// Tarjeta compacta de perfil e indicador inferior de desplazamiento para el menú del pie lateral.
 pub(in crate::app) fn render_footer_menu_chrome_top(
+    avatar_id: &'static str,
     avatar_rev: usize,
     avatar_path: Option<PathBuf>,
     initial: String,
     name: String,
     subtitle: String,
+    active: bool,
     dark_now: bool,
     pfg: gpui::Hsla,
     pm: gpui::Hsla,
@@ -132,9 +134,13 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
         .px_3()
         .py_2()
         .rounded_full()
-        .bg(pal.pill_bg)
+        .bg(if active { pal.row_active } else { pal.pill_bg })
         .border_1()
-        .border_color(pal.hairline)
+        .border_color(if active {
+            pal.row_active_border
+        } else {
+            pal.hairline
+        })
         .items_center()
         .justify_between()
         .gap_2()
@@ -145,7 +151,7 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                 .items_center()
                 .gap_2()
                 .child(profile_modal::render_user_avatar_circle(
-                    "sb-menu-avatar",
+                    avatar_id,
                     avatar_rev,
                     30.,
                     avatar_path,
