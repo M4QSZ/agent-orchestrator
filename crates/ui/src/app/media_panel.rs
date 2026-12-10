@@ -14,9 +14,15 @@ impl AgentCockpitApp {
         let fname = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "imagen".to_string());
+            .unwrap_or_else(|| crate::i18n::t("image", "imagen").to_string());
         self.attach_notice = Some(if now_fav {
-            format!("★ Guardada en favoritas ({fname} · no se borra a las 48h)")
+            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!("★ Saved to favorites ({fname} · kept past 48h)")
+            } else {
+                format!("★ Guardada en favoritas ({fname} · no se borra a las 48h)")
+            }
+        } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!("☆ Removed from favorites ({fname})")
         } else {
             format!("☆ Quitada de favoritas ({fname})")
         });
@@ -98,10 +104,16 @@ impl AgentCockpitApp {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| dest.display().to_string());
-                self.attach_notice = Some(format!("✓ Guardada en Descargas: {fname}"));
+                self.attach_notice = Some(format!(
+                    "✓ {}: {fname}",
+                    crate::i18n::t("Saved to Downloads", "Guardada en Descargas")
+                ));
             }
             Err(e) => {
-                self.attach_notice = Some(format!("No se pudo descargar imagen: {e}"));
+                self.attach_notice = Some(format!(
+                    "{}: {e}",
+                    crate::i18n::t("Could not download image", "No se pudo descargar imagen")
+                ));
             }
         }
         cx.notify();
@@ -179,7 +191,13 @@ impl AgentCockpitApp {
             self.media_view = None;
         }
         self.attach_notice = Some(if kept_favs > 0 {
-            format!("Vaciadas {removed_count} imágenes · ★ {kept_favs} favoritas conservadas")
+            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                format!("Cleared {removed_count} images · ★ {kept_favs} favorites kept")
+            } else {
+                format!("Vaciadas {removed_count} imágenes · ★ {kept_favs} favoritas conservadas")
+            }
+        } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!("Cleared {removed_count} images from this chat")
         } else {
             format!("Vaciadas {removed_count} imágenes de este chat")
         });
@@ -201,7 +219,7 @@ impl AgentCockpitApp {
             .is_some_and(|tid| self.media_indexing_threads.contains(&tid));
         let chat_title = active_thread
             .map(|t| t.title.clone())
-            .unwrap_or_else(|| "Nuevo chat".to_string());
+            .unwrap_or_else(|| crate::i18n::t("New chat", "Nuevo chat").to_string());
         let all_items: Vec<ThreadImageItem> = active_thread
             .map(|t| t.cached_images.clone())
             .unwrap_or_default();
@@ -268,7 +286,7 @@ impl AgentCockpitApp {
                                         div()
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(format!("Imágenes ({total_count})")),
+                                            .child(format!("{} ({total_count})", crate::i18n::t("Images", "Imágenes"))),
                                     ),
                             )
                             .child(
@@ -281,8 +299,11 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .ghost()
                                                 .icon(LucideIconName::Delete)
-                                                .label("Vaciar")
-                                                .tooltip("Borrar imágenes no favoritas de este chat (conserva ★ favoritas)")
+                                                .label(crate::i18n::t("Clear", "Vaciar"))
+                                                .tooltip(crate::i18n::t(
+                                                    "Delete non-favorite images from this chat (keeps ★ favorites)",
+                                                    "Borrar imágenes no favoritas de este chat (conserva ★ favoritas)",
+                                                ))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.clear_thread_images(cx);
                                                 })),
@@ -292,8 +313,11 @@ impl AgentCockpitApp {
                                         Button::new("media-to-account")
                                             .xsmall()
                                             .ghost()
-                                            .label("Cuenta")
-                                            .tooltip("Volver al panel de Cuenta y Cuotas")
+                                            .label(crate::i18n::t("Account", "Cuenta"))
+                                            .tooltip(crate::i18n::t(
+                                                "Back to Account & Quotas panel",
+                                                "Volver al panel de Cuenta y Cuotas",
+                                            ))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.right_panel_media_open = false;
                                                 cx.notify();
@@ -304,7 +328,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .icon(LucideIconName::Close)
-                                            .tooltip("Cerrar panel derecho")
+                                            .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.right_panel_media_open = false;
                                                 this.right_panel_open = false;
@@ -355,7 +379,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .when(!self.media_favorites_only, |b| b.secondary())
                                             .when(self.media_favorites_only, |b| b.ghost())
-                                            .label(format!("Todas ({total_count})"))
+                                            .label(format!("{} ({total_count})", crate::i18n::t("All", "Todas")))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.media_favorites_only = false;
                                                 this.media_visible_limit = MEDIA_PAGE_SIZE;
@@ -367,7 +391,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .when(self.media_favorites_only, |b| b.secondary())
                                             .when(!self.media_favorites_only, |b| b.ghost())
-                                            .label(format!("★ Favoritas ({fav_count})"))
+                                            .label(format!("★ {} ({fav_count})", crate::i18n::t("Favorites", "Favoritas")))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.media_favorites_only = true;
                                                 this.media_visible_limit = MEDIA_PAGE_SIZE;
@@ -379,7 +403,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(9.5))
                                     .text_color(muted)
-                                    .child("Auto-limpieza 48h · ★ protegidas"),
+                                    .child(crate::i18n::t("48h auto-cleanup · ★ protected", "Auto-limpieza 48h · ★ protegidas")),
                             ),
                     ),
             )
@@ -402,13 +426,19 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .child(Icon::new(LucideIconName::Image).text_color(muted))
-                                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child("Cargando galería en segundo plano…"))
+                                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::t(
+                                    "Loading gallery in background…",
+                                    "Cargando galería en segundo plano…",
+                                )))
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
-                                        .child("Indexando imágenes sin bloquear el chat."),
+                                        .child(crate::i18n::t(
+                                            "Indexing images without blocking chat.",
+                                            "Indexando imágenes sin bloquear el chat.",
+                                        )),
                                 ),
                         )
                     })
@@ -425,9 +455,15 @@ impl AgentCockpitApp {
                                 .child(Icon::new(LucideIconName::Image).text_color(muted))
                                 .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(
                                     if self.media_favorites_only {
-                                        "Sin imágenes favoritas en este chat"
+                                        crate::i18n::t(
+                                            "No favorite images in this chat",
+                                            "Sin imágenes favoritas en este chat",
+                                        )
                                     } else {
-                                        "Sin imágenes en esta conversación"
+                                        crate::i18n::t(
+                                            "No images in this conversation",
+                                            "Sin imágenes en esta conversación",
+                                        )
                                     }
                                 ))
                                 .child(
@@ -436,9 +472,15 @@ impl AgentCockpitApp {
                                         .text_color(muted)
                                         .whitespace_normal()
                                         .child(if self.media_favorites_only {
-                                            "Marca ★ en cualquier imagen para conservarla más allá de 48 horas."
+                                            crate::i18n::t(
+                                                "Star ★ any image to keep it beyond 48 hours.",
+                                                "Marca ★ en cualquier imagen para conservarla más allá de 48 horas.",
+                                            )
                                         } else {
-                                            "Las imágenes se limpian automáticamente a las 48h salvo las marcadas con ★ Favorita."
+                                            crate::i18n::t(
+                                                "Images are auto-cleaned after 48h except those marked ★ Favorite.",
+                                                "Las imágenes se limpian automáticamente a las 48h salvo las marcadas con ★ Favorita.",
+                                            )
                                         }),
                                 ),
                         )
@@ -467,7 +509,17 @@ impl AgentCockpitApp {
                                         .rounded_lg()
                                         .overflow_hidden()
                                         .cursor_pointer()
-                                        .tooltip(|window, cx| make_wrapped_tooltip("Clic para abrir con el visor de imágenes del sistema".into(), window, cx))
+                                        .tooltip(|window, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::t(
+                                                    "Click to open with the system image viewer",
+                                                    "Clic para abrir con el visor de imágenes del sistema",
+                                                )
+                                                .into(),
+                                                window,
+                                                cx,
+                                            )
+                                        })
                                         .on_click(move |_, _, _| {
                                             open_path_in_system(&open_path);
                                         })
@@ -507,7 +559,7 @@ impl AgentCockpitApp {
                                                         .text_size(px(10.))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(cx.theme().foreground)
-                                                        .child(format!("Turno #{}", meta.turn_number)),
+                                                        .child(format!("{} #{}", crate::i18n::t("Turn", "Turno"), meta.turn_number)),
                                                 ),
                                         )
                                         .child(
@@ -516,9 +568,17 @@ impl AgentCockpitApp {
                                                 .text_color(muted)
                                                 .child(format!(
                                                     "{}{}{}",
-                                                    if meta.from_user { "Enviada por ti" } else { "Captura del modelo" },
+                                                    if meta.from_user {
+                                                        crate::i18n::t("Sent by you", "Enviada por ti")
+                                                    } else {
+                                                        crate::i18n::t("Model capture", "Captura del modelo")
+                                                    },
                                                     if meta.size_label.is_empty() { String::new() } else { format!(" · {}", meta.size_label) },
-                                                    if is_fav { " · ★ Protegida" } else { " · expira en 48h" }
+                                                    if is_fav {
+                                                        crate::i18n::t(" · ★ Protected", " · ★ Protegida")
+                                                    } else {
+                                                        crate::i18n::t(" · expires in 48h", " · expira en 48h")
+                                                    }
                                                 )),
                                         )
                                         .child(
@@ -540,11 +600,21 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .when(is_fav, |b| b.secondary())
                                                         .when(!is_fav, |b| b.ghost())
-                                                        .label(if is_fav { "★ Favorita" } else { "☆ Favorita" })
-                                                        .tooltip(if is_fav {
-                                                            "Protegida contra borrado automático de 48h (clic para quitar)"
+                                                        .label(if is_fav {
+                                                            crate::i18n::t("★ Favorite", "★ Favorita")
                                                         } else {
-                                                            "Marcar como favorita para conservarla (no se borra a las 48h)"
+                                                            crate::i18n::t("☆ Favorite", "☆ Favorita")
+                                                        })
+                                                        .tooltip(if is_fav {
+                                                            crate::i18n::t(
+                                                                "Protected from 48h auto-cleanup (click to remove)",
+                                                                "Protegida contra borrado automático de 48h (clic para quitar)",
+                                                            )
+                                                        } else {
+                                                            crate::i18n::t(
+                                                                "Mark as favorite to keep it (won't be deleted after 48h)",
+                                                                "Marcar como favorita para conservarla (no se borra a las 48h)",
+                                                            )
                                                         })
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.toggle_favorite_image(&fav_btn_path, cx);
@@ -555,8 +625,11 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::Eye)
-                                                        .label("Ir al turno")
-                                                        .tooltip("Desplazar el chat hasta el mensaje de esta imagen")
+                                                        .label(crate::i18n::t("Go to turn", "Ir al turno"))
+                                                        .tooltip(crate::i18n::t(
+                                                            "Scroll chat to this image's message",
+                                                            "Desplazar el chat hasta el mensaje de esta imagen",
+                                                        ))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.jump_to_turn(jump_ix, cx);
                                                         })),
@@ -566,8 +639,11 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .secondary()
                                                         .icon(LucideIconName::Download)
-                                                        .label("Descargar")
-                                                        .tooltip("Guardar copia en tu carpeta Descargas")
+                                                        .label(crate::i18n::t("Download", "Descargar"))
+                                                        .tooltip(crate::i18n::t(
+                                                            "Save a copy to your Downloads folder",
+                                                            "Guardar copia en tu carpeta Descargas",
+                                                        ))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.download_image_to_downloads(&dl_btn_path, cx);
                                                         })),
@@ -577,8 +653,11 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .secondary()
                                                         .icon(LucideIconName::ExternalLink)
-                                                        .label("Abrir")
-                                                        .tooltip("Abrir con el visor nativo del sistema")
+                                                        .label(crate::i18n::t("Open", "Abrir"))
+                                                        .tooltip(crate::i18n::t(
+                                                            "Open with native system viewer",
+                                                            "Abrir con el visor nativo del sistema",
+                                                        ))
                                                         .on_click(move |_, _, _| {
                                                             open_path_in_system(&open_btn_path);
                                                         }),
@@ -588,7 +667,10 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::Delete)
-                                                        .tooltip("Borrar esta imagen de la lista")
+                                                        .tooltip(crate::i18n::t(
+                                                            "Remove this image from the list",
+                                                            "Borrar esta imagen de la lista",
+                                                        ))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.delete_thread_image(&del_btn_path, cx);
                                                         })),
@@ -607,7 +689,8 @@ impl AgentCockpitApp {
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(format!(
-                                            "RECIENTES ({}/{})",
+                                            "{} ({}/{})",
+                                            crate::i18n::t("RECENT", "RECIENTES"),
                                             visible_thumbs.len(),
                                             filtered_count
                                         )),
@@ -623,10 +706,19 @@ impl AgentCockpitApp {
                                             let fav_thumb_path = item.path.clone();
                                             let del_thumb_path = item.path.clone();
                                             let tip = format!(
-                                                "Turno #{} · {}{}\n{}\n{}",
+                                                "{} #{} · {}{}\n{}\n{}",
+                                                crate::i18n::t("Turn", "Turno"),
                                                 item.turn_number,
-                                                if item.from_user { "Tú" } else { "Modelo" },
-                                                if is_fav { " · ★ Favorita" } else { "" },
+                                                if item.from_user {
+                                                    crate::i18n::t("You", "Tú")
+                                                } else {
+                                                    crate::i18n::t("Model", "Modelo")
+                                                },
+                                                if is_fav {
+                                                    crate::i18n::t(" · ★ Favorite", " · ★ Favorita")
+                                                } else {
+                                                    ""
+                                                },
                                                 item.label,
                                                 item.turn_preview
                                             );
@@ -684,7 +776,14 @@ impl AgentCockpitApp {
                                                             Button::new(("media-thumb-fav", ix))
                                                                 .xsmall()
                                                                 .ghost()
-                                                                .tooltip(if is_fav { "Quitar de favoritas" } else { "Guardar en favoritas (no se borra en 48h)" })
+                                                                .tooltip(if is_fav {
+                                                                    crate::i18n::t("Remove from favorites", "Quitar de favoritas")
+                                                                } else {
+                                                                    crate::i18n::t(
+                                                                        "Save to favorites (kept past 48h)",
+                                                                        "Guardar en favoritas (no se borra en 48h)",
+                                                                    )
+                                                                })
                                                                 .child(
                                                                     div()
                                                                         .text_size(px(11.))
@@ -700,7 +799,7 @@ impl AgentCockpitApp {
                                                             Button::new(("media-thumb-del", ix))
                                                                 .xsmall()
                                                                 .ghost()
-                                                                .tooltip("Borrar imagen")
+                                                                .tooltip(crate::i18n::t("Delete image", "Borrar imagen"))
                                                                 .child(Icon::new(LucideIconName::Close).size(px(10.)).text_color(muted))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                                     cx.stop_propagation();
@@ -720,10 +819,17 @@ impl AgentCockpitApp {
                                                 Button::new("media-load-more")
                                                     .xsmall()
                                                     .outline()
-                                                    .label(format!(
-                                                        "Mostrar {} más ({remaining_thumbs} restantes)",
-                                                        remaining_thumbs.min(MEDIA_PAGE_SIZE)
-                                                    ))
+                                                    .label(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                        format!(
+                                                            "Show {} more ({remaining_thumbs} remaining)",
+                                                            remaining_thumbs.min(MEDIA_PAGE_SIZE)
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Mostrar {} más ({remaining_thumbs} restantes)",
+                                                            remaining_thumbs.min(MEDIA_PAGE_SIZE)
+                                                        )
+                                                    })
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.media_visible_limit = this
                                                             .media_visible_limit

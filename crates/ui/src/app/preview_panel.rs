@@ -363,7 +363,13 @@ impl AgentCockpitApp {
                             if let Some(ref session) = this.cdp_session {
                                 session.send(CdpCommand::Navigate(url));
                             } else if this.preview_notice.is_none() {
-                                this.preview_notice = Some("No hay una pestaña del navegador conectada.".into());
+                                this.preview_notice = Some(
+                                    crate::i18n::t(
+                                        "No browser tab is connected.",
+                                        "No hay una pestaña del navegador conectada.",
+                                    )
+                                    .into(),
+                                );
                             }
                         }
                     }
@@ -540,7 +546,13 @@ impl AgentCockpitApp {
         if let Some(ref sess) = self.cdp_session {
             sess.send(CdpCommand::Navigate(raw));
         } else {
-            self.preview_notice = Some("Conecta o abre Chrome Trabajo primero.".into());
+            self.preview_notice = Some(
+                crate::i18n::t(
+                    "Connect or open Work Chrome first.",
+                    "Conecta o abre Chrome Trabajo primero.",
+                )
+                .into(),
+            );
             cx.notify();
         }
     }
@@ -612,7 +624,13 @@ impl AgentCockpitApp {
         };
         let snap = sess.snapshot();
         if snap.jpeg_bytes.is_empty() {
-            self.preview_notice = Some("Aún no hay frame capturado del navegador.".into());
+            self.preview_notice = Some(
+                crate::i18n::t(
+                    "No browser frame captured yet.",
+                    "Aún no hay frame capturado del navegador.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -624,7 +642,10 @@ impl AgentCockpitApp {
                 self.stage_attachments(vec![AttachmentSource::Path(out)], cx);
             }
             Err(e) => {
-                self.preview_notice = Some(format!("No se pudo adjuntar frame: {e}"));
+                self.preview_notice = Some(format!(
+                    "{}: {e}",
+                    crate::i18n::t("Could not attach frame", "No se pudo adjuntar frame")
+                ));
                 cx.notify();
             }
         }
@@ -721,7 +742,7 @@ impl AgentCockpitApp {
                                                 b.ghost()
                                             }
                                         })
-                                        .label("Navegador")
+                                        .label(crate::i18n::t("Browser", "Navegador"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.preview_tab = PreviewTab::NativeBrowser;
                                             this.stop_cdp_session();
@@ -760,7 +781,7 @@ impl AgentCockpitApp {
                                         }
                                     })
                                     .label(if cfg!(target_os = "linux") {
-                                        "Navegador"
+                                        crate::i18n::t("Browser", "Navegador")
                                     } else {
                                         "Chrome CDP"
                                     })
@@ -780,7 +801,11 @@ impl AgentCockpitApp {
                                     Button::new("preview-refresh-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label(if self.preview_busy { "…" } else { "Refrescar" })
+                                        .label(if self.preview_busy {
+                                            "…"
+                                        } else {
+                                            crate::i18n::t("Refresh", "Refrescar")
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             match this.preview_tab {
                                                 PreviewTab::ChromeCdp => {
@@ -801,7 +826,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar navegador interno")
+                                    .tooltip(crate::i18n::t("Close built-in browser", "Cerrar navegador interno"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_preview_panel(cx);
                                     })),
@@ -971,7 +996,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Plus)
-                            .tooltip("Nueva pestaña")
+                            .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.native_browser
                                     .queue_new_tab(DEFAULT_HOME_URL.to_owned());
@@ -990,7 +1015,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::ChevronLeft)
-                            .tooltip("Atrás")
+                            .tooltip(crate::i18n::t("Back", "Atrás"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.native_browser.go_back();
                             })),
@@ -1000,7 +1025,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::ChevronRight)
-                            .tooltip("Adelante")
+                            .tooltip(crate::i18n::t("Forward", "Adelante"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.native_browser.go_forward();
                             })),
@@ -1010,7 +1035,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::RefreshCw)
-                            .tooltip("Recargar página")
+                            .tooltip(crate::i18n::t("Reload page", "Recargar página"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.native_browser.reload();
                             })),
@@ -1025,7 +1050,7 @@ impl AgentCockpitApp {
                         Button::new("nb-go-btn")
                             .xsmall()
                             .outline()
-                            .label("Ir")
+                            .label(crate::i18n::t("Go", "Ir"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.browser_navigate_from_input(window, cx);
                             })),
@@ -1035,7 +1060,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::Wrench)
-                            .tooltip("Inspeccionar (DevTools)")
+                            .tooltip(crate::i18n::t("Inspect (DevTools)", "Inspeccionar (DevTools)"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.native_browser.toggle_devtools();
                             })),
@@ -1045,7 +1070,10 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .icon(LucideIconName::ExternalLink)
-                            .tooltip("Abrir esta URL fuera en tu navegador externo")
+                            .tooltip(crate::i18n::t(
+                                "Open this URL in your external browser",
+                                "Abrir esta URL fuera en tu navegador externo",
+                            ))
                             .on_click(cx.listener(move |_, _, _, _| {
                                 let _ = orchestrator_runtime::live_preview::detach_preview_url(
                                     &ext_url,
@@ -1088,9 +1116,9 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
                                     .child(if is_visible_now {
-                                        "Cargando navegador interno…"
+                                        crate::i18n::t("Loading built-in browser…", "Cargando navegador interno…")
                                     } else {
-                                        "Navegador interno en pausa"
+                                        crate::i18n::t("Built-in browser paused", "Navegador interno en pausa")
                                     }),
                             )
                             .child(
@@ -1098,9 +1126,15 @@ impl AgentCockpitApp {
                                     .text_size(px(10.5))
                                     .text_color(muted)
                                     .child(if is_visible_now {
-                                        "WebView nativo con perfil persistente dentro de Cockpit."
+                                        crate::i18n::t(
+                                            "Native WebView with persistent profile inside Cockpit.",
+                                            "WebView nativo con perfil persistente dentro de Cockpit.",
+                                        )
                                     } else {
-                                        "Se muestra de nuevo al cerrar el menú o modal."
+                                        crate::i18n::t(
+                                            "Shown again when you close the menu or modal.",
+                                            "Se muestra de nuevo al cerrar el menú o modal.",
+                                        )
                                     }),
                             ),
                     )
@@ -1154,9 +1188,17 @@ impl AgentCockpitApp {
         let active_id = self.cdp_session.as_ref().map(|s| s.page().id.clone());
         let status_label = snap.as_ref().map(|s| s.status.clone()).unwrap_or_else(|| {
             if cfg!(target_os = "linux") {
-                "Navegador interno (Chromium headless :9224 · sin ventana externa)".into()
+                crate::i18n::t(
+                    "Built-in browser (Chromium headless :9224 · no external window)",
+                    "Navegador interno (Chromium headless :9224 · sin ventana externa)",
+                )
+                .into()
             } else {
-                "Chrome Trabajo (:9223) · 0 airspace · auth real".into()
+                crate::i18n::t(
+                    "Work Chrome (:9223) · 0 airspace · real auth",
+                    "Chrome Trabajo (:9223) · 0 airspace · auth real",
+                )
+                .into()
             }
         });
         let current_url = snap
@@ -1203,7 +1245,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .label("×")
-                                    .tooltip("Cerrar pestaña")
+                                    .tooltip(crate::i18n::t("Close tab", "Cerrar pestaña"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.linux_close_tab(close_id.clone(), cx);
                                     })),
@@ -1280,7 +1322,7 @@ impl AgentCockpitApp {
                         Button::new("cdp-go-btn")
                             .xsmall()
                             .outline()
-                            .label("Ir")
+                            .label(crate::i18n::t("Go", "Ir"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cdp_navigate_from_input(cx);
                             })),
@@ -1315,16 +1357,22 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .primary()
                                     .label(if self.cdp_session.is_some() {
-                                        "Reconectar"
+                                        crate::i18n::t("Reconnect", "Reconectar")
                                     } else if cfg!(target_os = "linux") {
-                                        "Iniciar navegador"
+                                        crate::i18n::t("Start browser", "Iniciar navegador")
                                     } else {
-                                        "Abrir Chrome"
+                                        crate::i18n::t("Open Chrome", "Abrir Chrome")
                                     })
                                     .tooltip(if cfg!(target_os = "linux") {
-                                        "Inicia Chromium en segundo plano (--headless=new) dentro de este panel sin abrir ventana externa"
+                                        crate::i18n::t(
+                                            "Starts Chromium in the background (--headless=new) inside this panel without opening an external window",
+                                            "Inicia Chromium en segundo plano (--headless=new) dentro de este panel sin abrir ventana externa",
+                                        )
                                     } else {
-                                        "Abre o conecta Chrome Trabajo (:9223) con tus sesiones reales Google/Canva/GitHub"
+                                        crate::i18n::t(
+                                            "Opens or connects Work Chrome (:9223) with your real Google/Canva/GitHub sessions",
+                                            "Abre o conecta Chrome Trabajo (:9223) con tus sesiones reales Google/Canva/GitHub",
+                                        )
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_cdp_pages(true, cx);
@@ -1335,7 +1383,7 @@ impl AgentCockpitApp {
                                     Button::new("cdp-attach-chat")
                                         .xsmall()
                                         .outline()
-                                        .label("Al chat")
+                                        .label(crate::i18n::t("To chat", "Al chat"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.attach_current_cdp_frame_to_chat(cx);
                                         })),
@@ -1346,14 +1394,20 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .label(if cfg!(target_os = "linux") {
-                                        "Externo"
+                                        crate::i18n::t("External", "Externo")
                                     } else {
-                                        "Desacoplar"
+                                        crate::i18n::t("Detach", "Desacoplar")
                                     })
                                     .tooltip(if cfg!(target_os = "linux") {
-                                        "Abrir esta URL fuera en tu navegador del sistema"
+                                        crate::i18n::t(
+                                            "Open this URL in your system browser",
+                                            "Abrir esta URL fuera en tu navegador del sistema",
+                                        )
                                     } else {
-                                        "Enfocar ventana Chrome real y cerrar screencast"
+                                        crate::i18n::t(
+                                            "Focus real Chrome window and close screencast",
+                                            "Enfocar ventana Chrome real y cerrar screencast",
+                                        )
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         #[cfg(target_os = "linux")]
@@ -1385,7 +1439,7 @@ impl AgentCockpitApp {
                         .xsmall()
                         .ghost()
                         .icon(LucideIconName::Plus)
-                        .tooltip("Nueva pestaña (headless)")
+                        .tooltip(crate::i18n::t("New tab (headless)", "Nueva pestaña (headless)"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.linux_open_new_tab(cx);
                         })),
@@ -1438,9 +1492,15 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
                                     .child(if cfg!(target_os = "linux") {
-                                        "Navegador interno de Cockpit (Linux)"
+                                        crate::i18n::t(
+                                            "Cockpit Built-in Browser (Linux)",
+                                            "Navegador interno de Cockpit (Linux)",
+                                        )
                                     } else {
-                                        "Navegador Embebido CDP (Chrome Trabajo)"
+                                        crate::i18n::t(
+                                            "Embedded CDP Browser (Work Chrome)",
+                                            "Navegador Embebido CDP (Chrome Trabajo)",
+                                        )
                                     }),
                             )
                             .child(
@@ -1448,9 +1508,15 @@ impl AgentCockpitApp {
                                     .text_size(px(11.))
                                     .text_color(muted)
                                     .child(if cfg!(target_os = "linux") {
-                                        "Ejecuta Chromium en segundo plano (--headless=new) dentro de este panel con perfil persistente y sin abrir ventana externa. Pulsa «Iniciar navegador» si aún no conectó."
+                                        crate::i18n::t(
+                                            "Runs Chromium in the background (--headless=new) inside this panel with a persistent profile and no external window. Click \"Start browser\" if it hasn't connected yet.",
+                                            "Ejecuta Chromium en segundo plano (--headless=new) dentro de este panel con perfil persistente y sin abrir ventana externa. Pulsa «Iniciar navegador» si aún no conectó.",
+                                        )
                                     } else {
-                                        "Pulsa «Abrir Chrome» para ver y controlar tu Chrome Trabajo (:9223) aquí dentro con sesiones reales de Google, Canva y GitHub, sin airspace y compatible con Playwright/DevTools MCP."
+                                        crate::i18n::t(
+                                            "Click \"Open Chrome\" to view and control your Work Chrome (:9223) right here with real Google, Canva, and GitHub sessions, zero airspace, and Playwright/DevTools MCP support.",
+                                            "Pulsa «Abrir Chrome» para ver y controlar tu Chrome Trabajo (:9223) aquí dentro con sesiones reales de Google, Canva y GitHub, sin airspace y compatible con Playwright/DevTools MCP.",
+                                        )
                                     }),
                             )
                             .into_any_element()
@@ -1492,7 +1558,7 @@ impl AgentCockpitApp {
                         Button::new("cdp-send-text")
                             .xsmall()
                             .outline()
-                            .label("Enviar")
+                            .label(crate::i18n::t("Send", "Enviar"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.cdp_type_from_input(window, cx);
                             })),
@@ -1502,7 +1568,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .label("⌫")
-                            .tooltip("Enviar Backspace")
+                            .tooltip(crate::i18n::t("Send Backspace", "Enviar Backspace"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 if let Some(ref s) = this.cdp_session {
                                     s.send(CdpCommand::KeyBackspace);
@@ -1545,7 +1611,7 @@ impl AgentCockpitApp {
                         let win_label = self
                             .preview_selected_label
                             .clone()
-                            .unwrap_or_else(|| "Ventana".into());
+                            .unwrap_or_else(|| crate::i18n::t("Window", "Ventana").into());
                         let focus_label = win_label.clone();
                         col.child(
                             v_flex()
@@ -1578,7 +1644,7 @@ impl AgentCockpitApp {
                                                     Button::new("preview-attach-shot")
                                                         .xsmall()
                                                         .outline()
-                                                        .label("Al chat")
+                                                        .label(crate::i18n::t("To chat", "Al chat"))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.stage_attachments(
                                                                 vec![AttachmentSource::Path(
@@ -1592,10 +1658,11 @@ impl AgentCockpitApp {
                                                     Button::new("preview-detach-win")
                                                         .xsmall()
                                                         .primary()
-                                                        .label("Desacoplar")
-                                                        .tooltip(
+                                                        .label(crate::i18n::t("Detach", "Desacoplar"))
+                                                        .tooltip(crate::i18n::t(
+                                                            "Focus native window and close preview",
                                                             "Enfocar ventana propia y cerrar preview",
-                                                        )
+                                                        ))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             let _ = orchestrator_runtime::live_preview::focus_desktop_window(&focus_label);
                                                             this.close_preview_panel(cx);
@@ -1621,7 +1688,10 @@ impl AgentCockpitApp {
                                     .text_size(px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(muted)
-                                    .child("SERVIDORES WEB, HTML Y VENTANAS LOCALES"),
+                                    .child(crate::i18n::t(
+                                        "WEB SERVERS, HTML & LOCAL WINDOWS",
+                                        "SERVIDORES WEB, HTML Y VENTANAS LOCALES",
+                                    )),
                             )
                             .when(self.preview_targets.is_empty() && !self.preview_busy, |list| {
                                 list.child(
@@ -1632,7 +1702,10 @@ impl AgentCockpitApp {
                                         .border_color(hairline)
                                         .text_xs()
                                         .text_color(muted)
-                                        .child("No hay servidores localhost ni ventanas detectadas. Inicia tu app/juego en la Terminal y pulsa Refrescar."),
+                                        .child(crate::i18n::t(
+                                            "No localhost servers or windows detected. Start your app/game in the Terminal and click Refresh.",
+                                            "No hay servidores localhost ni ventanas detectadas. Inicia tu app/juego en la Terminal y pulsa Refrescar.",
+                                        )),
                                 )
                             })
                             .children(target_rows),
@@ -1705,8 +1778,11 @@ impl AgentCockpitApp {
                             Button::new(("prev-open-inside-btn", ix))
                                 .xsmall()
                                 .primary()
-                                .label("Abrir aquí")
-                                .tooltip("Abrir dentro del navegador interno de Cockpit")
+                                .label(crate::i18n::t("Open here", "Abrir aquí"))
+                                .tooltip(crate::i18n::t(
+                                    "Open inside Cockpit's built-in browser",
+                                    "Abrir dentro del navegador interno de Cockpit",
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_url_in_native_browser(open_url.clone(), window, cx);
                                 })),
@@ -1717,7 +1793,7 @@ impl AgentCockpitApp {
                             Button::new(("prev-cap-btn", ix))
                                 .xsmall()
                                 .outline()
-                                .label("Ver aquí")
+                                .label(crate::i18n::t("View here", "Ver aquí"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.capture_preview_for_window(url_capture.clone(), cx);
                                 })),
@@ -1734,11 +1810,14 @@ impl AgentCockpitApp {
                                 }
                             })
                             .label(if kind == PreviewKind::DesktopWindow {
-                                "Enfocar"
+                                crate::i18n::t("Focus", "Enfocar")
                             } else {
-                                "Externo"
+                                crate::i18n::t("External", "Externo")
                             })
-                            .tooltip("Abrir fuera en su propia ventana")
+                            .tooltip(crate::i18n::t(
+                                "Open externally in its own window",
+                                "Abrir fuera en su propia ventana",
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let res = if kind == PreviewKind::DesktopWindow {
                                     orchestrator_runtime::live_preview::focus_desktop_window(

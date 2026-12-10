@@ -455,6 +455,7 @@ impl AgentCockpitApp {
             restored_active_thread,
             next_turn_uid,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
+        crate::i18n::set_current(ui_language);
         let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
         let initial_eff_glass = theme_glass && !initial_game_mode;
         crate::theme::apply_theme_preset_full(

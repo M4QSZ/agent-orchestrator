@@ -75,7 +75,11 @@ impl AgentCockpitApp {
                         tid,
                         title: fh.title,
                         project: fh.project,
-                        turn_label: format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role),
+                        turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("FTS5 · Turn #{} ({})", fh.turn_idx + 1, fh.role)
+                        } else {
+                            format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role)
+                        },
                         snippet: fh.snippet,
                     });
                 }
@@ -95,12 +99,16 @@ impl AgentCockpitApp {
                         let s = if t.is_user { &t.user_text } else { &t.markdown_text };
                         s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()
                     })
-                    .unwrap_or_else(|| "(sin mensajes)".into());
+                    .unwrap_or_else(|| crate::i18n::t("(no messages)", "(sin mensajes)").into());
                 hits.push(Hit {
                     tid: th.id,
                     title: th.title.clone(),
                     project: proj,
-                    turn_label: format!("{} turnos", th.turns.len()),
+                    turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                        format!("{} turns", th.turns.len())
+                    } else {
+                        format!("{} turnos", th.turns.len())
+                    },
                     snippet: last_snip,
                 });
                 if hits.len() >= 24 {
@@ -113,22 +121,31 @@ impl AgentCockpitApp {
                     tid: th.id,
                     title: th.title.clone(),
                     project: proj.clone(),
-                    turn_label: "Título / Proyecto".into(),
-                    snippet: format!("{} turnos en {}", th.turns.len(), proj),
+                    turn_label: crate::i18n::t("Title / Project", "Título / Proyecto").into(),
+                    snippet: if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                        format!("{} turns in {}", th.turns.len(), proj)
+                    } else {
+                        format!("{} turnos en {}", th.turns.len(), proj)
+                    },
                 });
             }
             for (ix, turn) in th.turns.iter().enumerate() {
                 let hay = if turn.is_user { &turn.user_text } else { &turn.markdown_text };
                 if let Some(snip) = extract_search_snippet(hay, query_trimmed) {
+                    let who = if turn.is_user {
+                        crate::i18n::t("You", "Tú")
+                    } else {
+                        turn.model_label.as_str()
+                    };
                     hits.push(Hit {
                         tid: th.id,
                         title: th.title.clone(),
                         project: proj.clone(),
-                        turn_label: format!(
-                            "Turno #{} ({})",
-                            ix + 1,
-                            if turn.is_user { "Tú" } else { turn.model_label.as_str() }
-                        ),
+                        turn_label: if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Turn #{} ({who})", ix + 1)
+                        } else {
+                            format!("Turno #{} ({who})", ix + 1)
+                        },
                         snippet: snip,
                     });
                     if hits.len() >= 40 {
@@ -150,7 +167,13 @@ impl AgentCockpitApp {
                     .text_xs()
                     .text_color(muted)
                     .child(if query.is_empty() {
-                        format!("Mostrando {} chats recientes · escribe para buscar texto dentro de todos los hilos.", hits.len())
+                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Showing {} recent chats · type to search text across all threads.", hits.len())
+                        } else {
+                            format!("Mostrando {} chats recientes · escribe para buscar texto dentro de todos los hilos.", hits.len())
+                        }
+                    } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                        format!("{} matches for `{}`", hits.len(), query_trimmed)
                     } else {
                         format!("{} coincidencias para `{}`", hits.len(), query_trimmed)
                     }),
@@ -236,19 +259,71 @@ impl AgentCockpitApp {
         }
 
         let actions: &[(&str, &str, PaletteCmd)] = &[
-            ("Nuevo chat", "Abre una conversación limpia en la carpeta activa", PaletteCmd::NewChat),
-            ("Buscar en todos los chats (Ctrl+F)", "Búsqueda full-text en títulos, prompts y respuestas", PaletteCmd::SearchChats),
-            ("Fork del chat actual", "Clona el hilo actual hasta el último turno para comparar otro modelo", PaletteCmd::ForkLatest),
-            ("Tu perfil y foto de cuenta", "Cambiar nombre visible, foto de avatar y revisar sesiones activas", PaletteCmd::OpenProfile),
-            ("Apariencia y paletas (18 temas)", "Cambiar tema (Graphite, Tokyo Night, Catppuccin, Gruvbox, Paper Light…) y acento monocromo", PaletteCmd::OpenAppearance),
-            ("Usos y límites reales (4 motores)", "Ver cuotas 5h/7d y consumo por motor", PaletteCmd::OpenUsage),
-            ("Benchmarks y comparativa real", "Ver ranking valor/precio, subagentes y pruebas en vivo", PaletteCmd::OpenBenchmarks),
-            ("Modelos y Comparativa Real", "Gestionar modelos, presets y benchmarks", PaletteCmd::OpenModels),
-            ("Proveedores, MCP y Skills", "Puentes MCP, Roblox, Blender, Supabase y skills", PaletteCmd::OpenBridges),
-            ("Detector de bugs", "Ver errores redactados y copiar reporte compacto", PaletteCmd::OpenBugs),
-            ("Equipos y acceso remoto", "Emparejar PC o teléfono (Wi-Fi LAN 0 apps / P2P)", PaletteCmd::OpenEquipos),
-            ("Asistente inicial (Zero-Config)", "Configurar motores, MCP y QR móvil en 3 pasos", PaletteCmd::OpenOnboarding),
-            ("Alternar Worktree Git aislado", "Aislar el próximo chat en su propia rama/worktree", PaletteCmd::ToggleWorktree),
+            (
+                crate::i18n::t("New chat", "Nuevo chat"),
+                crate::i18n::t("Opens a fresh conversation in the active folder", "Abre una conversación limpia en la carpeta activa"),
+                PaletteCmd::NewChat,
+            ),
+            (
+                crate::i18n::t("Search across all chats (Ctrl+F)", "Buscar en todos los chats (Ctrl+F)"),
+                crate::i18n::t("Full-text search across titles, prompts, and responses", "Búsqueda full-text en títulos, prompts y respuestas"),
+                PaletteCmd::SearchChats,
+            ),
+            (
+                crate::i18n::t("Fork current chat", "Fork del chat actual"),
+                crate::i18n::t("Clones the current thread up to the last turn to compare another model", "Clona el hilo actual hasta el último turno para comparar otro modelo"),
+                PaletteCmd::ForkLatest,
+            ),
+            (
+                crate::i18n::t("Your profile & account photo", "Tu perfil y foto de cuenta"),
+                crate::i18n::t("Change display name, avatar photo, and review active sessions", "Cambiar nombre visible, foto de avatar y revisar sesiones activas"),
+                PaletteCmd::OpenProfile,
+            ),
+            (
+                crate::i18n::t("Appearance & palettes (18 themes)", "Apariencia y paletas (18 temas)"),
+                crate::i18n::t("Switch theme (Graphite, Tokyo Night, Catppuccin, Gruvbox, Paper Light…) and monochrome accent", "Cambiar tema (Graphite, Tokyo Night, Catppuccin, Gruvbox, Paper Light…) y acento monocromo"),
+                PaletteCmd::OpenAppearance,
+            ),
+            (
+                crate::i18n::t("Usage & real limits (4 engines)", "Usos y límites reales (4 motores)"),
+                crate::i18n::t("View 5h/7d quotas and consumption per engine", "Ver cuotas 5h/7d y consumo por motor"),
+                PaletteCmd::OpenUsage,
+            ),
+            (
+                crate::i18n::t("Benchmarks & real comparison", "Benchmarks y comparativa real"),
+                crate::i18n::t("View value/price ranking, subagents, and live tests", "Ver ranking valor/precio, subagentes y pruebas en vivo"),
+                PaletteCmd::OpenBenchmarks,
+            ),
+            (
+                crate::i18n::t("Models & Real Comparison", "Modelos y Comparativa Real"),
+                crate::i18n::t("Manage models, presets, and benchmarks", "Gestionar modelos, presets y benchmarks"),
+                PaletteCmd::OpenModels,
+            ),
+            (
+                crate::i18n::t("Providers, MCP & Skills", "Proveedores, MCP y Skills"),
+                crate::i18n::t("MCP bridges, Roblox, Blender, Supabase, and skills", "Puentes MCP, Roblox, Blender, Supabase y skills"),
+                PaletteCmd::OpenBridges,
+            ),
+            (
+                crate::i18n::t("Bug detector", "Detector de bugs"),
+                crate::i18n::t("View redacted errors and copy compact report", "Ver errores redactados y copiar reporte compacto"),
+                PaletteCmd::OpenBugs,
+            ),
+            (
+                crate::i18n::t("Devices & remote access", "Equipos y acceso remoto"),
+                crate::i18n::t("Pair PC or phone (Wi-Fi LAN 0 apps / P2P)", "Emparejar PC o teléfono (Wi-Fi LAN 0 apps / P2P)"),
+                PaletteCmd::OpenEquipos,
+            ),
+            (
+                crate::i18n::t("Setup assistant (Zero-Config)", "Asistente inicial (Zero-Config)"),
+                crate::i18n::t("Set up engines, MCP, and mobile QR in 3 steps", "Configurar motores, MCP y QR móvil en 3 pasos"),
+                PaletteCmd::OpenOnboarding,
+            ),
+            (
+                crate::i18n::t("Toggle isolated Git Worktree", "Alternar Worktree Git aislado"),
+                crate::i18n::t("Isolate the next chat in its own branch/worktree", "Aislar el próximo chat en su propia rama/worktree"),
+                PaletteCmd::ToggleWorktree,
+            ),
         ];
 
         let matched_actions: Vec<(&str, &str, PaletteCmd)> = actions
@@ -282,7 +357,7 @@ impl AgentCockpitApp {
             .w_full()
             .gap_2p5()
             .child(Input::new(&self.palette_input))
-            .child(modal_section_label("ACCIONES RÁPIDAS", muted))
+            .child(modal_section_label(crate::i18n::t("QUICK ACTIONS", "ACCIONES RÁPIDAS"), muted))
             .children(matched_actions.into_iter().enumerate().map(|(i, (label, desc, cmd))| {
                 div()
                     .id(("palette-cmd", i))
@@ -336,7 +411,7 @@ impl AgentCockpitApp {
                     )
             }))
             .when(!matched_threads.is_empty(), |col| {
-                col.child(div().pt_1().child(modal_section_label("SALTAR A CONVERSACIÓN", muted)))
+                col.child(div().pt_1().child(modal_section_label(crate::i18n::t("JUMP TO CONVERSATION", "SALTAR A CONVERSACIÓN"), muted)))
                 .children(matched_threads.into_iter().enumerate().map(|(i, (tid, title, proj))| {
                     div()
                         .id(("palette-thread", i))

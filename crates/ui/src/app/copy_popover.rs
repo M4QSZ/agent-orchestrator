@@ -12,35 +12,64 @@ pub(in crate::app) struct CopyPart {
 pub(in crate::app) fn format_subagent_session_report(
     session: &orchestrator_runtime::coordination::ActiveSession,
 ) -> String {
-    let mut out = format!(
-        "Subagente: {}\nMotor: {} · {}\nEstado: {}\nTokens: {} entrada / {} salida\nCarpeta: {}",
-        session.title,
-        session.engine,
-        session.model,
-        session.status,
-        session.input_tokens,
-        session.output_tokens,
-        session.working_dir.display()
-    );
-    out.push_str(&format!("\n\nArchivos modificados ({}):", session.modified_files.len()));
+    let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+    let mut out = if is_en {
+        format!(
+            "Subagent: {}\nEngine: {} · {}\nStatus: {}\nTokens: {} input / {} output\nFolder: {}",
+            session.title,
+            session.engine,
+            session.model,
+            session.status,
+            session.input_tokens,
+            session.output_tokens,
+            session.working_dir.display()
+        )
+    } else {
+        format!(
+            "Subagente: {}\nMotor: {} · {}\nEstado: {}\nTokens: {} entrada / {} salida\nCarpeta: {}",
+            session.title,
+            session.engine,
+            session.model,
+            session.status,
+            session.input_tokens,
+            session.output_tokens,
+            session.working_dir.display()
+        )
+    };
+    out.push_str(&format!(
+        "\n\n{} ({}):",
+        crate::i18n::t("Modified files", "Archivos modificados"),
+        session.modified_files.len()
+    ));
     if session.modified_files.is_empty() {
-        out.push_str("\n- Ninguno");
+        out.push_str(crate::i18n::t("\n- None", "\n- Ninguno"));
     } else {
         for f in &session.modified_files {
             out.push_str(&format!("\n- {f}"));
         }
     }
-    out.push_str(&format!("\n\nArchivos revisados ({}):", session.active_files.len()));
+    out.push_str(&format!(
+        "\n\n{} ({}):",
+        crate::i18n::t("Reviewed files", "Archivos revisados"),
+        session.active_files.len()
+    ));
     if session.active_files.is_empty() {
-        out.push_str("\n- Ninguno");
+        out.push_str(crate::i18n::t("\n- None", "\n- Ninguno"));
     } else {
         for f in &session.active_files {
             out.push_str(&format!("\n- {f}"));
         }
     }
-    out.push_str(&format!("\n\nActividad ({}):", session.activity.len()));
+    out.push_str(&format!(
+        "\n\n{} ({}):",
+        crate::i18n::t("Activity", "Actividad"),
+        session.activity.len()
+    ));
     if session.activity.is_empty() {
-        out.push_str("\n- Sin actividad registrada");
+        out.push_str(crate::i18n::t(
+            "\n- No activity recorded",
+            "\n- Sin actividad registrada",
+        ));
     } else {
         for act in &session.activity {
             out.push_str(&format!("\n- {act}"));
@@ -85,7 +114,10 @@ pub(in crate::app) fn render_copy_parts_popover(
             v_flex()
                 .w(px(380.))
                 .gap(px(4.))
-                .child(menu_section_header("APARTADOS PARA COPIAR", pop_muted))
+                .child(menu_section_header(
+                    crate::i18n::t("SECTIONS TO COPY", "APARTADOS PARA COPIAR"),
+                    pop_muted,
+                ))
                 .child(
                     div()
                         .id(scroll_id)
@@ -134,7 +166,7 @@ pub(in crate::app) fn render_copy_parts_popover(
                                         .child(
                                             Clipboard::new((item_prefix, turn_id * 32 + ix))
                                                 .xsmall()
-                                                .tooltip("Copiar este apartado")
+                                                .tooltip(crate::i18n::t("Copy this section", "Copiar este apartado"))
                                                 .value(part.content.clone()),
                                         )
                                 })),

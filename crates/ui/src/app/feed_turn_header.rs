@@ -77,7 +77,10 @@ impl AgentCockpitApp {
                                                             .text_size(px(10.))
                                                             .text_color(muted)
                                                             .tooltip({
-                                                                let tip = format!("Carpeta de trabajo:\n{dir_full}");
+                                                                let tip = format!(
+                                                                    "{}:\n{dir_full}",
+                                                                    crate::i18n::t("Working folder", "Carpeta de trabajo")
+                                                                );
                                                                 move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
                                                             })
                                                             .child(Icon::new(LucideIconName::Folder).xsmall().text_color(muted))
@@ -121,9 +124,17 @@ impl AgentCockpitApp {
                                                             .tooltip(move |w, cx| {
                                                                 make_wrapped_tooltip(
                                                                     if show_thinking {
-                                                                        "Ocultar razonamiento del modelo".into()
+                                                                        crate::i18n::t(
+                                                                            "Hide model reasoning",
+                                                                            "Ocultar razonamiento del modelo",
+                                                                        )
+                                                                        .into()
                                                                     } else {
-                                                                        "Desplegar razonamiento del modelo".into()
+                                                                        crate::i18n::t(
+                                                                            "Show model reasoning",
+                                                                            "Desplegar razonamiento del modelo",
+                                                                        )
+                                                                        .into()
                                                                     },
                                                                     w,
                                                                     cx,
@@ -151,7 +162,11 @@ impl AgentCockpitApp {
                                                                 })
                                                                 .size(px(11.)),
                                                             )
-                                                            .child(if is_active { "Pensando…" } else { "Pensamiento" }),
+                                                            .child(if is_active {
+                                                                crate::i18n::t("Thinking…", "Pensando…")
+                                                            } else {
+                                                                crate::i18n::t("Thinking", "Pensamiento")
+                                                            }),
                                                     )
                                                 })
                                                 .when(!self.simple_mode, |row| {
@@ -185,7 +200,10 @@ impl AgentCockpitApp {
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(format!("{analyzed_count} analizados"))
+                                                                .child(format!(
+                                                                    "{analyzed_count} {}",
+                                                                    crate::i18n::t("analyzed", "analizados")
+                                                                ))
                                                                 .child(
                                                                     Icon::new(if show_analyzed {
                                                                         LucideIconName::ChevronUp
@@ -222,7 +240,10 @@ impl AgentCockpitApp {
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(format!("{modified_count} editados")),
+                                                                .child(format!(
+                                                                    "{modified_count} {}",
+                                                                    crate::i18n::t("edited", "editados")
+                                                                )),
                                                         )
                                                         .child(
                                                             div()
@@ -236,7 +257,11 @@ impl AgentCockpitApp {
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
                                                                 .tooltip(|w, cx| {
                                                                     make_wrapped_tooltip(
-                                                                        "Abrir cambios en el panel derecho para code review".into(),
+                                                                        crate::i18n::t(
+                                                                            "Open changes in right panel for code review",
+                                                                            "Abrir cambios en el panel derecho para code review",
+                                                                        )
+                                                                        .into(),
                                                                         w,
                                                                         cx,
                                                                     )
@@ -246,7 +271,7 @@ impl AgentCockpitApp {
                                                                         this.open_file_in_changes_panel(first_mod.clone(), cx);
                                                                     },
                                                                 ))
-                                                                .child("Revisar"),
+                                                                .child(crate::i18n::t("Review", "Revisar")),
                                                         )
                                                     })
                                                     .when(has_ansi, |row| {
@@ -263,7 +288,11 @@ impl AgentCockpitApp {
                                                                 .hover(move |s| s.bg(header_hover).text_color(fg))
                                                                 .tooltip(move |w, cx| {
                                                                     make_wrapped_tooltip(
-                                                                        if show_raw { "Volver al chat".into() } else { "Ver salida de consola".into() },
+                                                                        if show_raw {
+                                                                            crate::i18n::t("Back to chat", "Volver al chat").into()
+                                                                        } else {
+                                                                            crate::i18n::t("View console output", "Ver salida de consola").into()
+                                                                        },
                                                                         w,
                                                                         cx,
                                                                     )

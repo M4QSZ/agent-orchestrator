@@ -77,7 +77,9 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                 .peers
                 .first()
                 .map(|p| p.label.clone())
-                .unwrap_or_else(|| "Equipo remoto".into());
+                .unwrap_or_else(|| {
+                    crate::i18n::t("Remote device", "Equipo remoto").into()
+                });
             (
                 app.simple_mode,
                 app.pc_control,
@@ -116,7 +118,8 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                          badge: String,
                          dismiss_after: bool,
                          on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>| {
-            let is_active_badge = badge == "ON" || badge.ends_with(" ON") || badge == "Activa";
+            let is_active_badge =
+                badge == "ON" || badge.ends_with(" ON") || badge == "Activa" || badge == "Active";
             div()
                 .id(id)
                 .w_full()
@@ -472,6 +475,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                             .on_click(pop_cx.listener(move |_, _, _, cx| {
                                 v_lang.update(cx, |this, cx| {
                                     this.ui_language = this.ui_language.toggle();
+                                    crate::i18n::set_current(this.ui_language);
                                     this.save_workspace_snapshot();
                                     cx.notify();
                                 });
@@ -502,9 +506,17 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                             .tooltip(move |w, cx| {
                                 make_wrapped_tooltip(
                                     if is_fullscreen {
-                                        "Salir de pantalla completa (F11)"
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Exit fullscreen (F11)",
+                                            "Salir de pantalla completa (F11)",
+                                        )
                                     } else {
-                                        "Pantalla completa (F11)"
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Fullscreen (F11)",
+                                            "Pantalla completa (F11)",
+                                        )
                                     }
                                     .into(),
                                     w,
@@ -549,9 +561,19 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                         "opt-accounts",
                                         LucideIconName::LogIn,
                                         if simple_mode_now {
-                                            "Cuentas (Google, ChatGPT, Claude)".into()
+                                            crate::i18n::tr(
+                                                ui_language,
+                                                "Accounts (Google, ChatGPT, Claude)",
+                                                "Cuentas (Google, ChatGPT, Claude)",
+                                            )
+                                            .into()
                                         } else {
-                                            "Cuentas (Claude, Codex, AGY)".into()
+                                            crate::i18n::tr(
+                                                ui_language,
+                                                "Accounts (Claude, Codex, AGY)",
+                                                "Cuentas (Claude, Codex, AGY)",
+                                            )
+                                            .into()
                                         },
                                         "".into(),
                                         true,
@@ -567,7 +589,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                         c.child(menu_item(
                                             "opt-usage",
                                             LucideIconName::Zap,
-                                            "Usos y límites".into(),
+                                            crate::i18n::tr(ui_language, "Usage & limits", "Usos y límites").into(),
                                             "".into(),
                                             true,
                                             std::rc::Rc::new(move |_, cx| {
@@ -582,7 +604,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                         .child(menu_item(
                                             "opt-bridges",
                                             LucideIconName::Plug,
-                                            "Puentes MCP y PC".into(),
+                                            crate::i18n::tr(ui_language, "MCP & PC bridges", "Puentes MCP y PC").into(),
                                             if bridges_on > 0 {
                                                 format!("{bridges_on} ON")
                                             } else {
@@ -601,7 +623,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                         c.child(menu_item(
                                             "opt-pc-help",
                                             LucideIconName::Monitor,
-                                            "Ayuda en pantalla (Control PC)".into(),
+                                            crate::i18n::tr(
+                                                ui_language,
+                                                "On-screen help (PC Control)",
+                                                "Ayuda en pantalla (Control PC)",
+                                            )
+                                            .into(),
                                             if pc_ctrl_now { "ON".into() } else { "OFF".into() },
                                             false,
                                             std::rc::Rc::new(move |_, cx| {
@@ -637,7 +664,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     .child(menu_item(
                                         "opt-remote-qr",
                                         LucideIconName::Monitor,
-                                        "Equipos y QR para teléfono".into(),
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Devices & phone QR",
+                                            "Equipos y QR para teléfono",
+                                        )
+                                        .into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
@@ -665,21 +697,34 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                             .when(open_sec == Some("session"), |col| {
                                                 let peer_for_click = gm_peer_name.clone();
                                                 let gm_label = if game_mode_now && has_peer_now {
-                                                    format!("Modo Juego · {gm_peer_name}")
+                                                    format!(
+                                                        "{} · {gm_peer_name}",
+                                                        crate::i18n::tr(ui_language, "Game Mode", "Modo Juego")
+                                                    )
                                                 } else {
-                                                    "Modo Juego (offload)".to_string()
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Game Mode (offload)",
+                                                        "Modo Juego (offload)",
+                                                    )
+                                                    .to_string()
                                                 };
                                                 let gm_badge = if has_peer_now {
                                                     if game_mode_now { "ON".to_string() } else { "OFF".to_string() }
                                                 } else {
-                                                    "Emparejar".to_string()
+                                                    crate::i18n::tr(ui_language, "Pair", "Emparejar").to_string()
                                                 };
                                                 col.child(
                                                     inset_group_box()
                                                         .child(menu_item(
                                                             "opt-caveman",
                                                             LucideIconName::Flame,
-                                                            "Modo Caveman (ahorro tokens)".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Caveman Mode (token saver)",
+                                                                "Modo Caveman (ahorro tokens)",
+                                                            )
+                                                            .into(),
                                                             if caveman_now { "ON".into() } else { "OFF".into() },
                                                             false,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -692,7 +737,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-lean-mcp",
                                                             LucideIconName::Zap,
-                                                            "MCP ligero (solo Cockpit)".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Lean MCP (Cockpit only)",
+                                                                "MCP ligero (solo Cockpit)",
+                                                            )
+                                                            .into(),
                                                             if lean_mcp_now { "ON".into() } else { "OFF".into() },
                                                             false,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -705,7 +755,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-worktree",
                                                             LucideIconName::FolderOpen,
-                                                            "Aislar próximo chat (Worktree)".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Isolate next chat (Worktree)",
+                                                                "Aislar próximo chat (Worktree)",
+                                                            )
+                                                            .into(),
                                                             if wt_isolate_now { "ON".into() } else { "OFF".into() },
                                                             false,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -726,15 +781,27 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                                     if this.peers.peers.is_empty() {
                                                                         this.open_equipos(remote_view::EquiposTab::Add, cx);
                                                                         this.prompt_opt_notice = Some(
-                                                                            "Empareja otro equipo en Equipos para activar Modo Juego.".into(),
+                                                                            crate::i18n::t(
+                                                                                "Pair another device in Devices to enable Game Mode.",
+                                                                                "Empareja otro equipo en Equipos para activar Modo Juego.",
+                                                                            )
+                                                                            .into(),
                                                                         );
                                                                     } else {
                                                                         this.game_mode = !this.game_mode;
                                                                         let _ = orchestrator_runtime::offload::set_game_mode(this.game_mode);
                                                                         this.prompt_opt_notice = Some(if this.game_mode {
-                                                                            format!("Modo Juego ACTIVADO: prompts corren en {peer_for_click}.")
+                                                                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                                format!("Game Mode ON: prompts run on {peer_for_click}.")
+                                                                            } else {
+                                                                                format!("Modo Juego ACTIVADO: prompts corren en {peer_for_click}.")
+                                                                            }
                                                                         } else {
-                                                                            "Modo Juego desactivado: prompts corren en este equipo.".into()
+                                                                            crate::i18n::t(
+                                                                                "Game Mode off: prompts run on this device.",
+                                                                                "Modo Juego desactivado: prompts corren en este equipo.",
+                                                                            )
+                                                                            .into()
                                                                         });
                                                                     }
                                                                     cx.notify();
@@ -745,7 +812,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                             box_c.child(menu_item(
                                                                 "opt-claude-chrome",
                                                                 LucideIconName::Eye,
-                                                                "Navegador Chrome (Claude)".into(),
+                                                                crate::i18n::tr(
+                                                                    ui_language,
+                                                                    "Chrome browser (Claude)",
+                                                                    "Navegador Chrome (Claude)",
+                                                                )
+                                                                .into(),
                                                                 if browser_now { "ON".into() } else { "OFF".into() },
                                                                 false,
                                                                 std::rc::Rc::new(move |_, cx| {
@@ -759,7 +831,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-compact-now",
                                                             LucideIconName::Minimize2,
-                                                            "Compactar historial ahora".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Compact history now",
+                                                                "Compactar historial ahora",
+                                                            )
+                                                            .into(),
                                                             "/compact".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -790,7 +867,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-skills",
                                                             LucideIconName::Sparkles,
-                                                            "Skills (/comandos)".into(),
+                                                            crate::i18n::tr(ui_language, "Skills (/commands)", "Skills (/comandos)").into(),
                                                             format!("{skills_count}"),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -804,7 +881,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-models",
                                                             LucideIconName::SlidersHorizontal,
-                                                            "Modelos personalizados".into(),
+                                                            crate::i18n::tr(ui_language, "Custom models", "Modelos personalizados").into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -817,7 +894,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-benchmarks",
                                                             LucideIconName::Sparkles,
-                                                            "Benchmarks y comparativa".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Benchmarks & comparison",
+                                                                "Benchmarks y comparativa",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -842,7 +924,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-import-chats",
                                                             LucideIconName::Clock,
-                                                            "Traer chats existentes".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Import existing chats",
+                                                                "Traer chats existentes",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -852,7 +939,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-cmd-queue",
                                                             LucideIconName::SquareTerminal,
-                                                            "Cola de comandos".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Command queue",
+                                                                "Cola de comandos",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -864,7 +956,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-workdir",
                                                             LucideIconName::FolderOpen,
-                                                            "Cambiar carpeta de trabajo".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Change working folder",
+                                                                "Cambiar carpeta de trabajo",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -875,11 +972,16 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                             box_c.child(menu_item(
                                                                 "opt-self-repo",
                                                                 LucideIconName::Wrench,
-                                                                "Editar esta app (Cockpit)".into(),
+                                                                crate::i18n::tr(
+                                                                    ui_language,
+                                                                    "Edit this app (Cockpit)",
+                                                                    "Editar esta app (Cockpit)",
+                                                                )
+                                                                .into(),
                                                                 if in_self_repo {
-                                                                    "Activa".into()
+                                                                    crate::i18n::tr(ui_language, "Active", "Activa").into()
                                                                 } else {
-                                                                    "Abrir".into()
+                                                                    crate::i18n::tr(ui_language, "Open", "Abrir").into()
                                                                 },
                                                                 true,
                                                                 std::rc::Rc::new(move |_, cx| {
@@ -925,7 +1027,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-simple-mode",
                                                             LucideIconName::Sparkles,
-                                                            "Modo sencillo (uso diario)".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Simple mode (everyday use)",
+                                                                "Modo sencillo (uso diario)",
+                                                            )
+                                                            .into(),
                                                             if simple_mode_now { "ON".into() } else { "OFF".into() },
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -937,7 +1044,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-onboarding",
                                                             LucideIconName::SlidersHorizontal,
-                                                            "Asistente inicial (conectar IA)".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Setup wizard (connect AI)",
+                                                                "Asistente inicial (conectar IA)",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -956,7 +1068,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                             } else {
                                                                 LucideIconName::ShieldOff
                                                             },
-                                                            "Proton VPN Solo App".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Proton VPN App-Only",
+                                                                "Proton VPN Solo App",
+                                                            )
+                                                            .into(),
                                                             if vpn_app_on { "ON".into() } else { "OFF".into() },
                                                             false,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -972,7 +1089,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-bug-report",
                                                             LucideIconName::Bug,
-                                                            "Errores técnicos".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Technical errors",
+                                                                "Errores técnicos",
+                                                            )
+                                                            .into(),
                                                             format!("{bug_count}"),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -984,7 +1106,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                         .child(menu_item(
                                                             "opt-help",
                                                             LucideIconName::Wrench,
-                                                            "Ayuda de Cockpit".into(),
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Cockpit help",
+                                                                "Ayuda de Cockpit",
+                                                            )
+                                                            .into(),
                                                             "".into(),
                                                             true,
                                                             std::rc::Rc::new(move |_, cx| {
@@ -997,7 +1124,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                             box_c.child(menu_item(
                                                                 "opt-clear-threads",
                                                                 LucideIconName::Delete,
-                                                                "Borrar todos los chats".into(),
+                                                                crate::i18n::tr(
+                                                                    ui_language,
+                                                                    "Clear all chats",
+                                                                    "Borrar todos los chats",
+                                                                )
+                                                                .into(),
                                                                 "".into(),
                                                                 true,
                                                                 std::rc::Rc::new(move |_, cx| {
@@ -1028,7 +1160,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                             .child(menu_item(
                                                 "opt-onboarding-simple",
                                                 LucideIconName::SlidersHorizontal,
-                                                "Asistente inicial (conectar IA)".into(),
+                                                crate::i18n::tr(
+                                                    ui_language,
+                                                    "Setup wizard (connect AI)",
+                                                    "Asistente inicial (conectar IA)",
+                                                )
+                                                .into(),
                                                 "".into(),
                                                 true,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -1043,7 +1180,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                             .child(menu_item(
                                                 "opt-simple-mode-toggle",
                                                 LucideIconName::Sparkles,
-                                                "Modo sencillo (uso diario)".into(),
+                                                crate::i18n::tr(
+                                                    ui_language,
+                                                    "Simple mode (everyday use)",
+                                                    "Modo sencillo (uso diario)",
+                                                )
+                                                .into(),
                                                 "ON".into(),
                                                 true,
                                                 std::rc::Rc::new(move |_, cx| {
@@ -1056,7 +1198,12 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                                 c2.child(menu_item(
                                                     "opt-clear-threads-simple",
                                                     LucideIconName::Delete,
-                                                    "Borrar todos los chats".into(),
+                                                    crate::i18n::tr(
+                                                        ui_language,
+                                                        "Clear all chats",
+                                                        "Borrar todos los chats",
+                                                    )
+                                                    .into(),
                                                     "".into(),
                                                     true,
                                                     std::rc::Rc::new(move |_, cx| {
@@ -1070,8 +1217,13 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     .child(menu_item(
                                         "opt-quit-app",
                                         LucideIconName::Close,
-                                        "Salir completamente de Cockpit".into(),
-                                        "Cerrar".into(),
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Quit Cockpit completely",
+                                            "Salir completamente de Cockpit",
+                                        )
+                                        .into(),
+                                        crate::i18n::tr(ui_language, "Quit", "Cerrar").into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
                                             v_quit.update(cx, |this, cx| {

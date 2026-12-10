@@ -6,14 +6,23 @@ use gpui::ColorExt;
 use super::*;
 use crate::bridge_icons::{bridge_visual_meta, render_bridge_icon};
 
-const BRIDGE_CATEGORIES: &[(&str, &str)] = &[
-    ("Ofimática", "Ofimática"),
-    ("Diseño", "Diseño"),
-    ("Navegador", "Navegador"),
-    ("Juegos y 3D", "Juegos y 3D"),
-    ("Desarrollo", "Desarrollo"),
-    ("Media y Ciencia", "Media y Ciencia"),
+const BRIDGE_CATEGORIES: &[(&str, &str, &str)] = &[
+    ("Ofimática", "Office", "Ofimática"),
+    ("Diseño", "Design", "Diseño"),
+    ("Navegador", "Browser", "Navegador"),
+    ("Juegos y 3D", "Games & 3D", "Juegos y 3D"),
+    ("Desarrollo", "Development", "Desarrollo"),
+    ("Media y Ciencia", "Media & Science", "Media y Ciencia"),
 ];
+
+fn bridge_category_label(cat_key: &'static str) -> &'static str {
+    for &(k, en, es) in BRIDGE_CATEGORIES {
+        if k == cat_key {
+            return crate::i18n::t(en, es);
+        }
+    }
+    cat_key
+}
 
 fn brand_rgba(hex: u32, alpha: f32) -> gpui::Rgba {
     gpui::rgba((hex << 8) | ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32))
@@ -78,7 +87,7 @@ impl AgentCockpitApp {
         let editing_name = editing
             .and_then(|id| bridges::CATALOG.iter().find(|b| b.id == id))
             .map(|b| b.name)
-            .unwrap_or("Configurar puente");
+            .unwrap_or_else(|| crate::i18n::t("Configure bridge", "Configurar puente"));
 
         let seg_tab = |id: gpui::ElementId, label: String, count: usize, selected: bool| {
             let count_col = if selected {
@@ -127,13 +136,21 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(format!("{active_bridges} activos")),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("{active_bridges} active")
+                                    } else {
+                                        format!("{active_bridges} activos")
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child(format!("de {total_bridges} programas · Sync Claude, Codex, OpenCode y AGY")),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("of {total_bridges} apps · Sync Claude, Codex, OpenCode & AGY")
+                                    } else {
+                                        format!("de {total_bridges} programas · Sync Claude, Codex, OpenCode y AGY")
+                                    }),
                             ),
                     )
                     .child(
@@ -154,7 +171,11 @@ impl AgentCockpitApp {
                                     .hover(move |s| s.bg(row_hover))
                                     .tooltip(|w, cx| {
                                         make_wrapped_tooltip(
-                                            "Chrome Trabajo dedicado con perfil persistente (sin popups de permiso, apto 4G)".into(),
+                                            crate::i18n::t(
+                                                "Dedicated Work Chrome with persistent profile (no permission popups, 4G-ready)",
+                                                "Chrome Trabajo dedicado con perfil persistente (sin popups de permiso, apto 4G)",
+                                            )
+                                            .into(),
                                             w,
                                             cx,
                                         )
@@ -182,13 +203,17 @@ impl AgentCockpitApp {
                                                     })
                                                     .child(match chrome_mode {
                                                         bridges::ChromeAttachMode::WorkCdp => {
-                                                            "Chrome Trabajo".to_string()
+                                                            crate::i18n::t("Work Chrome", "Chrome Trabajo").to_string()
                                                         }
                                                         bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
-                                                            format!("Tu Chrome :{port}")
+                                                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                format!("Your Chrome :{port}")
+                                                            } else {
+                                                                format!("Tu Chrome :{port}")
+                                                            }
                                                         }
                                                         bridges::ChromeAttachMode::IsolatedProfile => {
-                                                            "Abrir Chrome".to_string()
+                                                            crate::i18n::t("Open Chrome", "Abrir Chrome").to_string()
                                                         }
                                                     }),
                                             ),
@@ -200,7 +225,10 @@ impl AgentCockpitApp {
                                     .when(lean_on, |b| b.secondary())
                                     .when(!lean_on, |b| b.ghost())
                                     .label(if lean_on { "Lean: ON" } else { "Lean" })
-                                    .tooltip("Modo ligero: inyecta solo el MCP de Cockpit y omite puentes opcionales para ahorrar tokens")
+                                    .tooltip(crate::i18n::t(
+                                        "Lean mode: injects only Cockpit MCP and skips optional bridges to save tokens",
+                                        "Modo ligero: inyecta solo el MCP de Cockpit y omite puentes opcionales para ahorrar tokens",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.lean_mcp = !this.lean_mcp;
                                         cx.notify();
@@ -212,7 +240,10 @@ impl AgentCockpitApp {
                                     .ghost()
                                     .icon(LucideIconName::Copy)
                                     .label("JSON")
-                                    .tooltip("Pegar bloque {\"mcpServers\": {...}} del portapapeles")
+                                    .tooltip(crate::i18n::t(
+                                        "Paste {\"mcpServers\": {...}} block from clipboard",
+                                        "Pegar bloque {\"mcpServers\": {...}} del portapapeles",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let clip = cx
                                             .read_from_clipboard()
@@ -221,11 +252,11 @@ impl AgentCockpitApp {
                                         match bridges::import_mcp_servers_json(&clip) {
                                             Ok(names) => {
                                                 this.custom_bridges = bridges::load_custom_bridges();
-                                                this.bridge_notice = Some(format!(
-                                                    "✓ Importados {} MCP(s): {}",
-                                                    names.len(),
-                                                    names.join(", ")
-                                                ));
+                                                this.bridge_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                    format!("✓ Imported {} MCP(s): {}", names.len(), names.join(", "))
+                                                } else {
+                                                    format!("✓ Importados {} MCP(s): {}", names.len(), names.join(", "))
+                                                });
                                             }
                                             Err(err) => {
                                                 this.bridge_notice = Some(err);
@@ -240,7 +271,10 @@ impl AgentCockpitApp {
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
                                     .label("Sync")
-                                    .tooltip("Sincronizar puentes activos con Antigravity (AGY)")
+                                    .tooltip(crate::i18n::t(
+                                        "Sync active bridges to Antigravity (AGY)",
+                                        "Sincronizar puentes activos con Antigravity (AGY)",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sync_bridges_to_antigravity(cx);
                                     })),
@@ -250,7 +284,7 @@ impl AgentCockpitApp {
                                 Button::new("switchboard-accounts-btn")
                                     .xsmall()
                                     .ghost()
-                                    .label("Cuentas")
+                                    .label(crate::i18n::t("Accounts", "Cuentas"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_modal = Some(ActiveModal::Accounts);
                                         this.refresh_all_accounts_telemetry(cx);
@@ -273,9 +307,9 @@ impl AgentCockpitApp {
                                     .primary()
                                     .icon(LucideIconName::Plus)
                                     .label(if self.show_new_bridge_form {
-                                        "Ocultar"
+                                        crate::i18n::t("Hide", "Ocultar")
                                     } else {
-                                        "Nueva"
+                                        crate::i18n::t("New", "Nueva")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_new_bridge_form = !this.show_new_bridge_form;
@@ -319,7 +353,13 @@ impl AgentCockpitApp {
                                     .text_size(px(11.))
                                     .text_color(muted)
                                     .child(if filtered_indices.len() == total_bridges {
-                                        format!("{total_bridges} programas")
+                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!("{total_bridges} apps")
+                                        } else {
+                                            format!("{total_bridges} programas")
+                                        }
+                                    } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("{} of {total_bridges}", filtered_indices.len())
                                     } else {
                                         format!("{} de {total_bridges}", filtered_indices.len())
                                     }),
@@ -339,7 +379,7 @@ impl AgentCockpitApp {
                             .child(
                                 seg_tab(
                                     "bridge-cat-all".into(),
-                                    "Todos".into(),
+                                    crate::i18n::t("All", "Todos").into(),
                                     total_bridges,
                                     active_cat.is_none(),
                                 )
@@ -351,7 +391,7 @@ impl AgentCockpitApp {
                             .child(
                                 seg_tab(
                                     "bridge-cat-active".into(),
-                                    "Activos".into(),
+                                    crate::i18n::t("Active", "Activos").into(),
                                     active_bridges,
                                     active_cat == Some("__active__"),
                                 )
@@ -360,13 +400,13 @@ impl AgentCockpitApp {
                                     cx.notify();
                                 })),
                             )
-                            .children(BRIDGE_CATEGORIES.iter().enumerate().map(|(cix, (cat_key, label))| {
+                            .children(BRIDGE_CATEGORIES.iter().enumerate().map(|(cix, (cat_key, en_label, es_label))| {
                                 let count = bridges::CATALOG.iter().filter(|b| b.category == *cat_key).count();
                                 let selected = active_cat == Some(*cat_key);
                                 let cat_val = *cat_key;
                                 seg_tab(
                                     ("bridge-cat-pill", cix).into(),
-                                    (*label).into(),
+                                    crate::i18n::t(en_label, es_label).into(),
                                     count,
                                     selected,
                                 )
@@ -400,7 +440,13 @@ impl AgentCockpitApp {
                         .border_1()
                         .border_color(pal.border)
                         .bg(surface)
-                        .child(modal_section_label("AÑADIR CONEXIÓN MCP PERSONALIZADA (STDIO O HTTP)", muted))
+                        .child(modal_section_label(
+                            crate::i18n::t(
+                                "ADD CUSTOM MCP CONNECTION (STDIO OR HTTP)",
+                                "AÑADIR CONEXIÓN MCP PERSONALIZADA (STDIO O HTTP)",
+                            ),
+                            muted,
+                        ))
                         .child(Input::new(&self.new_bridge_name))
                         .child(Input::new(&self.new_bridge_cmd))
                         .child(Input::new(&self.new_bridge_args))
@@ -412,7 +458,7 @@ impl AgentCockpitApp {
                                     Button::new("test-custom-bridge-btn")
                                         .xsmall()
                                         .outline()
-                                        .label("Probar comando")
+                                        .label(crate::i18n::t("Test command", "Probar comando"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             let cmd = this.new_bridge_cmd.read(cx).value().to_string();
                                             this.bridge_notice = Some(match bridges::test_bridge_command(&cmd) {
@@ -426,7 +472,7 @@ impl AgentCockpitApp {
                                     Button::new("save-custom-bridge-btn")
                                         .xsmall()
                                         .primary()
-                                        .label("Guardar conexión")
+                                        .label(crate::i18n::t("Save connection", "Guardar conexión"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_new_custom_bridge(window, cx);
                                         })),
@@ -450,7 +496,11 @@ impl AgentCockpitApp {
                                     .text_size(px(11.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(format!("Configurar {editing_name}")),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("Configure {editing_name}")
+                                    } else {
+                                        format!("Configurar {editing_name}")
+                                    }),
                             )
                             .child(
                                 h_flex()
@@ -461,14 +511,14 @@ impl AgentCockpitApp {
                                         Button::new("modal-bridge-save")
                                             .primary()
                                             .xsmall()
-                                            .label("Guardar y activar")
+                                            .label(crate::i18n::t("Save & enable", "Guardar y activar"))
                                             .on_click(cx.listener(|this, _, _, cx| this.save_bridge_edit(cx))),
                                     )
                                     .child(
                                         Button::new("modal-bridge-cancel")
                                             .xsmall()
                                             .ghost()
-                                            .label("Cancelar")
+                                            .label(crate::i18n::t("Cancel", "Cancelar"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.bridge_edit = None;
                                                 this.bridge_input = None;
@@ -480,7 +530,13 @@ impl AgentCockpitApp {
                 },
             )
             .when(!self.custom_bridges.is_empty(), |col| {
-                col.child(modal_section_label("CONEXIONES PERSONALIZADAS / CREADAS POR LA IA", muted))
+                col.child(modal_section_label(
+                    crate::i18n::t(
+                        "CUSTOM / AI-CREATED CONNECTIONS",
+                        "CONEXIONES PERSONALIZADAS / CREADAS POR LA IA",
+                    ),
+                    muted,
+                ))
                     .child(
                         div()
                             .grid()
@@ -550,7 +606,11 @@ impl AgentCockpitApp {
                                                     .xsmall()
                                                     .when(cb.enabled, |b| b.primary())
                                                     .when(!cb.enabled, |b| b.outline())
-                                                    .label(if cb.enabled { "Activo" } else { "Activar" })
+                                                    .label(if cb.enabled {
+                                                        crate::i18n::t("Active", "Activo")
+                                                    } else {
+                                                        crate::i18n::t("Enable", "Activar")
+                                                    })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.toggle_custom_bridge(&id_toggle, cx);
                                                     })),
@@ -577,7 +637,10 @@ impl AgentCockpitApp {
                     .bg(surface)
                     .text_xs()
                     .text_color(muted)
-                    .child("Ningún programa coincide con el filtro actual. Prueba limpiando la búsqueda o eligiendo Todos.")
+                    .child(crate::i18n::t(
+                        "No apps match the current filter. Try clearing the search or choosing All.",
+                        "Ningún programa coincide con el filtro actual. Prueba limpiando la búsqueda o eligiendo Todos.",
+                    ))
                     .into_any_element()
             } else {
                 div()
@@ -654,7 +717,7 @@ impl AgentCockpitApp {
                                                             .items_center()
                                                             .gap_1()
                                                             .child(menu_pill_badge(
-                                                                b.category,
+                                                                bridge_category_label(b.category),
                                                                 false,
                                                                 false,
                                                                 is_dark,
@@ -713,13 +776,21 @@ impl AgentCockpitApp {
                                                         .ghost()
                                                         .label(match chrome_mode {
                                                             bridges::ChromeAttachMode::WorkCdp => {
-                                                                format!("En vivo :{}", bridges::CHROME_WORK_CDP_PORT)
+                                                                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                    format!("Live :{}", bridges::CHROME_WORK_CDP_PORT)
+                                                                } else {
+                                                                    format!("En vivo :{}", bridges::CHROME_WORK_CDP_PORT)
+                                                                }
                                                             }
                                                             bridges::ChromeAttachMode::PersonalAutoConnect(port) => {
-                                                                format!("Tu Chrome :{port}")
+                                                                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                                    format!("Your Chrome :{port}")
+                                                                } else {
+                                                                    format!("Tu Chrome :{port}")
+                                                                }
                                                             }
                                                             bridges::ChromeAttachMode::IsolatedProfile => {
-                                                                "Abrir Chrome".to_string()
+                                                                crate::i18n::t("Open Chrome", "Abrir Chrome").to_string()
                                                             }
                                                         })
                                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -732,7 +803,7 @@ impl AgentCockpitApp {
                                                     Button::new("install-blender-addon")
                                                         .xsmall()
                                                         .outline()
-                                                        .label("Instalar add-on")
+                                                        .label(crate::i18n::t("Install add-on", "Instalar add-on"))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.install_blender_addon_action(cx);
                                                         })),
@@ -742,9 +813,9 @@ impl AgentCockpitApp {
                                                 let scarlet_label = if bridges::find_scarlet_app_exe().is_some()
                                                     || bridges::find_scarlet_mcp_exe().is_some()
                                                 {
-                                                    "Abrir Scarlet"
+                                                    crate::i18n::t("Open Scarlet", "Abrir Scarlet")
                                                 } else {
-                                                    "Descargar"
+                                                    crate::i18n::t("Download", "Descargar")
                                                 };
                                                 r.child(
                                                     Button::new(("m-bridge-scarlet-open", ix))
@@ -761,7 +832,11 @@ impl AgentCockpitApp {
                                                     Button::new(("m-bridge-set", ix))
                                                         .xsmall()
                                                         .ghost()
-                                                        .label(if configured { "Editar" } else { "Configurar" })
+                                                        .label(if configured {
+                                                            crate::i18n::t("Edit", "Editar")
+                                                        } else {
+                                                            crate::i18n::t("Configure", "Configurar")
+                                                        })
                                                         .on_click(cx.listener(move |this, _, window, cx| {
                                                             this.open_bridge_edit(&bridges::CATALOG[ix], window, cx);
                                                         })),
@@ -773,7 +848,11 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .when(on, |b| b.primary())
                                             .when(!on, |b| b.outline())
-                                            .label(if on { "Activo" } else { "Activar" })
+                                            .label(if on {
+                                                crate::i18n::t("Active", "Activo")
+                                            } else {
+                                                crate::i18n::t("Enable", "Activar")
+                                            })
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.toggle_bridge(&bridges::CATALOG[ix], window, cx);
                                             })),

@@ -23,10 +23,14 @@ impl AgentCockpitApp {
             .gap_1p5()
             .when(trust_status.needs_user_approval(), |col| {
                 let msg = match trust_status {
-                    orchestrator_runtime::hooks::TrustStatus::HooksModified => {
-                        "`.cockpit/hooks.json` cambió desde tu última aprobación — hooks pausados por seguridad."
-                    }
-                    _ => "Este proyecto define hooks en `.cockpit/hooks.json` (pausados hasta aprobar confianza).",
+                    orchestrator_runtime::hooks::TrustStatus::HooksModified => crate::i18n::t(
+                        "`.cockpit/hooks.json` changed since your last approval — hooks paused for safety.",
+                        "`.cockpit/hooks.json` cambió desde tu última aprobación — hooks pausados por seguridad.",
+                    ),
+                    _ => crate::i18n::t(
+                        "This project defines hooks in `.cockpit/hooks.json` (paused until trusted).",
+                        "Este proyecto define hooks en `.cockpit/hooks.json` (pausados hasta aprobar confianza).",
+                    ),
                 };
                 col.child(
                     h_flex()
@@ -61,17 +65,28 @@ impl AgentCockpitApp {
                             Button::new("trust-workspace-banner-btn")
                                 .xsmall()
                                 .primary()
-                                .label("Confiar")
+                                .label(crate::i18n::t("Trust", "Confiar"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let _ = orchestrator_runtime::hooks::trust_workspace(&trust_dir_click);
-                                    this.attach_notice = Some("Workspace aprobado para `.cockpit/hooks.json`.".into());
+                                    this.attach_notice = Some(
+                                        crate::i18n::t(
+                                            "Workspace approved for `.cockpit/hooks.json`.",
+                                            "Workspace aprobado para `.cockpit/hooks.json`.",
+                                        )
+                                        .into(),
+                                    );
                                     cx.notify();
                                 })),
                         ),
                 )
             })
             .when(preparing_attachments, |col| {
-                col.child(div().text_xs().text_color(muted).child("Preparando adjuntos…"))
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(crate::i18n::t("Preparing attachments…", "Preparando adjuntos…")),
+                )
             })
             .when_some(
                 self.voice_error
@@ -183,7 +198,11 @@ impl AgentCockpitApp {
                                     v_flex().min_w_0().max_w(px(148.))
                                         .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM).truncate().child(att.name.clone()))
                                         .child(div().text_size(px(10.)).text_color(muted).child(if att.compressed {
-                                            format!("{} · reducida", attachments::fmt_bytes(att.size_bytes))
+                                            format!(
+                                                "{} · {}",
+                                                attachments::fmt_bytes(att.size_bytes),
+                                                crate::i18n::t("resized", "reducida")
+                                            )
                                         } else {
                                             attachments::fmt_bytes(att.size_bytes)
                                         })),
@@ -192,7 +211,10 @@ impl AgentCockpitApp {
                                     chip.child(Button::new(("reduce-att", ix)).xsmall().ghost()
                                         .icon(LucideIconName::Minimize2)
                                         .disabled(preparing_attachments)
-                                        .tooltip("Reducir a 1600 px para enviar menos detalle")
+                                        .tooltip(crate::i18n::t(
+                                            "Resize to 1600 px to send less detail",
+                                            "Reducir a 1600 px para enviar menos detalle",
+                                        ))
                                         .on_click(cx.listener(move |this, _, _, cx| this.reduce_attachment(&path, cx))))
                                 })
                                 .child(
@@ -254,8 +276,11 @@ impl AgentCockpitApp {
                                         Button::new(("refresh-quote", q_ix))
                                             .xsmall()
                                             .ghost()
-                                            .label("Actualizar")
-                                            .tooltip("Releer líneas actualizadas desde disco")
+                                            .label(crate::i18n::t("Refresh", "Actualizar"))
+                                            .tooltip(crate::i18n::t(
+                                                "Reload updated lines from disk",
+                                                "Releer líneas actualizadas desde disco",
+                                            ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.refresh_code_quote(q_ix, cx);
                                             })),
@@ -312,9 +337,15 @@ impl AgentCockpitApp {
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(text_col)
-                                .child(format!(
-                                    "Límite alcanzado · Reanuda automáticamente en {rem_str} ({target_local})"
-                                )),
+                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!(
+                                        "Limit reached · Auto-resumes in {rem_str} ({target_local})"
+                                    )
+                                } else {
+                                    format!(
+                                        "Límite alcanzado · Reanuda automáticamente en {rem_str} ({target_local})"
+                                    )
+                                }),
                         )
                         .child(
                             h_flex()
@@ -324,7 +355,7 @@ impl AgentCockpitApp {
                                     Button::new("auto-resume-now-btn")
                                         .xsmall()
                                         .primary()
-                                        .label("Reintentar ya")
+                                        .label(crate::i18n::t("Retry now", "Reintentar ya"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.run_auto_resume_for_thread(ar_tid, cx);
                                         })),
@@ -333,7 +364,7 @@ impl AgentCockpitApp {
                                     Button::new("auto-resume-cancel-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label("Cancelar espera")
+                                        .label(crate::i18n::t("Cancel wait", "Cancelar espera"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(t) = this.threads.iter_mut().find(|x| x.id == ar_tid) {
                                                 t.auto_resume_at = None;
@@ -409,4 +440,7 @@ pub(in crate::app) fn is_attach_notice_error(msg: &str) -> bool {
         || low.contains("demasiado")
         || low.contains("falló")
         || low.contains("failed")
+        || low.contains("unavailable")
+        || low.contains("could not")
+        || low.contains("couldn't")
 }

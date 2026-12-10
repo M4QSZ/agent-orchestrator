@@ -95,11 +95,15 @@ impl AgentCockpitApp {
                                         gpui::Hsla { alpha: 0.82, ..fg }
                                     })
                                     .child(if let Some(e_ix) = editing_ix {
-                                        format!("Editando #{} en fila", e_ix + 1)
+                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!("Editing #{} in queue", e_ix + 1)
+                                        } else {
+                                            format!("Editando #{} en fila", e_ix + 1)
+                                        }
                                     } else if !is_running && (queue_paused || has_auto_resume) {
-                                        "En fila · Pausada".to_string()
+                                        crate::i18n::t("Queued · Paused", "En fila · Pausada").to_string()
                                     } else {
-                                        "En fila".to_string()
+                                        crate::i18n::t("Queued", "En fila").to_string()
                                     }),
                             )
                             .when(editing_ix.is_none(), |hdr| {
@@ -126,7 +130,7 @@ impl AgentCockpitApp {
                                     div()
                                         .text_size(px(10.))
                                         .text_color(muted)
-                                        .child("· Enter guarda"),
+                                        .child(crate::i18n::t("· Enter saves", "· Enter guarda")),
                                 )
                             }),
                     )
@@ -139,7 +143,7 @@ impl AgentCockpitApp {
                                     div()
                                         .text_size(px(10.))
                                         .text_color(gpui::Hsla { alpha: 0.65, ..muted })
-                                        .child("Clic para editar"),
+                                        .child(crate::i18n::t("Click to edit", "Clic para editar")),
                                 )
                             })
                             .when(editing_ix.is_some(), |rhs| {
@@ -147,7 +151,7 @@ impl AgentCockpitApp {
                                     Button::new("cancel-queue-edit")
                                         .xsmall()
                                         .ghost()
-                                        .label("Cancelar")
+                                        .label(crate::i18n::t("Cancel", "Cancelar"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.editing_queue_item = None;
                                             this.draft_was_empty = true;
@@ -164,7 +168,7 @@ impl AgentCockpitApp {
                                     Button::new("queue-clear-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label("Vaciar")
+                                        .label(crate::i18n::t("Clear", "Vaciar"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(tid) = q_tid_clr
                                                 && let Some(t) =
@@ -249,7 +253,11 @@ impl AgentCockpitApp {
                                     .cursor_pointer()
                                     .tooltip(|w, cx| {
                                         make_wrapped_tooltip(
-                                            "Clic para editar este mensaje en su posición".into(),
+                                            crate::i18n::t(
+                                                "Click to edit this message in place",
+                                                "Clic para editar este mensaje en su posición",
+                                            )
+                                            .into(),
                                             w,
                                             cx,
                                         )
@@ -374,9 +382,15 @@ impl AgentCockpitApp {
                                             .tooltip(move |w, cx| {
                                                 make_wrapped_tooltip(
                                                     if is_running {
-                                                        "Interrumpir y enviar de una vez"
+                                                        crate::i18n::t(
+                                                            "Interrupt and send now",
+                                                            "Interrumpir y enviar de una vez",
+                                                        )
                                                     } else {
-                                                        "Enviar de una vez"
+                                                        crate::i18n::t(
+                                                            "Send now",
+                                                            "Enviar de una vez",
+                                                        )
                                                     }
                                                     .into(),
                                                     w,
@@ -396,7 +410,10 @@ impl AgentCockpitApp {
                                                     div()
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .child("Enviar de una vez"),
+                                                        .child(crate::i18n::t(
+                                                            "Send now",
+                                                            "Enviar de una vez",
+                                                        )),
                                                 )
                                             }),
                                     )
@@ -413,7 +430,11 @@ impl AgentCockpitApp {
                                             .hover(move |s| s.bg(rm_hover_bg).text_color(rm_hover_fg))
                                             .tooltip(|w, cx| {
                                                 make_wrapped_tooltip(
-                                                    "Quitar de la fila".into(),
+                                                    crate::i18n::t(
+                                                        "Remove from queue",
+                                                        "Quitar de la fila",
+                                                    )
+                                                    .into(),
                                                     w,
                                                     cx,
                                                 )

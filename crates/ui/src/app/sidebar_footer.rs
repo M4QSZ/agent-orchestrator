@@ -42,7 +42,13 @@ impl AgentCockpitApp {
                             .px_2()
                             .py_1()
                             .rounded_lg()
-                            .tooltip(format!("{identity} · {subtitle}\nCuentas, Usos, Equipos, MCP, Skills y VPN"))
+                            .tooltip(format!(
+                                "{identity} · {subtitle}\n{}",
+                                crate::i18n::t(
+                                    "Accounts, Usage, Devices, MCP, Skills & VPN",
+                                    "Cuentas, Usos, Equipos, MCP, Skills y VPN",
+                                )
+                            ))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -104,7 +110,7 @@ impl AgentCockpitApp {
                                                             .text_size(px(10.5))
                                                             .text_color(muted)
                                                             .child(if simple_mode_now {
-                                                                "Modo sencillo".to_string()
+                                                                crate::i18n::t("Simple mode", "Modo sencillo").to_string()
                                                             } else {
                                                                 subtitle.clone()
                                                             }),
@@ -192,5 +198,12 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
                         ),
                 ),
         )
-        .child(menu_pill_badge("Perfil", false, false, dark_now, pfg, pm))
+        .child(menu_pill_badge(
+            crate::i18n::t("Profile", "Perfil"),
+            false,
+            false,
+            dark_now,
+            pfg,
+            pm,
+        ))
 }

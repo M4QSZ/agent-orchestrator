@@ -93,6 +93,7 @@ impl AgentCockpitApp {
         let all_done = total > 0 && done == total && reopened_count == 0;
         let has_parts = plan.tasks.iter().any(|n| !n.children.is_empty());
         let multi_parts = plan.tasks.iter().filter(|n| !n.children.is_empty()).count() >= 2;
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let parts_progress_label: Option<String> = if has_parts {
             let total_parts = plan.tasks.len();
             let done_parts = plan
@@ -116,7 +117,13 @@ impl AgentCockpitApp {
                 .map(|ix| ix + 1)
                 .unwrap_or(total_parts);
             if done_parts == total_parts {
-                Some(format!("{done_parts}/{total_parts} partes"))
+                Some(if is_en {
+                    format!("{done_parts}/{total_parts} parts")
+                } else {
+                    format!("{done_parts}/{total_parts} partes")
+                })
+            } else if is_en {
+                Some(format!("Part {active_part_num}/{total_parts}"))
             } else {
                 Some(format!("Parte {active_part_num}/{total_parts}"))
             }
@@ -148,30 +155,46 @@ impl AgentCockpitApp {
             .title
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Lista de tareas")
+            .unwrap_or_else(|| crate::i18n::t("Task list", "Lista de tareas"))
             .to_string();
         let active_label = plan.active_task_label();
         let collapsed_hint: Option<String> = if expanded {
             None
         } else if reopened_count > 0 {
             Some(match active_label {
-                Some(act) => format!(
-                    "{reopened_count} reabierta{} · {}",
-                    if reopened_count > 1 { "s" } else { "" },
-                    clip_chars(&act, 48)
-                ),
-                None => format!(
-                    "{reopened_count} reabierta{}",
-                    if reopened_count > 1 { "s" } else { "" }
-                ),
+                Some(act) => {
+                    if is_en {
+                        format!("{reopened_count} reopened · {}", clip_chars(&act, 48))
+                    } else {
+                        format!(
+                            "{reopened_count} reabierta{} · {}",
+                            if reopened_count > 1 { "s" } else { "" },
+                            clip_chars(&act, 48)
+                        )
+                    }
+                }
+                None => {
+                    if is_en {
+                        format!("{reopened_count} reopened")
+                    } else {
+                        format!(
+                            "{reopened_count} reabierta{}",
+                            if reopened_count > 1 { "s" } else { "" }
+                        )
+                    }
+                }
             })
         } else if let Some(act) = active_label {
             Some(clip_chars(&act, 56))
         } else if all_done {
-            Some("Completado".to_string())
+            Some(crate::i18n::t("Completed", "Completado").to_string())
         } else {
             let rem = total.saturating_sub(done);
-            Some(format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }))
+            if is_en {
+                Some(format!("{rem} remaining"))
+            } else {
+                Some(format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }))
+            }
         };
 
         let first_open_part_id: Option<String> = if multi_parts {
@@ -361,7 +384,7 @@ impl AgentCockpitApp {
                                                         .text_size(px(9.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(primary)
-                                                        .child("En curso"),
+                                                        .child(crate::i18n::t("In progress", "En curso")),
                                                 )
                                             })
                                             .child(
@@ -559,7 +582,11 @@ impl AgentCockpitApp {
                                     } else {
                                         primary
                                     })
-                                    .child(if is_reopened { "Reabierto" } else { "En curso" }),
+                                    .child(if is_reopened {
+                                        crate::i18n::t("Reopened", "Reabierto")
+                                    } else {
+                                        crate::i18n::t("In progress", "En curso")
+                                    }),
                             )
                         })
                         .into_any_element(),
@@ -569,9 +596,9 @@ impl AgentCockpitApp {
         }
 
         let toggle_tip = if expanded {
-            "Minimizar lista de tareas"
+            crate::i18n::t("Collapse task list", "Minimizar lista de tareas")
         } else {
-            "Expandir lista de tareas"
+            crate::i18n::t("Expand task list", "Expandir lista de tareas")
         };
 
         v_flex()

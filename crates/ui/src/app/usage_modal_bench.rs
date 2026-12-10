@@ -44,8 +44,11 @@ impl AgentCockpitApp {
                         })
                 });
                 let bench_notice = self.bench_notice.clone().unwrap_or_else(|| {
-                    "Los resultados reales se actualizan automáticamente en cada chat y al ejecutar la comparativa en vivo."
-                        .into()
+                    crate::i18n::t(
+                        "Real results update automatically with each chat and when running the live comparison.",
+                        "Los resultados reales se actualizan automáticamente en cada chat y al ejecutar la comparativa en vivo.",
+                    )
+                    .into()
                 });
 
                 v_flex()
@@ -67,7 +70,7 @@ impl AgentCockpitApp {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
-                                    .child(modal_section_label("BENCHMARKS Y ROUTER", muted))
+                                    .child(modal_section_label(crate::i18n::t("BENCHMARKS & ROUTER", "BENCHMARKS Y ROUTER"), muted))
                                     .child(
                                         h_flex()
                                             .items_center()
@@ -78,7 +81,7 @@ impl AgentCockpitApp {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
-                                                    .child("Comparativa Real y recomendaciones"),
+                                                    .child(crate::i18n::t("Real Comparison & Recommendations", "Comparativa Real y recomendaciones")),
                                             ),
                                     )
                                     .child(
@@ -94,9 +97,9 @@ impl AgentCockpitApp {
                                     .primary()
                                     .icon(LucideIconName::Zap)
                                     .label(if self.bench_running {
-                                        "Probando modelos…"
+                                        crate::i18n::t("Testing models…", "Probando modelos…")
                                     } else {
-                                        "Ejecutar comparativa real"
+                                        crate::i18n::t("Run live comparison", "Ejecutar comparativa real")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_benchmark_async(cx);
@@ -107,7 +110,7 @@ impl AgentCockpitApp {
                         v_flex()
                             .w_full()
                             .gap_1p5()
-                            .child(modal_section_label("SUBAGENTES RECOMENDADOS POR TAREA", muted))
+                            .child(modal_section_label(crate::i18n::t("RECOMMENDED SUBAGENTS BY TASK", "SUBAGENTES RECOMENDADOS POR TAREA"), muted))
                             .children(sub_matrix.into_iter().enumerate().map(|(ix, rec)| {
                                 let rec_kind = match rec.engine {
                                     "claude" => AgentKind::ClaudeCode,
@@ -190,7 +193,7 @@ impl AgentCockpitApp {
                             v_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(modal_section_label("ÚLTIMA COMPARATIVA EN VIVO", muted))
+                                .child(modal_section_label(crate::i18n::t("LATEST LIVE COMPARISON", "ÚLTIMA COMPARATIVA EN VIVO"), muted))
                                 .children(self.bench_outcomes.iter().enumerate().map(|(ix, o)| {
                                     h_flex()
                                         .id(("bench-last", ix))
@@ -243,7 +246,7 @@ impl AgentCockpitApp {
                             v_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(modal_section_label("HISTORIAL EMPÍRICO POR MODELO", muted))
+                                .child(modal_section_label(crate::i18n::t("EMPIRICAL HISTORY BY MODEL", "HISTORIAL EMPÍRICO POR MODELO"), muted))
                                 .children(bench_rows.into_iter().take(12).enumerate().map(|(ix, b)| {
                                     h_flex()
                                         .id(("bench-hist", ix))

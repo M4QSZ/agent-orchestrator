@@ -13,8 +13,8 @@ impl AgentCockpitApp {
         let auto_mode = self.automatic_model();
         let pace_now = self.simple_pace_index();
         let pace_tag = match pace_now {
-            0 => Some("Rápido"),
-            2 => Some("Profundo"),
+            0 => Some(crate::i18n::t("Fast", "Rápido")),
+            2 => Some(crate::i18n::t("Deep", "Profundo")),
             _ => None,
         };
         let auto_dec = if auto_mode {
@@ -36,12 +36,27 @@ impl AgentCockpitApp {
         };
         let current_hover = if auto_mode {
             if let Some((_, _, lbl)) = &auto_dec {
-                format!(
-                    "Modo Automático · usará {lbl}\nElige la mejor IA que tienes conectada y llama subagentes si conviene."
-                )
+                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                    format!(
+                        "Auto Mode · will use {lbl}\nPicks the best AI you have connected and calls subagents when helpful."
+                    )
+                } else {
+                    format!(
+                        "Modo Automático · usará {lbl}\nElige la mejor IA que tienes conectada y llama subagentes si conviene."
+                    )
+                }
             } else {
-                "Modo Automático: elige la mejor IA que tienes conectada y llama subagentes si conviene.".into()
+                crate::i18n::t(
+                    "Auto Mode: picks the best AI you have connected and calls subagents when helpful.",
+                    "Modo Automático: elige la mejor IA que tienes conectada y llama subagentes si conviene.",
+                )
+                .into()
             }
+        } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!(
+                "{} · click to adjust pace or switch between your connected AIs",
+                current.label
+            )
         } else {
             format!(
                 "{} · clic para ajustar el ritmo o cambiar entre tus IAs conectadas",
@@ -61,7 +76,7 @@ impl AgentCockpitApp {
         let trigger_label = if auto_mode {
             match &auto_dec {
                 Some((k, _, lbl)) => format!("Auto · {}", compact_model_label(*k, lbl)),
-                None => "Automático".into(),
+                None => crate::i18n::t("Automatic", "Automático").into(),
             }
         } else {
             compact_model_label(current.kind, &current.label)
@@ -170,7 +185,7 @@ impl AgentCockpitApp {
                     AgentKind::Antigravity => "Gemini",
                     AgentKind::OpenCode if m.id.starts_with("github-copilot/") => "Copilot",
                     AgentKind::OpenCode if m.id.starts_with("openrouter/") => "OpenRouter",
-                    AgentKind::OpenCode => "Gratis",
+                    AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
                 }
             };
 

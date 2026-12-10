@@ -92,9 +92,13 @@ impl AgentCockpitApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
                                         .child(if total > 1 {
-                                            format!("Aprobación requerida ({total} pendientes)")
+                                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                format!("Approval required ({total} pending)")
+                                            } else {
+                                                format!("Aprobación requerida ({total} pendientes)")
+                                            }
                                         } else {
-                                            "Aprobación requerida".to_string()
+                                            crate::i18n::t("Approval required", "Aprobación requerida").to_string()
                                         }),
                                 )
                                 .child(menu_pill_badge(
@@ -139,7 +143,10 @@ impl AgentCockpitApp {
                             div()
                                 .text_size(px(10.5))
                                 .text_color(muted)
-                                .child("También puedes aprobar desde tu móvil (Wi-Fi / 4G)."),
+                                .child(crate::i18n::t(
+                                    "You can also approve from your phone (Wi-Fi / 4G).",
+                                    "También puedes aprobar desde tu móvil (Wi-Fi / 4G).",
+                                )),
                         )
                         .child(
                             h_flex()
@@ -149,7 +156,7 @@ impl AgentCockpitApp {
                                     Button::new("approval-deny-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label("Denegar")
+                                        .label(crate::i18n::t("Deny", "Denegar"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.resolve_pending_approval(
                                                 id_deny.clone(),
@@ -162,7 +169,7 @@ impl AgentCockpitApp {
                                     Button::new("approval-session-btn")
                                         .xsmall()
                                         .outline()
-                                        .label("Permitir sesión")
+                                        .label(crate::i18n::t("Allow session", "Permitir sesión"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.resolve_pending_approval(
                                                 id_sess.clone(),
@@ -175,7 +182,7 @@ impl AgentCockpitApp {
                                     Button::new("approval-allow-btn")
                                         .xsmall()
                                         .primary()
-                                        .label("Permitir una vez")
+                                        .label(crate::i18n::t("Allow once", "Permitir una vez"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.resolve_pending_approval(
                                                 id_once.clone(),

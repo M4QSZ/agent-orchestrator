@@ -117,15 +117,18 @@ impl AgentCockpitApp {
                                 String::new()
                             };
                             let analyzed_tip = if analyzed_count > 0 {
-                                format!(
-                                    "Archivos analizados ({analyzed_count}) en {dir_full}:\n{}",
-                                    turn.analyzed_files
-                                        .iter()
-                                        .take(20)
-                                        .map(|p| format!("• {p}"))
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                )
+                                let files_list = turn
+                                    .analyzed_files
+                                    .iter()
+                                    .take(20)
+                                    .map(|p| format!("• {p}"))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!("Analyzed files ({analyzed_count}) in {dir_full}:\n{files_list}")
+                                } else {
+                                    format!("Archivos analizados ({analyzed_count}) en {dir_full}:\n{files_list}")
+                                }
                             } else {
                                 String::new()
                             };
@@ -170,7 +173,10 @@ impl AgentCockpitApp {
                                                             .size(px(10.))
                                                             .text_color(soft_m),
                                                     )
-                                                    .child(format!("Contexto compactado · {note}")),
+                                                    .child(format!(
+                                                        "{} · {note}",
+                                                        crate::i18n::t("Compacted context", "Contexto compactado")
+                                                    )),
                                             )
                                             .child(div().flex_1().h(px(1.)).bg(line_col)),
                                     )
@@ -272,7 +278,7 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 Clipboard::new(remote_view::element_key("md-code-copy", &code))
                                                                     .xsmall()
-                                                                    .tooltip("Copiar bloque")
+                                                                    .tooltip(crate::i18n::t("Copy block", "Copiar bloque"))
                                                                     .value(code),
                                                             )
                                                     }),
@@ -298,7 +304,7 @@ impl AgentCockpitApp {
                                         && turn.status.is_active()
                                         && !has_activity_entries,
                                     |col| {
-                                        let status_heading = "Pensando…".to_string();
+                                        let status_heading = crate::i18n::t("Thinking…", "Pensando…").to_string();
                                         col.child(
                                             h_flex()
                                                 .id(("live-thinking-pill", turn.id))
@@ -352,9 +358,9 @@ impl AgentCockpitApp {
                                                             .text_size(px(10.5))
                                                             .text_color(muted)
                                                             .child(if show_thinking {
-                                                                "▾ Ocultar"
+                                                                crate::i18n::t("▾ Hide", "▾ Ocultar")
                                                             } else {
-                                                                "▸ Ver pensamiento"
+                                                                crate::i18n::t("▸ Show thinking", "▸ Ver pensamiento")
                                                             }),
                                                     )
                                                 }),
@@ -390,7 +396,9 @@ impl AgentCockpitApp {
                                                 let name = path
                                                     .file_name()
                                                     .map(|n| n.to_string_lossy().to_string())
-                                                    .unwrap_or_else(|| format!("Imagen {}", ix + 1));
+                                                    .unwrap_or_else(|| {
+                                                        format!("{} {}", crate::i18n::t("Image", "Imagen"), ix + 1)
+                                                    });
                                                 v_flex()
                                                     .id(("assistant-img", turn.id * 100 + ix))
                                                     .w(px(210.))
@@ -413,7 +421,17 @@ impl AgentCockpitApp {
                                                             .cursor_pointer()
                                                             .rounded_md()
                                                             .overflow_hidden()
-                                                            .tooltip(|window, cx| make_wrapped_tooltip("Clic para abrir en el visor del sistema".into(), window, cx))
+                                                            .tooltip(|window, cx| {
+                                                                make_wrapped_tooltip(
+                                                                    crate::i18n::t(
+                                                                        "Click to open in system viewer",
+                                                                        "Clic para abrir en el visor del sistema",
+                                                                    )
+                                                                    .into(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            })
                                                             .on_click(move |_, _, _| {
                                                                 open_path_in_system(&open_path);
                                                             })
@@ -436,9 +454,15 @@ impl AgentCockpitApp {
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .tooltip(if is_fav {
-                                                                        "★ Favorita (protegida de limpieza 48h)"
+                                                                        crate::i18n::t(
+                                                                            "★ Favorite (protected from 48h cleanup)",
+                                                                            "★ Favorita (protegida de limpieza 48h)",
+                                                                        )
                                                                     } else {
-                                                                        "Guardar en favoritas (no se borra a las 48h)"
+                                                                        crate::i18n::t(
+                                                                            "Save to favorites (not deleted after 48h)",
+                                                                            "Guardar en favoritas (no se borra a las 48h)",
+                                                                        )
                                                                     })
                                                                     .child(
                                                                         div()
@@ -455,7 +479,10 @@ impl AgentCockpitApp {
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .icon(LucideIconName::Download)
-                                                                    .tooltip("Descargar imagen a Descargas")
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "Download image to Downloads",
+                                                                        "Descargar imagen a Descargas",
+                                                                    ))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                                         this.download_image_to_downloads(&dl_path, cx);
                                                                     })),
@@ -465,7 +492,10 @@ impl AgentCockpitApp {
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .icon(LucideIconName::Eye)
-                                                                    .tooltip("Ver en el panel derecho")
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "View in right panel",
+                                                                        "Ver en el panel derecho",
+                                                                    ))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                                         this.open_image_in_right_panel(panel_path.clone(), cx);
                                                                     })),
@@ -478,7 +508,11 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .outline()
                                                         .icon(LucideIconName::Image)
-                                                        .label(format!("+{hidden_imgs} más en Galería"))
+                                                        .label(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                            format!("+{hidden_imgs} more in Gallery")
+                                                        } else {
+                                                            format!("+{hidden_imgs} más en Galería")
+                                                        })
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.right_panel_media_open = true;
                                                             this.right_panel_open = true;

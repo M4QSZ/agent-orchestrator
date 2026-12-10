@@ -39,7 +39,11 @@ impl AgentCockpitApp {
                     }
                 } else {
                     this.pair_check = PairCheck::Problem {
-                        reason: "No se detectó red Wi-Fi/LAN local ni un Relay 4G activo. Conéctate a Wi-Fi o configura tu Relay 4G en Red avanzada.".into(),
+                        reason: crate::i18n::t(
+                            "No local Wi-Fi/LAN network or active 4G Relay detected. Connect to Wi-Fi or configure your 4G Relay in Advanced network.",
+                            "No se detectó red Wi-Fi/LAN local ni un Relay 4G activo. Conéctate a Wi-Fi o configura tu Relay 4G en Red avanzada.",
+                        )
+                        .into(),
                     };
                 }
                 cx.notify();
@@ -68,7 +72,13 @@ impl AgentCockpitApp {
         let manual = crate::pairing::remote_origin(&address);
         if manual.is_none() && !trimmed_addr.is_empty() && self.pair_origin.is_none() {
             if orchestrator_runtime::relay_bridge::public_relay_origin().is_none() {
-                self.remote_notice = Some("La dirección debe ser IP Wi-Fi local (http://192.168.x.x:47823) o tu Relay HTTPS (https://...workers.dev).".into());
+                self.remote_notice = Some(
+                    crate::i18n::t(
+                        "Address must be a local Wi-Fi IP (http://192.168.x.x:47823) or your HTTPS Relay (https://...workers.dev).",
+                        "La dirección debe ser IP Wi-Fi local (http://192.168.x.x:47823) o tu Relay HTTPS (https://...workers.dev).",
+                    )
+                    .into(),
+                );
                 cx.notify();
                 return;
             }
@@ -97,7 +107,11 @@ impl AgentCockpitApp {
                     let _ = workspace_state::atomic_write_bytes(&skills::app_data_dir().join("remote_enabled"), b"1");
                 }
                 Err(error) => {
-                    self.remote_notice = Some(format!("No se pudo iniciar el acceso remoto: {error}"));
+                    self.remote_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                        format!("Could not start remote access: {error}")
+                    } else {
+                        format!("No se pudo iniciar el acceso remoto: {error}")
+                    });
                     cx.notify();
                     return;
                 }
@@ -180,8 +194,11 @@ impl AgentCockpitApp {
                 cfg.managed_disabled = false;
             } else {
                 self.remote_notice = Some(
-                    "Activa una licencia Cockpit Cloud/Pro en Perfil para 4G en 1 clic, o pega abajo tu propio Cloudflare Worker self-hosted."
-                        .into(),
+                    crate::i18n::t(
+                        "Activate a Cockpit Cloud/Pro license in Profile for 1-click 4G, or paste your own self-hosted Cloudflare Worker below.",
+                        "Activa una licencia Cockpit Cloud/Pro en Perfil para 4G en 1 clic, o pega abajo tu propio Cloudflare Worker self-hosted.",
+                    )
+                    .into(),
                 );
                 cx.notify();
                 return;
@@ -192,9 +209,17 @@ impl AgentCockpitApp {
                         orchestrator_runtime::remote_server::PORT,
                     );
                     self.remote_notice = Some(if orchestrator_runtime::relay_bridge::is_using_managed_relay() {
-                        "Relay 4G Managed Cloud activado. Comprobando túnel WebSocket…".into()
+                        crate::i18n::t(
+                            "Managed Cloud 4G Relay enabled. Checking WebSocket tunnel…",
+                            "Relay 4G Managed Cloud activado. Comprobando túnel WebSocket…",
+                        )
+                        .into()
                     } else {
-                        "Relay 4G activado. Comprobando túnel…".into()
+                        crate::i18n::t(
+                            "4G Relay enabled. Checking tunnel…",
+                            "Relay 4G activado. Comprobando túnel…",
+                        )
+                        .into()
                     });
                     self.generate_remote_pairing(cx);
                     self.probe_relay_4g(cx);
@@ -210,7 +235,13 @@ impl AgentCockpitApp {
             self.relay_probe_result = None;
             let _ = orchestrator_runtime::relay_bridge::save_config(&cfg);
             orchestrator_runtime::relay_bridge::stop_tunnel();
-            self.remote_notice = Some("Relay 4G desactivado (solo Wi-Fi local).".into());
+            self.remote_notice = Some(
+                crate::i18n::t(
+                    "4G Relay disabled (local Wi-Fi only).",
+                    "Relay 4G desactivado (solo Wi-Fi local).",
+                )
+                .into(),
+            );
             self.generate_remote_pairing(cx);
         }
         cx.notify();
@@ -262,7 +293,7 @@ impl AgentCockpitApp {
                         cx.theme().primary,
                         is_dark,
                     ))
-                    .child(div().text_xs().text_color(muted).child("Generando código QR…"))
+                    .child(div().text_xs().text_color(muted).child(crate::i18n::t("Generating QR code…", "Generando código QR…")))
                     .into_any_element(),
                 PairCheck::Problem { reason } => v_flex()
                     .id("pair-problem")
@@ -285,7 +316,7 @@ impl AgentCockpitApp {
                                 .xsmall()
                                 .outline()
                                 .icon(LucideIconName::RefreshCw)
-                                .label("Reintentar")
+                                .label(crate::i18n::t("Retry", "Reintentar"))
                                 .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
                         ),
                     )
@@ -299,13 +330,13 @@ impl AgentCockpitApp {
                     .justify_between()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().text_color(muted).child("Empareja tu teléfono u otra PC en 1 escaneo."))
+                    .child(div().text_xs().text_color(muted).child(crate::i18n::t("Pair your phone or another PC in 1 scan.", "Empareja tu teléfono u otra PC en 1 escaneo.")))
                     .child(
                         Button::new("pair-start-qr")
                             .xsmall()
                             .primary()
                             .icon(LucideIconName::QrCode)
-                            .label("Generar QR")
+                            .label(crate::i18n::t("Generate QR", "Generar QR"))
                             .on_click(cx.listener(|this, _, _, cx| this.check_pairing(cx))),
                     )
                     .into_any_element(),
@@ -322,11 +353,11 @@ impl AgentCockpitApp {
                             theme_pal.ok
                         };
                         let net_label = if relay_origin.is_some() && relay_live {
-                            "Wi-Fi + 4G listo"
+                            crate::i18n::t("Wi-Fi + 4G ready", "Wi-Fi + 4G listo")
                         } else if relay_origin.is_some() {
-                            "Wi-Fi listo · 4G conectando…"
+                            crate::i18n::t("Wi-Fi ready · 4G connecting…", "Wi-Fi listo · 4G conectando…")
                         } else {
-                            "Wi-Fi local listo"
+                            crate::i18n::t("Local Wi-Fi ready", "Wi-Fi local listo")
                         };
                         let copy_url = relay_origin.clone().or_else(|| self.pair_origin.clone());
 
@@ -356,7 +387,7 @@ impl AgentCockpitApp {
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
-                                                    .child("Escanea con Cockpit en tu teléfono"),
+                                                    .child(crate::i18n::t("Scan with Cockpit on your phone", "Escanea con Cockpit en tu teléfono")),
                                             )
                                             .child(
                                                 h_flex()
@@ -376,7 +407,10 @@ impl AgentCockpitApp {
                                         div()
                                             .text_xs()
                                             .text_color(muted)
-                                            .child("Abre Equipos › Escanear QR o introduce este código:"),
+                                            .child(crate::i18n::t(
+                                                "Open Devices › Scan QR or enter this code:",
+                                                "Abre Equipos › Escanear QR o introduce este código:",
+                                            )),
                                     )
                                     .child(
                                         h_flex()
@@ -403,7 +437,7 @@ impl AgentCockpitApp {
                                                     .xsmall()
                                                     .ghost()
                                                     .icon(LucideIconName::RefreshCw)
-                                                    .tooltip("Generar nuevo código")
+                                                    .tooltip(crate::i18n::t("Generate new code", "Generar nuevo código"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.generate_remote_pairing(cx);
                                                     })),
@@ -422,7 +456,11 @@ impl AgentCockpitApp {
                                                         .outline()
                                                         .icon(LucideIconName::RefreshCw)
                                                         .loading(self.relay_probe_busy)
-                                                        .label(if self.relay_probe_busy { "Probando…" } else { "Probar 4G" })
+                                                        .label(if self.relay_probe_busy {
+                                                            crate::i18n::t("Testing…", "Probando…")
+                                                        } else {
+                                                            crate::i18n::t("Test 4G", "Probar 4G")
+                                                        })
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.probe_relay_4g(cx);
                                                         })),
@@ -432,8 +470,15 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .when(force_4g, |b| b.secondary())
                                                         .when(!force_4g, |b| b.ghost())
-                                                        .label(if force_4g { "QR: Solo 4G" } else { "QR: Wi-Fi + 4G" })
-                                                        .tooltip("Alterna entre QR dual (Wi-Fi + 4G) y enlace 4G directo")
+                                                        .label(if force_4g {
+                                                            crate::i18n::t("QR: 4G Only", "QR: Solo 4G")
+                                                        } else {
+                                                            "QR: Wi-Fi + 4G"
+                                                        })
+                                                        .tooltip(crate::i18n::t(
+                                                            "Toggles between dual QR (Wi-Fi + 4G) and direct 4G link",
+                                                            "Alterna entre QR dual (Wi-Fi + 4G) y enlace 4G directo",
+                                                        ))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.remote_qr_force_4g = !this.remote_qr_force_4g;
                                                             this.generate_remote_pairing(cx);
@@ -446,7 +491,7 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .outline()
                                                         .icon(LucideIconName::Plug)
-                                                        .label("Activar 4G")
+                                                        .label(crate::i18n::t("Enable 4G", "Activar 4G"))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.toggle_relay_4g(true, cx);
                                                         })),
@@ -458,10 +503,16 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::Copy)
-                                                        .label("Copiar enlace")
+                                                        .label(crate::i18n::t("Copy link", "Copiar enlace"))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
-                                                            this.remote_notice = Some("Enlace copiado al portapapeles.".into());
+                                                            this.remote_notice = Some(
+                                                                crate::i18n::t(
+                                                                    "Link copied to clipboard.",
+                                                                    "Enlace copiado al portapapeles.",
+                                                                )
+                                                                .into(),
+                                                            );
                                                             cx.notify();
                                                         })),
                                                 )
@@ -476,11 +527,21 @@ impl AgentCockpitApp {
                                                     } else {
                                                         LucideIconName::ShieldCheck
                                                     })
-                                                    .label(if trusted { "Confianza: Sí" } else { "Solo lectura" })
-                                                    .tooltip(if trusted {
-                                                        "Este código permite editar archivos o acceso completo en equipos de confianza"
+                                                    .label(if trusted {
+                                                        crate::i18n::t("Trusted: Yes", "Confianza: Sí")
                                                     } else {
-                                                        "Este código empareja en solo lectura (clic para permitir confianza)"
+                                                        crate::i18n::t("Read-only", "Solo lectura")
+                                                    })
+                                                    .tooltip(if trusted {
+                                                        crate::i18n::t(
+                                                            "This code allows editing files or full access on trusted devices",
+                                                            "Este código permite editar archivos o acceso completo en equipos de confianza",
+                                                        )
+                                                    } else {
+                                                        crate::i18n::t(
+                                                            "This code pairs as read-only (click to allow trust)",
+                                                            "Este código empareja en solo lectura (clic para permitir confianza)",
+                                                        )
                                                     })
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.remote_trusted_code = !this.remote_trusted_code;
@@ -500,7 +561,7 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .primary()
                                                         .icon(LucideIconName::ShieldCheck)
-                                                        .label("Permitir Wi-Fi (Firewall)")
+                                                        .label(crate::i18n::t("Allow Wi-Fi (Firewall)", "Permitir Wi-Fi (Firewall)"))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             let _ = orchestrator_runtime::remote_server::open_lan_firewall_elevated();
                                                             this.check_pairing(cx);
@@ -530,13 +591,13 @@ impl AgentCockpitApp {
                             .justify_between()
                             .items_center()
                             .gap_2()
-                            .child(div().text_xs().text_color(muted).child("El código QR caducó."))
+                            .child(div().text_xs().text_color(muted).child(crate::i18n::t("QR code expired.", "El código QR caducó.")))
                             .child(
                                 Button::new("pair-new-qr")
                                     .xsmall()
                                     .primary()
                                     .icon(LucideIconName::QrCode)
-                                    .label("Nuevo QR")
+                                    .label(crate::i18n::t("New QR", "Nuevo QR"))
                                     .on_click(cx.listener(|this, _, _, cx| this.generate_remote_pairing(cx))),
                             )
                             .into_any_element()
@@ -559,7 +620,7 @@ impl AgentCockpitApp {
                             .border_1()
                             .border_color(pal.border)
                             .bg(surface)
-                            .child(modal_section_label("SOLICITUD DE ENLACE", muted))
+                            .child(modal_section_label(crate::i18n::t("LINK REQUEST", "SOLICITUD DE ENLACE"), muted))
                             .children(links.into_iter().enumerate().map(|(ix, link)| {
                                 let secret_accept = link.secret.clone();
                                 let secret_reject = link.secret.clone();
@@ -567,6 +628,7 @@ impl AgentCockpitApp {
                                 let peer_url = link.peer_url.clone();
                                 let requested_by = link.requested_by.clone();
                                 let accepted = link.accepted;
+                                let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
                                 h_flex()
                                     .gap_2()
                                     .items_center()
@@ -578,14 +640,24 @@ impl AgentCockpitApp {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child(format!("¿Conectar con {peer_host}?")),
+                                                    .child(if is_en {
+                                                        format!("Connect with {peer_host}?")
+                                                    } else {
+                                                        format!("¿Conectar con {peer_host}?")
+                                                    }),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(11.))
                                                     .text_color(muted)
                                                     .child(if accepted {
-                                                        format!("Aceptado · esperando en {peer_host}")
+                                                        if is_en {
+                                                            format!("Accepted · waiting on {peer_host}")
+                                                        } else {
+                                                            format!("Aceptado · esperando en {peer_host}")
+                                                        }
+                                                    } else if is_en {
+                                                        format!("Proposed by {requested_by} · {peer_url}")
                                                     } else {
                                                         format!("Propuesto por {requested_by} · {peer_url}")
                                                     }),
@@ -596,7 +668,7 @@ impl AgentCockpitApp {
                                             Button::new(("peer-link-accept", ix))
                                                 .xsmall()
                                                 .primary()
-                                                .label("Aceptar")
+                                                .label(crate::i18n::t("Accept", "Aceptar"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     let Some(remote) = this.remote.clone() else { return; };
                                                     let secret = secret_accept.clone();
@@ -606,7 +678,7 @@ impl AgentCockpitApp {
                                                         .or_else(orchestrator_runtime::remote_server::local_lan_origin)
                                                         .unwrap_or_default();
                                                     let my_host = orchestrator_runtime::remote_client::this_device_label();
-                                                    this.remote_notice = Some("Conectando equipos…".into());
+                                                    this.remote_notice = Some(crate::i18n::t("Connecting devices…", "Conectando equipos…").into());
                                                     cx.notify();
                                                     let weak = cx.entity().downgrade();
                                                     cx.spawn(async move |_, cx| {
@@ -637,7 +709,7 @@ impl AgentCockpitApp {
                                         Button::new(("peer-link-reject", ix))
                                             .xsmall()
                                             .ghost()
-                                            .label("Rechazar")
+                                            .label(crate::i18n::t("Reject", "Rechazar"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if let Some(remote) = this.remote.as_ref() {
                                                     remote.reject_peer_link(&secret_reject);
@@ -659,12 +731,20 @@ impl AgentCockpitApp {
                         v_flex()
                             .gap_1p5()
                             .child(modal_section_label(
-                                format!("DISPOSITIVOS EMPAREJADOS ({})", devices.len()),
+                                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!("PAIRED DEVICES ({})", devices.len())
+                                } else {
+                                    format!("DISPOSITIVOS EMPAREJADOS ({})", devices.len())
+                                },
                                 muted,
                             ))
                             .children(devices.into_iter().enumerate().map(|(ix, device)| {
-                                let kind = if device.desktop { "PC" } else { "Móvil" };
-                                let access = if device.trusted { "confianza" } else { "solo lectura" };
+                                let kind = if device.desktop { "PC" } else { crate::i18n::t("Mobile", "Móvil") };
+                                let access = if device.trusted {
+                                    crate::i18n::t("trusted", "confianza")
+                                } else {
+                                    crate::i18n::t("read-only", "solo lectura")
+                                };
                                 let until = chrono::DateTime::from_timestamp(device.expires_at, 0)
                                     .map(|d| d.format("%d/%m").to_string())
                                     .unwrap_or_default();
@@ -695,15 +775,19 @@ impl AgentCockpitApp {
                                         Button::new(("device-trust-toggle", ix))
                                             .xsmall()
                                             .ghost()
-                                            .label(if device.trusted { "Quitar confianza" } else { "Confiar" })
+                                            .label(if device.trusted {
+                                                crate::i18n::t("Remove trust", "Quitar confianza")
+                                            } else {
+                                                crate::i18n::t("Trust", "Confiar")
+                                            })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if let Some(remote) = this.remote.as_ref() {
                                                     match remote.set_device_trusted(dev_id, next_trusted) {
                                                         Ok(()) => {
                                                             this.remote_notice = Some(if next_trusted {
-                                                                "Confianza activada.".into()
+                                                                crate::i18n::t("Trust enabled.", "Confianza activada.").into()
                                                             } else {
-                                                                "Confianza quitada (solo lectura).".into()
+                                                                crate::i18n::t("Trust removed (read-only).", "Confianza quitada (solo lectura).").into()
                                                             });
                                                         }
                                                         Err(e) => this.remote_notice = Some(e),
@@ -765,9 +849,12 @@ impl AgentCockpitApp {
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(fg)
                                                     .child(if cloud_signed_in {
-                                                        "Sesión Cockpit (conectada)"
+                                                        crate::i18n::t("Cockpit Session (connected)", "Sesión Cockpit (conectada)")
                                                     } else {
-                                                        "Sesión Cockpit sin QR (Google o correo · opcional)"
+                                                        crate::i18n::t(
+                                                            "QR-free Cockpit Session (Google or email · optional)",
+                                                            "Sesión Cockpit sin QR (Google o correo · opcional)",
+                                                        )
                                                     }),
                                             ),
                                     )
@@ -815,7 +902,7 @@ impl AgentCockpitApp {
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(muted)
-                                                    .child("Red avanzada (Relay 4G, revocar)"),
+                                                    .child(crate::i18n::t("Advanced network (4G Relay, revoke)", "Red avanzada (Relay 4G, revocar)")),
                                             ),
                                     )
                                     .child(
@@ -845,7 +932,13 @@ impl AgentCockpitApp {
                                     c.child(div().text_size(px(11.)).font_family(crate::theme::MONO_FONT).text_color(muted).child(format!("4G: {r_url}/")))
                                 })
                                 .when(relay_origin.is_none() && !relay_cfg.relay_url.trim().is_empty(), |c| {
-                                    c.child(div().text_size(px(11.)).text_color(muted).child(format!("Worker guardado: {}", relay_cfg.relay_url)))
+                                    c.child(div().text_size(px(11.)).text_color(muted).child(
+                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!("Saved worker: {}", relay_cfg.relay_url)
+                                        } else {
+                                            format!("Worker guardado: {}", relay_cfg.relay_url)
+                                        },
+                                    ))
                                 })
                                 .child(Input::new(&self.remote_address))
                                 .child(
@@ -856,7 +949,7 @@ impl AgentCockpitApp {
                                             Button::new("generate-pairing")
                                                 .xsmall()
                                                 .outline()
-                                                .label("Guardar y regenerar QR")
+                                                .label(crate::i18n::t("Save & regenerate QR", "Guardar y regenerar QR"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.pair_origin = None;
                                                     this.generate_remote_pairing(cx);
@@ -867,7 +960,7 @@ impl AgentCockpitApp {
                                                 Button::new("relay-disable-4g")
                                                     .xsmall()
                                                     .ghost()
-                                                    .label("Desactivar 4G")
+                                                    .label(crate::i18n::t("Disable 4G", "Desactivar 4G"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.toggle_relay_4g(false, cx);
                                                     })),
@@ -878,7 +971,7 @@ impl AgentCockpitApp {
                                                 Button::new("revoke-pairing")
                                                     .xsmall()
                                                     .ghost()
-                                                    .label("Revocar dispositivos")
+                                                    .label(crate::i18n::t("Revoke devices", "Revocar dispositivos"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.manage_remote("revocar", cx);
                                                     })),

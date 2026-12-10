@@ -96,7 +96,7 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-new")
                                         .xsmall()
                                         .ghost()
-                                        .label("Crear pack")
+                                        .label(crate::i18n::t("Create pack", "Crear pack"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Quiero crear un pack nuevo de plantillas editables para Canva. Pregúntame en 1 línea el tema, formato, cuántas plantillas y si es para usar o vender.",
@@ -109,11 +109,14 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-improve")
                                         .xsmall()
                                         .ghost()
-                                        .label("Mejorar diseño")
+                                        .label(crate::i18n::t("Improve design", "Mejorar diseño"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.attach_notice = Some(
-                                                "Sube tu `.pptx` de Canva o captura (o escribe el nombre/link de tu diseño en Canva) y dime qué quieres mejorar."
-                                                    .into(),
+                                                crate::i18n::t(
+                                                    "Upload your Canva `.pptx` or screenshot (or type your Canva design name/link) and tell me what to improve.",
+                                                    "Sube tu `.pptx` de Canva o captura (o escribe el nombre/link de tu diseño en Canva) y dime qué quieres mejorar.",
+                                                )
+                                                .into(),
                                             );
                                             this.attach_files_dialog(cx);
                                             cx.notify();
@@ -123,11 +126,14 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-clone")
                                         .xsmall()
                                         .ghost()
-                                        .label("Clonar estilo")
+                                        .label(crate::i18n::t("Clone style", "Clonar estilo"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.attach_notice = Some(
-                                                "Elige 1–3 imágenes de inspiración y escribe para qué marca quieres el pack."
-                                                    .into(),
+                                                crate::i18n::t(
+                                                    "Pick 1–3 inspiration images and describe which brand the pack is for.",
+                                                    "Elige 1–3 imágenes de inspiración y escribe para qué marca quieres el pack.",
+                                                )
+                                                .into(),
                                             );
                                             this.attach_files_dialog(cx);
                                             cx.notify();
@@ -137,11 +143,14 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-fx")
                                         .xsmall()
                                         .ghost()
-                                        .label("Recortar / SVG")
+                                        .label(crate::i18n::t("Cutout / SVG", "Recortar / SVG"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.attach_notice = Some(
-                                                "Elige una foto o logo y dime si quieres quitar el fondo (PNG transparente) o convertirlo en vector SVG recoloreable para Canva."
-                                                    .into(),
+                                                crate::i18n::t(
+                                                    "Pick a photo or logo and say whether to remove the background (transparent PNG) or convert to recolorable SVG for Canva.",
+                                                    "Elige una foto o logo y dime si quieres quitar el fondo (PNG transparente) o convertirlo en vector SVG recoloreable para Canva.",
+                                                )
+                                                .into(),
                                             );
                                             this.attach_files_dialog(cx);
                                             cx.notify();
@@ -151,7 +160,7 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-resize")
                                         .xsmall()
                                         .ghost()
-                                        .label("Tamaño / Marca")
+                                        .label(crate::i18n::t("Size / Brand", "Tamaño / Marca"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Quiero cambiar el tamaño (Magic Resize gratis) o los colores/marca de mi último pack de Canva. Pregúntame qué formato o nueva marca quiero aplicar.",
@@ -164,7 +173,7 @@ impl AgentCockpitApp {
                                     Button::new("canva-bar-open")
                                         .xsmall()
                                         .ghost()
-                                        .label("Abrir en Canva")
+                                        .label(crate::i18n::t("Open in Canva", "Abrir en Canva"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Lleva mi último pack `.pptx` a Canva usando Canva MCP con enlace efímero si está disponible, o ejecuta `open_for_drag` para abrir Canva y el archivo seleccionado.",
@@ -178,13 +187,16 @@ impl AgentCockpitApp {
                                         Button::new("canva-bar-connect")
                                             .xsmall()
                                             .ghost()
-                                            .label("Conectar Canva")
+                                            .label(crate::i18n::t("Connect Canva", "Conectar Canva"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 if let Some(b) = bridges::CATALOG.iter().find(|b| b.id == "canva") {
                                                     this.toggle_bridge(b, window, cx);
                                                     this.attach_notice = Some(
-                                                        "Canva (Oficial) conectado. Ya puedes pedir editar tus diseños en vivo desde tu cuenta."
-                                                            .into(),
+                                                        crate::i18n::t(
+                                                            "Canva (Official) connected. You can now edit your designs live from your account.",
+                                                            "Canva (Oficial) conectado. Ya puedes pedir editar tus diseños en vivo desde tu cuenta.",
+                                                        )
+                                                        .into(),
                                                     );
                                                     cx.notify();
                                                 }
@@ -203,7 +215,15 @@ impl AgentCockpitApp {
                                 .text_color(muted)
                                 .hover(move |s| s.bg(pill_hover))
                                 .tooltip(|w, cx| {
-                                    make_wrapped_tooltip("Salir del modo Canva Studio".into(), w, cx)
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t(
+                                            "Exit Canva Studio mode",
+                                            "Salir del modo Canva Studio",
+                                        )
+                                        .into(),
+                                        w,
+                                        cx,
+                                    )
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.active_preset_id = None;
@@ -256,7 +276,7 @@ impl AgentCockpitApp {
                                     Button::new("wa-bar-sync")
                                         .xsmall()
                                         .ghost()
-                                        .label("Sincronizar bandeja")
+                                        .label(crate::i18n::t("Sync inbox", "Sincronizar bandeja"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Sincroniza mi webhook de WhatsApp (`cockpit_whatsapp(action:'sync_webhook')`), transcribe notas de voz pendientes y muéstrame la bandeja resumida (`inbox`).",
@@ -269,7 +289,7 @@ impl AgentCockpitApp {
                                     Button::new("wa-bar-search")
                                         .xsmall()
                                         .ghost()
-                                        .label("Buscar chats")
+                                        .label(crate::i18n::t("Search chats", "Buscar chats"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Quiero buscar algo en mi historial local de WhatsApp. Pregúntame qué palabra, cliente o pedido busco.",
@@ -282,7 +302,7 @@ impl AgentCockpitApp {
                                     Button::new("wa-bar-drafts")
                                         .xsmall()
                                         .ghost()
-                                        .label("Borradores")
+                                        .label(crate::i18n::t("Drafts", "Borradores"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Muéstrame los borradores de WhatsApp pendientes de confirmación (`cockpit_whatsapp(action:'list_drafts')`) para aprobar o cancelar.",
@@ -295,7 +315,7 @@ impl AgentCockpitApp {
                                     Button::new("wa-bar-setup")
                                         .xsmall()
                                         .ghost()
-                                        .label("Configurar")
+                                        .label(crate::i18n::t("Setup", "Configurar"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.quick_send(
                                                 "Revisa `cockpit_whatsapp(action:'status')` y guíame paso a paso para conectar WhatsApp Business (Cloud API + Relay 24/7) o WhatsApp Personal (Chrome Trabajo).",
@@ -309,13 +329,16 @@ impl AgentCockpitApp {
                                         Button::new("wa-bar-connect")
                                             .xsmall()
                                             .ghost()
-                                            .label("Conectar Meta MCP")
+                                            .label(crate::i18n::t("Connect Meta MCP", "Conectar Meta MCP"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 if let Some(b) = bridges::CATALOG.iter().find(|b| b.id == "whatsapp-business") {
                                                     this.toggle_bridge(b, window, cx);
                                                     this.attach_notice = Some(
-                                                        "WhatsApp Business (Oficial Meta MCP) activado para configurar números, templates y webhooks."
-                                                            .into(),
+                                                        crate::i18n::t(
+                                                            "WhatsApp Business (Official Meta MCP) enabled to configure numbers, templates, and webhooks.",
+                                                            "WhatsApp Business (Oficial Meta MCP) activado para configurar números, templates y webhooks.",
+                                                        )
+                                                        .into(),
                                                     );
                                                     cx.notify();
                                                 }
@@ -334,7 +357,15 @@ impl AgentCockpitApp {
                                 .text_color(muted)
                                 .hover(move |s| s.bg(pill_hover))
                                 .tooltip(|w, cx| {
-                                    make_wrapped_tooltip("Salir del modo WhatsApp Studio".into(), w, cx)
+                                    make_wrapped_tooltip(
+                                        crate::i18n::t(
+                                            "Exit WhatsApp Studio mode",
+                                            "Salir del modo WhatsApp Studio",
+                                        )
+                                        .into(),
+                                        w,
+                                        cx,
+                                    )
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.active_preset_id = None;
@@ -615,9 +646,17 @@ impl AgentCockpitApp {
                                 let row_hover = pal.row_hover;
                                 let fg = cx.theme().foreground;
                                 let attach_tip: String = if cfg!(target_os = "macos") {
-                                    "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)".into()
+                                    crate::i18n::t(
+                                        "Attach files or screenshots\nPhotos, PDFs, or text (also ⌘V or drag & drop)",
+                                        "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)",
+                                    )
+                                    .into()
                                 } else {
-                                    "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)".into()
+                                    crate::i18n::t(
+                                        "Attach files or screenshots\nPhotos, PDFs, or text (also Ctrl+V or drag & drop)",
+                                        "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)",
+                                    )
+                                    .into()
                                 };
                                 div()
                                     .id("comp-attach-btn")
@@ -640,9 +679,17 @@ impl AgentCockpitApp {
                                 let row_hover = pal.row_hover;
                                 let fg = cx.theme().foreground;
                                 let voice_tip: String = if recording {
-                                    "Detener dictado\nClic para transcribir tu nota de voz con Whisper".into()
+                                    crate::i18n::t(
+                                        "Stop dictation\nClick to transcribe your voice note with Whisper",
+                                        "Detener dictado\nClic para transcribir tu nota de voz con Whisper",
+                                    )
+                                    .into()
                                 } else {
-                                    "Dictar nota de voz\nClic para grabar y transcribir al campo de texto".into()
+                                    crate::i18n::t(
+                                        "Dictate voice note\nClick to record and transcribe into the text box",
+                                        "Dictar nota de voz\nClic para grabar y transcribir al campo de texto",
+                                    )
+                                    .into()
                                 };
                                 if recording || self.voice_busy {
                                     Button::new("comp-voice-btn")
@@ -655,7 +702,11 @@ impl AgentCockpitApp {
                                         } else {
                                             LucideIconName::Mic
                                         })
-                                        .label(if self.voice_busy { "…" } else { "Parar" })
+                                        .label(if self.voice_busy {
+                                            "…"
+                                        } else {
+                                            crate::i18n::t("Stop", "Parar")
+                                        })
                                         .tooltip(voice_tip)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.toggle_voice_recording(window, cx);

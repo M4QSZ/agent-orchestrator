@@ -37,7 +37,7 @@ impl AgentCockpitApp {
                             .border_color(pal.hairline)
                             .children(
                                 [
-                                    ("Todas", HistoryFilter::All),
+                                    (crate::i18n::t("All", "Todas"), HistoryFilter::All),
                                     ("Claude", HistoryFilter::Kind(AgentKind::ClaudeCode)),
                                     ("Codex", HistoryFilter::Kind(AgentKind::CodexCli)),
                                     ("Antigravity", HistoryFilter::Kind(AgentKind::Antigravity)),
@@ -70,10 +70,21 @@ impl AgentCockpitApp {
                                 }),
                             ),
                     )
-                    .child(div().text_size(px(11.)).text_color(muted).child("Clic para continuar aquí")),
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(crate::i18n::t("Click to continue here", "Clic para continuar aquí")),
+                    ),
             )
             .when(self.history_loading, |col| {
-                col.child(div().p_3().text_xs().text_color(muted).child("Buscando conversaciones en este PC…"))
+                col.child(
+                    div()
+                        .p_3()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(crate::i18n::t("Searching conversations on this PC…", "Buscando conversaciones en este PC…")),
+                )
             })
             .when(!self.history_loading && filtered.is_empty(), |col| {
                 col.child(
@@ -85,21 +96,22 @@ impl AgentCockpitApp {
                         .bg(surface)
                         .text_xs()
                         .text_color(muted)
-                        .child("No se encontraron conversaciones."),
+                        .child(crate::i18n::t("No conversations found.", "No se encontraron conversaciones.")),
                 )
             })
             .children(filtered.into_iter().enumerate().map(|(ix, item)| {
                 let clone_item = item.clone();
                 let dot = kind_accent(item.kind, is_dark);
+                let msgs_lbl = crate::i18n::t("messages", "mensajes");
                 let meta = match &item.working_dir {
                     Some(p) => format!(
-                        "{} · {} mensajes · {}",
+                        "{} · {} {msgs_lbl} · {}",
                         kind_short(item.kind),
                         item.turns.len(),
                         p.display()
                     ),
                     None => format!(
-                        "{} · {} mensajes",
+                        "{} · {} {msgs_lbl}",
                         kind_short(item.kind),
                         item.turns.len()
                     ),

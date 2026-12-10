@@ -54,9 +54,17 @@ impl AgentCockpitApp {
         let _ = tel_share::save_privacy_config(&self.privacy_config);
         self.refresh_privacy_json_preview();
         self.privacy_notice = Some(if self.privacy_config.share_crash_reports {
-            "Reportes anónimos de crashes y fallos CLI activados.".into()
+            crate::i18n::t(
+                "Anonymous crash & CLI failure reports enabled.",
+                "Reportes anónimos de crashes y fallos CLI activados.",
+            )
+            .into()
         } else {
-            "Reportes de crashes desactivados.".into()
+            crate::i18n::t(
+                "Crash reports disabled.",
+                "Reportes de crashes desactivados.",
+            )
+            .into()
         });
         cx.notify();
     }
@@ -67,21 +75,35 @@ impl AgentCockpitApp {
         let _ = tel_share::save_privacy_config(&self.privacy_config);
         self.refresh_privacy_json_preview();
         self.privacy_notice = Some(if self.privacy_config.share_usage_metrics {
-            "Métricas anónimas de uso, rendimiento y tokens activadas.".into()
+            crate::i18n::t(
+                "Anonymous usage, performance & token metrics enabled.",
+                "Métricas anónimas de uso, rendimiento y tokens activadas.",
+            )
+            .into()
         } else {
-            "Métricas anónimas de uso desactivadas.".into()
+            crate::i18n::t(
+                "Anonymous usage metrics disabled.",
+                "Métricas anónimas de uso desactivadas.",
+            )
+            .into()
         });
         cx.notify();
     }
 
     pub(in crate::app) fn send_telemetry_now(&mut self, cx: &mut Context<Self>) {
         if !self.privacy_config.share_crash_reports && !self.privacy_config.share_usage_metrics {
-            self.privacy_notice = Some("Activa al menos uno de los dos interruptores antes de enviar.".into());
+            self.privacy_notice = Some(
+                crate::i18n::t(
+                    "Enable at least one of the two toggles before sending.",
+                    "Activa al menos uno de los dos interruptores antes de enviar.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         let features = self.collect_active_feature_tags();
-        self.privacy_notice = Some("Enviando paquete anónimo…".into());
+        self.privacy_notice = Some(crate::i18n::t("Sending anonymous bundle…", "Enviando paquete anónimo…").into());
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -91,15 +113,28 @@ impl AgentCockpitApp {
             let _ = weak.update(cx, |this, cx| {
                 this.privacy_config = tel_share::load_privacy_config();
                 this.privacy_notice = Some(match res {
-                    Ok(out) if out.skipped_empty => {
-                        "Sin cambios nuevos desde el último envío (0 B enviados).".into()
+                    Ok(out) if out.skipped_empty => crate::i18n::t(
+                        "No new changes since the last upload (0 B sent).",
+                        "Sin cambios nuevos desde el último envío (0 B enviados).",
+                    )
+                    .into(),
+                    Ok(out) => {
+                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!(
+                                "Compact upload OK ({} B · daily rollup · {} failure(s), usage: {}).",
+                                out.bytes_sent,
+                                out.crashes_sent,
+                                if out.usage_sent { "yes" } else { "no" }
+                            )
+                        } else {
+                            format!(
+                                "Enviado compacto OK ({} B · rollup diario · {} fallo(s), uso: {}).",
+                                out.bytes_sent,
+                                out.crashes_sent,
+                                if out.usage_sent { "sí" } else { "no" }
+                            )
+                        }
                     }
-                    Ok(out) => format!(
-                        "Enviado compacto OK ({} B · rollup diario · {} fallo(s), uso: {}).",
-                        out.bytes_sent,
-                        out.crashes_sent,
-                        if out.usage_sent { "sí" } else { "no" }
-                    ),
                     Err(e) => e,
                 });
                 cx.notify();
@@ -119,10 +154,20 @@ impl AgentCockpitApp {
                 if self.cloud_config.is_configured() {
                     self.cloud_show_config = false;
                     self.cloud_notice = Some(
-                        "Proyecto Supabase guardado. Ya puedes iniciar sesión con Google, GitHub, Discord, Apple o correo.".into(),
+                        crate::i18n::t(
+                            "Supabase project saved. You can now sign in with Google, GitHub, Discord, Apple, or email.",
+                            "Proyecto Supabase guardado. Ya puedes iniciar sesión con Google, GitHub, Discord, Apple o correo.",
+                        )
+                        .into(),
                     );
                 } else {
-                    self.cloud_notice = Some("Configuración Supabase borrada (modo 100% local).".into());
+                    self.cloud_notice = Some(
+                        crate::i18n::t(
+                            "Supabase config cleared (100% local mode).",
+                            "Configuración Supabase borrada (modo 100% local).",
+                        )
+                        .into(),
+                    );
                 }
             }
             Err(e) => {
@@ -183,7 +228,13 @@ impl AgentCockpitApp {
                         if let Some(ref mut sess) = this.cloud_session {
                             sess.devices = devices;
                         }
-                        this.cloud_notice = Some("Equipos sincronizados. Listos para conectar en 1 clic sin QR.".into());
+                        this.cloud_notice = Some(
+                            crate::i18n::t(
+                                "Devices synced. Ready to connect in 1 click without QR.",
+                                "Equipos sincronizados. Listos para conectar en 1 clic sin QR.",
+                            )
+                            .into(),
+                        );
                     }
                     Err(e) => {
                         this.cloud_notice = Some(e);
@@ -202,16 +253,21 @@ impl AgentCockpitApp {
         if !self.cloud_config.is_configured() {
             self.cloud_show_config = true;
             self.cloud_notice = Some(
-                "Primero pega tu URL y Publishable Key de Supabase (ver supabase/SETUP.md).".into(),
+                crate::i18n::t(
+                    "First paste your Supabase URL and Publishable Key (see supabase/SETUP.md).",
+                    "Primero pega tu URL y Publishable Key de Supabase (ver supabase/SETUP.md).",
+                )
+                .into(),
             );
             cx.notify();
             return;
         }
         self.cloud_busy = true;
-        self.cloud_notice = Some(format!(
-            "Abriendo {} en tu navegador para iniciar sesión…",
-            provider.label()
-        ));
+        self.cloud_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!("Opening {} in your browser to sign in…", provider.label())
+        } else {
+            format!("Abriendo {} en tu navegador para iniciar sesión…", provider.label())
+        });
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -227,7 +283,11 @@ impl AgentCockpitApp {
                             let _ = orchestrator_runtime::user_profile::save_user_profile(&this.user_profile);
                         }
                         this.cloud_session = Some(sess);
-                        this.cloud_notice = Some(format!("Sesión iniciada con {}. Sincronizando equipos…", provider.label()));
+                        this.cloud_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Signed in with {}. Syncing devices…", provider.label())
+                        } else {
+                            format!("Sesión iniciada con {}. Sincronizando equipos…", provider.label())
+                        });
                         this.sync_cloud_devices_now(cx);
                     }
                     Err(e) => {
@@ -246,13 +306,25 @@ impl AgentCockpitApp {
         }
         if !self.cloud_config.is_configured() {
             self.cloud_show_config = true;
-            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            self.cloud_notice = Some(
+                crate::i18n::t(
+                    "First configure your Supabase project below.",
+                    "Primero configura tu proyecto Supabase abajo.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         let email = self.cloud_email_input.read(cx).value().trim().to_string();
         self.cloud_busy = true;
-        self.cloud_notice = Some("Enviando código de 6 dígitos a tu correo…".into());
+        self.cloud_notice = Some(
+            crate::i18n::t(
+                "Sending 6-digit code to your email…",
+                "Enviando código de 6 dígitos a tu correo…",
+            )
+            .into(),
+        );
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -264,7 +336,13 @@ impl AgentCockpitApp {
                 match res {
                     Ok(()) => {
                         this.cloud_otp_sent = true;
-                        this.cloud_notice = Some("Código enviado. Revisa tu correo y escríbelo abajo.".into());
+                        this.cloud_notice = Some(
+                            crate::i18n::t(
+                                "Code sent. Check your email and enter it below.",
+                                "Código enviado. Revisa tu correo y escríbelo abajo.",
+                            )
+                            .into(),
+                        );
                     }
                     Err(e) => this.cloud_notice = Some(e),
                 }
@@ -282,7 +360,7 @@ impl AgentCockpitApp {
         let code = self.cloud_otp_input.read(cx).value().trim().to_string();
         self.cloud_otp_input.update(cx, |i, cx| i.set_value("", window, cx));
         self.cloud_busy = true;
-        self.cloud_notice = Some("Verificando código…".into());
+        self.cloud_notice = Some(crate::i18n::t("Verifying code…", "Verificando código…").into());
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -295,7 +373,13 @@ impl AgentCockpitApp {
                     Ok(sess) => {
                         this.cloud_otp_sent = false;
                         this.cloud_session = Some(sess);
-                        this.cloud_notice = Some("Sesión iniciada. Sincronizando tus equipos…".into());
+                        this.cloud_notice = Some(
+                            crate::i18n::t(
+                                "Signed in. Syncing your devices…",
+                                "Sesión iniciada. Sincronizando tus equipos…",
+                            )
+                            .into(),
+                        );
                         this.sync_cloud_devices_now(cx);
                     }
                     Err(e) => this.cloud_notice = Some(e),
@@ -312,7 +396,13 @@ impl AgentCockpitApp {
         }
         if !self.cloud_config.is_configured() {
             self.cloud_show_config = true;
-            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            self.cloud_notice = Some(
+                crate::i18n::t(
+                    "First configure your Supabase project below.",
+                    "Primero configura tu proyecto Supabase abajo.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -320,7 +410,7 @@ impl AgentCockpitApp {
         let pass = self.cloud_password_input.read(cx).value().to_string();
         self.cloud_password_input.update(cx, |i, cx| i.set_value("", window, cx));
         self.cloud_busy = true;
-        self.cloud_notice = Some("Iniciando sesión…".into());
+        self.cloud_notice = Some(crate::i18n::t("Signing in…", "Iniciando sesión…").into());
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -332,7 +422,13 @@ impl AgentCockpitApp {
                 match res {
                     Ok(sess) => {
                         this.cloud_session = Some(sess);
-                        this.cloud_notice = Some("Sesión iniciada. Sincronizando equipos…".into());
+                        this.cloud_notice = Some(
+                            crate::i18n::t(
+                                "Signed in. Syncing devices…",
+                                "Sesión iniciada. Sincronizando equipos…",
+                            )
+                            .into(),
+                        );
                         this.sync_cloud_devices_now(cx);
                     }
                     Err(e) => this.cloud_notice = Some(e),
@@ -349,7 +445,13 @@ impl AgentCockpitApp {
         }
         if !self.cloud_config.is_configured() {
             self.cloud_show_config = true;
-            self.cloud_notice = Some("Primero configura tu proyecto Supabase abajo.".into());
+            self.cloud_notice = Some(
+                crate::i18n::t(
+                    "First configure your Supabase project below.",
+                    "Primero configura tu proyecto Supabase abajo.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -357,7 +459,7 @@ impl AgentCockpitApp {
         let pass = self.cloud_password_input.read(cx).value().to_string();
         self.cloud_password_input.update(cx, |i, cx| i.set_value("", window, cx));
         self.cloud_busy = true;
-        self.cloud_notice = Some("Creando cuenta Cockpit…".into());
+        self.cloud_notice = Some(crate::i18n::t("Creating Cockpit account…", "Creando cuenta Cockpit…").into());
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -369,13 +471,21 @@ impl AgentCockpitApp {
                 match res {
                     Ok(SignUpOutcome::SignedIn(sess)) => {
                         this.cloud_session = Some(sess);
-                        this.cloud_notice = Some("Cuenta creada y sesión activa. Sincronizando equipos…".into());
+                        this.cloud_notice = Some(
+                            crate::i18n::t(
+                                "Account created and signed in. Syncing devices…",
+                                "Cuenta creada y sesión activa. Sincronizando equipos…",
+                            )
+                            .into(),
+                        );
                         this.sync_cloud_devices_now(cx);
                     }
                     Ok(SignUpOutcome::NeedsEmailConfirmation(em)) => {
-                        this.cloud_notice = Some(format!(
-                            "Cuenta creada para {em}. Confirma el correo de bienvenida y pulsa Iniciar sesión."
-                        ));
+                        this.cloud_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Account created for {em}. Confirm the welcome email and click Sign in.")
+                        } else {
+                            format!("Cuenta creada para {em}. Confirma el correo de bienvenida y pulsa Iniciar sesión.")
+                        });
                     }
                     Err(e) => this.cloud_notice = Some(e),
                 }
@@ -388,7 +498,13 @@ impl AgentCockpitApp {
     pub(in crate::app) fn sign_out_cloud_session(&mut self, cx: &mut Context<Self>) {
         self.cloud_session = None;
         self.cloud_otp_sent = false;
-        self.cloud_notice = Some("Sesión Cockpit cerrada. Modo local y QR siguen activos.".into());
+        self.cloud_notice = Some(
+            crate::i18n::t(
+                "Cockpit session signed out. Local mode and QR remain active.",
+                "Sesión Cockpit cerrada. Modo local y QR siguen activos.",
+            )
+            .into(),
+        );
         cx.notify();
         cx.spawn(async move |_weak, cx| {
             cx.background_executor()
@@ -409,11 +525,19 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let now = chrono::Utc::now().timestamp();
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         if !dev.has_live_auto_otp(now) {
-            self.cloud_notice = Some(format!(
-                "{} no tiene un código activo ahora. Pulsa «Sincronizar» o verifica que Cockpit esté abierto en ese equipo.",
-                dev.device_name
-            ));
+            self.cloud_notice = Some(if is_en {
+                format!(
+                    "{} has no active code right now. Click \"Sync\" or check that Cockpit is open on that device.",
+                    dev.device_name
+                )
+            } else {
+                format!(
+                    "{} no tiene un código activo ahora. Pulsa «Sincronizar» o verifica que Cockpit esté abierto en ese equipo.",
+                    dev.device_name
+                )
+            });
             cx.notify();
             return;
         }
@@ -422,18 +546,32 @@ impl AgentCockpitApp {
         let otp = dev.auto_otp.clone();
         let label = dev.device_name.clone();
         if force_relay && relay.is_empty() {
-            self.cloud_notice = Some(format!("{} no tiene Relay 4G activo ahora.", dev.device_name));
+            self.cloud_notice = Some(if is_en {
+                format!("{} does not have 4G Relay active right now.", dev.device_name)
+            } else {
+                format!("{} no tiene Relay 4G activo ahora.", dev.device_name)
+            });
             cx.notify();
             return;
         }
         if lan.is_empty() && relay.is_empty() {
-            self.cloud_notice = Some(format!("{} todavía no publicó dirección LAN ni Relay 4G.", dev.device_name));
+            self.cloud_notice = Some(if is_en {
+                format!("{} hasn't published a LAN or 4G Relay address yet.", dev.device_name)
+            } else {
+                format!("{} todavía no publicó dirección LAN ni Relay 4G.", dev.device_name)
+            });
             cx.notify();
             return;
         }
         self.cloud_busy = true;
         self.cloud_notice = Some(if force_relay {
-            format!("Conectando con {} por 4G Relay…", dev.device_name)
+            if is_en {
+                format!("Connecting to {} via 4G Relay…", dev.device_name)
+            } else {
+                format!("Conectando con {} por 4G Relay…", dev.device_name)
+            }
+        } else if is_en {
+            format!("Connecting to {} without QR…", dev.device_name)
         } else {
             format!("Conectando con {} sin QR…", dev.device_name)
         });
@@ -481,14 +619,24 @@ impl AgentCockpitApp {
                         this.peers.peers.push(peer);
                         let _ = remote_client::save_peers(&this.peers.peers);
                         this.cloud_notice = Some(if force_relay {
-                            format!("Conectado a {label} por 4G Relay (E2EE activo).")
+                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                format!("Connected to {label} via 4G Relay (E2EE active).")
+                            } else {
+                                format!("Conectado a {label} por 4G Relay (E2EE activo).")
+                            }
+                        } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Connected to {label} without QR (E2EE active).")
                         } else {
                             format!("Conectado a {label} sin QR (E2EE activo).")
                         });
                         this.open_equipos(remote_view::EquiposTab::Peer(id), cx);
                     }
                     Err(e) => {
-                        this.cloud_notice = Some(format!("No se pudo conectar a {label}: {e}"));
+                        this.cloud_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                            format!("Could not connect to {label}: {e}")
+                        } else {
+                            format!("No se pudo conectar a {label}: {e}")
+                        });
                     }
                 }
                 cx.notify();
@@ -593,10 +741,17 @@ impl AgentCockpitApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
-                                            .child("Sesión Cockpit (mismo correo en PC y teléfono)"),
+                                            .child(crate::i18n::t(
+                                                "Cockpit Session (same email on PC & phone)",
+                                                "Sesión Cockpit (mismo correo en PC y teléfono)",
+                                            )),
                                     )
                                     .child(menu_pill_badge(
-                                        if self.cloud_session.is_some() { "Activa" } else { "Opcional" },
+                                        if self.cloud_session.is_some() {
+                                            crate::i18n::t("Active", "Activa")
+                                        } else {
+                                            crate::i18n::t("Optional", "Opcional")
+                                        },
                                         self.cloud_session.is_some(),
                                         false,
                                         pal.is_dark,
@@ -609,7 +764,10 @@ impl AgentCockpitApp {
                                     .text_size(px(11.))
                                     .text_color(muted)
                                     .whitespace_normal()
-                                    .child("Inicia sesión con el mismo correo en tu PC y teléfono para que se vean solos por Wi-Fi o 4G (sin escanear QR; nunca subimos chats ni código)."),
+                                    .child(crate::i18n::t(
+                                        "Sign in with the same email on your PC and phone so they find each other over Wi-Fi or 4G (no QR scan; we never upload chats or code).",
+                                        "Inicia sesión con el mismo correo en tu PC y teléfono para que se vean solos por Wi-Fi o 4G (sin escanear QR; nunca subimos chats ni código).",
+                                    )),
                             ),
                     )
                     .when(!compact_equipos, |row| {
@@ -617,7 +775,11 @@ impl AgentCockpitApp {
                             Button::new("cloud-toggle-sb-cfg")
                                 .xsmall()
                                 .ghost()
-                                .label(if configured { "Servidor" } else { "Configurar Supabase" })
+                                .label(if configured {
+                                    crate::i18n::t("Server", "Servidor")
+                                } else {
+                                    crate::i18n::t("Configure Supabase", "Configurar Supabase")
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.cloud_show_config = !this.cloud_show_config;
                                     cx.notify();
@@ -641,12 +803,21 @@ impl AgentCockpitApp {
                                     div()
                                         .text_xs()
                                         .text_color(fg)
-                                        .child(format!(
-                                            "{} · {} ({} equipo(s) más)",
-                                            sess.email,
-                                            if sess.provider.is_empty() { "email" } else { &sess.provider },
-                                            other_count
-                                        )),
+                                        .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!(
+                                                "{} · {} ({} other device(s))",
+                                                sess.email,
+                                                if sess.provider.is_empty() { "email" } else { &sess.provider },
+                                                other_count
+                                            )
+                                        } else {
+                                            format!(
+                                                "{} · {} ({} equipo(s) más)",
+                                                sess.email,
+                                                if sess.provider.is_empty() { "email" } else { &sess.provider },
+                                                other_count
+                                            )
+                                        }),
                                 )
                                 .child(
                                     h_flex()
@@ -657,7 +828,7 @@ impl AgentCockpitApp {
                                                 .outline()
                                                 .icon(LucideIconName::RefreshCw)
                                                 .loading(self.cloud_busy)
-                                                .label("Sincronizar")
+                                                .label(crate::i18n::t("Sync", "Sincronizar"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.sync_cloud_devices_now(cx);
                                                 })),
@@ -666,7 +837,7 @@ impl AgentCockpitApp {
                                             Button::new("cloud-sign-out")
                                                 .xsmall()
                                                 .ghost()
-                                                .label("Cerrar sesión")
+                                                .label(crate::i18n::t("Sign out", "Cerrar sesión"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.sign_out_cloud_session(cx);
                                                 })),
@@ -678,11 +849,11 @@ impl AgentCockpitApp {
                             let can_pair = !is_self && dev.has_live_auto_otp(now_utc) && dev.preferred_origin().is_some();
                             let dot_color = if dev.online || is_self { rgb(0x22c55e) } else { rgb(0x94a3b8) };
                             let sub = if is_self {
-                                format!("{} · Este equipo", dev.platform)
+                                format!("{} · {}", dev.platform, crate::i18n::t("This device", "Este equipo"))
                             } else if dev.online {
-                                format!("{} · En línea", dev.platform)
+                                format!("{} · {}", dev.platform, crate::i18n::t("Online", "En línea"))
                             } else {
-                                format!("{} · Sin conexión reciente", dev.platform)
+                                format!("{} · {}", dev.platform, crate::i18n::t("Not recently seen", "Sin conexión reciente"))
                             };
                             let dev_for_click = dev.clone();
                             h_flex()
@@ -733,7 +904,10 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .outline()
                                                         .label("4G")
-                                                        .tooltip("Conectar directamente por Relay 4G para probar/usar fuera de Wi-Fi")
+                                                        .tooltip(crate::i18n::t(
+                                                            "Connect directly via 4G Relay to test/use outside Wi-Fi",
+                                                            "Conectar directamente por Relay 4G para probar/usar fuera de Wi-Fi",
+                                                        ))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.connect_cloud_device(dev_for_4g.clone(), true, cx);
                                                         })),
@@ -743,7 +917,7 @@ impl AgentCockpitApp {
                                                 Button::new(("cloud-pair-dev", ix))
                                                     .xsmall()
                                                     .primary()
-                                                    .label("Conectar sin QR")
+                                                    .label(crate::i18n::t("Connect without QR", "Conectar sin QR"))
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.connect_cloud_device(dev_for_click.clone(), false, cx);
                                                     })),
@@ -772,7 +946,7 @@ impl AgentCockpitApp {
                                         .primary()
                                         .icon(LucideIconName::LogIn)
                                         .disabled(self.cloud_busy)
-                                        .label("Continuar con Google")
+                                        .label(crate::i18n::t("Continue with Google", "Continuar con Google"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.start_cloud_oauth(OAuthProvider::Google, cx);
                                         })),
@@ -819,7 +993,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .when(mode_otp, |b| b.primary())
                                         .when(!mode_otp, |b| b.ghost())
-                                        .label("Código al correo (Fácil)")
+                                        .label(crate::i18n::t("Email code (Easy)", "Código al correo (Fácil)"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.cloud_auth_mode = 0;
                                             cx.notify();
@@ -830,7 +1004,7 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .when(!mode_otp, |b| b.primary())
                                         .when(mode_otp, |b| b.ghost())
-                                        .label("Correo y contraseña")
+                                        .label(crate::i18n::t("Email & password", "Correo y contraseña"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.cloud_auth_mode = 1;
                                             cx.notify();
@@ -850,7 +1024,7 @@ impl AgentCockpitApp {
                                                     .xsmall()
                                                     .primary()
                                                     .disabled(self.cloud_busy)
-                                                    .label("Verificar código")
+                                                    .label(crate::i18n::t("Verify code", "Verificar código"))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         this.verify_cloud_email_otp(window, cx);
                                                     })),
@@ -861,7 +1035,11 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .outline()
                                             .disabled(self.cloud_busy)
-                                            .label(if self.cloud_otp_sent { "Reenviar código" } else { "Enviar código (sin clave)" })
+                                            .label(if self.cloud_otp_sent {
+                                                crate::i18n::t("Resend code", "Reenviar código")
+                                            } else {
+                                                crate::i18n::t("Send code (passwordless)", "Enviar código (sin clave)")
+                                            })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.send_cloud_email_otp(cx);
                                             })),
@@ -878,7 +1056,7 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .primary()
                                                 .disabled(self.cloud_busy)
-                                                .label("Iniciar sesión")
+                                                .label(crate::i18n::t("Sign in", "Iniciar sesión"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.sign_in_cloud_password(window, cx);
                                                 })),
@@ -888,7 +1066,7 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .outline()
                                                 .disabled(self.cloud_busy)
-                                                .label("Crear cuenta")
+                                                .label(crate::i18n::t("Create account", "Crear cuenta"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.sign_up_cloud_password(window, cx);
                                                 })),
@@ -912,7 +1090,10 @@ impl AgentCockpitApp {
                                 .text_size(px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(fg)
-                                .child("Proyecto Supabase (solo URL + Publishable Key pública · guía en supabase/SETUP.md)"),
+                                .child(crate::i18n::t(
+                                    "Supabase project (URL + public Publishable Key only · guide in supabase/SETUP.md)",
+                                    "Proyecto Supabase (solo URL + Publishable Key pública · guía en supabase/SETUP.md)",
+                                )),
                         )
                         .child(Input::new(&self.cloud_sb_url_input))
                         .child(Input::new(&self.cloud_sb_key_input))
@@ -923,7 +1104,7 @@ impl AgentCockpitApp {
                                     Button::new("cloud-save-sb-cfg")
                                         .xsmall()
                                         .primary()
-                                        .label("Guardar servidor")
+                                        .label(crate::i18n::t("Save server", "Guardar servidor"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.save_supabase_server_from_inputs(cx);
                                         })),
@@ -1022,9 +1203,15 @@ impl AgentCockpitApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .child(if compact_onboarding {
-                                "Privacidad transparente (100% opcional · apagado por defecto)"
+                                crate::i18n::t(
+                                    "Transparent privacy (100% optional · off by default)",
+                                    "Privacidad transparente (100% opcional · apagado por defecto)",
+                                )
                             } else {
-                                "Privacidad y Telemetría Transparente"
+                                crate::i18n::t(
+                                    "Privacy & Transparent Telemetry",
+                                    "Privacidad y Telemetría Transparente",
+                                )
                             }),
                     )
                     .child(
@@ -1032,20 +1219,35 @@ impl AgentCockpitApp {
                             .text_size(px(11.))
                             .text_color(muted)
                             .whitespace_normal()
-                            .child("Tú decides exactamente qué compartir. Envía solo deltas nuevos ultracompactos (~200-450 B) agregados en rollups diarios (sin filas crudas por usuario), anónimo y auditable."),
+                            .child(crate::i18n::t(
+                                "You decide exactly what to share. Sends only ultra-compact new deltas (~200–450 B) aggregated into daily rollups (no raw per-user rows), anonymous and auditable.",
+                                "Tú decides exactamente qué compartir. Envía solo deltas nuevos ultracompactos (~200-450 B) agregados en rollups diarios (sin filas crudas por usuario), anónimo y auditable.",
+                            )),
                     ),
             )
             .child(toggle_row(
                 if compact_onboarding { "onboard-toggle-crash" } else { "profile-toggle-crash" },
-                "Reportes anónimos de crashes y fallos CLI",
-                "Comparte solo versión, OS, motor (AGY/Claude/Codex/OpenCode), tipo de fallo (watchdog, timeout, exit_code) y conteo. Cero rutas, cero prompts.",
+                crate::i18n::t(
+                    "Anonymous crash & CLI failure reports",
+                    "Reportes anónimos de crashes y fallos CLI",
+                ),
+                crate::i18n::t(
+                    "Shares only version, OS, engine (AGY/Claude/Codex/OpenCode), failure type (watchdog, timeout, exit_code), and count. Zero paths, zero prompts.",
+                    "Comparte solo versión, OS, motor (AGY/Claude/Codex/OpenCode), tipo de fallo (watchdog, timeout, exit_code) y conteo. Cero rutas, cero prompts.",
+                ),
                 crash_on,
                 Box::new(|this, _, _, cx| this.toggle_share_crash_reports(cx)),
             ))
             .child(toggle_row(
                 if compact_onboarding { "onboard-toggle-usage" } else { "profile-toggle-usage" },
-                "Métricas anónimas de uso, rendimiento y tokens",
-                "Comparte ID aleatorio (nunca ligado a tu cuenta), funciones usadas, salud/latencia de herramientas MCP, fluidez UI y totales de tokens/ahorro por modelo para calibrar Modo Auto.",
+                crate::i18n::t(
+                    "Anonymous usage, performance & token metrics",
+                    "Métricas anónimas de uso, rendimiento y tokens",
+                ),
+                crate::i18n::t(
+                    "Shares a random ID (never linked to your account), features used, MCP tool health/latency, UI smoothness, and token/savings totals per model to calibrate Auto Mode.",
+                    "Comparte ID aleatorio (nunca ligado a tu cuenta), funciones usadas, salud/latencia de herramientas MCP, fluidez UI y totales de tokens/ahorro por modelo para calibrar Modo Auto.",
+                ),
                 usage_on,
                 Box::new(|this, _, _, cx| this.toggle_share_usage_metrics(cx)),
             ))
@@ -1061,7 +1263,10 @@ impl AgentCockpitApp {
                     .text_size(px(10.5))
                     .text_color(muted)
                     .whitespace_normal()
-                    .child("NUNCA sale de tu PC: prompts, respuestas, pensamiento, código, diffs, rutas locales, nombres de repositorios, variables de entorno, claves API ni tu correo."),
+                    .child(crate::i18n::t(
+                        "NEVER leaves your PC: prompts, responses, reasoning, code, diffs, local paths, repository names, environment variables, API keys, or your email.",
+                        "NUNCA sale de tu PC: prompts, respuestas, pensamiento, código, diffs, rutas locales, nombres de repositorios, variables de entorno, claves API ni tu correo.",
+                    )),
             )
             .child(
                 h_flex()
@@ -1078,9 +1283,9 @@ impl AgentCockpitApp {
                                     .outline()
                                     .icon(LucideIconName::FileText)
                                     .label(if self.privacy_show_json {
-                                        "Ocultar JSON"
+                                        crate::i18n::t("Hide JSON", "Ocultar JSON")
                                     } else {
-                                        "Ver JSON exacto"
+                                        crate::i18n::t("View exact JSON", "Ver JSON exacto")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.privacy_show_json = !this.privacy_show_json;
@@ -1095,7 +1300,7 @@ impl AgentCockpitApp {
                                     Button::new((id_prefix, 2usize))
                                         .xsmall()
                                         .outline()
-                                        .label("Enviar ahora")
+                                        .label(crate::i18n::t("Send now", "Enviar ahora"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.send_telemetry_now(cx);
                                         })),

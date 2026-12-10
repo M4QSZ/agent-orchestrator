@@ -162,7 +162,7 @@ impl AgentCockpitApp {
                     ])
                     .spawn()
                     .map(|_| ())
-                    .map_err(|e| format!("No se pudo abrir terminal nativa: {e}"))
+                    .map_err(|e| format!("{}: {e}", crate::i18n::t("Could not open native terminal", "No se pudo abrir terminal nativa")))
             }
         };
         #[cfg(target_os = "macos")]
@@ -170,7 +170,7 @@ impl AgentCockpitApp {
             .args(["-a", "Terminal", &dir.to_string_lossy()])
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("No se pudo abrir Terminal.app: {e}"));
+            .map_err(|e| format!("{}: {e}", crate::i18n::t("Could not open Terminal.app", "No se pudo abrir Terminal.app")));
         #[cfg(all(unix, not(target_os = "macos")))]
         let res = {
             let dir_s = dir.to_string_lossy().to_string();
@@ -205,7 +205,11 @@ impl AgentCockpitApp {
             if opened {
                 Ok(())
             } else {
-                Err("No se encontró emulador de terminal en PATH (define $TERMINAL).".into())
+                Err(crate::i18n::t(
+                    "No terminal emulator found in PATH (set $TERMINAL).",
+                    "No se encontró emulador de terminal en PATH (define $TERMINAL).",
+                )
+                .into())
             }
         };
         self.terminal_notice = res.err();
@@ -278,8 +282,11 @@ impl AgentCockpitApp {
                                     Button::new("term-restart")
                                         .xsmall()
                                         .ghost()
-                                        .label("Reiniciar")
-                                        .tooltip("Reiniciar shell interactiva en esta carpeta")
+                                        .label(crate::i18n::t("Restart", "Reiniciar"))
+                                        .tooltip(crate::i18n::t(
+                                            "Restart interactive shell in this folder",
+                                            "Reiniciar shell interactiva en esta carpeta",
+                                        ))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.embedded_terminal = None;
                                             this.ensure_embedded_terminal_started();
@@ -292,8 +299,11 @@ impl AgentCockpitApp {
                                 Button::new("term-open-native")
                                     .xsmall()
                                     .ghost()
-                                    .label("Externa")
-                                    .tooltip("Abrir esta carpeta en la terminal nativa del sistema (TUIs / Tab)")
+                                    .label(crate::i18n::t("External", "Externa"))
+                                    .tooltip(crate::i18n::t(
+                                        "Open this folder in the system native terminal (TUIs / Tab)",
+                                        "Abrir esta carpeta en la terminal nativa del sistema (TUIs / Tab)",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_native_terminal(cx);
                                     })),
@@ -303,7 +313,10 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .label("Ctrl+C")
-                                    .tooltip("Enviar interrupción (SIGINT) al proceso activo")
+                                    .tooltip(crate::i18n::t(
+                                        "Send interrupt (SIGINT) to active process",
+                                        "Enviar interrupción (SIGINT) al proceso activo",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(ref t) = this.embedded_terminal {
                                             let _ = t.send_ctrl_c();
@@ -315,8 +328,11 @@ impl AgentCockpitApp {
                                 Button::new("term-to-chat")
                                     .xsmall()
                                     .ghost()
-                                    .label("Al chat")
-                                    .tooltip("Pegar salida filtrada ($0 tokens extra) al compositor")
+                                    .label(crate::i18n::t("To chat", "Al chat"))
+                                    .tooltip(crate::i18n::t(
+                                        "Paste filtered output ($0 extra tokens) into composer",
+                                        "Pegar salida filtrada ($0 tokens extra) al compositor",
+                                    ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         if let Some(ref t) = this.embedded_terminal {
                                             let tail = t.filtered_tail_for_chat(80);
@@ -336,7 +352,7 @@ impl AgentCockpitApp {
                                 Button::new("term-clear")
                                     .xsmall()
                                     .ghost()
-                                    .label("Limpiar")
+                                    .label(crate::i18n::t("Clear", "Limpiar"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(ref t) = this.embedded_terminal {
                                             t.clear_buffer();
@@ -349,7 +365,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar y liberar PTY")
+                                    .tooltip(crate::i18n::t("Close and release PTY", "Cerrar y liberar PTY"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.embedded_terminal = None;
                                         this.terminal_poll_task = None;
@@ -376,7 +392,7 @@ impl AgentCockpitApp {
                             Button::new(("term-url-pill", ix))
                                 .xsmall()
                                 .outline()
-                                .label(format!("Abrir {url}"))
+                                .label(format!("{} {url}", crate::i18n::t("Open", "Abrir")))
                                 .on_click(cx.listener(move |_, _, _, _| {
                                     let _ = orchestrator_runtime::live_preview::detach_preview_url(&url_open);
                                 }))
@@ -414,7 +430,10 @@ impl AgentCockpitApp {
                             .child(if snap.styled_lines.is_empty() {
                                 div()
                                     .text_color(muted)
-                                    .child("Shell lista. Escribe un comando abajo y pulsa Enter o Enviar (Ctrl+L limpia, Ctrl+C interrumpe).")
+                                    .child(crate::i18n::t(
+                                        "Shell ready. Type a command below and press Enter or Send (Ctrl+L clears, Ctrl+C interrupts).",
+                                        "Shell lista. Escribe un comando abajo y pulsa Enter o Enviar (Ctrl+L limpia, Ctrl+C interrumpe).",
+                                    ))
                                     .into_any_element()
                             } else {
                                 v_flex()
@@ -467,7 +486,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .label("↑")
-                            .tooltip("Comando anterior (↑)")
+                            .tooltip(crate::i18n::t("Previous command (↑)", "Comando anterior (↑)"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.step_terminal_history(true, window, cx);
                             })),
@@ -477,7 +496,7 @@ impl AgentCockpitApp {
                             .xsmall()
                             .ghost()
                             .label("↓")
-                            .tooltip("Comando siguiente (↓)")
+                            .tooltip(crate::i18n::t("Next command (↓)", "Comando siguiente (↓)"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.step_terminal_history(false, window, cx);
                             })),
@@ -487,7 +506,7 @@ impl AgentCockpitApp {
                         Button::new("term-send-btn")
                             .small()
                             .primary()
-                            .label("Enviar")
+                            .label(crate::i18n::t("Send", "Enviar"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.send_terminal_input(window, cx);
                             })),

@@ -36,15 +36,15 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                     };
 
                     let mut steps: Vec<(Option<&'static str>, &'static str, &'static str)> = vec![
-                        (None, "Auto", "Nivel por defecto del modelo"),
+                        (None, "Auto", crate::i18n::t("Model's default level", "Nivel por defecto del modelo")),
                     ];
                     for (key, short, desc) in [
-                        ("low", "Bajo", "Rápido y económico"),
-                        ("medium", "Med", "Equilibrio velocidad y calidad"),
-                        ("high", "Alto", "Piensa más en problemas complejos"),
-                        ("xhigh", "XHigh", "Razonamiento profundo extendido"),
-                        ("max", "Máx", "Máxima profundidad disponible"),
-                        ("ultra", "Ultra", "Razonamiento máximo + delegación"),
+                        ("low", crate::i18n::t("Low", "Bajo"), crate::i18n::t("Fast and economical", "Rápido y económico")),
+                        ("medium", "Med", crate::i18n::t("Balance of speed and quality", "Equilibrio velocidad y calidad")),
+                        ("high", crate::i18n::t("High", "Alto"), crate::i18n::t("Thinks deeper on complex problems", "Piensa más en problemas complejos")),
+                        ("xhigh", "XHigh", crate::i18n::t("Extended deep reasoning", "Razonamiento profundo extendido")),
+                        ("max", crate::i18n::t("Max", "Máx"), crate::i18n::t("Maximum depth available", "Máxima profundidad disponible")),
+                        ("ultra", "Ultra", crate::i18n::t("Maximum reasoning + delegation", "Razonamiento máximo + delegación")),
                     ] {
                         if cur_m.efforts.iter().any(|e| e == key) {
                             steps.push((Some(key), short, desc));
@@ -76,7 +76,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                 .gap_2p5()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
-                                .tooltip(|w, cx| make_wrapped_tooltip("Cambiar modelo".into(), w, cx))
+                                .tooltip(|w, cx| make_wrapped_tooltip(crate::i18n::t("Change model", "Cambiar modelo").into(), w, cx))
                                 .on_click(pop_cx.listener(move |_, _, _, cx| {
                                     view_browse.update(cx, |this, cx| {
                                         this.model_picker_browse = true;
@@ -188,7 +188,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                     .text_size(px(10.5))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(muted)
-                                                    .child("Esfuerzo"),
+                                                    .child(crate::i18n::t("Effort", "Esfuerzo")),
                                             )
                                             .when(active_ix > 0, |hdr| {
                                                 hdr.child(
@@ -201,7 +201,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                         .justify_center()
                                                         .cursor_pointer()
                                                         .hover(move |s| s.bg(hover_bg))
-                                                        .tooltip(|w, cx| make_wrapped_tooltip("Restablecer a Auto".into(), w, cx))
+                                                        .tooltip(|w, cx| make_wrapped_tooltip(crate::i18n::t("Reset to Auto", "Restablecer a Auto").into(), w, cx))
                                                         .on_click(pop_cx.listener(move |_, _, _, cx| {
                                                             v_reset.update(cx, |this, cx| {
                                                                 this.set_model_selection(None, false, None);
@@ -305,7 +305,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .bg(surface_subtle)
                                     .text_size(px(10.5))
                                     .text_color(muted)
-                                    .child("Esfuerzo fijo · Clic arriba para elegir otro modelo"),
+                                    .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
                         .into_any_element()

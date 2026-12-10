@@ -27,28 +27,53 @@ impl AgentCockpitApp {
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
 
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let log_count = turn.process_logs.len();
         let mut meta_parts: Vec<String> = Vec::new();
         if real_tool_count > 0 {
-            meta_parts.push(format!(
-                "{real_tool_count} paso{}",
-                if real_tool_count == 1 { "" } else { "s" }
-            ));
+            if is_en {
+                meta_parts.push(format!(
+                    "{real_tool_count} step{}",
+                    if real_tool_count == 1 { "" } else { "s" }
+                ));
+            } else {
+                meta_parts.push(format!(
+                    "{real_tool_count} paso{}",
+                    if real_tool_count == 1 { "" } else { "s" }
+                ));
+            }
         }
         if log_count > 0 {
-            meta_parts.push(format!(
-                "{log_count} registro{}",
-                if log_count == 1 { "" } else { "s" }
-            ));
+            if is_en {
+                meta_parts.push(format!(
+                    "{log_count} log{}",
+                    if log_count == 1 { "" } else { "s" }
+                ));
+            } else {
+                meta_parts.push(format!(
+                    "{log_count} registro{}",
+                    if log_count == 1 { "" } else { "s" }
+                ));
+            }
         }
         if analyzed_count > 0 {
-            meta_parts.push(format!("{analyzed_count} arch"));
+            if is_en {
+                meta_parts.push(format!(
+                    "{analyzed_count} file{}",
+                    if analyzed_count == 1 { "" } else { "s" }
+                ));
+            } else {
+                meta_parts.push(format!("{analyzed_count} arch"));
+            }
         }
         let meta_summary = meta_parts.join(" · ");
         let finished_label = if !meta_summary.is_empty() {
-            format!("Procesos · {meta_summary}")
+            format!(
+                "{} · {meta_summary}",
+                crate::i18n::t("Processes", "Procesos")
+            )
         } else {
-            "Procesos".to_string()
+            crate::i18n::t("Processes", "Procesos").to_string()
         };
 
         let last_real_idx = turn.tools.iter().rposition(|(k, _)| k != STEER_TOOL_KEY);
@@ -93,7 +118,7 @@ impl AgentCockpitApp {
                 .map(|(tool, sum)| {
                     if tool == STEER_TOOL_KEY {
                         let (_, hm, _, txt) = parse_steer_entry(sum);
-                        format!("→ Guiaste ({hm}): {txt}")
+                        format!("→ {} ({hm}): {txt}", crate::i18n::t("You steered", "Guiaste"))
                     } else {
                         copy_num += 1;
                         format!(
@@ -107,7 +132,9 @@ impl AgentCockpitApp {
                 if !lines.is_empty() {
                     lines.push(String::new());
                 }
-                lines.push("--- Registros del proceso ---".to_string());
+                lines.push(
+                    crate::i18n::t("--- Process logs ---", "--- Registros del proceso ---").to_string(),
+                );
                 lines.extend(turn.process_logs.iter().cloned());
             }
             lines.join("\n")
@@ -241,7 +268,7 @@ impl AgentCockpitApp {
                                         gpui::Hsla { alpha: 0.82, ..fg }
                                     })
                                     .child(if is_active {
-                                        "Pensando…".to_string()
+                                        crate::i18n::t("Thinking…", "Pensando…").to_string()
                                     } else {
                                         finished_label
                                     }),
@@ -253,7 +280,7 @@ impl AgentCockpitApp {
                                         .text_size(px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(err_col)
-                                        .child("· Con error"),
+                                        .child(crate::i18n::t("· Error", "· Con error")),
                                 )
                             }),
                     )
@@ -269,7 +296,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .label("↑")
-                                            .tooltip("Ir al primer paso")
+                                            .tooltip(crate::i18n::t("Go to first step", "Ir al primer paso"))
                                             .on_click(move |_, _, _| {
                                                 step_scroll_top.scroll_to_item(0);
                                             }),
@@ -279,7 +306,7 @@ impl AgentCockpitApp {
                                             .xsmall()
                                             .ghost()
                                             .label("↓")
-                                            .tooltip("Ir al último paso")
+                                            .tooltip(crate::i18n::t("Go to last step", "Ir al último paso"))
                                             .on_click(move |_, _, _| {
                                                 step_scroll_bot.scroll_to_bottom();
                                             }),
@@ -288,7 +315,7 @@ impl AgentCockpitApp {
                                 .child(
                                     Clipboard::new(("copy-tools", turn.id))
                                         .xsmall()
-                                        .tooltip("Copiar listado de pasos")
+                                        .tooltip(crate::i18n::t("Copy step list", "Copiar listado de pasos"))
                                         .value(tools_text),
                                 )
                             })
@@ -381,7 +408,8 @@ impl AgentCockpitApp {
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(muted)
                                                     .child(format!(
-                                                        "REGISTROS DEL PROCESO ({})",
+                                                        "{} ({})",
+                                                        crate::i18n::t("PROCESS LOGS", "REGISTROS DEL PROCESO"),
                                                         turn.process_logs.len()
                                                     )),
                                             )

@@ -19,7 +19,7 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| self.current_project());
         let is_real_proj = !is_general_chat_dir(&cur_proj);
         let project_name = if !is_real_proj {
-            "Sin proyecto".to_string()
+            crate::i18n::t("No project", "Sin proyecto").to_string()
         } else {
             short_file_label(&cur_proj.to_string_lossy())
         };
@@ -66,7 +66,7 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let active_chat_title = thread
             .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
-            .filter(|t| !t.trim().is_empty() && t != "Nuevo chat");
+            .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
 
         let left_inset = if !self.sidebar_open && left_traffic_inset {
             px(76.)
@@ -77,9 +77,9 @@ impl AgentCockpitApp {
         };
         let closed_sep_color = if is_dark { rgba(0xffffff14) } else { rgba(0x00000014) };
         let new_chat_tip = if cfg!(target_os = "macos") {
-            "Nuevo chat (⌘N)"
+            crate::i18n::t("New chat (⌘N)", "Nuevo chat (⌘N)")
         } else {
-            "Nuevo chat (Ctrl+N)"
+            crate::i18n::t("New chat (Ctrl+N)", "Nuevo chat (Ctrl+N)")
         };
 
         let header_content = h_flex()
@@ -117,7 +117,7 @@ impl AgentCockpitApp {
                                     Button::new("toggle-sidebar-btn")
                                         .xsmall()
                                         .ghost()
-                                        .tooltip("Mostrar panel de chats")
+                                        .tooltip(crate::i18n::t("Show chats panel", "Mostrar panel de chats"))
                                         .child(
                                             Icon::empty()
                                                 .data(PANEL_LEFT_CLOSED_SVG)
@@ -184,7 +184,7 @@ impl AgentCockpitApp {
                                                     .hover(move |s| s.bg(hover_bg))
                                                     .tooltip(|w, cx| {
                                                         make_wrapped_tooltip(
-                                                            "Abrir menú interno del proyecto".to_string(),
+                                                            crate::i18n::t("Open project menu", "Abrir menú interno del proyecto").to_string(),
                                                             w,
                                                             cx,
                                                         )
@@ -250,8 +250,18 @@ impl AgentCockpitApp {
                             };
                             let err_shortcut = if cfg!(target_os = "macos") { "⌘⇧E" } else { "Ctrl+Shift+E" };
                             let tip = if unseen > 0 {
+                                if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!(
+                                        "{total_bugs} technical error(s) ({unseen} new)\nClick or {err_shortcut} to open the error viewer"
+                                    )
+                                } else {
+                                    format!(
+                                        "{total_bugs} error(es) técnicos ({unseen} nuevo(s))\nClic o {err_shortcut} para abrir el visor de errores"
+                                    )
+                                }
+                            } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                 format!(
-                                    "{total_bugs} error(es) técnicos ({unseen} nuevo(s))\nClic o {err_shortcut} para abrir el visor de errores"
+                                    "{total_bugs} technical error(s) recorded\nClick or {err_shortcut} to review or copy"
                                 )
                             } else {
                                 format!(
@@ -338,7 +348,10 @@ impl AgentCockpitApp {
                                         Button::new("header-right-panels-btn")
                                             .xsmall()
                                             .ghost()
-                                            .tooltip("Panel derecho (Navegador interno, Diff, Terminal, Explorador, Cuenta)")
+                                            .tooltip(crate::i18n::t(
+                                                "Right panel (Built-in browser, Diff, Terminal, Explorer, Account)",
+                                                "Panel derecho (Navegador interno, Diff, Terminal, Explorador, Cuenta)",
+                                            ))
                                             .child(
                                                 div()
                                                     .relative()

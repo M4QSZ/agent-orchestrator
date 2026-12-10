@@ -61,7 +61,11 @@ impl AgentCockpitApp {
                         }
                     }))
                     .child(Icon::new(if copied { LucideIconName::Check } else { LucideIconName::Copy }).size(px(11.5)))
-                    .child(if copied { "Copiado" } else { "Copiar" }),
+                    .child(if copied {
+                        crate::i18n::t("Copied", "Copiado")
+                    } else {
+                        crate::i18n::t("Copy", "Copiar")
+                    }),
             )
             .when(show_parts_popover, |row| {
                 row.child(render_copy_parts_popover(
@@ -71,8 +75,14 @@ impl AgentCockpitApp {
                     "copy-part-pop",
                     turn_id,
                     Anchor::BottomLeft,
-                    format!("Apartados ({total_parts})"),
-                    "Ver y copiar apartados específicos de la respuesta",
+                    format!(
+                        "{} ({total_parts})",
+                        crate::i18n::t("Sections", "Apartados")
+                    ),
+                    crate::i18n::t(
+                        "View and copy specific sections of the response",
+                        "Ver y copiar apartados específicos de la respuesta",
+                    ),
                     parts.clone(),
                     cx.theme().is_dark(),
                 ))
@@ -90,7 +100,10 @@ impl AgentCockpitApp {
                                 .xsmall()
                                 .ghost()
                                 .label("···")
-                                .tooltip("Más acciones (Fork, 2da opinión, Verificar)"),
+                                .tooltip(crate::i18n::t(
+                                    "More actions (Fork, 2nd opinion, Verify)",
+                                    "Más acciones (Fork, 2da opinión, Verificar)",
+                                )),
                         )
                         .content(move |_, _, pop_cx| {
                             let dark_now = pop_cx.theme().is_dark();
@@ -107,7 +120,10 @@ impl AgentCockpitApp {
                             v_flex()
                                 .w(px(210.))
                                 .gap(px(2.))
-                                .child(menu_section_header("ACCIONES", p_muted))
+                                .child(menu_section_header(
+                                    crate::i18n::t("ACTIONS", "ACCIONES"),
+                                    p_muted,
+                                ))
                                 .child(
                                     h_flex()
                                         .id(("fork-turn", turn_id))
@@ -124,7 +140,7 @@ impl AgentCockpitApp {
                                             pop.dismiss(window, cx);
                                         }))
                                         .child(Icon::new(LucideIconName::Plus).size(px(13.)).text_color(p_muted))
-                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Bifurcar desde aquí")),
+                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Fork from here", "Bifurcar desde aquí"))),
                                 )
                                 .child(
                                     h_flex()
@@ -142,7 +158,7 @@ impl AgentCockpitApp {
                                             pop.dismiss(window, cx);
                                         }))
                                         .child(Icon::new(LucideIconName::Sparkles).size(px(13.)).text_color(p_muted))
-                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Pedir 2da opinión")),
+                                        .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Get 2nd opinion", "Pedir 2da opinión"))),
                                 )
                                 .when(show_verify_in_menu, |menu| {
                                     menu.child(
@@ -168,7 +184,7 @@ impl AgentCockpitApp {
                                                 pop.dismiss(window, cx);
                                             }))
                                             .child(Icon::new(LucideIconName::Check).size(px(13.)).text_color(p_muted))
-                                            .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child("Verificar compilación")),
+                                            .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Verify build", "Verificar compilación"))),
                                     )
                                 })
                         }),
@@ -179,8 +195,11 @@ impl AgentCockpitApp {
                     Button::new(("resume-cut-turn", turn_id))
                         .xsmall()
                         .outline()
-                        .label("Continuar donde quedó")
-                        .tooltip("Reanudar desde el texto/código parcial guardado sin perder progreso")
+                        .label(crate::i18n::t("Continue from here", "Continuar donde quedó"))
+                        .tooltip(crate::i18n::t(
+                            "Resume from saved partial text/code without losing progress",
+                            "Reanudar desde el texto/código parcial guardado sin perder progreso",
+                        ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.continue_from_partial_turn(turn_id, window, cx);
                         })),
@@ -199,7 +218,7 @@ impl AgentCockpitApp {
                             .border_color(chip_border)
                             .text_size(px(11.))
                             .text_color(muted)
-                            .child("Verificando…"),
+                            .child(crate::i18n::t("Verifying…", "Verificando…")),
                     ),
                     Some(TurnCheckState::Passed) => bar.child(
                         div()
@@ -211,7 +230,7 @@ impl AgentCockpitApp {
                             .border_color(chip_border)
                             .text_size(px(11.))
                             .text_color(fg)
-                            .child("✓ Compila OK"),
+                            .child(crate::i18n::t("✓ Build OK", "✓ Compila OK")),
                     ),
                     Some(TurnCheckState::Failed(err)) => {
                         let tip = clip_chars(&err, 240);
@@ -222,7 +241,7 @@ impl AgentCockpitApp {
                             Button::new(("autofix-turn", turn_id))
                                 .xsmall()
                                 .danger()
-                                .label("✗ Error · Auto-reparar")
+                                .label(crate::i18n::t("✗ Error · Auto-fix", "✗ Error · Auto-reparar"))
                                 .tooltip(tip)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.prompt_input.update(cx, |i, cx| {
@@ -236,17 +255,34 @@ impl AgentCockpitApp {
                 }
             })
             .when(!self.simple_mode && turn.usage.total() > 0, |row| {
+                let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
                 let short = format!("{} tok", fmt_tokens(turn.usage.total_for(turn.kind)));
-                let mut tip = format!(
-                    "Tokens del turno\nEntrada: {}\nSalida: {}",
-                    fmt_tokens(turn.usage.input),
-                    fmt_tokens(turn.usage.output),
-                );
+                let mut tip = if is_en {
+                    format!(
+                        "Turn tokens\nInput: {}\nOutput: {}",
+                        fmt_tokens(turn.usage.input),
+                        fmt_tokens(turn.usage.output),
+                    )
+                } else {
+                    format!(
+                        "Tokens del turno\nEntrada: {}\nSalida: {}",
+                        fmt_tokens(turn.usage.input),
+                        fmt_tokens(turn.usage.output),
+                    )
+                };
                 if turn.usage.cache > 0 {
-                    tip.push_str(&format!("\nCaché: {}", fmt_tokens(turn.usage.cache)));
+                    tip.push_str(&format!(
+                        "\n{}: {}",
+                        crate::i18n::t("Cache", "Caché"),
+                        fmt_tokens(turn.usage.cache)
+                    ));
                 }
                 if turn.usage.has_cost {
-                    tip.push_str(&format!("\nCosto estimado: ${:.4}", turn.usage.cost));
+                    tip.push_str(&format!(
+                        "\n{}: ${:.4}",
+                        crate::i18n::t("Estimated cost", "Costo estimado"),
+                        turn.usage.cost
+                    ));
                 }
                 row.child(
                     div()
@@ -270,13 +306,62 @@ impl AgentCockpitApp {
         let turn_id = turn.id;
         let kind = classify_failure(error);
         let (tag, title, help) = match kind {
-            FailureKind::Quota => ("Cuota", "Límite temporal de uso", "Espera el reinicio de la cuota o elige otro modelo disponible."),
-            FailureKind::Credits => ("Saldo", "Sin saldo o cuota del plan", "Revisa el plan y los créditos en Usos, o elige otro modelo."),
-            FailureKind::Context => ("Contexto", "Contexto demasiado grande", "Acorta el mensaje o usa /compact si el problema es el historial."),
-            FailureKind::Region => ("Red / VPN", "Acceso limitado por región o red", "Revisa la disponibilidad del proveedor o activa Proton VPN Solo App."),
-            FailureKind::Access => ("Sesión", "Acceso rechazado", "Revisa la cuenta y los permisos del proveedor en Cuentas."),
-            FailureKind::Interrupted => ("Pausa", "Respuesta interrumpida", "Puedes continuar el turno sin perder el historial."),
-            FailureKind::Other => ("Fallo", "La respuesta no se completó", "Expande el detalle para ver el error exacto y la salida de consola."),
+            FailureKind::Quota => (
+                crate::i18n::t("Quota", "Cuota"),
+                crate::i18n::t("Temporary usage limit", "Límite temporal de uso"),
+                crate::i18n::t(
+                    "Wait for quota reset or pick another available model.",
+                    "Espera el reinicio de la cuota o elige otro modelo disponible.",
+                ),
+            ),
+            FailureKind::Credits => (
+                crate::i18n::t("Balance", "Saldo"),
+                crate::i18n::t("Out of credits or plan quota", "Sin saldo o cuota del plan"),
+                crate::i18n::t(
+                    "Check your plan and credits in Usage, or pick another model.",
+                    "Revisa el plan y los créditos en Usos, o elige otro modelo.",
+                ),
+            ),
+            FailureKind::Context => (
+                crate::i18n::t("Context", "Contexto"),
+                crate::i18n::t("Context too large", "Contexto demasiado grande"),
+                crate::i18n::t(
+                    "Shorten the message or use /compact if history is the issue.",
+                    "Acorta el mensaje o usa /compact si el problema es el historial.",
+                ),
+            ),
+            FailureKind::Region => (
+                crate::i18n::t("Network / VPN", "Red / VPN"),
+                crate::i18n::t("Region or network restriction", "Acceso limitado por región o red"),
+                crate::i18n::t(
+                    "Check provider availability or enable Proton VPN App-Only.",
+                    "Revisa la disponibilidad del proveedor o activa Proton VPN Solo App.",
+                ),
+            ),
+            FailureKind::Access => (
+                crate::i18n::t("Session", "Sesión"),
+                crate::i18n::t("Access denied", "Acceso rechazado"),
+                crate::i18n::t(
+                    "Check your account and provider permissions in Accounts.",
+                    "Revisa la cuenta y los permisos del proveedor en Cuentas.",
+                ),
+            ),
+            FailureKind::Interrupted => (
+                crate::i18n::t("Paused", "Pausa"),
+                crate::i18n::t("Response interrupted", "Respuesta interrumpida"),
+                crate::i18n::t(
+                    "You can continue the turn without losing history.",
+                    "Puedes continuar el turno sin perder el historial.",
+                ),
+            ),
+            FailureKind::Other => (
+                crate::i18n::t("Failed", "Fallo"),
+                crate::i18n::t("Response did not complete", "La respuesta no se completó"),
+                crate::i18n::t(
+                    "Expand details to inspect the exact error and console output.",
+                    "Expande el detalle para ver el error exacto y la salida de consola.",
+                ),
+            ),
         };
         let is_interrupted = matches!(kind, FailureKind::Interrupted);
         let is_warn = matches!(kind, FailureKind::Quota | FailureKind::Credits | FailureKind::Context);
@@ -313,8 +398,18 @@ impl AgentCockpitApp {
             .map(|l| orchestrator_runtime::diagnostics::redact_secrets(&l))
             .filter(|l| !l.trim().is_empty())
             .collect();
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let full_copy = if console_tail.is_empty() {
             redacted_err.clone()
+        } else if is_en {
+            format!(
+                "[{} · {}]\n{}\n\n--- Console (last {} lines) ---\n{}",
+                kind_short(turn.kind),
+                turn.model_label,
+                redacted_err,
+                console_tail.len(),
+                console_tail.join("\n")
+            )
         } else {
             format!(
                 "[{} · {}]\n{}\n\n--- Consola (últimas {} líneas) ---\n{}",
@@ -407,8 +502,15 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .label(if is_interrupted { "Continuar" } else { "Reintentar" })
-                                    .tooltip("Reanudar o reintentar desde donde quedó")
+                                    .label(if is_interrupted {
+                                        crate::i18n::t("Continue", "Continuar")
+                                    } else {
+                                        crate::i18n::t("Retry", "Reintentar")
+                                    })
+                                    .tooltip(crate::i18n::t(
+                                        "Resume or retry from where it left off",
+                                        "Reanudar o reintentar desde donde quedó",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.continue_from_partial_turn(turn_id, window, cx);
                                     })),
@@ -422,7 +524,11 @@ impl AgentCockpitApp {
                                     } else {
                                         LucideIconName::ChevronDown
                                     })
-                                    .label(if expanded { "Ocultar" } else { "Detalle" })
+                                    .label(if expanded {
+                                        crate::i18n::t("Hide", "Ocultar")
+                                    } else {
+                                        crate::i18n::t("Details", "Detalle")
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if !this.expanded_failures.remove(&turn_id) {
                                             this.expanded_failures.insert(turn_id);
@@ -434,7 +540,10 @@ impl AgentCockpitApp {
                                 row.child(
                                     Clipboard::new(("turn-error-copy", turn_id))
                                         .xsmall()
-                                        .tooltip("Copiar error y últimas líneas de consola")
+                                        .tooltip(crate::i18n::t(
+                                            "Copy error and last console lines",
+                                            "Copiar error y últimas líneas de consola",
+                                        ))
                                         .value(full_copy),
                                 )
                             })
@@ -444,7 +553,10 @@ impl AgentCockpitApp {
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Bug)
-                                        .tooltip("Abrir el visor completo de errores (Ctrl+Shift+E)")
+                                        .tooltip(crate::i18n::t(
+                                            "Open full error viewer (Ctrl+Shift+E)",
+                                            "Abrir el visor completo de errores (Ctrl+Shift+E)",
+                                        ))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_bug_detector(cx);
                                         })),
@@ -464,7 +576,10 @@ impl AgentCockpitApp {
                         .text_size(px(11.))
                         .whitespace_normal()
                         .text_color(muted)
-                        .child(format!("Qué hacer: {help}")),
+                        .child(format!(
+                            "{}: {help}",
+                            crate::i18n::t("What to do", "Qué hacer")
+                        )),
                 )
                 .when(!preview.trim().is_empty(), |c| {
                     c.child(
@@ -497,7 +612,11 @@ impl AgentCockpitApp {
                                     .text_size(px(10.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
-                                    .child(format!("Salida de consola ({} líneas)", console_tail.len())),
+                                    .child(if is_en {
+                                        format!("Console output ({} lines)", console_tail.len())
+                                    } else {
+                                        format!("Salida de consola ({} líneas)", console_tail.len())
+                                    }),
                             )
                             .child(
                                 div()
@@ -525,7 +644,10 @@ impl AgentCockpitApp {
                         div()
                             .text_size(px(10.))
                             .text_color(muted)
-                            .child("Vista parcial. Copiar conserva el texto completo."),
+                            .child(crate::i18n::t(
+                                "Partial view. Copy keeps the full text.",
+                                "Vista parcial. Copiar conserva el texto completo.",
+                            )),
                     )
                 })
             })

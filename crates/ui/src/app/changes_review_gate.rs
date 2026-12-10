@@ -14,9 +14,13 @@ fn hidden_git_diff_for_review(root: &Path) -> Result<String, String> {
     }
     let out = cmd
         .output()
-        .map_err(|e| format!("No se pudo ejecutar git diff: {e}"))?;
+        .map_err(|e| format!("{}: {e}", crate::i18n::t("Could not run git diff", "No se pudo ejecutar git diff")))?;
     if !out.status.success() {
-        return Err("git diff falló (verifica que la carpeta sea un repositorio Git).".into());
+        return Err(crate::i18n::t(
+            "git diff failed (check that the folder is a Git repository).",
+            "git diff falló (verifica que la carpeta sea un repositorio Git).",
+        )
+        .into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -72,7 +76,11 @@ impl AgentCockpitApp {
                 .spawn(async move {
                     let raw_diff = hidden_git_diff_for_review(&cwd)?;
                     if raw_diff.trim().is_empty() {
-                        return Err("No hay diff sin commitear para auditar.".into());
+                        return Err(crate::i18n::t(
+                            "No uncommitted diff to audit.",
+                            "No hay diff sin commitear para auditar.",
+                        )
+                        .into());
                     }
                     let radar_lines = match orchestrator_runtime::diff_radar::analyze_repo_diff(&cwd) {
                         Ok(hunks) if !hunks.is_empty() => hunks
@@ -121,7 +129,11 @@ impl AgentCockpitApp {
                         .map_err(|e| e.to_string())?;
                     let txt = del.output.trim().to_string();
                     if txt.is_empty() {
-                        Err("El agente revisor devolvió una respuesta vacía.".into())
+                        Err(crate::i18n::t(
+                            "The reviewer agent returned an empty response.",
+                            "El agente revisor devolvió una respuesta vacía.",
+                        )
+                        .into())
                     } else {
                         Ok(txt)
                     }
@@ -164,7 +176,7 @@ impl AgentCockpitApp {
         let model_tag = self
             .diff_review_model
             .clone()
-            .unwrap_or_else(|| "2º agente".into());
+            .unwrap_or_else(|| crate::i18n::t("2nd agent", "2º agente").into());
         let is_approved = self
             .diff_review_result
             .as_deref()
@@ -219,13 +231,13 @@ impl AgentCockpitApp {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(fg)
                                         .child(if self.diff_review_running {
-                                            format!("Auditando diff ({model_tag})…")
+                                            format!("{} ({model_tag})…", crate::i18n::t("Auditing diff", "Auditando diff"))
                                         } else if is_approved {
-                                            format!("Aprobado · {model_tag}")
+                                            format!("{} · {model_tag}", crate::i18n::t("Approved", "Aprobado"))
                                         } else if self.diff_review_error.is_some() {
-                                            format!("Error de auditoría · {model_tag}")
+                                            format!("{} · {model_tag}", crate::i18n::t("Audit error", "Error de auditoría"))
                                         } else {
-                                            format!("Hallazgos · {model_tag}")
+                                            format!("{} · {model_tag}", crate::i18n::t("Findings", "Hallazgos"))
                                         }),
                                 ),
                         )
@@ -239,8 +251,11 @@ impl AgentCockpitApp {
                                         Button::new("diff-review-send-fix")
                                             .xsmall()
                                             .primary()
-                                            .label("Corregir en chat")
-                                            .tooltip("Envía este checklist bloqueante al agente principal para corregirlo")
+                                            .label(crate::i18n::t("Fix in chat", "Corregir en chat"))
+                                            .tooltip(crate::i18n::t(
+                                                "Send this blocking checklist to the main agent to fix",
+                                                "Envía este checklist bloqueante al agente principal para corregirlo",
+                                            ))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 let prompt = format!(
                                                     "El 2º agente revisor encontró estos bloqueantes en el diff. Corrige cada punto y verifica:\n\n{finding}"

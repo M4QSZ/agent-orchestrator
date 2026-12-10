@@ -40,13 +40,33 @@ impl AgentCockpitApp {
         let proxy = self.vpn_proxy().map(str::to_string);
         self.onboarding_connecting = Some(kind);
         self.onboarding_notice = Some(if free_zero_config {
-            "Preparando IA Gratis en segundo plano (puede tardar 15–40 s la primera vez)…".into()
+            crate::i18n::t(
+                "Preparing Free AI in the background (may take 15–40 s the first time)…",
+                "Preparando IA Gratis en segundo plano (puede tardar 15–40 s la primera vez)…",
+            )
+            .into()
         } else {
             match kind {
-                AgentKind::Antigravity => "Preparando Google Gemini y abriendo el navegador…".into(),
-                AgentKind::ClaudeCode => "Preparando Claude y abriendo el navegador…".into(),
-                AgentKind::CodexCli => "Preparando ChatGPT / Codex y abriendo el navegador…".into(),
-                AgentKind::OpenCode => "Preparando OpenCode…".into(),
+                AgentKind::Antigravity => crate::i18n::t(
+                    "Preparing Google Gemini and opening the browser…",
+                    "Preparando Google Gemini y abriendo el navegador…",
+                )
+                .into(),
+                AgentKind::ClaudeCode => crate::i18n::t(
+                    "Preparing Claude and opening the browser…",
+                    "Preparando Claude y abriendo el navegador…",
+                )
+                .into(),
+                AgentKind::CodexCli => crate::i18n::t(
+                    "Preparing ChatGPT / Codex and opening the browser…",
+                    "Preparando ChatGPT / Codex y abriendo el navegador…",
+                )
+                .into(),
+                AgentKind::OpenCode => crate::i18n::t(
+                    "Preparing OpenCode…",
+                    "Preparando OpenCode…",
+                )
+                .into(),
             }
         });
         cx.notify();

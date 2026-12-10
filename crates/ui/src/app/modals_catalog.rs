@@ -22,21 +22,31 @@ impl AgentCockpitApp {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child(format!("Carpeta: {}", self.working_dir.display())),
+                            .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                format!("Folder: {}", self.working_dir.display())
+                            } else {
+                                format!("Carpeta: {}", self.working_dir.display())
+                            }),
                     )
                     .child(
                         Button::new("refresh-diff-btn")
                             .xsmall()
                             .outline()
                             .icon(LucideIconName::RefreshCw)
-                            .label("Actualizar")
+                            .label(crate::i18n::t("Refresh", "Actualizar"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh_changes_diff(cx);
                             })),
                     ),
             )
             .when(self.diff_loading, |col| {
-                col.child(div().p_3().text_xs().text_color(muted).child("Leyendo cambios con git…"))
+                col.child(
+                    div()
+                        .p_3()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(crate::i18n::t("Reading git changes…", "Leyendo cambios con git…")),
+                )
             })
             .when(!self.diff_loading, |col| {
                 col.child(
@@ -53,7 +63,9 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child(self.diff_status_note.clone().unwrap_or_else(|| "Sin cambios pendientes.".into())),
+                                    .child(self.diff_status_note.clone().unwrap_or_else(|| {
+                                        crate::i18n::t("No pending changes.", "Sin cambios pendientes.").into()
+                                    })),
                             )
                         })
                         .children(self.diff_selected_lines.iter().map(|pl| {
@@ -103,22 +115,26 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(modal_section_label("DESCUBRIMIENTO LIVE", muted))
+                            .child(modal_section_label(crate::i18n::t("LIVE DISCOVERY", "DESCUBRIMIENTO LIVE"), muted))
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(format!(
-                                        "Auto-descubrimiento activo ({} modelos detectados)",
-                                        self.discovered_models.len()
-                                    )),
+                                    .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                        format!("Auto-discovery active ({} models detected)", self.discovered_models.len())
+                                    } else {
+                                        format!("Auto-descubrimiento activo ({} modelos detectados)", self.discovered_models.len())
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(muted)
-                                    .child("Detecta automáticamente modelos nuevos (Antigravity/Google, Codex cache, OpenCode gratis y alias Opus/Sonnet/Haiku) sin actualizar Cockpit."),
+                                    .child(crate::i18n::t(
+                                        "Automatically detects new models (Antigravity/Google, Codex cache, free OpenCode, and Opus/Sonnet/Haiku aliases) without updating Cockpit.",
+                                        "Detecta automáticamente modelos nuevos (Antigravity/Google, Codex cache, OpenCode gratis y alias Opus/Sonnet/Haiku) sin actualizar Cockpit.",
+                                    )),
                             ),
                     )
                     .child(
@@ -127,9 +143,9 @@ impl AgentCockpitApp {
                             .primary()
                             .icon(LucideIconName::RefreshCw)
                             .label(if self.models_syncing {
-                                "Sincronizando…"
+                                crate::i18n::t("Syncing…", "Sincronizando…")
                             } else {
-                                "Sincronizar live"
+                                crate::i18n::t("Sync live", "Sincronizar live")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.sync_discovered_models_async(cx);
@@ -139,8 +155,11 @@ impl AgentCockpitApp {
             .child(
                 div().text_xs().text_color(muted).child(
                     self.model_notice.clone().unwrap_or_else(|| {
-                        "También puedes añadir manualmente cualquier modelo futuro o alias personalizado abajo."
-                            .into()
+                        crate::i18n::t(
+                            "You can also manually add any future model or custom alias below.",
+                            "También puedes añadir manualmente cualquier modelo futuro o alias personalizado abajo.",
+                        )
+                        .into()
                     }),
                 ),
             )
@@ -152,7 +171,7 @@ impl AgentCockpitApp {
                     .border_1()
                     .border_color(pal.border)
                     .bg(surface)
-                    .child(modal_section_label("AÑADIR MODELO PERSONALIZADO", muted))
+                    .child(modal_section_label(crate::i18n::t("ADD CUSTOM MODEL", "AÑADIR MODELO PERSONALIZADO"), muted))
                     .child(
                         h_flex()
                             .p(px(2.))
@@ -207,7 +226,7 @@ impl AgentCockpitApp {
                                 Button::new("save-new-model-btn")
                                     .xsmall()
                                     .primary()
-                                    .label("Guardar y usar modelo")
+                                    .label(crate::i18n::t("Save & use model", "Guardar y usar modelo"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.save_new_custom_model(window, cx);
                                     })),
@@ -215,7 +234,7 @@ impl AgentCockpitApp {
                     ),
             )
             .when(!self.custom_models.is_empty(), |col| {
-                col.child(modal_section_label("MODELOS AÑADIDOS", muted))
+                col.child(modal_section_label(crate::i18n::t("ADDED MODELS", "MODELOS AÑADIDOS"), muted))
                     .children(self.custom_models.iter().enumerate().map(|(ix, cm)| {
                         let kind = cm.kind;
                         let id = cm.id.clone();
@@ -271,8 +290,11 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(div().flex_1().min_w(px(220.)).text_xs().text_color(muted).child(
                         self.skill_notice.clone().unwrap_or_else(|| {
-                            "Incluye `/caveman` listo para ahorrar ~70% de tokens. Haz clic para insertar o crea skills nuevas."
-                                .into()
+                            crate::i18n::t(
+                                "Includes `/caveman` ready to save ~70% tokens. Click to insert or create new skills.",
+                                "Incluye `/caveman` listo para ahorrar ~70% de tokens. Haz clic para insertar o crea skills nuevas.",
+                            )
+                            .into()
                         }),
                     ))
                     .child(
@@ -285,9 +307,9 @@ impl AgentCockpitApp {
                                     .primary()
                                     .icon(LucideIconName::Plus)
                                     .label(if self.show_new_skill_form {
-                                        "Ocultar form"
+                                        crate::i18n::t("Hide form", "Ocultar form")
                                     } else {
-                                        "Crear skill"
+                                        crate::i18n::t("Create skill", "Crear skill")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_new_skill_form = !this.show_new_skill_form;
@@ -299,8 +321,11 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::Copy)
-                                    .label("Pegar .md")
-                                    .tooltip("Importa un SKILL.md copiado al portapapeles en 1 clic")
+                                    .label(crate::i18n::t("Paste .md", "Pegar .md"))
+                                    .tooltip(crate::i18n::t(
+                                        "Import a SKILL.md copied to clipboard in 1 click",
+                                        "Importa un SKILL.md copiado al portapapeles en 1 clic",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let clip = cx
                                             .read_from_clipboard()
@@ -309,7 +334,11 @@ impl AgentCockpitApp {
                                         match skills::import_skill_markdown(&clip, "skill-importada") {
                                             Ok(slug) => {
                                                 this.skills = skills::discover_skills(&this.working_dir);
-                                                this.skill_notice = Some(format!("✓ Skill `/{slug}` importada y lista."));
+                                                this.skill_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                    format!("✓ Skill `/{slug}` imported and ready.")
+                                                } else {
+                                                    format!("✓ Skill `/{slug}` importada y lista.")
+                                                });
                                             }
                                             Err(err) => {
                                                 this.skill_notice = Some(err);
@@ -323,7 +352,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .icon(LucideIconName::FolderOpen)
-                                    .label("Importar carpeta")
+                                    .label(crate::i18n::t("Import folder", "Importar carpeta"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.import_skill_dialog(cx);
                                     })),
@@ -332,7 +361,7 @@ impl AgentCockpitApp {
                                 Button::new("m-skill-folder")
                                     .xsmall()
                                     .outline()
-                                    .label("Abrir carpeta")
+                                    .label(crate::i18n::t("Open folder", "Abrir carpeta"))
                                     .on_click(cx.listener(|_, _, _, _| skills::open_skills_folder())),
                             ),
                     ),
@@ -346,7 +375,13 @@ impl AgentCockpitApp {
                         .border_1()
                         .border_color(pal.border)
                         .bg(surface)
-                        .child(modal_section_label("CREAR NUEVA SKILL REUTILIZABLE (/COMANDO)", muted))
+                        .child(modal_section_label(
+                            crate::i18n::t(
+                                "CREATE NEW REUSABLE SKILL (/COMMAND)",
+                                "CREAR NUEVA SKILL REUTILIZABLE (/COMANDO)",
+                            ),
+                            muted,
+                        ))
                         .child(Input::new(&self.new_skill_name))
                         .child(Input::new(&self.new_skill_desc))
                         .child(Textarea::new(&self.new_skill_body))
@@ -355,7 +390,7 @@ impl AgentCockpitApp {
                                 Button::new("save-new-skill-btn")
                                     .xsmall()
                                     .primary()
-                                    .label("Guardar skill")
+                                    .label(crate::i18n::t("Save skill", "Guardar skill"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.save_new_custom_skill(window, cx);
                                     })),
@@ -373,7 +408,10 @@ impl AgentCockpitApp {
                         .bg(surface)
                         .text_xs()
                         .text_color(muted)
-                        .child("No hay skills aún. Añade una carpeta con SKILL.md o una carpeta que contenga varias."),
+                        .child(crate::i18n::t(
+                            "No skills yet. Add a folder with SKILL.md or a folder containing multiple skills.",
+                            "No hay skills aún. Añade una carpeta con SKILL.md o una carpeta que contenga varias.",
+                        )),
                 )
             })
             .children(self.skills.iter().enumerate().map(|(ix, s)| {
@@ -446,18 +484,27 @@ impl AgentCockpitApp {
                             .text_color(muted)
                             .whitespace_normal()
                             .child(if supports {
-                                "Cada perfil guarda una sesión independiente para alternar cuentas en 1 clic."
+                                crate::i18n::t(
+                                    "Each profile stores an independent session so you can switch accounts in 1 click.",
+                                    "Cada perfil guarda una sesión independiente para alternar cuentas en 1 clic.",
+                                )
                             } else if kind == AgentKind::OpenCode {
-                                "OpenCode unifica modelos gratis con tus proveedores conectados (Copilot, OpenRouter, Google…)."
+                                crate::i18n::t(
+                                    "OpenCode unifies free models with your connected providers (Copilot, OpenRouter, Google…).",
+                                    "OpenCode unifica modelos gratis con tus proveedores conectados (Copilot, OpenRouter, Google…).",
+                                )
                             } else {
-                                "Antigravity y Google Gemini registran sus límites automáticamente en Usos."
+                                crate::i18n::t(
+                                    "Antigravity and Google Gemini automatically record their limits in Usage.",
+                                    "Antigravity y Google Gemini registran sus límites automáticamente en Usos.",
+                                )
                             }),
                     )
                     .child(
                         Button::new("modal-acc-open-usage")
                             .xsmall()
                             .ghost()
-                            .label("Ver cuotas")
+                            .label(crate::i18n::t("View quotas", "Ver cuotas"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.active_modal = Some(ActiveModal::Usage);
                                 cx.notify();

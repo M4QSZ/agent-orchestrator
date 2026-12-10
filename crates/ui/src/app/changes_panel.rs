@@ -92,7 +92,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("Cambios ({})", files.len())),
+                                    .child(format!("{} ({})", crate::i18n::t("Changes", "Cambios"), files.len())),
                             ),
                     )
                     .child(
@@ -106,8 +106,11 @@ impl AgentCockpitApp {
                                     .icon(LucideIconName::Sparkles)
                                     .loading(self.diff_review_running)
                                     .disabled(self.diff_review_running)
-                                    .label("Auditar")
-                                    .tooltip("Auditar el diff con un 2º agente independiente (Read-Only + RADAR)")
+                                    .label(crate::i18n::t("Audit", "Auditar"))
+                                    .tooltip(crate::i18n::t(
+                                        "Audit diff with an independent 2nd agent (Read-Only + RADAR)",
+                                        "Auditar el diff con un 2º agente independiente (Read-Only + RADAR)",
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_second_agent_diff_review(cx);
                                     })),
@@ -117,7 +120,10 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .outline()
                                     .label("PR")
-                                    .tooltip("Abrir Git Publish: Staged/Unstaged, Commit, Push y Draft PR")
+                                    .tooltip(crate::i18n::t(
+                                        "Open Git Publish: Staged/Unstaged, Commit, Push & Draft PR",
+                                        "Abrir Git Publish: Staged/Unstaged, Commit, Push y Draft PR",
+                                    ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_git_publish_modal(window, cx);
                                     })),
@@ -127,7 +133,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
-                                    .tooltip("Actualizar cambios Git")
+                                    .tooltip(crate::i18n::t("Refresh Git changes", "Actualizar cambios Git"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_changes_diff(cx);
                                     })),
@@ -136,8 +142,8 @@ impl AgentCockpitApp {
                                 Button::new("changes-to-account")
                                     .xsmall()
                                     .ghost()
-                                    .label("Cuenta")
-                                    .tooltip("Volver a Cuenta y Cuotas")
+                                    .label(crate::i18n::t("Account", "Cuenta"))
+                                    .tooltip(crate::i18n::t("Back to Account & Quotas", "Volver a Cuenta y Cuotas"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.right_panel_changes_open = false;
                                         cx.notify();
@@ -148,7 +154,7 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar panel derecho")
+                                    .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.right_panel_changes_open = false;
                                         this.right_panel_open = false;
@@ -171,8 +177,11 @@ impl AgentCockpitApp {
                             .xsmall()
                             .when(!show_all, |b| b.secondary())
                             .when(show_all, |b| b.ghost())
-                            .label(format!("Esta sesión ({session_count})"))
-                            .tooltip("Mostrar solo archivos modificados en este chat")
+                            .label(format!("{} ({session_count})", crate::i18n::t("This session", "Esta sesión")))
+                            .tooltip(crate::i18n::t(
+                                "Show only files modified in this chat",
+                                "Mostrar solo archivos modificados en este chat",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.diff_show_all_repo = false;
                                 cx.notify();
@@ -183,8 +192,11 @@ impl AgentCockpitApp {
                             .xsmall()
                             .when(show_all && !self.diff_multibuffer_mode, |b| b.secondary())
                             .when(!show_all || self.diff_multibuffer_mode, |b| b.ghost())
-                            .label(format!("Todo el repo ({all_count})"))
-                            .tooltip("Mostrar todos los cambios Git pendientes del repositorio")
+                            .label(format!("{} ({all_count})", crate::i18n::t("All repo", "Todo el repo")))
+                            .tooltip(crate::i18n::t(
+                                "Show all pending Git changes in the repository",
+                                "Mostrar todos los cambios Git pendientes del repositorio",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.diff_multibuffer_mode = false;
                                 this.diff_show_all_repo = true;
@@ -197,7 +209,10 @@ impl AgentCockpitApp {
                             .when(self.diff_multibuffer_mode, |b| b.secondary())
                             .when(!self.diff_multibuffer_mode, |b| b.ghost())
                             .label("Multibuffer")
-                            .tooltip("Ver todos los hunks modificados en un solo scroll (aceptar/descartar por bloque)")
+                            .tooltip(crate::i18n::t(
+                                "View all modified hunks in a single scroll (accept/discard per block)",
+                                "Ver todos los hunks modificados en un solo scroll (aceptar/descartar por bloque)",
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.diff_multibuffer_mode = !this.diff_multibuffer_mode;
                                 if this.diff_multibuffer_mode {
@@ -231,7 +246,11 @@ impl AgentCockpitApp {
                                 .truncate()
                                 .text_size(px(10.5))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(format!("{n} nota(s) inline listas para revisión")),
+                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                    format!("{n} inline note(s) ready for review")
+                                } else {
+                                    format!("{n} nota(s) inline listas para revisión")
+                                }),
                         )
                         .child(
                             h_flex()
@@ -242,7 +261,7 @@ impl AgentCockpitApp {
                                     Button::new("changes-sticky-clear-comments")
                                         .xsmall()
                                         .ghost()
-                                        .label("Limpiar")
+                                        .label(crate::i18n::t("Clear", "Limpiar"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.diff_line_comments.clear();
                                             this.diff_comment_target = None;
@@ -253,8 +272,11 @@ impl AgentCockpitApp {
                                     Button::new("changes-sticky-send-review")
                                         .xsmall()
                                         .primary()
-                                        .label(format!("Enviar ({n})"))
-                                        .tooltip("Enviar todos los comentarios inline en 1 turno al agente")
+                                        .label(format!("{} ({n})", crate::i18n::t("Send", "Enviar")))
+                                        .tooltip(crate::i18n::t(
+                                            "Send all inline comments in 1 turn to the agent",
+                                            "Enviar todos los comentarios inline en 1 turno al agente",
+                                        ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.send_diff_review(window, cx);
                                         })),
@@ -278,7 +300,10 @@ impl AgentCockpitApp {
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child("Sin hunks sin commitear para Multibuffer Review."),
+                                    .child(crate::i18n::t(
+                                        "No uncommitted hunks for Multibuffer Review.",
+                                        "Sin hunks sin commitear para Multibuffer Review.",
+                                    )),
                             )
                         })
                         .children(hunks.into_iter().enumerate().map(|(h_ix, h)| {
@@ -317,7 +342,7 @@ impl AgentCockpitApp {
                                             Button::new(("mb-discard-hunk", h_ix))
                                                 .xsmall()
                                                 .ghost()
-                                                .label("Descartar")
+                                                .label(crate::i18n::t("Discard", "Descartar"))
                                                 .on_click(cx.listener(move |_this, _, _, cx| {
                                                     let f = h_file.clone();
                                                     let hdr = h_hdr.clone();
@@ -378,7 +403,7 @@ impl AgentCockpitApp {
                     .p_2p5()
                     .gap_2p5()
                     .when(self.diff_loading, |col| {
-                        col.child(div().text_xs().text_color(muted).child("Cargando cambios…"))
+                        col.child(div().text_xs().text_color(muted).child(crate::i18n::t("Loading changes…", "Cargando cambios…")))
                     })
                     .when(!self.diff_loading && files.is_empty(), |col| {
                         col.child(
@@ -391,16 +416,29 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(
                                     if !show_all && all_count > 0 {
-                                        "Sin archivos modificados en esta sesión"
+                                        crate::i18n::t(
+                                            "No files modified in this session",
+                                            "Sin archivos modificados en esta sesión",
+                                        )
                                     } else {
-                                        "Sin cambios pendientes"
+                                        crate::i18n::t("No pending changes", "Sin cambios pendientes")
                                     },
                                 ))
                                 .child(div().text_size(px(11.)).text_color(muted).child(
                                     if !show_all && all_count > 0 {
-                                        format!("Hay {all_count} archivo(s) con cambios en otras partes del repo.")
+                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!("There are {all_count} file(s) with changes elsewhere in the repo.")
+                                        } else {
+                                            format!("Hay {all_count} archivo(s) con cambios en otras partes del repo.")
+                                        }
                                     } else {
-                                        status_note.unwrap_or_else(|| "Cuando se modifiquen archivos del proyecto aparecerán aquí.".into())
+                                        status_note.unwrap_or_else(|| {
+                                            crate::i18n::t(
+                                                "Modified project files will appear here.",
+                                                "Cuando se modifiquen archivos del proyecto aparecerán aquí.",
+                                            )
+                                            .into()
+                                        })
                                     },
                                 ))
                                 .when(!show_all && all_count > 0, |card| {
@@ -408,7 +446,7 @@ impl AgentCockpitApp {
                                         Button::new("changes-empty-show-all")
                                             .xsmall()
                                             .secondary()
-                                            .label(format!("Ver todo el repo ({all_count})"))
+                                            .label(format!("{} ({all_count})", crate::i18n::t("View all repo", "Ver todo el repo")))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.diff_show_all_repo = true;
                                                 cx.notify();
@@ -431,11 +469,15 @@ impl AgentCockpitApp {
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(muted)
                                         .child(if hidden_files > 0 {
-                                            format!("ARCHIVOS MODIFICADOS (80 de {})", files.len())
+                                            if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                                format!("MODIFIED FILES (80 of {})", files.len())
+                                            } else {
+                                                format!("ARCHIVOS MODIFICADOS (80 de {})", files.len())
+                                            }
                                         } else if !show_all {
-                                            "ARCHIVOS DE ESTA SESIÓN".to_string()
+                                            crate::i18n::t("FILES IN THIS SESSION", "ARCHIVOS DE ESTA SESIÓN").to_string()
                                         } else {
-                                            "ARCHIVOS MODIFICADOS".to_string()
+                                            crate::i18n::t("MODIFIED FILES", "ARCHIVOS MODIFICADOS").to_string()
                                         }),
                                 )
                                 .children(visible_files.enumerate().map(|(ix, entry)| {
@@ -498,7 +540,11 @@ impl AgentCockpitApp {
                                                 .xsmall()
                                                 .ghost()
                                                 .label(if is_viewed { "✓" } else { "○" })
-                                                .tooltip(if is_viewed { "Marcar archivo como pendiente" } else { "Marcar archivo como ✓ Visto" })
+                                                .tooltip(if is_viewed {
+                                                    crate::i18n::t("Mark file as pending", "Marcar archivo como pendiente")
+                                                } else {
+                                                    crate::i18n::t("Mark file as ✓ Viewed", "Marcar archivo como ✓ Visto")
+                                                })
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.stop_propagation();
                                                     if !this.diff_viewed_files.remove(&seen_key) {
@@ -531,7 +577,7 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::MessageSquarePlus)
-                                                        .tooltip("Citar archivo en el chat")
+                                                        .tooltip(crate::i18n::t("Cite file in chat", "Citar archivo en el chat"))
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             cx.stop_propagation();
                                                             this.add_code_quote(&format!("{cite_path}:L1-L40"), cx);
@@ -542,7 +588,7 @@ impl AgentCockpitApp {
                                                         .xsmall()
                                                         .ghost()
                                                         .icon(LucideIconName::ExternalLink)
-                                                        .tooltip("Abrir archivo en editor externo")
+                                                        .tooltip(crate::i18n::t("Open file in external editor", "Abrir archivo en editor externo"))
                                                         .on_click(move |_, _, cx| {
                                                             cx.stop_propagation();
                                                             open_path_in_system(&open_path);
@@ -554,7 +600,7 @@ impl AgentCockpitApp {
                                                         .child(
                                                             Clipboard::new(("diff-copy-path", ix))
                                                                 .xsmall()
-                                                                .tooltip("Copiar ruta del archivo")
+                                                                .tooltip(crate::i18n::t("Copy file path", "Copiar ruta del archivo"))
                                                                 .value(copy_path_val),
                                                         ),
                                                 ),
@@ -619,7 +665,10 @@ impl AgentCockpitApp {
                                                                         .when(self.diff_split_view, |b| b.secondary())
                                                                         .when(!self.diff_split_view, |b| b.ghost())
                                                                         .label(if self.diff_split_view { "Split" } else { "Unif." })
-                                                                        .tooltip("Alternar diff Unificado / Lado a lado")
+                                                                        .tooltip(crate::i18n::t(
+                                                                            "Toggle Unified / Side-by-side diff",
+                                                                            "Alternar diff Unificado / Lado a lado",
+                                                                        ))
                                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                                             this.diff_split_view = !this.diff_split_view;
                                                                             cx.notify();
@@ -630,7 +679,7 @@ impl AgentCockpitApp {
                                                                         .xsmall()
                                                                         .ghost()
                                                                         .icon(LucideIconName::MessageSquarePlus)
-                                                                        .tooltip("Citar este archivo en el chat")
+                                                                        .tooltip(crate::i18n::t("Cite this file in chat", "Citar este archivo en el chat"))
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                                             let start = first_changed_ln.saturating_sub(5).max(1);
                                                                             let end = first_changed_ln.saturating_add(25);
@@ -643,7 +692,10 @@ impl AgentCockpitApp {
                                                                         .ghost()
                                                                         .icon(LucideIconName::Pencil)
                                                                         .label(format!(":L{first_changed_ln}"))
-                                                                        .tooltip("Abrir en editor externo en la línea modificada")
+                                                                        .tooltip(crate::i18n::t(
+                                                                            "Open in external editor at the modified line",
+                                                                            "Abrir en editor externo en la línea modificada",
+                                                                        ))
                                                                         .on_click({
                                                                             let p = sel_open.clone();
                                                                             move |_, _, _| {
@@ -656,7 +708,7 @@ impl AgentCockpitApp {
                                                                         .xsmall()
                                                                         .ghost()
                                                                         .icon(LucideIconName::ExternalLink)
-                                                                        .tooltip("Abrir archivo")
+                                                                        .tooltip(crate::i18n::t("Open file", "Abrir archivo"))
                                                                         .on_click(move |_, _, _| {
                                                                             open_path_in_system(&sel_open);
                                                                         }),
@@ -664,7 +716,7 @@ impl AgentCockpitApp {
                                                                 .child(
                                                                     Clipboard::new("diff-sel-copy-path")
                                                                         .xsmall()
-                                                                        .tooltip("Copiar ruta del archivo")
+                                                                        .tooltip(crate::i18n::t("Copy file path", "Copiar ruta del archivo"))
                                                                         .value(sel_copy_path),
                                                                 )
                                                                 .child(
@@ -672,7 +724,7 @@ impl AgentCockpitApp {
                                                                         .xsmall()
                                                                         .ghost()
                                                                         .icon(LucideIconName::Close)
-                                                                        .tooltip("Contraer diff")
+                                                                        .tooltip(crate::i18n::t("Collapse diff", "Contraer diff"))
                                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                                             this.selected_change_file = None;
                                                                             cx.notify();

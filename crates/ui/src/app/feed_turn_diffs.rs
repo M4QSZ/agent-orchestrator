@@ -97,7 +97,17 @@ impl AgentCockpitApp {
                                                         .rounded_md()
                                                         .px_1()
                                                         .py(px(2.))
-                                                        .tooltip(|window, cx| make_wrapped_tooltip("Clic para revisar diff en el panel derecho".into(), window, cx))
+                                                        .tooltip(|window, cx| {
+                                                            make_wrapped_tooltip(
+                                                                crate::i18n::t(
+                                                                    "Click to review diff in right panel",
+                                                                    "Clic para revisar diff en el panel derecho",
+                                                                )
+                                                                .into(),
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        })
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             this.open_file_in_changes_panel(Some(review_path.clone()), cx);
                                                         }))
@@ -154,8 +164,11 @@ impl AgentCockpitApp {
                                                                 .xsmall()
                                                                 .ghost()
                                                                 .icon(LucideIconName::PanelRightOpen)
-                                                                .label("Revisar diff")
-                                                                .tooltip("Abrir panel de code review a la derecha")
+                                                                .label(crate::i18n::t("Review diff", "Revisar diff"))
+                                                                .tooltip(crate::i18n::t(
+                                                                    "Open code review panel on the right",
+                                                                    "Abrir panel de code review a la derecha",
+                                                                ))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                                     this.open_file_in_changes_panel(Some(review_path_btn.clone()), cx);
                                                                 })),
@@ -163,7 +176,7 @@ impl AgentCockpitApp {
                                                         .child(
                                                             Clipboard::new(("copy-diff-single", turn.id))
                                                                 .xsmall()
-                                                                .tooltip("Copiar ruta")
+                                                                .tooltip(crate::i18n::t("Copy path", "Copiar ruta"))
                                                                 .value(single_diff),
                                                         ),
                                                 ),
@@ -203,7 +216,7 @@ impl AgentCockpitApp {
                                                                     .text_xs()
                                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                                     .text_color(fg)
-                                                                    .child("Archivos modificados"),
+                                                                    .child(crate::i18n::t("Modified files", "Archivos modificados")),
                                                             )
                                                             .child(
                                                                 div()
@@ -245,8 +258,11 @@ impl AgentCockpitApp {
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .icon(LucideIconName::PanelRightOpen)
-                                                                    .label("Revisar")
-                                                                    .tooltip("Abrir panel de code review a la derecha")
+                                                                    .label(crate::i18n::t("Review", "Revisar"))
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "Open code review panel on the right",
+                                                                        "Abrir panel de code review a la derecha",
+                                                                    ))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                                         this.open_file_in_changes_panel(first_mod.clone(), cx);
                                                                     }))
@@ -254,7 +270,10 @@ impl AgentCockpitApp {
                                                             .child(
                                                                 Clipboard::new(("copy-diffs-all", turn.id))
                                                                     .xsmall()
-                                                                    .tooltip("Copiar reporte de cambios")
+                                                                    .tooltip(crate::i18n::t(
+                                                                        "Copy changes report",
+                                                                        "Copiar reporte de cambios",
+                                                                    ))
                                                                     .value(all_diffs_report),
                                                             ),
                                                     ),
@@ -313,7 +332,17 @@ impl AgentCockpitApp {
                                                                             .items_center()
                                                                             .gap_2()
                                                                             .cursor_pointer()
-                                                                            .tooltip(|window, cx| make_wrapped_tooltip("Clic para revisar este archivo en el panel derecho".into(), window, cx))
+                                                                            .tooltip(|window, cx| {
+                                                                                make_wrapped_tooltip(
+                                                                                    crate::i18n::t(
+                                                                                        "Click to review this file in right panel",
+                                                                                        "Clic para revisar este archivo en el panel derecho",
+                                                                                    )
+                                                                                    .into(),
+                                                                                    window,
+                                                                                    cx,
+                                                                                )
+                                                                            })
                                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                                 this.open_file_in_changes_panel(Some(review_path.clone()), cx);
                                                                             }))
@@ -368,7 +397,10 @@ impl AgentCockpitApp {
                                                                             .child(
                                                                                 Clipboard::new(("copy-diff-file", turn.id * 64 + mf_ix))
                                                                                     .xsmall()
-                                                                                    .tooltip("Copiar cambio o ruta de este archivo")
+                                                                                    .tooltip(crate::i18n::t(
+                                                                                        "Copy change or path for this file",
+                                                                                        "Copiar cambio o ruta de este archivo",
+                                                                                    ))
                                                                                     .value(single_diff),
                                                                             ),
                                                                     ),
