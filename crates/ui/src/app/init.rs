@@ -1111,6 +1111,7 @@ impl AgentCockpitApp {
             renaming_thread: None,
             hovered_sidebar_row: None,
             hovered_folder_ix: None,
+            hovered_section_ix: None,
             hovered_user_turn: None,
             hovered_queue_item: None,
             timeline_hovered: false,

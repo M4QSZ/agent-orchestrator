@@ -917,28 +917,34 @@ impl AgentCockpitApp {
             .active_url()
             .unwrap_or_else(|| self.native_browser_initial_url.clone());
 
+        let pal = crate::theme::current_palette();
         let tab_pills: Vec<gpui::AnyElement> = tabs
             .into_iter()
             .enumerate()
             .map(|(ix, t)| {
                 let short: String = t.title.chars().take(18).collect();
                 let is_active = t.active;
+                let hover_bg = pal.row_hover;
                 h_flex()
+                    .flex_shrink_0()
+                    .max_w(px(148.))
+                    .h(px(24.))
                     .items_center()
-                    .gap_0p5()
-                    .px_2()
-                    .py(px(3.))
-                    .rounded(crate::theme::radius::compact())
-                    .border_1()
-                    .border_color(if is_active { border } else { hairline })
+                    .gap_1()
+                    .px_2p5()
+                    .rounded_full()
                     .bg(if is_active {
-                        cx.theme().secondary
+                        pal.pill_active_bg
                     } else {
-                        gpui::transparent_black()
+                        rgba(0x00000000)
                     })
+                    .when(!is_active, |d| d.hover(move |s| s.bg(hover_bg)))
                     .child(
                         div()
                             .id(("nb-tab-pick", t.id as usize))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .cursor_pointer()
                             .text_size(px(11.))
                             .font_weight(if is_active {
@@ -964,7 +970,7 @@ impl AgentCockpitApp {
                         row.child(
                             div()
                                 .id(("nb-tab-close", t.id as usize))
-                                .pl_1()
+                                .flex_shrink_0()
                                 .cursor_pointer()
                                 .text_size(px(10.5))
                                 .text_color(muted)
@@ -987,29 +993,22 @@ impl AgentCockpitApp {
             })
             .collect();
 
-        let mut quick_chips: Vec<(String, String, bool)> = self
+        // Only surface detected localhost/static dev servers (zero static bookmark clutter).
+        let local_chips: Vec<(String, String)> = self
             .preview_targets
             .iter()
             .filter(|t| matches!(t.kind, PreviewKind::LocalServer | PreviewKind::StaticHtml))
-            .take(3)
-            .map(|t| (t.label.clone(), t.url.clone(), true))
+            .take(4)
+            .map(|t| (t.label.clone(), t.url.clone()))
             .collect();
-        for (label, url) in [
-            ("Google", "https://www.google.com"),
-            ("GitHub", "https://github.com"),
-            ("YouTube", "https://www.youtube.com"),
-            ("Canva", "https://www.canva.com"),
-        ] {
-            quick_chips.push((label.into(), url.into(), false));
-        }
 
-        let quick_buttons: Vec<gpui::AnyElement> = quick_chips
+        let local_buttons: Vec<gpui::AnyElement> = local_chips
             .into_iter()
             .enumerate()
-            .map(|(ix, (label, url, is_local))| {
+            .map(|(ix, (label, url))| {
                 Button::new(("nb-quick-chip", ix))
                     .xsmall()
-                    .map(|b| if is_local { b.outline() } else { b.ghost() })
+                    .ghost()
                     .label(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_url_in_native_browser(url.clone(), window, cx);
@@ -1024,31 +1023,36 @@ impl AgentCockpitApp {
             .flex_1()
             .min_h_0()
             .w_full()
-            .p_2()
+            .px_2p5()
+            .pt_1p5()
+            .pb_2p5()
             .gap_1p5()
+            // Single-row minimalist tab strip (never wraps onto two lines)
+            .when(!tab_pills.is_empty(), |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .h(px(26.))
+                        .items_center()
+                        .gap_1()
+                        .overflow_hidden()
+                        .children(tab_pills)
+                        .child(
+                            Button::new("nb-new-tab-btn")
+                                .xsmall()
+                                .ghost()
+                                .icon(LucideIconName::Plus)
+                                .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.native_browser
+                                        .queue_new_tab(DEFAULT_HOME_URL.to_owned());
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(
-                // Barra de pestañas del navegador interno + botón nueva pestaña (+)
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_1()
-                    .flex_wrap()
-                    .children(tab_pills)
-                    .child(
-                        Button::new("nb-new-tab-btn")
-                            .xsmall()
-                            .ghost()
-                            .icon(LucideIconName::Plus)
-                            .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.native_browser
-                                    .queue_new_tab(DEFAULT_HOME_URL.to_owned());
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                // Barra de navegación real (← → ↻ Omnibox Ir DevTools Externo)
+                // Minimalist Cockpit omnibox bar (← → ↻ pill URL bar · DevTools · External)
                 h_flex()
                     .w_full()
                     .items_center()
@@ -1087,16 +1091,12 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.browser_url_input).xsmall()),
-                    )
-                    .child(
-                        Button::new("nb-go-btn")
-                            .xsmall()
-                            .outline()
-                            .label(crate::i18n::t("Go", "Ir"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.browser_navigate_from_input(window, cx);
-                            })),
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(hairline)
+                            .px_1()
+                            .child(Input::new(&self.browser_url_input).xsmall().appearance(false)),
                     )
                     .child(
                         Button::new("nb-devtools-btn")
@@ -1114,8 +1114,8 @@ impl AgentCockpitApp {
                             .ghost()
                             .icon(LucideIconName::ExternalLink)
                             .tooltip(crate::i18n::t(
-                                "Open this URL in your external browser",
-                                "Abrir esta URL fuera en tu navegador externo",
+                                "Open in external browser",
+                                "Abrir en navegador externo",
                             ))
                             .on_click(cx.listener(move |_, _, _, _| {
                                 let _ = orchestrator_runtime::live_preview::detach_preview_url(
@@ -1124,15 +1124,16 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
-            .child(
-                // Accesos rápidos (servidores localhost detectados + favoritos web)
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_1()
-                    .flex_wrap()
-                    .children(quick_buttons),
-            )
+            .when(!local_buttons.is_empty(), |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_1()
+                        .overflow_hidden()
+                        .children(local_buttons),
+                )
+            })
             .child(
                 // Contenedor nativo del WebView embebido (WebView2 en Windows / WKWebView en macOS)
                 div()
@@ -1310,14 +1311,17 @@ impl AgentCockpitApp {
             })
             .collect();
 
+        let pal = crate::theme::current_palette();
         v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
-            .p_2p5()
-            .gap_2()
+            .px_2p5()
+            .pt_1p5()
+            .pb_2p5()
+            .gap_1p5()
             .child(
-                // Barra de navegación CDP (← → ↻ URL Ir Abrir Chrome)
+                // Minimalist Cockpit omnibox bar for Chromium CDP / Linux headless browser
                 h_flex()
                     .w_full()
                     .items_center()
@@ -1326,7 +1330,8 @@ impl AgentCockpitApp {
                         Button::new("cdp-back-btn")
                             .xsmall()
                             .ghost()
-                            .label("←")
+                            .icon(LucideIconName::ChevronLeft)
+                            .tooltip(crate::i18n::t("Back", "Atrás"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 if let Some(ref s) = this.cdp_session {
                                     s.send(CdpCommand::Back);
@@ -1337,7 +1342,8 @@ impl AgentCockpitApp {
                         Button::new("cdp-fwd-btn")
                             .xsmall()
                             .ghost()
-                            .label("→")
+                            .icon(LucideIconName::ChevronRight)
+                            .tooltip(crate::i18n::t("Forward", "Adelante"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 if let Some(ref s) = this.cdp_session {
                                     s.send(CdpCommand::Forward);
@@ -1348,7 +1354,8 @@ impl AgentCockpitApp {
                         Button::new("cdp-reload-btn")
                             .xsmall()
                             .ghost()
-                            .label("↻")
+                            .icon(LucideIconName::RefreshCw)
+                            .tooltip(crate::i18n::t("Reload page", "Recargar página"))
                             .on_click(cx.listener(|this, _, _, _| {
                                 if let Some(ref s) = this.cdp_session {
                                     s.send(CdpCommand::Reload);
@@ -1359,16 +1366,12 @@ impl AgentCockpitApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.browser_url_input).xsmall()),
-                    )
-                    .child(
-                        Button::new("cdp-go-btn")
-                            .xsmall()
-                            .outline()
-                            .label(crate::i18n::t("Go", "Ir"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.cdp_navigate_from_input(cx);
-                            })),
+                            .rounded_full()
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(hairline)
+                            .px_1()
+                            .child(Input::new(&self.browser_url_input).xsmall().appearance(false)),
                     ),
             )
             .child(

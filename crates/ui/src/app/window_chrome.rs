@@ -87,8 +87,8 @@ pub(in crate::app) fn linux_wm_buttons_on_left() -> bool {
     false
 }
 
-/// Returns `true` when window controls sit on the top-left (macOS traffic lights,
-/// macOS-themed Linux desktops with left close button, or `COCKPIT_MACOS_TITLEBAR=1`).
+/// Returns `true` when window controls sit on the top-left (macOS traffic lights unified
+/// across macOS, Windows, and Linux; opt out with `COCKPIT_MACOS_TITLEBAR=0`).
 pub(in crate::app) fn prefers_left_window_controls() -> bool {
     static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CACHED.get_or_init(|| {
@@ -101,18 +101,9 @@ pub(in crate::app) fn prefers_left_window_controls() -> bool {
                 return false;
             }
         }
-        if cfg!(target_os = "macos") {
-            return true;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            linux_wm_buttons_on_left()
-        }
         #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (parse_gtk_button_layout, parse_kwin_buttons_on_left, parse_xfwm_button_layout);
-            false
-        }
+        let _ = (parse_gtk_button_layout, parse_kwin_buttons_on_left, parse_xfwm_button_layout);
+        true
     })
 }
 

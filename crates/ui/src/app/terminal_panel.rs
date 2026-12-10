@@ -23,6 +23,44 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    /// Abre (o mantiene abierto) el panel derecho en la pestaña Terminal, opcionalmente
+    /// iniciando la shell interactiva en el directorio de un proceso activo seleccionado.
+    pub(in crate::app) fn focus_terminal_panel(
+        &mut self,
+        preferred_dir: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.subagent_view = None;
+        self.right_panel_changes_open = false;
+        self.right_panel_media_open = false;
+        self.right_panel_roblox_open = false;
+        self.right_panel_preview_open = false;
+        self.native_browser.hide_all();
+        self.right_panel_terminal_open = true;
+        self.right_panel_open = true;
+        if let Some(dir) = preferred_dir.filter(|p| p.is_dir()) {
+            let needs_respawn = self
+                .embedded_terminal
+                .as_ref()
+                .is_none_or(|t| !t.snapshot(5).running || t.working_dir() != dir.as_path());
+            if needs_respawn {
+                match orchestrator_runtime::embedded_terminal::EmbeddedTerminal::spawn(&dir) {
+                    Ok(term) => {
+                        self.embedded_terminal = Some(std::sync::Arc::new(term));
+                        self.terminal_notice = None;
+                    }
+                    Err(e) => {
+                        self.terminal_notice = Some(e);
+                    }
+                }
+            }
+        } else {
+            self.ensure_embedded_terminal_started();
+        }
+        self.start_terminal_poll(cx);
+        cx.notify();
+    }
+
     pub(in crate::app) fn start_terminal_poll(&mut self, cx: &mut Context<Self>) {
         if self.terminal_poll_task.is_some() {
             return;
@@ -31,7 +69,7 @@ impl AgentCockpitApp {
             let mut last_rev = 0u64;
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(100))
+                    .timer(std::time::Duration::from_millis(32))
                     .await;
                 let keep_going = weak_self
                     .update(cx, |this, cx| {
@@ -377,6 +415,83 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
+            .when(!self.active_processes.is_empty(), |col| {
+                let procs: Vec<_> = self.active_processes.iter().take(4).cloned().collect();
+                let err_col = gpui::rgb_to_hsla(pal.err);
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .px_3()
+                        .py_1p5()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(pal.hairline)
+                        .bg(pal.pill_bg)
+                        .children(procs.into_iter().enumerate().map(|(ix, p)| {
+                            let key = p.key.clone();
+                            let src = p.source.clone();
+                            let pid_lbl = p.pid.map(|id| format!("PID {id}")).unwrap_or_default();
+                            h_flex()
+                                .id(("term-active-proc-row", ix))
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .size(px(5.5))
+                                                .rounded_full()
+                                                .flex_shrink_0()
+                                                .bg(cx.theme().primary),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .font_family(crate::theme::MONO_FONT)
+                                                .text_size(px(10.5))
+                                                .text_color(fg)
+                                                .child(p.label),
+                                        )
+                                        .when(!pid_lbl.is_empty(), |r| {
+                                            r.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .font_family(crate::theme::MONO_FONT)
+                                                    .text_size(px(9.5))
+                                                    .text_color(muted)
+                                                    .child(pid_lbl),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    Button::new(("term-stop-proc", ix))
+                                        .xsmall()
+                                        .ghost()
+                                        .label(crate::i18n::t("Stop", "Detener"))
+                                        .text_color(err_col)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let src_c = src.clone();
+                                            let key_c = key.clone();
+                                            this.active_processes.retain(|x| x.key != key_c);
+                                            cx.background_executor()
+                                                .spawn(async move {
+                                                    let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c);
+                                                })
+                                                .detach();
+                                            cx.notify();
+                                        })),
+                                )
+                        })),
+                )
+            })
             .when(!snap.detected_urls.is_empty(), |col| {
                 col.child(
                     h_flex()
@@ -394,8 +509,8 @@ impl AgentCockpitApp {
                                 .xsmall()
                                 .outline()
                                 .label(format!("{} {url}", crate::i18n::t("Open", "Abrir")))
-                                .on_click(cx.listener(move |_, _, _, _| {
-                                    let _ = orchestrator_runtime::live_preview::detach_preview_url(&url_open);
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_url_in_native_browser(url_open.clone(), window, cx);
                                 }))
                         })),
                 )

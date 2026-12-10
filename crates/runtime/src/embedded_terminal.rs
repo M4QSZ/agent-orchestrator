@@ -255,24 +255,86 @@ fn kill_shell_descendants(shell_pid: u32) -> usize {
     killed
 }
 
-/// Sesión interactiva ligada a un directorio/worktree.
+/// Sesión interactiva PTY real ligada a un directorio/worktree (macOS, Linux y Windows ConPTY).
 pub struct EmbeddedTerminal {
     working_dir: PathBuf,
-    #[cfg(not(windows))]
     master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
     writer: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
     state: Arc<Mutex<SharedTermState>>,
     #[cfg(windows)]
-    child: Arc<Mutex<Option<std::process::Child>>>,
-    #[cfg(not(windows))]
-    child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
+    fallback_child: Arc<Mutex<Option<std::process::Child>>>,
+    pty_child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
     revision: Arc<AtomicU64>,
 }
 
 impl EmbeddedTerminal {
-    /// Arranca una shell interactiva persistente en `working_dir`.
+    /// Arranca una shell interactiva PTY real (Windows ConPTY con fallback seguro a PowerShell
+    /// con tuberías si ConPTY no está disponible en builds muy antiguos de Windows 10).
     #[cfg(windows)]
     pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+        // 1) Try native Windows ConPTY first for real interactive TTY, ANSI colors, Ctrl+C & resize.
+        let pty_sys = native_pty_system();
+        if let Ok(pair) = pty_sys.openpty(PtySize {
+            rows: 32,
+            cols: 110,
+            pixel_width: 0,
+            pixel_height: 0,
+        }) {
+            let shell = if std::process::Command::new("pwsh.exe")
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                "pwsh.exe"
+            } else {
+                "powershell.exe"
+            };
+            let mut cmd = CommandBuilder::new(shell);
+            cmd.arg("-NoLogo");
+            if working_dir.is_dir() {
+                cmd.cwd(working_dir);
+            }
+            cmd.env("TERM", "xterm-256color");
+            if let Ok(child) = pair.slave.spawn_command(cmd) {
+                drop(pair.slave);
+                if let (Ok(reader), Ok(writer)) =
+                    (pair.master.try_clone_reader(), pair.master.take_writer())
+                {
+                    let state = Arc::new(Mutex::new(SharedTermState {
+                        lines: VecDeque::with_capacity(256),
+                        partial: Vec::new(),
+                        detected_urls: Vec::new(),
+                        running: true,
+                        rows: 32,
+                        cols: 110,
+                    }));
+                    let revision = Arc::new(AtomicU64::new(1));
+                    if spawn_stream_reader(
+                        "cockpit-conpty-reader",
+                        reader,
+                        Arc::clone(&state),
+                        Arc::clone(&revision),
+                        true,
+                    )
+                    .is_ok()
+                    {
+                        return Ok(Self {
+                            working_dir: working_dir.to_path_buf(),
+                            master: Mutex::new(Some(pair.master)),
+                            writer: Arc::new(Mutex::new(Some(writer))),
+                            state,
+                            fallback_child: Arc::new(Mutex::new(None)),
+                            pty_child: Arc::new(Mutex::new(Some(child))),
+                            revision,
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2) Graceful fallback: piped persistent PowerShell (legacy Win10 / restricted sandbox).
         use std::os::windows::process::CommandExt as _;
         use std::process::{Command, Stdio};
 
@@ -336,9 +398,11 @@ impl EmbeddedTerminal {
 
         Ok(Self {
             working_dir: working_dir.to_path_buf(),
+            master: Mutex::new(None),
             writer: Arc::new(Mutex::new(Some(Box::new(stdin)))),
             state,
-            child: Arc::new(Mutex::new(Some(child))),
+            fallback_child: Arc::new(Mutex::new(Some(child))),
+            pty_child: Arc::new(Mutex::new(None)),
             revision,
         })
     }
@@ -402,7 +466,7 @@ impl EmbeddedTerminal {
             master: Mutex::new(Some(pair.master)),
             writer: Arc::new(Mutex::new(Some(writer))),
             state,
-            child: Arc::new(Mutex::new(Some(child))),
+            pty_child: Arc::new(Mutex::new(Some(child))),
             revision,
         })
     }
@@ -430,11 +494,16 @@ impl EmbeddedTerminal {
     pub fn send_command(&self, line: &str) -> Result<(), String> {
         #[cfg(windows)]
         {
-            if let Ok(mut st) = self.state.lock() {
-                push_plain_line(&mut st, format!("PS> {line}"));
+            let is_pty = self.master.lock().ok().is_some_and(|m| m.is_some());
+            if is_pty {
+                self.write_input(&format!("{line}\r"))
+            } else {
+                if let Ok(mut st) = self.state.lock() {
+                    push_plain_line(&mut st, format!("PS> {line}"));
+                }
+                self.revision.fetch_add(1, Ordering::Relaxed);
+                self.write_input(&format!("{line}\r\n"))
             }
-            self.revision.fetch_add(1, Ordering::Relaxed);
-            self.write_input(&format!("{line}\r\n"))
         }
         #[cfg(not(windows))]
         {
@@ -453,7 +522,6 @@ impl EmbeddedTerminal {
             st.rows = rows;
             st.cols = cols;
         }
-        #[cfg(not(windows))]
         if let Ok(master_guard) = self.master.lock()
             && let Some(ref master) = *master_guard
         {
@@ -469,8 +537,12 @@ impl EmbeddedTerminal {
     pub fn send_ctrl_c(&self) -> Result<(), String> {
         #[cfg(windows)]
         {
+            let is_pty = self.master.lock().ok().is_some_and(|m| m.is_some());
+            if is_pty {
+                return self.write_input("\x03");
+            }
             let pid_opt = self
-                .child
+                .fallback_child
                 .lock()
                 .ok()
                 .and_then(|g| g.as_ref().map(|c| c.id()));
@@ -536,15 +608,17 @@ impl EmbeddedTerminal {
         if let Ok(mut w) = self.writer.lock() {
             *w = None;
         }
-        if let Ok(mut c) = self.child.lock()
+        #[cfg(windows)]
+        if let Ok(mut c) = self.fallback_child.lock()
             && let Some(mut ch) = c.take()
         {
-            #[cfg(windows)]
             crate::resource_guard::kill_process_tree(&mut ch);
-            #[cfg(not(windows))]
+        }
+        if let Ok(mut c) = self.pty_child.lock()
+            && let Some(mut ch) = c.take()
+        {
             let _ = ch.kill();
         }
-        #[cfg(not(windows))]
         if let Ok(mut m) = self.master.lock() {
             *m = None;
         }

@@ -36,7 +36,6 @@ enum AnimKind {
 
 struct IsolatedAnimView {
     spec: Rc<Cell<AnimKind>>,
-    tick_scheduled: bool,
 }
 
 impl Render for IsolatedAnimView {
@@ -47,23 +46,9 @@ impl Render for IsolatedAnimView {
         let elapsed_secs = if paused {
             0.0
         } else {
-            // Cap micro-animations to ~12 FPS (84ms) and pause completely when unfocused/tray
-            // so macOS CAMetalLayer + Liquid Glass don't burn battery compositing full windows.
-            if !self.tick_scheduled {
-                self.tick_scheduled = true;
-                cx.spawn(async move |weak, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(84))
-                        .await;
-                    let _ = weak.update(cx, |this, cx| {
-                        this.tick_scheduled = false;
-                        if !crate::tray::is_hidden_in_tray() {
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-            }
+            // Uncapped native display refresh rate (60/120/144/240Hz) on macOS, Windows & Linux;
+            // still pauses cleanly when window is unfocused, hidden in tray, or Reduce Motion is on.
+            window.request_animation_frame();
             anim_epoch().elapsed().as_secs_f64()
         };
 
@@ -232,7 +217,6 @@ impl Element for IsolatedAnimElement {
                     let shared_for_view = shared.clone();
                     let entity = cx.new(|_| IsolatedAnimView {
                         spec: shared_for_view,
-                        tick_scheduled: false,
                     });
                     IsolatedAnimSlot {
                         entity,

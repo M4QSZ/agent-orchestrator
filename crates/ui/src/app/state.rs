@@ -404,10 +404,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _keystroke_sub: gpui::Subscription,
     pub(in crate::app) _model_search_sub: gpui::Subscription,
     pub(in crate::app) renaming_thread: Option<(ThreadId, usize)>,
-    #[allow(dead_code)]
     pub(in crate::app) hovered_sidebar_row: Option<usize>,
-    #[allow(dead_code)]
     pub(in crate::app) hovered_folder_ix: Option<usize>,
+    pub(in crate::app) hovered_section_ix: Option<usize>,
     pub(in crate::app) hovered_user_turn: Option<usize>,
     pub(in crate::app) hovered_queue_item: Option<usize>,
     pub(in crate::app) timeline_hovered: bool,

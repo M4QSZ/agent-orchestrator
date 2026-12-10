@@ -89,7 +89,22 @@ pub(crate) fn apply_window_liquid_glass(
         sync_macos_window_appearance(window, is_dark);
         window.set_background_appearance(WindowBackgroundAppearance::Blurred);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        window.set_background_appearance(if glass {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        crate::windows_shell::apply_windows_liquid_glass(
+            glass,
+            glass_opacity_pct,
+            is_dark,
+            bg_hex,
+            window.is_window_active(),
+        );
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = (glass_opacity_pct, is_dark, bg_hex);
         window.set_background_appearance(if glass {
@@ -139,7 +154,12 @@ pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
         }
         update_macos_glass_active(window, is_active);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window;
+        crate::windows_shell::sync_windows_liquid_glass_active(is_active);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = (window, is_active);
     }

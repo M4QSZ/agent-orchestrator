@@ -113,9 +113,6 @@ impl AgentCockpitApp {
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
-            .when(!is_overlay && pal.glass && !pal.high_contrast && !native_glass, |card| {
-                card.shadow(floating_card_shadow(is_dark, false))
-            })
             .overflow_hidden()
             .child(
                 // Top utility row inside the floating card: in windowed macOS, traffic lights
@@ -162,43 +159,41 @@ impl AgentCockpitApp {
                             .h_full()
                             .min_w_0()
                             .window_control_area(gpui::WindowControlArea::Drag)
-                            .when(!cfg!(target_os = "windows"), |h| {
-                                h.on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
-                                        if ev.click_count >= 2 {
-                                            this.titlebar_drag_armed = false;
-                                            if cfg!(target_os = "macos") {
-                                                window.titlebar_double_click();
-                                            } else {
-                                                window.zoom_window();
-                                            }
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
+                                    if ev.click_count >= 2 {
+                                        this.titlebar_drag_armed = false;
+                                        if cfg!(target_os = "macos") {
+                                            window.titlebar_double_click();
                                         } else {
-                                            this.titlebar_drag_armed = true;
+                                            window.zoom_window();
                                         }
-                                    }),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, _| {
-                                        this.titlebar_drag_armed = false;
-                                    }),
-                                )
-                                .on_mouse_up_out(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, _| {
-                                        this.titlebar_drag_armed = false;
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, _| {
-                                    if this.titlebar_drag_armed {
-                                        this.titlebar_drag_armed = false;
-                                        if ev.pressed_button == Some(MouseButton::Left) {
-                                            window.start_window_move();
-                                        }
+                                    } else {
+                                        this.titlebar_drag_armed = true;
                                     }
-                                }))
-                            }),
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.titlebar_drag_armed = false;
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.titlebar_drag_armed = false;
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, _| {
+                                if this.titlebar_drag_armed {
+                                    this.titlebar_drag_armed = false;
+                                    if ev.pressed_button == Some(MouseButton::Left) {
+                                        window.start_window_move();
+                                    }
+                                }
+                            })),
                     )
                     .child(
                         h_flex()
@@ -326,6 +321,7 @@ impl AgentCockpitApp {
                             .is_some_and(|t| t.is_assistant_bot);
                         let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
                         h_flex()
+                            .w_full()
                             .px_2p5()
                             .pb_2()
                             .items_center()
@@ -334,17 +330,20 @@ impl AgentCockpitApp {
                                     .id("sidebar-personal-bot-btn")
                                     .group(bot_grp.clone())
                                     .relative()
+                                    .w_full()
                                     .flex_1()
-                                    .h(px(36.))
+                                    .h(px(34.))
                                     .pl_3()
                                     .pr_2()
                                     .rounded_full()
+                                    .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
+                                    .border_1()
+                                    .border_color(pal.hairline)
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .when(bot_active, |d| d.bg(pal.row_active))
-                                    .when(!bot_active, |d| d.hover(move |s| s.bg(row_hover_bg)))
+                                    .when(!bot_active, |d| d.hover(move |s| s.bg(new_chat_pill_hover)))
                                     .tooltip({
                                         let tip = if bot_tagline.is_empty() {
                                             format!(
@@ -434,14 +433,16 @@ impl AgentCockpitApp {
                             )
                     })
                     .child(
-                        // Gemini-style pill "New chat" CTA button
+                        // Gemini-style pill "New chat" CTA button (exact same width as Personal Assistant pill)
                         h_flex()
+                            .w_full()
                             .px_2p5()
-                            .pb_2()
+                            .pb_1p5()
                             .items_center()
                             .child(
                                 h_flex()
                                     .id("new-chat-btn")
+                                    .w_full()
                                     .flex_1()
                                     .h(px(34.))
                                     .px_3()
@@ -478,6 +479,71 @@ impl AgentCockpitApp {
                                     }),
                             ),
                     )
+                    .child({
+                        // To-Do row placed directly below New chat pill on the unified 22px grid.
+                        let fg_now = cx.theme().foreground;
+                        let count_col = gpui::Hsla { alpha: 0.65, ..muted };
+                        h_flex()
+                            .w_full()
+                            .px_2p5()
+                            .pb_1p5()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .id("sidebar-todo-list-row")
+                                    .w_full()
+                                    .flex_1()
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover_bg))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.todo_link_picker_for = None;
+                                        this.active_modal = Some(ActiveModal::TodoList);
+                                        this.todo_title_input.update(cx, |s, cx| {
+                                            s.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                Icon::empty()
+                                                    .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                    .size(px(13.5))
+                                                    .flex_shrink_0()
+                                                    .text_color(gpui::Hsla { alpha: 0.85, ..muted }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(fg_now)
+                                                    .child(crate::i18n::tr(lang, "To-Do", "Tareas")),
+                                            ),
+                                    )
+                                    .when(todo_pending_count > 0, |row| {
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(10.))
+                                                .text_color(count_col)
+                                                .child(format!("{todo_pending_count}")),
+                                        )
+                                    }),
+                            )
+                    })
                     .child({
                         let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
                         let has_pinned = !pinned_threads.is_empty();
@@ -964,61 +1030,6 @@ impl AgentCockpitApp {
                                                     )
                                                 }),
                                         )
-                                    })
-                                    // Section 3.5: To-Do List (tasks linked to projects & chats)
-                                    .child({
-                                        let row_fg = gpui::Hsla { alpha: 0.86, ..fg_col };
-                                        let count_col = gpui::Hsla { alpha: 0.62, ..muted };
-                                        h_flex()
-                                            .id("sidebar-todo-list-row")
-                                            .h(px(28.))
-                                            .px_3()
-                                            .rounded_full()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(row_hover_bg))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.todo_link_picker_for = None;
-                                                this.active_modal = Some(ActiveModal::TodoList);
-                                                this.todo_title_input.update(cx, |s, cx| {
-                                                    s.focus(window, cx);
-                                                });
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                h_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .child(
-                                                        Icon::empty()
-                                                            .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                                            .size(px(13.))
-                                                            .flex_shrink_0()
-                                                            .text_color(gpui::Hsla { alpha: 0.80, ..muted }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_size(px(12.))
-                                                            .text_color(row_fg)
-                                                            .child(crate::i18n::tr(lang, "To-Do", "Tareas")),
-                                                    ),
-                                            )
-                                            .when(todo_pending_count > 0, |row| {
-                                                row.child(
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .text_size(px(10.))
-                                                        .text_color(count_col)
-                                                        .child(format!("{todo_pending_count}")),
-                                                )
-                                            })
                                     })
                                     // Section 4: Más / More (Archivados + Favoritos + Papelera)
                                     .child({

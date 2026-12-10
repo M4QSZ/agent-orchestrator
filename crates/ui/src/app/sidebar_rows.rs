@@ -226,7 +226,7 @@ impl AgentCockpitApp {
         let has_status_dot = !is_running && attention.is_some();
 
         let lang = self.ui_language;
-        let is_glass = pal.glass && !pal.high_contrast;
+        let _is_glass = pal.glass && !pal.high_contrast;
         let action_hover_bg = pal.row_active;
         let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
@@ -234,6 +234,7 @@ impl AgentCockpitApp {
         let row_h = if nested_in_folder { px(27.) } else { px(28.) };
         let text_px = if nested_in_folder { px(11.5) } else { px(12.) };
         let row_grp: gpui::SharedString = format!("sb-row-{row_id_key}").into();
+        let is_hovered = self.hovered_sidebar_row == Some(row_id_key);
 
         div()
             .id(("thread-row", row_id_key))
@@ -242,11 +243,25 @@ impl AgentCockpitApp {
             .h(row_h)
             .flex()
             .items_center()
-            .px_3()
+            .pl_3()
+            .pr(if is_hovered && !is_renaming { px(6.) } else { px(12.) })
             .rounded_full()
             .cursor_pointer()
             .when(selected, |d| d.bg(row_active_bg))
             .when(!selected, |d| d.hover(move |s| s.bg(row_hover_bg)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let next = if *hovered {
+                    Some(row_id_key)
+                } else if this.hovered_sidebar_row == Some(row_id_key) {
+                    None
+                } else {
+                    return;
+                };
+                if this.hovered_sidebar_row != next {
+                    this.hovered_sidebar_row = next;
+                    cx.notify();
+                }
+            }))
             .tooltip({
                 let img_tip = if img_count > 0 {
                     format!(" · {img_count} img")
@@ -328,22 +343,20 @@ impl AgentCockpitApp {
                                     .child(clean_title)
                                     .into_any_element()
                             })
-                            .when(has_status_dot && !is_renaming, |row| {
+                            .when(has_status_dot && !is_renaming && !is_hovered, |row| {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
                                         .size(px(5.5))
                                         .rounded_full()
-                                        .bg(ready_dot_col)
-                                        .group_hover(row_grp.clone(), |s| s.opacity(0.0)),
+                                        .bg(ready_dot_col),
                                 )
                             })
-                            .when(is_running && !is_renaming, |row| {
+                            .when(is_running && !is_renaming && !is_hovered, |row| {
                                 let bar_col = gpui::rgb_to_hsla(pal.primary);
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .group_hover(row_grp.clone(), |s| s.opacity(0.0))
                                         .child(crate::usage_ring::sidebar_eq_bars(
                                             ("sb-eq", row_id_key),
                                             bar_col,
@@ -395,22 +408,15 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    .when(!is_renaming, |row| {
-                        // Zero-rerender hover actions via GPUI group_hover (no `cx.notify()` on mouse sweep).
+                    .when(!is_renaming && is_hovered, |row| {
+                        // In-flow hover actions so long chat titles cleanly truncate with `...`
+                        // instead of sitting behind floating buttons.
+                        let _ = (actions_mask_bg, row_grp);
                         row.child(
                             h_flex()
-                                .absolute()
-                                .right(px(6.))
-                                .top_0()
-                                .bottom_0()
-                                .pl_1p5()
-                                .pr(px(1.))
-                                .rounded_full()
-                                .when(!is_glass, |el| el.bg(actions_mask_bg))
+                                .flex_shrink_0()
                                 .items_center()
                                 .gap(px(2.))
-                                .opacity(0.0)
-                                .group_hover(row_grp, |s| s.opacity(1.0))
                                 .child(
                                     div()
                                         .id(("rename-thread-btn", row_id_key))

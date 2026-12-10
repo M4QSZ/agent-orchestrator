@@ -121,7 +121,6 @@ impl Render for TimelineAudioBarsView {
                                 ("chat-timeline-pulse", bar.slot_key),
                                 Animation::new(Duration::from_millis(1600))
                                     .repeat_synced()
-                                    .with_max_fps(3.)
                                     .with_easing(gpui::pulsating_between(0.48, 1.0)),
                                 |el, op| el.opacity(op),
                             )

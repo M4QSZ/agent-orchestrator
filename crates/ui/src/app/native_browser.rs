@@ -525,13 +525,18 @@ mod imp {
                 .with_clipboard(true)
                 .with_autoplay(true)
                 .with_incognito(false);
-            // On macOS, WKWebView's default embedded User-Agent is rejected by Google OAuth
-            // ("This browser or app may not be secure"). Presenting standard macOS Safari UA
-            // lets Google, Canva, GitHub, and Notion sign-in flows work cleanly inside the panel.
+            // Present standard modern browser User-Agent so Google OAuth, Canva, GitHub,
+            // and Notion sign-in flows work cleanly inside the embedded WebView on macOS & Windows.
             #[cfg(target_os = "macos")]
             {
                 builder = builder.with_user_agent(
                     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                );
+            }
+            #[cfg(target_os = "windows")]
+            {
+                builder = builder.with_user_agent(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
                 );
             }
             let webview = builder

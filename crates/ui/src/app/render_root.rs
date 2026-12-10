@@ -206,10 +206,10 @@ impl Render for AgentCockpitApp {
                 crate::macos_glass::sync_window_glass_active(window, is_window_active);
             }
         }
-        let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+        let _is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
-        let draw_custom_traffic_lights = cfg!(target_os = "linux")
-            && is_csd
+        // Unified macOS-style traffic lights on Windows & Linux so visual chrome matches macOS 1:1.
+        let draw_custom_traffic_lights = !cfg!(target_os = "macos")
             && !is_fullscreen
             && prefers_left_window_controls();
         let left_traffic_inset = has_native_macos_lights || draw_custom_traffic_lights;
@@ -235,8 +235,11 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
-        let native_glass_active = native_glass && is_window_active;
         let chat_translucent = glass_panels_floating && !is_fullscreen && is_window_active;
+        // On Windows & Linux in Liquid Glass mode, keep `body` transparent and paint solid `bg_opaque`
+        // across the chat column + outer 8px panel margins (matching macOS Tahoe's cutout mask):
+        // zero transparent outer rim, and live Acrylic/Blur shines exclusively through left & right panels.
+        let fallback_glass_cutout = chat_translucent && !native_glass;
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
@@ -369,9 +372,9 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // Both native macOS Tahoe glass (`bg_view` behind GPUI) and fallback blur (`body.bg(...)`)
-            // already paint the single unified window backdrop, so `chat_pane` stays transparent
-            // (zero double alpha compositing and zero two-tone seam).
+            // On Windows/Linux Liquid Glass, paint solid `bg_opaque` over the chat pane so it
+            // matches macOS Tahoe's opaque cutout center while side panels stay translucent glass.
+            .when(fallback_glass_cutout, |p| p.bg(bg_opaque))
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
@@ -477,9 +480,7 @@ impl Render for AgentCockpitApp {
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
-                        // Match top & bottom background scrim behind the floating right panel card
-                        // on fallback blur (native macOS Tahoe glass paints masked gutter scrims in `bg_view`).
-                        .when((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast), |col| {
+                        .when(pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -509,8 +510,7 @@ impl Render for AgentCockpitApp {
                             )
                         })
                         .when(
-                            has_chat_bottom_fade
-                                && ((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast)),
+                            has_chat_bottom_fade && pal.glass && pal.high_contrast,
                             |col| {
                                 col.child(
                                     div()
@@ -528,7 +528,15 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx)),
+                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx))
+                                // Solid outer margin frame around floating right panel in Win/Linux glass
+                                // so no transparent outer rim appears around the window edges.
+                                .when(fallback_glass_cutout, |wrap| {
+                                    wrap.child(div().absolute().top_0().left_0().right_0().h(px(right_panel_top_pad)).bg(bg_opaque))
+                                        .child(div().absolute().bottom_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
+                                        .child(div().absolute().top_0().bottom_0().right_0().w(px(8.)).bg(bg_opaque))
+                                        .child(div().absolute().top_0().bottom_0().left_0().w(px(4.)).bg(bg_opaque))
+                                }),
                         ),
                 )
             });
@@ -696,9 +704,7 @@ impl Render for AgentCockpitApp {
                         .h_full()
                         .min_h_0()
                         .overflow_hidden()
-                        // Match top & bottom background scrim behind the floating left sidebar card
-                        // on fallback blur (native macOS Tahoe glass paints masked gutter scrims in `bg_view`).
-                        .when((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast), |col| {
+                        .when(pal.glass && pal.high_contrast, |col| {
                             col.child(
                                 div()
                                     .absolute()
@@ -728,8 +734,7 @@ impl Render for AgentCockpitApp {
                             )
                         })
                         .when(
-                            has_chat_bottom_fade
-                                && ((chat_translucent && !native_glass_active) || (pal.glass && pal.high_contrast)),
+                            has_chat_bottom_fade && pal.glass && pal.high_contrast,
                             |col| {
                                 col.child(
                                     div()
@@ -751,7 +756,15 @@ impl Render for AgentCockpitApp {
                                 .pb(px(8.))
                                 .pl(px(8.))
                                 .pr(px(4.))
-                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx))
+                                // Solid outer margin frame around floating sidebar in Win/Linux glass
+                                // so no transparent outer rim appears around the window edges.
+                                .when(fallback_glass_cutout, |wrap| {
+                                    wrap.child(div().absolute().top_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
+                                        .child(div().absolute().bottom_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
+                                        .child(div().absolute().top_0().bottom_0().left_0().w(px(8.)).bg(bg_opaque))
+                                        .child(div().absolute().top_0().bottom_0().right_0().w(px(4.)).bg(bg_opaque))
+                                }),
                         ),
                 )
             });
@@ -781,8 +794,8 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(!native_glass, |d| {
-                d.bg(if chat_translucent { bg_solid } else { bg_opaque })
+            .when(!native_glass && !fallback_glass_cutout, |d| {
+                d.bg(bg_opaque)
             })
             .child(
                 h_flex()

@@ -67,8 +67,7 @@ impl AgentCockpitApp {
                 .with_animation(
                     "lv-dock-dots",
                     Animation::new(Duration::from_millis(1200))
-                        .repeat_synced()
-                        .with_max_fps(16.),
+                        .repeat_synced(),
                     move |row, delta| {
                         row.children([0usize, 1, 2].into_iter().map(move |ix| {
                             let phase = (delta - ix as f32 * 0.22) * std::f32::consts::TAU;

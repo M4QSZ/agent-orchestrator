@@ -50,6 +50,7 @@ impl AgentCockpitApp {
                     };
                     let proc_key = proc_item.key.clone();
                     let proc_source = proc_item.source.clone();
+                    let proc_cwd = proc_item.cwd.clone();
                     let tip_text = {
                         let mut parts = vec![proc_item.command.clone()];
                         if let Some(pid) = proc_item.pid {
@@ -58,6 +59,13 @@ impl AgentCockpitApp {
                         if let Some(cwd) = &proc_item.cwd {
                             parts.push(cwd.to_string_lossy().to_string());
                         }
+                        parts.push(
+                            crate::i18n::t(
+                                "Click to open Terminal panel on the right",
+                                "Clic para abrir la Terminal en el panel derecho",
+                            )
+                            .to_string(),
+                        );
                         parts.join("\n")
                     };
                     h_flex()
@@ -71,11 +79,19 @@ impl AgentCockpitApp {
                                 .id(("active-proc-info", ix))
                                 .flex_1()
                                 .min_w_0()
+                                .px_1()
+                                .py(px(2.))
+                                .rounded(crate::theme::radius::compact())
                                 .gap_1p5()
                                 .items_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(stop_hover_bg))
                                 .tooltip(move |window, cx| {
                                     make_wrapped_tooltip(tip_text.clone().into(), window, cx)
                                 })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.focus_terminal_panel(proc_cwd.clone(), cx);
+                                }))
                                 .child(
                                     Icon::new(LucideIconName::SquareTerminal)
                                         .size(px(12.))

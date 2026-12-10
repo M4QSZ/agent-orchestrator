@@ -648,9 +648,6 @@ impl AgentCockpitApp {
                     .when(!native_glass, |card| {
                         card.border_1().border_color(card_border)
                     })
-                    .when(theme_pal.glass && !theme_pal.high_contrast && !native_glass, |card| {
-                        card.shadow(floating_card_shadow(cx.theme().is_dark(), false))
-                    })
                     .overflow_hidden()
                     .child(inner_el),
             )

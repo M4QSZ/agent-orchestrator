@@ -109,9 +109,168 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
             (&mut found as *mut FoundWindows) as isize,
         );
     }
-    if found.visible != 0 {
+    let hwnd = if found.visible != 0 {
         found.visible
     } else {
         found.any
+    };
+    if hwnd != 0 {
+        CACHED_MAIN_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+    }
+    hwnd
+}
+
+static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static LAST_WIN_GLASS_CFG: std::sync::Mutex<Option<(bool, u8, bool, u32, bool)>> =
+    std::sync::Mutex::new(None);
+
+fn current_main_hwnd() -> isize {
+    let cached = CACHED_MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    apply_windows_taskbar_icon()
+}
+
+/// Applies native Windows 10 & Windows 11 Liquid Glass (DWM Acrylic / Rounded Corners /
+/// Dark-mode frame / borderless color match) so Cockpit's floating side panels match macOS Tahoe.
+pub(crate) fn apply_windows_liquid_glass(
+    glass: bool,
+    glass_opacity_pct: u8,
+    is_dark: bool,
+    bg_hex: u32,
+    is_active: bool,
+) {
+    if let Ok(mut guard) = LAST_WIN_GLASS_CFG.lock() {
+        *guard = Some((glass, glass_opacity_pct, is_dark, bg_hex, is_active));
+    }
+    let hwnd = current_main_hwnd();
+    if hwnd == 0 {
+        return;
+    }
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut std::ffi::c_void,
+        cb_data: usize,
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+        fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> *const std::ffi::c_void;
+    }
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMSBT_NONE: u32 = 1;
+    const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Acrylic glass on Windows 11
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_DISABLED: u32 = 0;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+    let dark_val: u32 = u32::from(is_dark);
+    let corner_round: u32 = DWMWCP_ROUND;
+    // Match DWM outer 1px border seamlessly to the window background color (BGR format)
+    // so Windows 11 never shows a harsh light rim or transparent gap around the window.
+    let r = (bg_hex >> 16) & 0xff;
+    let g = (bg_hex >> 8) & 0xff;
+    let b = bg_hex & 0xff;
+    let border_bgr: u32 = (b << 16) | (g << 8) | r;
+    let eff_glass = glass && is_active;
+    let backdrop: u32 = if eff_glass {
+        DWMSBT_TRANSIENTWINDOW
+    } else {
+        DWMSBT_NONE
+    };
+
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark_val as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_round as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border_bgr as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&backdrop as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        // Windows 10 + Windows 11 Acrylic blur behind via SetWindowCompositionAttribute.
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let h_user32 = GetModuleHandleW(user32.as_ptr());
+        if h_user32 != 0 {
+            let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if !proc.is_null() {
+                type SetWcaFn =
+                    unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+                let set_wca: SetWcaFn = std::mem::transmute(proc);
+                let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
+                // Subtle translucent tint alpha (0x24..=0x78) so wallpaper refraction matches macOS.
+                let alpha = (36.0 + 84.0 * t).round().clamp(1.0, 220.0) as u32;
+                let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
+                let mut policy = AccentPolicy {
+                    accent_state: if eff_glass {
+                        ACCENT_ENABLE_ACRYLICBLURBEHIND
+                    } else {
+                        ACCENT_DISABLED
+                    },
+                    accent_flags: 2,
+                    gradient_color: if eff_glass { abgr } else { 0 },
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: WCA_ACCENT_POLICY,
+                    pv_data: (&mut policy as *mut AccentPolicy).cast(),
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd, &mut data);
+            }
+        }
+    }
+}
+
+pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
+    if let Ok(guard) = LAST_WIN_GLASS_CFG.lock()
+        && let Some((glass, pct, is_dark, bg_hex, _)) = *guard
+    {
+        drop(guard);
+        apply_windows_liquid_glass(glass, pct, is_dark, bg_hex, is_active);
     }
 }

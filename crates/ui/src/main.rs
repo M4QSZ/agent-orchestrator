@@ -279,6 +279,7 @@ fn main() {
             {
                 let hwnd = windows_shell::apply_windows_taskbar_icon();
                 tray::init_tray(hwnd);
+                windows_shell::sync_windows_liquid_glass_active(true);
                 cx.spawn(async move |cx| {
                     for delay_ms in [250u64, 900u64] {
                         cx.background_executor()
@@ -287,6 +288,7 @@ fn main() {
                         let _ = cx.update(|_| {
                             let hwnd = windows_shell::apply_windows_taskbar_icon();
                             tray::init_tray(hwnd);
+                            windows_shell::sync_windows_liquid_glass_active(true);
                         });
                     }
                 })

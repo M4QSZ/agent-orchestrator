@@ -489,7 +489,20 @@ impl AgentCockpitApp {
                         this.assign_project_to_section(&dragged.path, Some(&sec_id_drop), cx);
                     }))
                     .when(!is_renaming, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
+                        d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            let next = if *hovered {
+                                Some(s_ix)
+                            } else if this.hovered_section_ix == Some(s_ix) {
+                                None
+                            } else {
+                                return;
+                            };
+                            if this.hovered_section_ix != next {
+                                this.hovered_section_ix = next;
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle_section_collapsed(&sec_id_toggle, cx);
                         }))
                     })
@@ -527,13 +540,12 @@ impl AgentCockpitApp {
                                     .child(sec_name)
                                     .into_any_element()
                             })
-                            .when(!is_renaming, |row| {
+                            .when(!is_renaming && self.hovered_section_ix != Some(s_ix), |row| {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
                                         .text_size(px(9.5))
                                         .text_color(gpui::Hsla { alpha: 0.55, ..muted })
-                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .child(format!("{proj_count}")),
                                 )
                             }),
@@ -566,20 +578,13 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    .when(!is_renaming, |row| {
+                    .when(!is_renaming && self.hovered_section_ix == Some(s_ix), |row| {
+                        let _ = (is_glass, actions_mask_bg, grp_name);
                         row.child(
                             h_flex()
-                                .absolute()
-                                .right(px(6.))
-                                .top_0()
-                                .bottom_0()
-                                .pl_1()
-                                .rounded_full()
-                                .when(!is_glass, |el| el.bg(actions_mask_bg))
+                                .flex_shrink_0()
                                 .items_center()
                                 .gap(px(1.))
-                                .opacity(0.0)
-                                .group_hover(grp_name, |s| s.opacity(1.0))
                                 .when(s_ix > 0, |acts| {
                                     acts.child(
                                         Button::new(("sec-move-up", s_ix))
@@ -774,6 +779,7 @@ impl AgentCockpitApp {
         let eq_bar_col = pal.primary;
         let err_dot_col = pal.err;
         let grp_name: gpui::SharedString = format!("sb-folder-{f_ix}").into();
+        let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
         v_flex()
             .gap(px(1.5))
@@ -783,12 +789,26 @@ impl AgentCockpitApp {
                     .group(grp_name.clone())
                     .relative()
                     .h(px(29.))
-                    .px_3()
+                    .pl_3()
+                    .pr(if is_folder_hovered { px(6.) } else { px(12.) })
                     .rounded_full()
                     .items_center()
                     .justify_between()
                     .gap_1p5()
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(f_ix)
+                        } else if this.hovered_folder_ix == Some(f_ix) {
+                            None
+                        } else {
+                            return;
+                        };
+                        if this.hovered_folder_ix != next {
+                            this.hovered_folder_ix = next;
+                            cx.notify();
+                        }
+                    }))
                     .tooltip(move |w, cx| {
                         let hint = crate::i18n::tr(
                             lang,
@@ -892,28 +912,26 @@ impl AgentCockpitApp {
                                     .truncate()
                                     .child(folder_name),
                             )
-                            .when(!is_expanded && any_running, |r| {
+                            .when(!is_expanded && any_running && !is_folder_hovered, |r| {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
-                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .child(crate::usage_ring::sidebar_eq_bars(
                                             ("sb-folder-eq", f_ix),
                                             gpui::rgb_to_hsla(eq_bar_col),
                                         )),
                                 )
                             })
-                            .when(!is_expanded && any_error, |r| {
+                            .when(!is_expanded && any_error && !is_folder_hovered, |r| {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
                                         .size(px(5.))
                                         .rounded_full()
-                                        .bg(err_dot_col)
-                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0)),
+                                        .bg(err_dot_col),
                                 )
                             })
-                            .when(!is_expanded && unread_ready > 0, |r| {
+                            .when(!is_expanded && unread_ready > 0 && !is_folder_hovered, |r| {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
@@ -924,25 +942,19 @@ impl AgentCockpitApp {
                                         .text_size(px(9.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(unread_pill_fg)
-                                        .group_hover(grp_name.clone(), |s| s.opacity(0.0))
                                         .child(unread_ready.to_string()),
                                 )
                             }),
                     )
-                    // Pure CSS-style group_hover actions: zero `cx.notify()` on sidebar hover.
-                    .child(
-                        h_flex()
-                            .absolute()
-                            .right(px(6.))
-                            .top_0()
-                            .bottom_0()
-                            .pl_1()
-                            .rounded_full()
-                            .when(!is_glass, |el| el.bg(actions_mask_bg))
-                            .items_center()
-                            .gap_0p5()
-                            .opacity(0.0)
-                            .group_hover(grp_name, |s| s.opacity(1.0))
+                    // In-flow hover actions so long project names cleanly truncate with `...`
+                    // instead of rendering behind the hover buttons.
+                    .when(is_folder_hovered, |row| {
+                        let _ = (is_glass, actions_mask_bg, grp_name);
+                        row.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_0p5()
                             .when(pos_in_group > 0, |r| {
                                 r.child(
                                     Button::new(("folder-move-up", f_ix))
@@ -1016,7 +1028,8 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             }),
-                    ),
+                        )
+                    }),
             )
             // Hijos de la carpeta indentados limpiamente sin línea vertical.
             .when(is_expanded && count > 0, |grp| {
