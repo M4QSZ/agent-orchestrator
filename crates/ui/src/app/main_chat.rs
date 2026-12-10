@@ -258,9 +258,9 @@ impl AgentCockpitApp {
         };
 
         let (rail_width, gutter) = if chat_area_width < 520. {
-            (28., 12.)
+            (30., 12.)
         } else {
-            (36., 16.)
+            (40., 16.)
         };
 
         h_flex()

@@ -224,6 +224,7 @@ fn main() {
                 let app_for_close = app_entity.clone();
                 window.on_window_should_close(cx, move |window, cx| {
                     app_for_close.read(cx).save_workspace_on_close(cx);
+                    orchestrator_runtime::system_audio::stop();
                     macos_glass::cleanup_window_glass(window);
                     #[cfg(target_os = "windows")]
                     {

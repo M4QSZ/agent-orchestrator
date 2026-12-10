@@ -242,6 +242,7 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
             <key>NSAppSleepDisabled</key><true/>
             <key>NSMicrophoneUsageDescription</key><string>Cockpit uses the microphone for voice notes and Live Voice sessions.</string>
+            <key>NSAudioCaptureUsageDescription</key><string>Cockpit reads system audio levels to animate the chat timeline equalizer.</string>
             <key>NSLocalNetworkUsageDescription</key><string>Cockpit discovers paired devices and syncs chats over your local Wi-Fi network (TCP 47823 / UDP 47824).</string>
           </dict>
           </plist>

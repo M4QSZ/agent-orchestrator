@@ -80,6 +80,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Cockpit usa el micrófono para grabar notas de voz y transcribir instrucciones.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Cockpit analiza el nivel de audio del equipo para animar la línea de tiempo del chat.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Cockpit descubre equipos y sincroniza chats en tu red local Wi-Fi (TCP 47823 / UDP 47824).</string>
 </dict>

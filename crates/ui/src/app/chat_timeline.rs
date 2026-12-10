@@ -226,6 +226,16 @@ impl AgentCockpitApp {
             )
         };
 
+        let (audio_bands, _audio_energy, audio_active) = if self.game_mode {
+            (
+                [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
+                0.0_f32,
+                false,
+            )
+        } else {
+            orchestrator_runtime::system_audio::snapshot()
+        };
+
         let tick_inset = 6.0_f32;
         let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
         let capsule_bg = if self.timeline_hovered {
@@ -234,19 +244,19 @@ impl AgentCockpitApp {
             rgba(0x00000000)
         };
         let capsule_border = if self.timeline_hovered {
-            pal.hairline
+            pal.glass_border()
         } else {
             rgba(0x00000000)
         };
         v_flex()
             .id("chat-timeline-rail")
             .absolute()
-            .right(px(6.))
+            .left(px(6.))
             .top(px(54.))
             .bottom(px(148.))
             .w(px(rail_width))
             .min_h_0()
-            .items_end()
+            .items_start()
             .justify_center()
             .child(
                 v_flex()
@@ -257,7 +267,7 @@ impl AgentCockpitApp {
                     .bg(capsule_bg)
                     .border_1()
                     .border_color(capsule_border)
-                    .items_end()
+                    .items_start()
                     .justify_center()
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         let changed = this.timeline_hovered != *hovered
@@ -296,13 +306,26 @@ impl AgentCockpitApp {
                             7.5
                         };
                         let base_tick_h: f32 = if is_act || is_slot_running { 2.5 } else { 2.0 };
-                        let target_bar_w = (base_w + prox * 11.5).min(max_tick_width);
+                        let band = if audio_active {
+                            orchestrator_runtime::system_audio::sample_band_for_slot(
+                                &audio_bands,
+                                idx,
+                                slot_count,
+                            )
+                        } else {
+                            0.0
+                        };
+                        let wave_energy = prox.max(band);
+                        let target_bar_w = (base_w
+                            + prox * 11.5
+                            + band * (1.0 - prox * 0.45) * 14.5)
+                            .min(max_tick_width);
                         let row_op: f32 = if is_act || is_slot_running {
                             1.0
                         } else if slot.is_hidden && slot.kind == SlotKind::Normal {
-                            (0.62 + prox * 0.38).min(1.0)
+                            (0.62 + wave_energy * 0.38).min(1.0)
                         } else {
-                            (0.86 + prox * 0.14).min(1.0)
+                            (0.86 + wave_energy * 0.14).min(1.0)
                         };
                         let base_col: gpui::Rgba = if is_slot_running {
                             primary_rgb
@@ -322,7 +345,7 @@ impl AgentCockpitApp {
                                 }
                             }
                         };
-                        let tick_col = blend_rgba(base_col, active_mono, prox * 0.85);
+                        let tick_col = blend_rgba(base_col, active_mono, wave_energy * 0.88);
                         let tip = slot.tooltip;
                         let slot_key = thread_salt.wrapping_add(slot.slot_id);
 
@@ -348,8 +371,8 @@ impl AgentCockpitApp {
                             .overflow_hidden()
                             .flex()
                             .items_center()
-                            .justify_end()
-                            .pr(px(tick_inset))
+                            .justify_start()
+                            .pl(px(tick_inset))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {

@@ -20,6 +20,7 @@ pub mod pc_overlay;
 pub mod proton_vpn;
 pub mod router;
 pub mod skills;
+pub mod system_audio;
 pub mod voice;
 pub mod live_voice;
 pub mod license;

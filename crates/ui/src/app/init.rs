@@ -1142,6 +1142,42 @@ impl AgentCockpitApp {
         if !crate::showcase_mode() {
             app.refresh_all_accounts_telemetry(cx);
             app.sync_discovered_models_async(cx);
+            orchestrator_runtime::system_audio::ensure_started();
+            cx.spawn(async move |weak_self, cx| {
+                let mut was_active = false;
+                loop {
+                    let (_, _, is_active) = orchestrator_runtime::system_audio::snapshot();
+                    let should_tick = is_active || was_active;
+                    if should_tick {
+                        let keep_going = weak_self
+                            .update(cx, |this, cx| {
+                                let timeline_visible = this.chat_timeline_open
+                                    && !this.game_mode
+                                    && this.project_hub_dir.is_none()
+                                    && this.active_thread_ref().is_some_and(|t| {
+                                        t.turns.iter().filter(|turn| turn.is_user).count() >= 2
+                                    });
+                                if timeline_visible {
+                                    cx.notify();
+                                }
+                            })
+                            .is_ok();
+                        if !keep_going {
+                            break;
+                        }
+                    } else if weak_self.upgrade().is_none() {
+                        break;
+                    }
+                    was_active = is_active;
+                    let delay = if is_active {
+                        Duration::from_millis(33)
+                    } else {
+                        Duration::from_millis(240)
+                    };
+                    cx.background_executor().timer(delay).await;
+                }
+            })
+            .detach();
         }
         app.check_for_updates(false, cx);
         app
