@@ -21,10 +21,12 @@ impl AgentCockpitApp {
         div()
             .w_full()
             .flex_shrink_0()
-            .px_2()
+            .px_2p5()
             .py_2()
+            .border_t_1()
+            .border_color(pal.hairline)
             .when_some(self.render_update_banner(cx), |footer, banner| {
-                footer.child(div().mx_2().mb_1().child(banner))
+                footer.child(div().mx_1().mb_1p5().child(banner))
             })
             .child(
                 attach_sidebar_footer_menu(
@@ -41,7 +43,7 @@ impl AgentCockpitApp {
                             .h(px(44.))
                             .px_2()
                             .py_1()
-                            .rounded_lg()
+                            .rounded(px(12.))
                             .tooltip(format!(
                                 "{identity} · {subtitle}\n{}",
                                 crate::i18n::t(

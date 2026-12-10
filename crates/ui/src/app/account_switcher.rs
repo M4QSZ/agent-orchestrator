@@ -568,9 +568,15 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Right Panel (Floating Monochrome Cards: Accounts, Diff, Media, Subagents)
     // =========================================================================
-    pub(in crate::app) fn render_right_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(in crate::app) fn render_right_panel(&self, top_pad: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let is_dark = cx.theme().is_dark();
+        let theme_pal = crate::theme::current_palette();
         let pal = floating_palette(is_dark);
+        let card_bg = if theme_pal.glass && !theme_pal.high_contrast {
+            theme_pal.glass_composer_bg()
+        } else {
+            pal.card_bg
+        };
         let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {
@@ -591,21 +597,20 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(cx.theme().background)
-            .pt(px(38.))
-            .pr_3()
-            .pb_3()
-            .pl_2()
+            .pt(px(top_pad))
+            .pr(px(8.))
+            .pb(px(8.))
+            .pl(px(2.))
             .child(
                 v_flex()
                     .size_full()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(px(15.))
-                    .bg(pal.card_bg)
+                    .rounded(px(16.))
+                    .bg(card_bg)
                     .border_1()
                     .border_color(pal.border)
-                    .shadow(floating_card_shadow(is_dark, false))
+                    .when(!theme_pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
                     .overflow_hidden()
                     .child(inner),
             )

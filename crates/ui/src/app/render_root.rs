@@ -42,7 +42,7 @@ impl Render for AgentCockpitApp {
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
         let sidebar_w = self.sidebar_width.clamp(196., (vp_w * 0.30).clamp(196., 360.));
-        let workspace_w = vp_w - if self.sidebar_open { sidebar_w + 1. } else { 0. };
+        let workspace_w = vp_w - if self.sidebar_open { sidebar_w } else { 0. };
         let min_right_panel_w = (workspace_w - 280.).clamp(200., 260.);
         let max_right_panel_w = (workspace_w - 280.)
             .min(vp_w * 0.78)
@@ -61,12 +61,52 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
         );
         let chat_area_w = workspace_w - if self.right_panel_open { right_panel_w } else { 0. };
+        // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
+        // so scope the floating header strictly to the chat pane and let the right floating card
+        // rise to the same 8px top margin as the left sidebar card.
+        let right_panel_full_height = left_traffic_inset || is_fullscreen;
+        let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
+
+        let chat_pane = v_flex()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(self.render_main_chat(chat_area_w, cx))
+            .when(right_panel_full_height, |pane| {
+                pane
+                    // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(46.))
+                            .bg(top_fade),
+                    )
+                    // Floating transparent titlebar overlay scoped to the chat column.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(self.render_header(
+                                is_fullscreen,
+                                left_traffic_inset,
+                                draw_custom_traffic_lights,
+                                chat_area_w,
+                                cx,
+                            )),
+                    )
+            });
+
         let right_workspace = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(bg_solid)
             .child(if self.right_panel_open {
                 // Zero-lag right panel split with NO idle vertical line beside the floating card.
                 h_flex()
@@ -78,7 +118,7 @@ impl Render for AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.render_main_chat(chat_area_w, cx)),
+                            .child(chat_pane),
                     )
                     .child(
                         div()
@@ -118,53 +158,58 @@ impl Render for AgentCockpitApp {
                             .flex_shrink_0()
                             .h_full()
                             .min_h_0()
-                            .child(self.render_right_panel(cx)),
+                            .child(self.render_right_panel(right_panel_top_pad, cx)),
                     )
                     .into_any_element()
             } else {
-                self.render_main_chat(chat_area_w, cx).into_any_element()
+                chat_pane.into_any_element()
             })
-            // Soft top vertical fade so full-bleed chat prose glides cleanly under the floating titlebar.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(46.))
-                    .bg(top_fade),
-            )
-            // Floating transparent titlebar overlay (preserves window drag, double-click, and controls).
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .child(self.render_header(
-                        is_fullscreen,
-                        left_traffic_inset,
-                        draw_custom_traffic_lights,
-                        chat_area_w,
-                        cx,
-                    )),
-            );
+            .when(!right_panel_full_height, |ws| {
+                ws.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(46.))
+                        .bg(top_fade),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(self.render_header(
+                            is_fullscreen,
+                            left_traffic_inset,
+                            draw_custom_traffic_lights,
+                            chat_area_w,
+                            cx,
+                        )),
+                )
+            });
 
         let body = if !self.sidebar_open {
-            right_workspace.into_any_element()
+            div().size_full().bg(bg_solid).child(right_workspace).into_any_element()
         } else {
-            // Zero-lag sidebar layout: fixed width + lightweight drag guide commits once on release
-            // (eliminates 120Hz full-chat markdown reflow & double prepaint notify from ResizableState).
+            // Zero-lag floating sidebar layout over unified window background:
+            // displaces the chat area with an 8px floating card margin and soft pill resize handle.
             h_flex()
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .bg(bg_solid)
                 .child(
                     div()
                         .w(px(sidebar_w))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
+                        .pt(px(8.))
+                        .pb(px(8.))
+                        .pl(px(8.))
+                        .pr(px(2.))
                         .overflow_hidden()
                         .child(self.render_sidebar(left_traffic_inset, is_fullscreen, cx)),
                 )
@@ -174,7 +219,7 @@ impl Render for AgentCockpitApp {
                         .relative()
                         .w(px(6.))
                         .ml(px(-3.))
-                        .mr(px(-2.))
+                        .mr(px(-3.))
                         .h_full()
                         .flex_shrink_0()
                         .cursor_col_resize()
@@ -194,18 +239,10 @@ impl Render for AgentCockpitApp {
                         }))
                         .child(
                             div()
-                                .w(px(1.))
-                                .h_full()
-                                .bg(if pal.high_contrast { pal.border } else { pal.hairline })
-                                .when(eff_glass && !pal.high_contrast, |line| line.opacity(0.45)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
                                 .w(px(3.))
-                                .h(px(36.))
+                                .h(px(40.))
                                 .rounded_full()
-                                .bg(rgba(0x00000000))
+                                .bg(splitter_hairline)
                                 .group_hover("sb-resize", move |s| s.bg(splitter_pill_hover)),
                         ),
                 )
@@ -268,8 +305,8 @@ impl Render for AgentCockpitApp {
                     .child(
                         div()
                             .absolute()
-                            .top_0()
-                            .bottom_0()
+                            .top(px(8.))
+                            .bottom(px(8.))
                             .left(px(preview_x))
                             .w(px(2.))
                             .bg(guide_col),
@@ -347,8 +384,8 @@ impl Render for AgentCockpitApp {
                     .child(
                         div()
                             .absolute()
-                            .top(px(34.))
-                            .bottom(px(12.))
+                            .top(px(right_panel_top_pad))
+                            .bottom(px(8.))
                             .left(px(clamped_x))
                             .w(px(2.))
                             .bg(guide_col),

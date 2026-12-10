@@ -48,37 +48,45 @@ impl AgentCockpitApp {
 
         let pal = crate::theme::current_palette();
         let row_hover_bg = pal.row_hover;
+        let sidebar_card_bg = if pal.glass && !pal.high_contrast {
+            pal.glass_composer_bg()
+        } else {
+            pal.card
+        };
+        let new_chat_pill_bg = pal.pill_bg;
+        let new_chat_pill_hover = pal.pill_active_bg;
 
         let lang = self.ui_language;
         let new_chat_shortcut = if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" };
+        let search_shortcut = if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" };
 
         v_flex()
             .size_full()
-            .bg(cx.theme().sidebar)
+            .rounded(px(16.))
+            .bg(sidebar_card_bg)
+            .border_1()
+            .border_color(pal.border)
+            .when(!pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
+            .overflow_hidden()
             .child(
-                // Full-height sidebar owns its own 34px top header (matches TitleBar height, draggable).
-                // On macOS / macOS-themed Linux (windowed), shifts brand right past traffic lights
-                // instead of hiding the Cockpit logo.
+                // Top utility row inside the floating card: macOS traffic lights sit on the left,
+                // search + new general chat + collapse sit cleanly on the right.
                 h_flex()
                     .id("sidebar-window-header")
                     .w_full()
                     .h(px(34.))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(76.) } else { px(14.) })
+                    .pl(if left_traffic_inset { px(68.) } else { px(12.) })
                     .pr_2()
-                    .gap_1p5()
+                    .gap_1()
                     .items_center()
                     .justify_between()
                     .child(
-                        // Keep WindowControlArea::Drag strictly on the left brand strip so
-                        // Windows HTCAPTION never swallows clicks on the right action buttons.
-                        h_flex()
+                        // Draggable strip inside top row so window movement and double-click zoom work cleanly.
+                        div()
                             .flex_1()
                             .h_full()
                             .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .gap_1p5()
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .when(!cfg!(target_os = "windows"), |h| {
                                 h.on_mouse_down(
@@ -116,29 +124,30 @@ impl AgentCockpitApp {
                                         }
                                     }
                                 }))
-                            })
-                            .child(
-                                Icon::empty()
-                                    .data(COCKPIT_LOGO_SVG)
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(cx.theme().foreground),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(cx.theme().foreground)
-                                    .child("Cockpit"),
-                            ),
+                            }),
                     )
                     .child(
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
                             .gap_0p5()
+                            .child(
+                                Button::new("sidebar-search-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Search)
+                                    .tooltip(format!(
+                                        "{} ({search_shortcut})",
+                                        crate::i18n::tr(lang, "Search chats", "Buscar chats")
+                                    ))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.active_modal = Some(ActiveModal::QuickSearch);
+                                        this.quick_search_input.update(cx, |s, cx| {
+                                            s.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 Button::new("new-general-chat-btn")
                                     .xsmall()
@@ -166,39 +175,71 @@ impl AgentCockpitApp {
                     ),
             )
             .child(
+                // Brand row below top controls (Gemini-style ✦ Cockpit header inside the floating card).
+                h_flex()
+                    .id("sidebar-brand-row")
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_3()
+                    .pt_0p5()
+                    .pb_2p5()
+                    .items_center()
+                    .gap_2()
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .child(
+                        Icon::empty()
+                            .data(COCKPIT_LOGO_SVG)
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .text_color(cx.theme().foreground),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child("Cockpit"),
+                    ),
+            )
+            .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .child(
-                        // Top: clean "Chat nuevo" row (solo icono +)
+                        // Gemini-style pill "New chat" CTA button
                         h_flex()
-                            .px_2()
-                            .pt_1()
-                            .pb_1p5()
+                            .px_2p5()
+                            .pb_2()
                             .items_center()
                             .child(
                                 h_flex()
                                     .id("new-chat-btn")
                                     .flex_1()
-                                    .h(px(30.))
-                                    .px_2()
-                                    .rounded_md()
+                                    .h(px(34.))
+                                    .px_3()
+                                    .rounded_full()
+                                    .bg(new_chat_pill_bg)
+                                    .border_1()
+                                    .border_color(pal.hairline)
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover_bg))
+                                    .hover(move |s| s.bg(new_chat_pill_hover))
                                     .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
                                     .child(
                                         h_flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(Icon::new(LucideIconName::Plus).size(px(13.5)).text_color(muted))
+                                            .child(Icon::new(LucideIconName::Plus).size(px(14.)).text_color(cx.theme().foreground))
                                             .child(
                                                 div()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(cx.theme().foreground)
                                                     .child(crate::i18n::tr(lang, "New chat", "Chat nuevo")),
                                             ),
                                     )
@@ -222,8 +263,8 @@ impl AgentCockpitApp {
                             .is_some_and(|t| t.is_assistant_bot);
                         let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
                         h_flex()
-                            .px_2()
-                            .pb_1p5()
+                            .px_2p5()
+                            .pb_2()
                             .items_center()
                             .child(
                                 h_flex()
@@ -231,9 +272,9 @@ impl AgentCockpitApp {
                                     .group(bot_grp.clone())
                                     .relative()
                                     .flex_1()
-                                    .h(px(34.))
-                                    .px_2()
-                                    .rounded(px(8.))
+                                    .h(px(36.))
+                                    .px_2p5()
+                                    .rounded(px(12.))
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
@@ -384,11 +425,11 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px_2()
+                            .px_2p5()
                             .py_1()
                             .child(
                                 v_flex()
-                                    .gap(px(10.))
+                                    .gap(px(12.))
                                     // Section 0: Attention Inbox (misma estética limpia sin caja pesada que Fijados/Proyectos/Recientes)
                                     .when(show_attention, |col| {
                                         col.child(
