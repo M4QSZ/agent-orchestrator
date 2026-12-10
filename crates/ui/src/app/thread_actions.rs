@@ -327,6 +327,8 @@ impl AgentCockpitApp {
             self.working_dir = general_chat_dir();
         }
         self.active_thread = None;
+        self.composer_dock_anim_at = None;
+        self.welcome_scroll.set_offset(gpui::point(px(0.), px(0.)));
         let cur_dir = self.working_dir.clone();
         self.apply_project_defaults_for_new_chat(&cur_dir);
         self.media_view = None;
@@ -349,6 +351,8 @@ impl AgentCockpitApp {
         self.working_dir = dir.clone();
         self.collapsed_folders.remove(&dir);
         self.active_thread = None;
+        self.composer_dock_anim_at = None;
+        self.welcome_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.apply_project_defaults_for_new_chat(&dir);
         self.media_view = None;
         self.autocomplete = None;

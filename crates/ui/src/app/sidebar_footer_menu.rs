@@ -2,42 +2,28 @@
 
 use super::*;
 
-pub(in crate::app) struct SidebarFooterMenuCtx {
-    pub(in crate::app) view: Entity<AgentCockpitApp>,
-    pub(in crate::app) menu_scroll: ScrollHandle,
-    pub(in crate::app) profile_name: String,
-    pub(in crate::app) profile_subtitle: String,
-    pub(in crate::app) profile_initial: String,
-    pub(in crate::app) profile_avatar_path: Option<PathBuf>,
-    pub(in crate::app) avatar_rev: usize,
-    pub(in crate::app) is_fullscreen: bool,
-}
+impl AgentCockpitApp {
+    /// Menú de cuenta y ajustes abierto directamente sobre la barra lateral existente
+    /// (ocultando el pie de perfil inferior para no duplicar avatar, nombre ni correo).
+    pub(in crate::app) fn render_sidebar_menu_panel(
+        &self,
+        is_fullscreen: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().clone();
+        let menu_scroll = self.sidebar_menu_scroll.clone();
+        let (profile_name, profile_subtitle, profile_initial, profile_avatar_path) =
+            self.resolved_user_identity();
+        let avatar_rev = self.avatar_revision as usize;
 
-pub(in crate::app) fn attach_sidebar_footer_menu(
-    popover: Popover,
-    ctx: SidebarFooterMenuCtx,
-) -> Popover {
-    let SidebarFooterMenuCtx {
-        view,
-        menu_scroll,
-        profile_name,
-        profile_subtitle,
-        profile_initial,
-        profile_avatar_path,
-        avatar_rev,
-        is_fullscreen,
-    } = ctx;
-
-    popover.content(move |_, _, pop_cx| {
-        let pm = pop_cx.theme().muted_foreground;
-        let pfg = pop_cx.theme().foreground;
-        let primary = pop_cx.theme().primary;
-        let dark_now = pop_cx.theme().is_dark();
+        let pm = cx.theme().muted_foreground;
+        let pfg = cx.theme().foreground;
+        let primary = cx.theme().primary;
+        let dark_now = cx.theme().is_dark();
         let pal = floating_palette(dark_now);
         let row_hover = pal.row_hover;
         let sep_col = pal.hairline;
 
-        // Lectura viva del estado para que los grupos plegables y toggles actualicen al instante sin cerrar el menú.
         let (
             simple_mode_now,
             pc_ctrl_now,
@@ -62,7 +48,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
             in_self_repo,
             open_sec,
         ) = {
-            let app = view.read(pop_cx);
+            let app = self;
             let bridges = app.bridge_state.values().filter(|s| s.enabled).count()
                 + app.custom_bridges.iter().filter(|c| c.enabled).count();
             let projects_n = app
@@ -112,6 +98,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
             + usize::from(game_mode_now)
             + usize::from(is_claude_now && browser_now);
 
+        let v_dismiss_item = view.clone();
         let menu_item = |id: &'static str,
                          icon: LucideIconName,
                          label: String,
@@ -120,6 +107,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                          on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>| {
             let is_active_badge =
                 badge == "ON" || badge.ends_with(" ON") || badge == "Activa" || badge == "Active";
+            let v_close = v_dismiss_item.clone();
             div()
                 .id(id)
                 .w_full()
@@ -128,14 +116,15 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                 .rounded(px(8.5))
                 .cursor_pointer()
                 .hover(move |s| s.bg(row_hover))
-                .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                .on_click(move |_, window, cx| {
                     on_pick(window, cx);
                     if dismiss_after {
-                        pop.dismiss(window, cx);
-                    } else {
-                        cx.notify();
+                        v_close.update(cx, |this, cx| {
+                            this.sidebar_menu_open = false;
+                            cx.notify();
+                        });
                     }
-                }))
+                })
                 .child(
                     h_flex()
                         .w_full()
@@ -183,7 +172,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                 .when(is_open, |d| d.bg(pal.row_active))
                 .cursor_pointer()
                 .hover(move |s| s.bg(row_hover))
-                .on_click(pop_cx.listener(move |_, _, _, cx| {
+                .on_click(move |_, _, cx| {
                     v_grp.update(cx, |this, cx| {
                         this.sidebar_menu_section = if this.sidebar_menu_section == Some(sec_key) {
                             None
@@ -192,8 +181,7 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                         };
                         cx.notify();
                     });
-                    cx.notify();
-                }))
+                })
                 .child(
                     h_flex()
                         .w_full()
@@ -310,23 +298,31 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
             "ES"
         };
 
+        let v_fs_close = view.clone();
         v_flex()
-            .w(px(296.))
-            .gap(px(5.))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .w_full()
+            .px_2p5()
+            .pt_0p5()
+            .pb_2p5()
+            .gap(px(6.))
             .child(
-                // 1. Tarjeta de perfil
+                // 1. Tarjeta de perfil (única: el pie inferior desaparece mientras el menú está abierto)
                 div()
                     .id("opt-profile-card")
                     .w_full()
+                    .flex_shrink_0()
                     .rounded(px(10.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(row_hover))
-                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                    .on_click(move |_, window, cx| {
                         v_profile.update(cx, |this, cx| {
+                            this.sidebar_menu_open = false;
                             this.open_profile_modal(window, cx);
                         });
-                        pop.dismiss(window, cx);
-                    }))
+                    })
                     .child(sidebar_footer::render_footer_menu_chrome_top(
                         avatar_rev,
                         profile_avatar_path.clone(),
@@ -372,13 +368,13 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     cx,
                                 )
                             })
-                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                            .on_click(move |_, _, cx| {
                                 v_theme_modal.update(cx, |this, cx| {
+                                    this.sidebar_menu_open = false;
                                     this.active_modal = Some(ActiveModal::Appearance);
                                     cx.notify();
                                 });
-                                pop.dismiss(window, cx);
-                            }))
+                            })
                             .child(
                                 h_flex()
                                     .flex_1()
@@ -433,12 +429,11 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     cx,
                                 )
                             })
-                            .on_click(pop_cx.listener(move |_, _, window, cx| {
+                            .on_click(move |_, window, cx| {
                                 v_theme_flip.update(cx, |this, cx| {
                                     this.toggle_quick_light_dark(window, cx);
                                 });
-                                cx.notify();
-                            }))
+                            })
                             .child(
                                 Icon::new(if dark_now {
                                     LucideIconName::Sun
@@ -472,15 +467,14 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     cx,
                                 )
                             })
-                            .on_click(pop_cx.listener(move |_, _, _, cx| {
+                            .on_click(move |_, _, cx| {
                                 v_lang.update(cx, |this, cx| {
                                     this.ui_language = this.ui_language.toggle();
                                     crate::i18n::set_current(this.ui_language);
                                     this.save_workspace_snapshot();
                                     cx.notify();
                                 });
-                                cx.notify();
-                            }))
+                            })
                             .child(
                                 div()
                                     .text_size(px(10.5))
@@ -523,10 +517,13 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                                     cx,
                                 )
                             })
-                            .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                            .on_click(move |_, window, cx| {
                                 window.toggle_fullscreen();
-                                pop.dismiss(window, cx);
-                            }))
+                                v_fs_close.update(cx, |this, cx| {
+                                    this.sidebar_menu_open = false;
+                                    cx.notify();
+                                });
+                            })
                             .child(
                                 Icon::new(if is_fullscreen {
                                     LucideIconName::Minimize
@@ -539,17 +536,17 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                     ),
             )
             .child(
-                // 3. Cuerpo principal compacto con scroll automático solo al expandir grupos
+                // 3. Cuerpo principal compacto con scroll automático ocupando toda la altura disponible de la barra lateral
                 div()
                     .relative()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .max_h(px(470.))
                     .child(
                         div()
                             .id("sidebar-opt-scroll")
                             .track_scroll(&menu_scroll)
-                            .w_full()
-                            .max_h(px(470.))
+                            .size_full()
                             .pr_1p5()
                             .overflow_y_scroll()
                             .child(
@@ -1245,5 +1242,5 @@ pub(in crate::app) fn attach_sidebar_footer_menu(
                             .mode(ScrollbarMode::Scrolling),
                     ),
             )
-    })
+    }
 }

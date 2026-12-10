@@ -194,7 +194,6 @@ use self::model_picker_rows::*;
 use self::model_picker_simple_stage1::*;
 use self::model_picker_simple_stage2::*;
 use self::model_picker_stage1::*;
-use self::sidebar_footer_menu::*;
 use self::thread_manage::strip_prefix_case_insensitive;
 use self::thread_types::*;
 use self::tooltips_hover::*;

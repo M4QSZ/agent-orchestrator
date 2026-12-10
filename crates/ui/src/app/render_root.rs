@@ -60,7 +60,10 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: top_fade_max, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 1.0),
         );
-        let has_chat_bottom_fade = self.project_hub_dir.is_none();
+        let has_chat_bottom_fade = self.project_hub_dir.is_none()
+            && self
+                .active_thread_ref()
+                .is_some_and(|t| !t.turns.is_empty());
         let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
         let bottom_fade_max = if pal.glass && !pal.high_contrast {
             0.55 * bg_solid.alpha
@@ -323,11 +326,27 @@ impl Render for AgentCockpitApp {
                 )
                 .child(
                     div()
+                        .relative()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .min_h_0()
-                        .child(right_workspace),
+                        .child(right_workspace)
+                        .when(self.sidebar_menu_open, |ws| {
+                            ws.child(
+                                div()
+                                    .id("sidebar-menu-dismiss-backdrop")
+                                    .absolute()
+                                    .inset_0()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.sidebar_menu_open = false;
+                                            cx.notify();
+                                        }),
+                                    ),
+                            )
+                        }),
                 )
                 .into_any_element()
         };
@@ -583,9 +602,15 @@ impl Render for AgentCockpitApp {
                     cx.stop_propagation();
                     return;
                 }
-                // Escape -> close any open floating modal or worktree drawer.
+                // Escape -> close any open floating modal, sidebar menu, or worktree drawer.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
                     this.active_modal = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.sidebar_menu_open {
+                    this.sidebar_menu_open = false;
                     cx.notify();
                     cx.stop_propagation();
                     return;

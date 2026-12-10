@@ -250,6 +250,13 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let target = self.active_thread;
+        let was_empty = target
+            .and_then(|tid| self.threads.iter().find(|t| t.id == tid))
+            .is_none_or(|t| t.turns.is_empty());
+        if was_empty {
+            self.composer_dock_anim_seq = self.composer_dock_anim_seq.wrapping_add(1);
+            self.composer_dock_anim_at = Some(std::time::Instant::now());
+        }
         self.dispatch_turn_in_thread(
             target,
             user_prompt,

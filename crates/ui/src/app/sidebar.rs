@@ -131,31 +131,46 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_0p5()
-                            .child(
-                                Button::new("sidebar-search-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Search)
-                                    .tooltip(format!(
-                                        "{} ({search_shortcut})",
-                                        crate::i18n::tr(lang, "Search chats", "Buscar chats")
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.active_modal = Some(ActiveModal::QuickSearch);
-                                        this.quick_search_input.update(cx, |s, cx| {
-                                            s.focus(window, cx);
-                                        });
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("new-general-chat-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::MessageSquare)
-                                    .tooltip(crate::i18n::tr(lang, "New chat without folder", "Nuevo chat sin carpeta"))
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_general_chat(window, cx))),
-                            )
+                            .when(self.sidebar_menu_open, |row| {
+                                row.child(
+                                    Button::new("sidebar-menu-close-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Close)
+                                        .tooltip(crate::i18n::tr(lang, "Close menu (Esc)", "Cerrar menú (Esc)"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.sidebar_menu_open = false;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .when(!self.sidebar_menu_open, |row| {
+                                row.child(
+                                    Button::new("sidebar-search-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Search)
+                                        .tooltip(format!(
+                                            "{} ({search_shortcut})",
+                                            crate::i18n::tr(lang, "Search chats", "Buscar chats")
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.active_modal = Some(ActiveModal::QuickSearch);
+                                            this.quick_search_input.update(cx, |s, cx| {
+                                                s.focus(window, cx);
+                                            });
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("new-general-chat-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::MessageSquare)
+                                        .tooltip(crate::i18n::tr(lang, "New chat without folder", "Nuevo chat sin carpeta"))
+                                        .on_click(cx.listener(|this, _, window, cx| this.new_general_chat(window, cx))),
+                                )
+                            })
                             .child(
                                 Button::new("sidebar-collapse-btn")
                                     .xsmall()
@@ -168,13 +183,20 @@ impl AgentCockpitApp {
                                             .text_color(muted),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sidebar_menu_open = false;
                                         this.sidebar_open = false;
                                         cx.notify();
                                     })),
                             ),
                     ),
             )
-            .child(
+            .when(self.sidebar_menu_open, |sb| {
+                // Cuando se abre el menú de cuenta/ajustes, ocupa directamente la barra lateral existente
+                // y oculta el pie de perfil inferior para no duplicar nombre, correo ni foto.
+                sb.child(self.render_sidebar_menu_panel(is_fullscreen, cx))
+            })
+            .when(!self.sidebar_menu_open, |sb| {
+                sb.child(
                 // Brand row below top controls (Gemini-style ✦ Cockpit header inside the floating card).
                 h_flex()
                     .id("sidebar-brand-row")
@@ -849,6 +871,7 @@ impl AgentCockpitApp {
                     }),
             )
             .child(self.render_sidebar_footer(is_fullscreen, cx))
+            })
     }
 
 }

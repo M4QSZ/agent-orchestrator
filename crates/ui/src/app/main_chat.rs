@@ -319,6 +319,14 @@ impl AgentCockpitApp {
                                 1.0,
                             ),
                         );
+                        let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
+                        let animate_dock_settle = has_turns
+                            && active.is_some_and(|thread| thread.turns.len() <= 2)
+                            && self
+                                .composer_dock_anim_at
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
+                        let anim_seq = self.composer_dock_anim_seq;
+
                         div()
                             .relative()
                             .flex()
@@ -330,39 +338,50 @@ impl AgentCockpitApp {
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
                                 self.render_messages_feed(thread, gutter, cx).into_any_element()
                             } else {
+                                // New Chat: barra de chat arriba y todo el contenido centrado y desplazable
+                                // (sin recortes incluso si el texto escrito o adjuntos son muy largos).
                                 div()
                                     .id("chat-welcome-scroll")
+                                    .track_scroll(&self.welcome_scroll)
                                     .w_full()
                                     .flex_1()
                                     .min_w_0()
                                     .min_h_0()
-                                    .pt(px(34.))
-                                    .pb(px(bottom_clearance))
                                     .overflow_y_scroll()
                                     .overflow_x_hidden()
-                                    .child(self.render_welcome_hero(cx))
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .min_h_full()
+                                            .items_center()
+                                            .px_4()
+                                            .pt(px(64.))
+                                            .pb(px(40.))
+                                            .child(div().flex_1().min_h(px(8.)))
+                                            .child(
+                                                v_flex()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_6()
+                                                    .child(self.render_welcome_hero_header(cx))
+                                                    .child(self.render_composer_dock(true, cx))
+                                                    .child(self.render_welcome_hero_cards(cx)),
+                                            )
+                                            .child(div().flex_1().min_h(px(16.))),
+                                    )
                                     .into_any_element()
                             })
-                            .when(active.is_some_and(|thread| !thread.turns.is_empty()), |view| {
+                            .when(!has_turns, |view| {
                                 view.child(
-                                    Scrollbar::vertical(&self.chat_list_state)
-                                        .id("chat-scrollbar")
+                                    Scrollbar::vertical(&self.welcome_scroll)
+                                        .id("welcome-scrollbar")
                                         .mode(ScrollbarMode::Hover),
                                 )
                             })
-                            // Soft bottom scrim beneath the floating composer so scrolled chat
-                            // content glides smoothly underneath instead of hard-clipping at the dock.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px((bottom_clearance * 0.72).clamp(96., 190.)))
-                                    .bg(bottom_fade),
-                            )
-                            .child(
-                                v_flex()
+                            .when(has_turns, |view| {
+                                let dock = v_flex()
                                     .absolute()
                                     .left_0()
                                     .right_0()
@@ -373,30 +392,74 @@ impl AgentCockpitApp {
                                     .px_4()
                                     .pb_5()
                                     .pt_1p5()
-                                    .child(
-                                        v_flex()
-                                            .w_full()
-                                            .min_w_0()
-                                            .max_w(px(780.))
-                                            .gap_0()
-                                            .when_some(self.render_autocomplete_popup(cx), |dock, popup| {
-                                                dock.child(div().w_full().pb_2().occlude().child(popup))
-                                            })
-                                            .when_some(self.render_pending_approvals_banner(cx), |dock, card| {
-                                                dock.child(card)
-                                            })
-                                            .when_some(self.render_continuity(cx), |dock, tray| {
-                                                dock.child(tray)
-                                            })
-                                            .child(self.render_composer_card(cx)),
-                                    ),
-                            )
+                                    .child(self.render_composer_dock(false, cx));
+                                let dock_el = if animate_dock_settle {
+                                    dock.with_animation(
+                                        ("composer-dock-settle", anim_seq),
+                                        Animation::new(Duration::from_millis(380))
+                                            .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                                        move |el, delta| {
+                                            let lift = (1.0 - delta) * 240.0;
+                                            el.bottom(px(lift))
+                                        },
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    dock.into_any_element()
+                                };
+                                view.child(
+                                    Scrollbar::vertical(&self.chat_list_state)
+                                        .id("chat-scrollbar")
+                                        .mode(ScrollbarMode::Hover),
+                                )
+                                // Soft bottom scrim beneath the floating composer so scrolled chat
+                                // content glides smoothly underneath instead of hard-clipping at the dock.
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(px((bottom_clearance * 0.72).clamp(96., 190.)))
+                                        .bg(bottom_fade),
+                                )
+                                .child(dock_el)
+                            })
                     }),
             )
             .when_some(show_timeline, |row, thread| {
                 row.child(self.render_chat_timeline(thread, rail_width, cx))
             })
             .into_any_element()
+    }
+
+    pub(in crate::app) fn render_composer_dock(
+        &self,
+        popup_below: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(px(780.))
+            .gap_0()
+            .when(!popup_below, |dock| {
+                dock.when_some(self.render_autocomplete_popup(cx), |d, popup| {
+                    d.child(div().w_full().pb_2().occlude().child(popup))
+                })
+            })
+            .when_some(self.render_pending_approvals_banner(cx), |dock, card| {
+                dock.child(card)
+            })
+            .when_some(self.render_continuity(cx), |dock, tray| {
+                dock.child(tray)
+            })
+            .child(self.render_composer_card(cx))
+            .when(popup_below, |dock| {
+                dock.when_some(self.render_autocomplete_popup(cx), |d, popup| {
+                    d.child(div().w_full().pt_2().occlude().child(popup))
+                })
+            })
     }
 
     pub(in crate::app) fn bottom_dock_clearance_px(&self, cx: &Context<Self>) -> f32 {

@@ -3,8 +3,9 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_welcome_hero(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
+    /// Cabecera centrada de bienvenida (logo, titular y contexto de proyecto/modelo)
+    /// pensada para mostrarse encima de la barra de chat en New Chat.
+    pub(in crate::app) fn render_welcome_hero_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let project = if is_general_chat_dir(&self.working_dir) {
@@ -14,18 +15,11 @@ impl AgentCockpitApp {
         };
 
         let pal = crate::theme::current_palette();
-        let all_avail = self.available_models();
         let tile_bg = pal.card;
         let tile_border = pal.border;
         let tile_fg = pal.fg;
         let pill_bg = pal.pill_bg;
         let pill_border = pal.border;
-        let card_bg = pal.row_hover;
-        let card_selected_bg = pal.pill_active_bg;
-        let card_hover_bg = pal.row_active;
-        let card_border = pal.border;
-        let card_selected_border = pal.row_active_border;
-        let kbd_bg = pal.pill_bg;
 
         let simple = self.simple_mode;
         let mode_badge = if self.game_mode {
@@ -38,123 +32,136 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
+            .max_w(px(720.))
             .min_w_0()
-            .min_h(px(440.))
-            .overflow_x_hidden()
             .items_center()
-            .justify_center()
-            .px_6()
-            .py_10()
-            .gap_7()
+            .gap_3p5()
             .child(
-                // Hero brand mark + headline + quiet workspace context
+                div()
+                    .w(px(54.))
+                    .h(px(54.))
+                    .rounded_2xl()
+                    .bg(tile_bg)
+                    .border_1()
+                    .border_color(tile_border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::empty()
+                            .data(COCKPIT_LOGO_SVG)
+                            .size(px(28.))
+                            .text_color(tile_fg),
+                    ),
+            )
+            .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(720.))
                     .min_w_0()
-                    .items_center()
-                    .gap_3p5()
+                    .gap_1()
                     .child(
                         div()
-                            .w(px(58.))
-                            .h(px(58.))
-                            .rounded_2xl()
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(tile_border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::empty()
-                                    .data(COCKPIT_LOGO_SVG)
-                                    .size(px(30.))
-                                    .text_color(tile_fg),
-                            ),
-                    )
-                    .child(
-                        v_flex()
                             .w_full()
                             .min_w_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .text_size(px(28.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .text_center()
-                                    .whitespace_normal()
-                                    .child(if simple {
-                                        crate::i18n::t("How can I help today?", "¿En qué te ayudo hoy?")
-                                    } else {
-                                        crate::i18n::t("What are we working on?", "¿En qué trabajamos?")
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .text_center()
-                                    .whitespace_normal()
-                                    .child(if simple {
-                                        crate::i18n::t(
-                                            "Type, attach a file, or speak with your mic. I can also help directly on your PC.",
-                                            "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC.",
-                                        )
-                                    } else {
-                                        crate::i18n::t(
-                                            "One place to coordinate Claude, Codex, Antigravity, and OpenCode.",
-                                            "Un solo lugar para coordinar Claude, Codex, Antigravity y OpenCode.",
-                                        )
-                                    }),
-                            ),
+                            .text_size(px(28.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .text_center()
+                            .whitespace_normal()
+                            .child(if simple {
+                                crate::i18n::t("How can I help today?", "¿En qué te ayudo hoy?")
+                            } else {
+                                crate::i18n::t("What are we working on?", "¿En qué trabajamos?")
+                            }),
                     )
-                    .when(!simple, |hero| {
-                        hero.child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap_2()
-                                .flex_wrap()
-                                .justify_center()
-                                .items_center()
-                                .child(
-                                    h_flex()
-                                        .gap_1p5()
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_full()
-                                        .bg(pill_bg)
-                                        .border_1()
-                                        .border_color(pill_border)
-                                        .items_center()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(Icon::new(LucideIconName::FolderOpen).xsmall().text_color(muted))
-                                        .child(project),
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(muted)
+                            .text_center()
+                            .whitespace_normal()
+                            .child(if simple {
+                                crate::i18n::t(
+                                    "Type, attach a file, or speak with your mic. I can also help directly on your PC.",
+                                    "Escribe, adjunta un archivo o habla por micrófono. También puedo ayudarte en tu PC.",
                                 )
-                                .child(
-                                    h_flex()
-                                        .gap_1p5()
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_full()
-                                        .bg(pill_bg)
-                                        .border_1()
-                                        .border_color(pill_border)
-                                        .items_center()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted))
-                                        .child(mode_badge),
-                                ),
-                        )
-                    }),
+                            } else {
+                                crate::i18n::t(
+                                    "One place to coordinate Claude, Codex, Antigravity, and OpenCode.",
+                                    "Un solo lugar para coordinar Claude, Codex, Antigravity y OpenCode.",
+                                )
+                            }),
+                    ),
             )
+            .when(!simple, |hero| {
+                hero.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_2()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .px_2p5()
+                                .py_1()
+                                .rounded_full()
+                                .bg(pill_bg)
+                                .border_1()
+                                .border_color(pill_border)
+                                .items_center()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(Icon::new(LucideIconName::FolderOpen).xsmall().text_color(muted))
+                                .child(project),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .px_2p5()
+                                .py_1()
+                                .rounded_full()
+                                .bg(pill_bg)
+                                .border_1()
+                                .border_color(pill_border)
+                                .items_center()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(Icon::new(LucideIconName::Sparkles).xsmall().text_color(muted))
+                                .child(mode_badge),
+                        ),
+                )
+            })
+    }
+
+    /// Tarjetas de motores, accesos rápidos y atajos debajo de la barra de chat en New Chat.
+    pub(in crate::app) fn render_welcome_hero_cards(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+
+        let pal = crate::theme::current_palette();
+        let all_avail = self.available_models();
+        let pill_border = pal.border;
+        let card_bg = pal.row_hover;
+        let card_selected_bg = pal.pill_active_bg;
+        let card_hover_bg = pal.row_active;
+        let card_border = pal.border;
+        let card_selected_border = pal.row_active_border;
+        let kbd_bg = pal.pill_bg;
+
+        let simple = self.simple_mode;
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .overflow_x_hidden()
+            .items_center()
+            .gap_5()
             .when(!simple, |root| {
                 root.child(
                     // Quick 1-click engine cards with real brand SVGs + role subtitle
