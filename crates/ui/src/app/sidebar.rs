@@ -124,7 +124,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .h(px(36.))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(74.) } else { px(22.) })
+                    .pl(if left_traffic_inset { px(74.) } else { px(23.) })
                     .pr(px(18.))
                     .gap_1p5()
                     .items_center()
@@ -134,14 +134,22 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap(px(2.))
+                                .gap_2()
                                 .window_control_area(gpui::WindowControlArea::Drag)
                                 .child(
-                                    Icon::empty()
-                                        .data(COCKPIT_LOGO_SVG)
-                                        .size(px(20.))
+                                    div()
                                         .flex_shrink_0()
-                                        .text_color(cx.theme().foreground),
+                                        .size(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::empty()
+                                                .data(COCKPIT_LOGO_SVG)
+                                                .size(px(22.))
+                                                .flex_shrink_0()
+                                                .text_color(cx.theme().foreground),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -274,23 +282,31 @@ impl AgentCockpitApp {
             .when(!self.sidebar_menu_open, |sb| {
                 sb.when(left_traffic_inset, |sb| {
                     sb.child(
-                        // Brand row below traffic lights (aligned to the 22px icon grid with Personal Assistant).
+                        // Brand row below traffic lights (unified 22px icon rail centered at x=34px with Assistant, New chat & To-Do).
                         h_flex()
                             .id("sidebar-brand-row")
                             .w_full()
                             .flex_shrink_0()
-                            .px(px(22.))
+                            .px(px(23.))
                             .pt_1()
                             .pb_3()
                             .items_center()
-                            .gap(px(2.))
+                            .gap_2()
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .child(
-                                Icon::empty()
-                                    .data(COCKPIT_LOGO_SVG)
-                                    .size(px(22.))
+                                div()
                                     .flex_shrink_0()
-                                    .text_color(cx.theme().foreground),
+                                    .size(px(22.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::empty()
+                                            .data(COCKPIT_LOGO_SVG)
+                                            .size(px(24.))
+                                            .flex_shrink_0()
+                                            .text_color(cx.theme().foreground),
+                                    ),
                             )
                             .child(
                                 div()
@@ -460,7 +476,19 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(Icon::new(LucideIconName::Plus).size(px(14.)).text_color(cx.theme().foreground))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .size(px(22.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        Icon::new(LucideIconName::Plus)
+                                                            .size(px(14.5))
+                                                            .text_color(cx.theme().foreground),
+                                                    ),
+                                            )
                                             .child(
                                                 div()
                                                     .text_xs()
@@ -494,7 +522,8 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_1()
                                     .h(px(30.))
-                                    .px_3()
+                                    .pl(px(13.))
+                                    .pr_3()
                                     .rounded_full()
                                     .items_center()
                                     .justify_between()
@@ -516,11 +545,19 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .gap_2()
                                             .child(
-                                                Icon::empty()
-                                                    .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                                    .size(px(13.5))
+                                                div()
                                                     .flex_shrink_0()
-                                                    .text_color(gpui::Hsla { alpha: 0.85, ..muted }),
+                                                    .size(px(22.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        Icon::empty()
+                                                            .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                            .size(px(14.))
+                                                            .flex_shrink_0()
+                                                            .text_color(gpui::Hsla { alpha: 0.85, ..muted }),
+                                                    ),
                                             )
                                             .child(
                                                 div()

@@ -72,7 +72,7 @@ impl Render for IsolatedAnimView {
                         div().absolute().inset_0().child(
                             svg()
                                 .size(px(size))
-                                .data(crate::assets::ORBITAL_TRACK_SVG)
+                                .path("ui/orbital-track.svg")
                                 .text_color(track),
                         ),
                     )
@@ -80,7 +80,7 @@ impl Render for IsolatedAnimView {
                         div().absolute().inset_0().child(
                             svg()
                                 .size(px(size))
-                                .data(crate::assets::ORBITAL_ARC_SVG)
+                                .path("ui/orbital-arc.svg")
                                 .text_color(color)
                                 .with_transformation(Transformation::rotate(percentage(phase))),
                         ),
@@ -89,10 +89,10 @@ impl Render for IsolatedAnimView {
             }
             AnimKind::ThinkingRipple { color } => {
                 let size = 16.0_f32;
-                let phase = ((elapsed_secs / 1.75) % 1.0) as f32;
+                let phase = ((elapsed_secs / 1.55) % 1.0) as f32;
                 let breath = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
-                let core_scale = 0.88 + 0.22 * breath;
-                let core_alpha = 0.62 + 0.38 * breath;
+                let core_scale = 0.86 + 0.24 * breath;
+                let core_alpha = 0.64 + 0.36 * breath;
 
                 div()
                     .relative()
@@ -100,13 +100,14 @@ impl Render for IsolatedAnimView {
                     .size(px(size))
                     .children([0.0_f32, 0.5_f32].into_iter().map(move |offset| {
                         let t = (phase + offset) % 1.0;
-                        // Expansión continua subpíxel en GPU (sin redondeo entero de layout).
-                        let ease = 1.0 - (1.0 - t) * (1.0 - t);
-                        let scale = 0.28 + 0.72 * ease;
+                        // Expansión continua subpíxel en GPU con ease-out cúbico suave.
+                        let inv = 1.0 - t;
+                        let ease = 1.0 - inv * inv * inv;
+                        let scale = 0.24 + 0.76 * ease;
                         // Envolvente suave: nace sin "pop" en t=0 y se disuelve limpio en t=1.
-                        let fade_in = (t * 4.0).min(1.0);
-                        let fade_out = (1.0 - t) * (1.0 - t);
-                        let alpha = fade_in * fade_out * 0.78;
+                        let fade_in = (t * 5.0).min(1.0);
+                        let fade_out = inv * inv;
+                        let alpha = fade_in * fade_out * 0.82;
                         let ring_col = Hsla {
                             alpha: color.alpha * alpha,
                             ..color
@@ -114,7 +115,7 @@ impl Render for IsolatedAnimView {
                         div().absolute().inset_0().child(
                             svg()
                                 .size(px(size))
-                                .data(crate::assets::THINKING_RING_SVG)
+                                .path("ui/thinking-ring.svg")
                                 .text_color(ring_col)
                                 .with_transformation(Transformation::scale(gpui_size(
                                     scale, scale,
@@ -125,7 +126,7 @@ impl Render for IsolatedAnimView {
                         div().absolute().inset_0().child(
                             svg()
                                 .size(px(size))
-                                .data(crate::assets::THINKING_DOT_SVG)
+                                .path("ui/thinking-dot.svg")
                                 .text_color(Hsla {
                                     alpha: color.alpha * core_alpha,
                                     ..color

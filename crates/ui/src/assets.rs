@@ -116,7 +116,7 @@ const BRIDGE_SVG_PATHS: &[&str] = &[
 pub(crate) const ORBITAL_TRACK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2.6"><circle cx="12" cy="12" r="9.5"/></svg>"#;
 pub(crate) const ORBITAL_ARC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2.6" stroke-linecap="round"><path d="M12 2.5A9.5 9.5 0 0 1 19.78 17.45"/></svg>"#;
 /// Anillo y núcleo suaves escalados en GPU (`Transformation::scale`) para `thinking_ripple`.
-pub(crate) const THINKING_RING_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8"><circle cx="12" cy="12" r="9.5"/></svg>"#;
+pub(crate) const THINKING_RING_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2.0"><circle cx="12" cy="12" r="9.5"/></svg>"#;
 pub(crate) const THINKING_DOT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="black"><circle cx="12" cy="12" r="3.4"/></svg>"#;
 
 impl AssetSource for CockpitAssets {
