@@ -138,23 +138,21 @@ impl AgentCockpitApp {
             })
     }
 
-    /// Tarjetas de motores, accesos rápidos y atajos debajo de la barra de chat en New Chat.
+    /// Tarjetas de accesos rápidos debajo de la barra de chat en Modo Simple.
     pub(in crate::app) fn render_welcome_hero_cards(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
 
         let pal = crate::theme::current_palette();
-        let all_avail = self.available_models();
-        let pill_border = pal.border;
         let card_bg = pal.row_hover;
-        let card_selected_bg = pal.pill_active_bg;
         let card_hover_bg = pal.row_active;
         let card_border = pal.border;
         let card_selected_border = pal.row_active_border;
-        let kbd_bg = pal.pill_bg;
 
-        let simple = self.simple_mode;
+        let any_ready = self
+            .account_telemetry
+            .iter()
+            .any(|t| t.as_ref().is_some_and(|acc| acc.logged_in));
 
         v_flex()
             .w_full()
@@ -162,114 +160,8 @@ impl AgentCockpitApp {
             .overflow_x_hidden()
             .items_center()
             .gap_5()
-            .when(!simple, |root| {
-                root.child(
-                    // Quick 1-click engine cards with real brand SVGs + role subtitle
-                    h_flex()
-                        .w_full()
-                        .max_w(px(720.))
-                        .gap_2()
-                        .flex_wrap()
-                        .justify_center()
-                        .children(
-                            [
-                                ("Opus 5.5", crate::i18n::t("Architecture", "Arquitectura"), &["claude-opus-5-5", "claude-sonnet-5-5"][..], AgentKind::ClaudeCode),
-                                ("GPT-6.2 Sol", crate::i18n::t("Daily coding", "Código diario"), &["gpt-6.2-sol", "gpt-6.1-sol"][..], AgentKind::CodexCli),
-                                ("Gemini 4 Neon", crate::i18n::t("Multimodal", "Multimodal"), &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"][..], AgentKind::Antigravity),
-                                ("DeepSeek V4.1", crate::i18n::t("Free $0", "Gratis $0"), &["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle"][..], AgentKind::OpenCode),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(ix, (title, role, preferred_ids, kind))| {
-                                let target_ix = preferred_ids
-                                    .iter()
-                                    .find_map(|pid| all_avail.iter().position(|m| m.kind == kind && m.id == *pid))
-                                    .or_else(|| all_avail.iter().position(|m| m.kind == kind && !m.id.is_empty()))
-                                    .or_else(|| all_avail.iter().position(|m| m.kind == kind))
-                                    .unwrap_or(0);
-                                let model_hint = all_avail
-                                    .get(target_ix)
-                                    .map(|m| format!("{} {}", m.id, m.label))
-                                    .unwrap_or_else(|| title.to_string());
-                                let hero_model = all_avail.get(target_ix).cloned();
-                                let display_title = hero_model
-                                    .as_ref()
-                                    .map(|m| compact_model_label(m.kind, &m.label))
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| title.to_string());
-                                let hero_tel = self.account_telemetry[kind_slot(kind)]
-                                    .clone()
-                                    .unwrap_or_default();
-                                let selected = !self.automatic_model() && self.selected_model_ix == target_ix;
-                                let brand_color = crate::usage_ring::brand_accent_for_model(kind, &model_hint, is_dark);
-
-                                div()
-                                    .id(("hero-model", ix))
-                                    .when_some(hero_model, |d, m| {
-                                        d.tooltip(move |w, cx| {
-                                            make_model_hover_card(m.clone(), hero_tel.clone(), w, cx)
-                                        })
-                                    })
-                                    .min_w(px(160.))
-                                    .px_3()
-                                    .py_2p5()
-                                    .rounded_xl()
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(if selected {
-                                        card_selected_border
-                                    } else {
-                                        card_border
-                                    })
-                                    .bg(if selected {
-                                        card_selected_bg
-                                    } else {
-                                        card_bg
-                                    })
-                                    .hover(move |s| s.bg(card_hover_bg))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.set_model_selection(Some(target_ix), false, None);
-                                        this.prompt_input.update(cx, |i, cx| i.focus(window, cx));
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_2p5()
-                                            .child(crate::usage_ring::provider_mark_for_model(
-                                                kind,
-                                                &model_hint,
-                                                brand_color,
-                                                16.0,
-                                            ))
-                                            .child(
-                                                v_flex()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(if selected {
-                                                                gpui::FontWeight::SEMIBOLD
-                                                            } else {
-                                                                gpui::FontWeight::MEDIUM
-                                                            })
-                                                            .text_color(fg)
-                                                            .child(display_title),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(10.5))
-                                                            .text_color(muted)
-                                                            .child(role),
-                                                    ),
-                                            ),
-                                    )
-                            }),
-                        ),
-                )
-            })
             .child(
-                // Clean starter action cards (2x2 in Simple Mode incl. Canva Studio, 3 in Pro Mode)
+                // Clean starter action cards (2x2 in Simple Mode incl. Canva Studio)
                 h_flex()
                     .w_full()
                     .max_w(px(720.))
@@ -277,83 +169,51 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .justify_center()
                     .children(
-                        (if simple {
-                            vec![
-                                (
-                                    LucideIconName::Image,
-                                    crate::i18n::t("Canva templates", "Plantillas para Canva"),
-                                    crate::i18n::t(
-                                        "Create or improve designs, remove backgrounds, and upload to Canva",
-                                        "Crea, mejora diseños, recorta fondos y súbelos a Canva",
-                                    ),
-                                    "__CANVA__",
+                        [
+                            (
+                                LucideIconName::Image,
+                                crate::i18n::t("Canva templates", "Plantillas para Canva"),
+                                crate::i18n::t(
+                                    "Create or improve designs, remove backgrounds, and upload to Canva",
+                                    "Crea, mejora diseños, recorta fondos y súbelos a Canva",
                                 ),
-                                (
-                                    LucideIconName::Sparkles,
-                                    crate::i18n::t("Write or polish text", "Redactar o mejorar texto"),
-                                    crate::i18n::t(
-                                        "Clear emails, letters, messages, or reports",
-                                        "Correos, cartas, mensajes o informes claros",
-                                    ),
-                                    "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
+                                "__CANVA__",
+                            ),
+                            (
+                                LucideIconName::Sparkles,
+                                crate::i18n::t("Write or polish text", "Redactar o mejorar texto"),
+                                crate::i18n::t(
+                                    "Clear emails, letters, messages, or reports",
+                                    "Correos, cartas, mensajes o informes claros",
                                 ),
-                                (
-                                    LucideIconName::FileText,
-                                    crate::i18n::t("Summarize file or PDF", "Resumir archivo o PDF"),
-                                    crate::i18n::t(
-                                        "Attach a document or image and I'll explain it",
-                                        "Adjunta un documento o imagen y te lo explico",
-                                    ),
-                                    "__ATTACH__",
+                                "Ayúdame a redactar o mejorar un texto. Pregúntame para quién es y qué necesito decir.",
+                            ),
+                            (
+                                LucideIconName::FileText,
+                                crate::i18n::t("Summarize file or PDF", "Resumir archivo o PDF"),
+                                crate::i18n::t(
+                                    "Attach a document or image and I'll explain it",
+                                    "Adjunta un documento o imagen y te lo explico",
                                 ),
-                                (
-                                    LucideIconName::Monitor,
-                                    crate::i18n::t("Help on my PC", "Ayudarme en mi PC"),
-                                    crate::i18n::t(
-                                        "See my screen and help me with my work",
-                                        "Ve mi pantalla y me ayuda con mi trabajo",
-                                    ),
-                                    "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
+                                "__ATTACH__",
+                            ),
+                            (
+                                LucideIconName::Monitor,
+                                crate::i18n::t("Help on my PC", "Ayudarme en mi PC"),
+                                crate::i18n::t(
+                                    "See my screen and help me with my work",
+                                    "Ve mi pantalla y me ayuda con mi trabajo",
                                 ),
-                            ]
-                        } else {
-                            vec![
-                                (
-                                    LucideIconName::Search,
-                                    crate::i18n::t("Explore project", "Explorar proyecto"),
-                                    crate::i18n::t(
-                                        "Summarize architecture and key files",
-                                        "Resume arquitectura y archivos clave",
-                                    ),
-                                    "Analiza el proyecto en @./ y explícame la estructura principal.",
-                                ),
-                                (
-                                    LucideIconName::Bug,
-                                    crate::i18n::t("Find & fix bugs", "Buscar y corregir bugs"),
-                                    crate::i18n::t(
-                                        "Audit errors and risks in the codebase",
-                                        "Audita errores y riesgos en el código",
-                                    ),
-                                    "Revisa el código de @./ en busca de errores o problemas potenciales.",
-                                ),
-                                (
-                                    LucideIconName::MessageSquarePlus,
-                                    crate::i18n::t("Import conversation", "Traer conversación"),
-                                    crate::i18n::t(
-                                        "Import history from Claude, Codex, or AGY",
-                                        "Importa historial de Claude, Codex o AGY",
-                                    ),
-                                    "__IMPORT__",
-                                ),
-                            ]
-                        })
+                                "Ayúdame con una tarea en mi computadora. Mira lo que tengo abierto y dime cómo seguimos.",
+                            ),
+                        ]
                         .into_iter()
                         .enumerate()
                         .map(|(ix, (icon, label, subtitle, prompt))| {
                             div()
                                 .id(("hero-starter", ix))
                                 .flex_1()
-                                .min_w(if simple { px(290.) } else { px(210.) })
+                                .min_w(px(290.))
                                 .px_3p5()
                                 .py_3()
                                 .rounded_xl()
@@ -363,9 +223,7 @@ impl AgentCockpitApp {
                                 .bg(card_bg)
                                 .hover(move |s| s.bg(card_hover_bg).border_color(card_selected_border))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if prompt == "__IMPORT__" {
-                                        this.open_import_history(cx);
-                                    } else if prompt == "__ATTACH__" {
+                                    if prompt == "__ATTACH__" {
                                         this.attach_files_dialog(cx);
                                     } else if prompt == "__CANVA__" {
                                         if let Some(preset) = orchestrator_runtime::presets::resolve_preset(
@@ -409,92 +267,43 @@ impl AgentCockpitApp {
                         }),
                     ),
             )
-            .when(simple, |root| {
-                let any_ready = self
-                    .account_telemetry
-                    .iter()
-                    .any(|t| t.as_ref().is_some_and(|acc| acc.logged_in));
-                root.child(
-                    h_flex()
-                        .w_full()
-                        .max_w(px(720.))
-                        .gap_2()
-                        .flex_wrap()
-                        .justify_center()
-                        .items_center()
-                        .when(!any_ready, |row| {
-                            row.child(
-                                Button::new("hero-simple-setup-ai")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::Sparkles)
-                                    .label(crate::i18n::t(
-                                        "Connect your AI in 1 click",
-                                        "Conectar tu IA en 1 clic",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::Onboarding);
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("hero-switch-dev-mode")
+            .child(
+                h_flex()
+                    .w_full()
+                    .max_w(px(720.))
+                    .gap_2()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .when(!any_ready, |row| {
+                        row.child(
+                            Button::new("hero-simple-setup-ai")
                                 .xsmall()
-                                .ghost()
+                                .outline()
+                                .icon(LucideIconName::Sparkles)
                                 .label(crate::i18n::t(
-                                    "Switch to Developer mode",
-                                    "Cambiar a modo Programador",
+                                    "Connect your AI in 1 click",
+                                    "Conectar tu IA en 1 clic",
                                 ))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_simple_mode(false, cx);
+                                    this.active_modal = Some(ActiveModal::Onboarding);
+                                    cx.notify();
                                 })),
-                        ),
-                )
-            })
-            .when(!simple, |root| {
-                root.child(
-                    // Quiet keyboard shortcuts strip
-                    h_flex()
-                        .w_full()
-                        .max_w(px(720.))
-                        .min_w_0()
-                        .gap_3()
-                        .flex_wrap()
-                        .justify_center()
-                        .items_center()
-                        .text_size(px(11.))
-                        .text_color(muted)
-                        .children(
-                            [
-                                ("Enter", crate::i18n::t("send", "enviar")),
-                                ("/", crate::i18n::t("commands", "comandos")),
-                                ("@", crate::i18n::t("files", "archivos")),
-                                ("Ctrl+K", crate::i18n::t("palette", "paleta")),
-                            ]
-                            .into_iter()
-                            .map(|(key, action)| {
-                                h_flex()
-                                    .gap_1()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .py_0p5()
-                                            .rounded_md()
-                                            .bg(kbd_bg)
-                                            .border_1()
-                                            .border_color(pill_border)
-                                            .text_size(px(10.))
-                                            .font_family(crate::theme::MONO_FONT)
-                                            .text_color(fg)
-                                            .child(key),
-                                    )
-                                    .child(action)
-                            }),
-                        ),
-                )
-            })
+                        )
+                    })
+                    .child(
+                        Button::new("hero-switch-dev-mode")
+                            .xsmall()
+                            .ghost()
+                            .label(crate::i18n::t(
+                                "Switch to Developer mode",
+                                "Cambiar a modo Programador",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_simple_mode(false, cx);
+                            })),
+                    ),
+            )
     }
 
 }

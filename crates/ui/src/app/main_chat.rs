@@ -389,7 +389,9 @@ impl AgentCockpitApp {
                                                     .gap_6()
                                                     .child(self.render_welcome_hero_header(cx))
                                                     .child(self.render_composer_dock(true, cx))
-                                                    .child(self.render_welcome_hero_cards(cx)),
+                                                    .when(self.simple_mode, |col| {
+                                                        col.child(self.render_welcome_hero_cards(cx))
+                                                    }),
                                             )
                                             .child(div().flex_1().min_h(px(16.))),
                                     )
