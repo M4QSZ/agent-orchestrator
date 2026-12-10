@@ -203,6 +203,7 @@ impl Render for AgentCockpitApp {
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
+        let win_rounded = crate::macos_glass::sync_window_rounded_region(vp_w, vp_h, is_fullscreen);
         if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
             if eff_glass {
@@ -1077,7 +1078,7 @@ impl Render for AgentCockpitApp {
             .id("cockpit-root-drop")
             .relative()
             .size_full()
-            .when(is_csd && !is_fullscreen && !cfg!(target_os = "windows"), |root| {
+            .when((is_csd || cfg!(target_os = "windows")) && !is_fullscreen && win_rounded, |root| {
                 root.rounded(crate::theme::radius::window())
                     .rounded_smoothing_ios()
                     .overflow_hidden()

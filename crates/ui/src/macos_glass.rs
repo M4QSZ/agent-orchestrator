@@ -148,6 +148,20 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
     }
 }
 
+/// Keeps the Windows HWND outer clip region rounded to 26pt (matching macOS Tahoe & Linux CSD).
+/// Returns `true` when the Windows window should render rounded outer corners.
+pub(crate) fn sync_window_rounded_region(logical_w: f32, logical_h: f32, is_fullscreen: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_shell::sync_windows_rounded_region(logical_w, logical_h, is_fullscreen)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (logical_w, logical_h);
+        !is_fullscreen
+    }
+}
+
 /// Synchronizes native Tahoe inactive-window solid backdrop mode (frees GPU IOSurfaces when unfocused).
 pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
     #[cfg(target_os = "macos")]

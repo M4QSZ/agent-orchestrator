@@ -123,6 +123,8 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
 static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static LAST_WIN_GLASS_CFG: std::sync::Mutex<Option<(bool, u8, bool, u32, bool)>> =
     std::sync::Mutex::new(None);
+static LAST_WIN_RGN_KEY: std::sync::Mutex<Option<(i32, i32, bool)>> =
+    std::sync::Mutex::new(None);
 
 fn current_main_hwnd() -> isize {
     let cached = CACHED_MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
@@ -184,7 +186,8 @@ pub(crate) fn apply_windows_liquid_glass(
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMWCP_ROUND: u32 = 2;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMSBT_NONE: u32 = 1;
     const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Acrylic glass on Windows 11
     const WCA_ACCENT_POLICY: u32 = 19;
@@ -192,13 +195,13 @@ pub(crate) fn apply_windows_liquid_glass(
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
     let dark_val: u32 = u32::from(is_dark);
-    let corner_round: u32 = DWMWCP_ROUND;
-    // Match DWM outer 1px border seamlessly to the window background color (BGR format)
-    // so Windows 11 never shows a harsh light rim or transparent gap around the window.
+    // Disable DWM's 8px corner & rectangular 1px border so our 26pt SetWindowRgn
+    // clips the HWND + Acrylic cleanly to match macOS Tahoe & Linux CSD.
+    let corner_pref: u32 = DWMWCP_DONOTROUND;
+    let border_none: u32 = DWMWA_COLOR_NONE;
     let r = (bg_hex >> 16) & 0xff;
     let g = (bg_hex >> 8) & 0xff;
     let b = bg_hex & 0xff;
-    let border_bgr: u32 = (b << 16) | (g << 8) | r;
     let eff_glass = glass && is_active;
     let backdrop: u32 = if eff_glass {
         DWMSBT_TRANSIENTWINDOW
@@ -216,13 +219,13 @@ pub(crate) fn apply_windows_liquid_glass(
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&corner_round as *const u32).cast(),
+            (&corner_pref as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
-            (&border_bgr as *const u32).cast(),
+            (&border_none as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
         let backdrop_hr = DwmSetWindowAttribute(
@@ -275,6 +278,74 @@ pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
     {
         drop(guard);
         apply_windows_liquid_glass(glass, pct, is_dark, bg_hex, is_active);
+    }
+}
+
+/// Clips the Windows HWND to a true 26pt rounded rectangle (matching macOS Tahoe & Linux CSD)
+/// when windowed, and restores full rectangular bounds when fullscreen or maximized.
+/// Returns `true` when the window is currently rounded.
+pub(crate) fn sync_windows_rounded_region(logical_w: f32, logical_h: f32, is_fullscreen: bool) -> bool {
+    #[repr(C)]
+    struct RectWin {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRoundRectRgn(
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            w_ellipse: i32,
+            h_ellipse: i32,
+        ) -> isize;
+        fn DeleteObject(ho: isize) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowRgn(hwnd: isize, hrgn: isize, redraw: i32) -> i32;
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut RectWin) -> i32;
+        fn GetDpiForWindow(hwnd: isize) -> u32;
+        fn IsZoomed(hwnd: isize) -> i32;
+    }
+
+    let hwnd = current_main_hwnd();
+    if hwnd == 0 {
+        return !is_fullscreen;
+    }
+    unsafe {
+        let zoomed = IsZoomed(hwnd) != 0;
+        let flat = is_fullscreen || zoomed;
+        let mut rect = RectWin { left: 0, top: 0, right: 0, bottom: 0 };
+        let (phys_w, phys_h) = if GetWindowRect(hwnd, &mut rect) != 0 {
+            ((rect.right - rect.left).max(1), (rect.bottom - rect.top).max(1))
+        } else {
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = if dpi >= 96 { dpi as f32 / 96.0 } else { 1.0 };
+            ((logical_w * scale).round() as i32, (logical_h * scale).round() as i32)
+        };
+        let key = (phys_w, phys_h, flat);
+        if let Ok(mut guard) = LAST_WIN_RGN_KEY.lock() {
+            if *guard == Some(key) {
+                return !flat;
+            }
+            *guard = Some(key);
+        }
+        if flat {
+            let _ = SetWindowRgn(hwnd, 0, 1);
+            return false;
+        }
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi >= 96 { dpi as f64 / 96.0 } else { 1.0 };
+        let dia = (f64::from(crate::theme::radius::WINDOW) * 2.0 * scale).round() as i32;
+        let rgn = CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, dia, dia);
+        if rgn != 0 && SetWindowRgn(hwnd, rgn, 1) == 0 {
+            DeleteObject(rgn);
+        }
+        true
     }
 }
 
