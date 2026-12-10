@@ -16,10 +16,13 @@ impl AgentCockpitApp {
                 crate::i18n::set_current(crate::i18n::UiLanguage::from_code(&ws.ui_language));
             }
         }
+        let initial_enter_newline = saved_ws
+            .as_ref()
+            .is_some_and(|ws| ws.enter_starts_new_line);
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
-                .submit_on_enter(true)
+                .submit_on_enter(!initial_enter_newline)
                 .placeholder(crate::i18n::t("Write a message…", "Escribe un mensaje…"))
         });
         let new_bridge_name = cx.new(|cx| {
@@ -499,12 +502,21 @@ impl AgentCockpitApp {
             &prompt_input,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { shift: false, .. } => {
-                    if this.autocomplete.is_some() && this.accept_selected_autocomplete(window, cx) {
-                        return;
+                InputEvent::PressEnter { secondary, shift } => {
+                    if !this.enter_starts_new_line {
+                        if !*shift {
+                            if this.autocomplete.is_some()
+                                && this.accept_selected_autocomplete(window, cx)
+                            {
+                                return;
+                            }
+                            this.inline_ghost_suggestion = None;
+                            this.submit_prompt(false, window, cx);
+                        }
+                    } else if *secondary {
+                        this.inline_ghost_suggestion = None;
+                        this.submit_prompt(false, window, cx);
                     }
-                    this.inline_ghost_suggestion = None;
-                    this.submit_prompt(false, window, cx);
                 }
                 InputEvent::Change => this.on_prompt_draft_changed(cx),
                 _ => {}
@@ -514,19 +526,48 @@ impl AgentCockpitApp {
         // Intercept Tab / Up / Down / Esc BEFORE TextareaState keybindings (`IndentInline`,
         // `MoveUp`, `MoveDown`, `Escape`) consume them, so Tab always completes autocomplete
         // and inline ghost suggestions cleanly without inserting `\t` or shifting focus.
+        // Also intercept Cmd+Enter (macOS) / Ctrl+Enter (Windows/Linux) to submit cleanly
+        // without inserting a stray newline when `enter_starts_new_line` is enabled.
         let weak_for_keys = cx.weak_entity();
         let _keystroke_sub = cx.intercept_keystrokes(move |event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut gpui::App| {
             let ks = &event.keystroke;
             let mods = ks.modifiers;
+            let key_low = ks.key.to_ascii_lowercase();
+            let is_primary_send = !mods.alt
+                && !mods.shift
+                && key_low == "enter"
+                && if cfg!(target_os = "macos") {
+                    mods.platform && !mods.control
+                } else {
+                    mods.control && !mods.platform
+                };
+            if is_primary_send {
+                let mut consumed = false;
+                let _ = weak_for_keys.update(cx, |this, cx| {
+                    let prompt_focused = this.active_modal.is_none()
+                        && this.renaming_thread.is_none()
+                        && this.prompt_input.read(cx).focus_handle(cx).is_focused(window);
+                    if prompt_focused {
+                        this.inline_ghost_suggestion = None;
+                        this.submit_prompt(false, window, cx);
+                        consumed = true;
+                    }
+                });
+                if consumed {
+                    cx.stop_propagation();
+                }
+                return;
+            }
             if mods.alt || mods.platform {
                 return;
             }
-            let key_low = ks.key.to_ascii_lowercase();
             let is_ctrl_right = mods.control && !mods.shift && matches!(key_low.as_str(), "right" | "arrowright");
             if mods.control && !is_ctrl_right {
                 return;
             }
+            let is_plain_enter = !mods.control && !mods.shift && key_low == "enter";
             if !is_ctrl_right
+                && !is_plain_enter
                 && !matches!(
                     key_low.as_str(),
                     "tab" | "up" | "arrowup" | "down" | "arrowdown" | "escape"
@@ -552,13 +593,15 @@ impl AgentCockpitApp {
                         consumed = this.move_autocomplete_selection(1, cx);
                     } else if has_items && !mods.shift && matches!(key_low.as_str(), "up" | "arrowup") {
                         consumed = this.move_autocomplete_selection(-1, cx);
-                    } else if has_items && key_low == "tab" && !mods.shift {
+                    } else if has_items && (key_low == "tab" || is_plain_enter) && !mods.shift {
                         consumed = this.accept_selected_autocomplete(window, cx);
                     } else if key_low == "escape" {
                         this.autocomplete = None;
                         cx.notify();
                         consumed = true;
                     }
+                } else if is_plain_enter {
+                    return;
                 } else if key_low == "tab" && !mods.shift && this.inline_ghost_suggestion.is_some() {
                     consumed = this.accept_inline_ghost_suggestion(window, cx);
                 } else if is_ctrl_right && this.inline_ghost_suggestion.is_some() {
@@ -613,6 +656,7 @@ impl AgentCockpitApp {
             auto_include_go,
             simple_mode,
             simple_fast_mode,
+            enter_starts_new_line,
             theme_preset,
             theme_monochrome_accent,
             theme_high_contrast,
@@ -813,6 +857,7 @@ impl AgentCockpitApp {
             auto_include_go,
             simple_mode,
             simple_fast_mode,
+            enter_starts_new_line,
             theme_preset,
             theme_monochrome_accent,
             theme_high_contrast,
@@ -1026,6 +1071,7 @@ impl AgentCockpitApp {
             last_telemetry_check: None,
             sidebar_menu_open: false,
             sidebar_menu_scroll: ScrollHandle::new(),
+            modal_menu_scroll: ScrollHandle::new(),
             sidebar_menu_section: None,
             welcome_scroll: ScrollHandle::new(),
             composer_dock_anim_seq: 0,

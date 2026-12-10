@@ -18,8 +18,7 @@ impl AgentCockpitApp {
             .iter()
             .filter(|t| t.pinned && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
-        let cur_folder_expanded = !self.simple_mode
-            && !is_general_chat_dir(&self.working_dir)
+        let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
             && !self.collapsed_folders.contains(&self.working_dir);
         // Avoid duplicating threads already shown under the currently expanded project folder
         // and keep the single personal assistant chat exclusively in the top-left assistant card.
@@ -497,14 +496,12 @@ impl AgentCockpitApp {
                                                     .child(crate::i18n::tr(lang, "New chat", "Chat nuevo")),
                                             ),
                                     )
-                                    .when(!self.simple_mode, |row| {
-                                        row.child(
-                                            div()
-                                                .text_size(px(10.))
-                                                .text_color(muted)
-                                                .child(new_chat_shortcut),
-                                        )
-                                    }),
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(muted)
+                                            .child(new_chat_shortcut),
+                                    ),
                             ),
                     )
                     .child({
@@ -585,7 +582,7 @@ impl AgentCockpitApp {
                     .child({
                         let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
                         let has_pinned = !pinned_threads.is_empty();
-                        let show_projects = !self.simple_mode;
+                        let show_projects = true;
                         let err_col = gpui::rgb_to_hsla(pal.err);
                         let warn_col = gpui::rgb_to_hsla(pal.warn);
                         let ok_col = gpui::rgb_to_hsla(pal.ok);
@@ -792,11 +789,32 @@ impl AgentCockpitApp {
                                                 .gap(px(1.5))
                                                 .child(
                                                     div()
+                                                        .id("pinned-section-header-drop")
                                                         .px_3()
-                                                        .pb(px(2.))
+                                                        .py(px(2.))
+                                                        .rounded_full()
                                                         .text_size(px(10.5))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
                                                         .text_color(section_label_col)
+                                                        .drag_over::<DraggedThread>(|style, _, _, cx| {
+                                                            style
+                                                                .bg(cx.theme().primary.opacity(0.16))
+                                                                .border_1()
+                                                                .border_color(cx.theme().primary)
+                                                        })
+                                                        .on_drop(cx.listener(|this, dragged: &DraggedThread, _, cx| {
+                                                            cx.stop_propagation();
+                                                            if let Some(pos) = this.threads.iter().position(|t| t.id == dragged.thread_id) {
+                                                                if !this.threads[pos].is_assistant_bot && !this.threads[pos].is_trashed() {
+                                                                    this.threads[pos].pinned = true;
+                                                                    this.threads[pos].archived = false;
+                                                                    let th = this.threads.remove(pos);
+                                                                    this.threads.insert(0, th);
+                                                                    this.save_workspace_snapshot();
+                                                                    cx.notify();
+                                                                }
+                                                            }
+                                                        }))
                                                         .child(crate::i18n::tr(lang, "Pinned", "Fijados")),
                                                 )
                                                 .children(pinned_threads.into_iter().map(|t| {
@@ -1014,11 +1032,11 @@ impl AgentCockpitApp {
                                                                 .text_size(px(10.5))
                                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                                 .text_color(section_label_col)
-                                                                .child(if self.simple_mode {
-                                                                    crate::i18n::tr(lang, "My conversations", "Mis conversaciones")
-                                                                } else {
-                                                                    crate::i18n::tr(lang, "Recent · Drop here to detach", "Recientes · Suelta aquí para sacar de proyecto")
-                                                                }),
+                                                                .child(crate::i18n::tr(
+                                                                    lang,
+                                                                    "Recent · Drop here to detach",
+                                                                    "Recientes · Suelta aquí para sacar de proyecto",
+                                                                )),
                                                         ),
                                                 )
                                                 .when(!recents_collapsed, |list| {

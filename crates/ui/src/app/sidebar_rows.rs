@@ -283,6 +283,16 @@ impl AgentCockpitApp {
                     let title = drag.title.clone();
                     cx.new(move |_| sidebar_projects::DraggedThreadPreview { title })
                 })
+                .drag_over::<DraggedThread>(|style, _, _, cx| {
+                    style
+                        .bg(cx.theme().primary.opacity(0.14))
+                        .border_t_2()
+                        .border_color(cx.theme().primary)
+                })
+                .on_drop(cx.listener(move |this, dragged: &DraggedThread, _, cx| {
+                    cx.stop_propagation();
+                    this.drop_thread_onto_thread(dragged.thread_id, tid, section, cx);
+                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.switch_to_thread(tid, window, cx);
                 }))

@@ -638,196 +638,234 @@ impl AgentCockpitApp {
                 .gap_3()
                 .child(self.render_license_card(cx))
                 .into_any_element(),
-            ProfileSection::PrivacyApp => v_flex()
-                .w_full()
-                .gap_3p5()
-                .child(self.render_privacy_transparency_card(false, cx))
-                .child(self.render_update_settings(cx))
-                .into_any_element(),
-        };
-
-        h_flex()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            // Left navigation rail
-            .child(
-                v_flex()
-                    .w(px(212.))
-                    .flex_shrink_0()
-                    .h_full()
+            ProfileSection::PrivacyApp => {
+                let newline_on_enter = self.enter_starts_new_line;
+                let primary = cx.theme().primary;
+                let row_hover = pal.row_hover;
+                let kbd_pill = |label: &'static str| {
+                    div()
+                        .px(px(6.))
+                        .py(px(1.5))
+                        .rounded(crate::theme::radius::compact())
+                        .bg(pal.pill_bg)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .child(label)
+                };
+                let radio_dot = |selected: bool| {
+                    div()
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if selected { primary } else { muted })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(selected, |d| {
+                            d.child(div().size(px(8.)).rounded_full().bg(primary))
+                        })
+                };
+                let mod_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+                let enter_card = v_flex()
+                    .w_full()
+                    .p_3p5()
+                    .gap_2p5()
+                    .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
                     .bg(modal_surface_bg(is_dark))
-                    .border_r_1()
+                    .border_1()
                     .border_color(pal.hairline)
-                    .p_3()
-                    .justify_between()
                     .child(
-                        v_flex()
+                        h_flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(crate::i18n::t(
+                                "When writing a message, press",
+                                "Al escribir un mensaje, pulsa",
+                            ))
+                            .child(kbd_pill("Enter"))
+                            .child(crate::i18n::t("to…", "para…")),
+                    )
+                    .child(
+                        h_flex()
+                            .id("pref-enter-send")
                             .w_full()
-                            .gap_3()
-                            // Mini identity summary
+                            .px_2p5()
+                            .py_2()
+                            .gap_2p5()
+                            .rounded(crate::theme::radius::control())
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(row_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_enter_starts_new_line(false, cx);
+                            }))
+                            .child(radio_dot(!newline_on_enter))
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .px_2()
-                                    .py_2()
-                                    .rounded(crate::theme::radius::control())
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .items_center()
-                                    .gap_2p5()
-                                    .child(render_user_avatar_circle(
-                                        "profile-avatar-rail",
-                                        self.avatar_revision as usize,
-                                        34.,
-                                        avatar_path,
-                                        initial,
-                                        fg,
-                                    ))
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(display),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .child(status_dot(if cloud_active {
-                                                        pal.ok
-                                                    } else {
-                                                        pal.fg
-                                                    }))
-                                                    .child(
-                                                        div()
-                                                            .truncate()
-                                                            .text_size(px(10.))
-                                                            .text_color(muted)
-                                                            .child(if let Some(p) = plan_name {
-                                                                p.to_string()
-                                                            } else if cloud_active {
-                                                                crate::i18n::t("Active session", "Sesión activa").into()
-                                                            } else {
-                                                                crate::i18n::t("Local mode", "Modo local").into()
-                                                            }),
-                                                    ),
-                                            ),
-                                    ),
-                            )
-                            // Navigation tabs
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .children(nav_items.into_iter().enumerate().map(
-                                        |(ix, (tab, icon, label, badge))| {
-                                            let active = tab == section;
-                                            let row_hover = pal.row_hover;
-                                            h_flex()
-                                                .id(("profile-nav-tab", ix))
-                                                .w_full()
-                                                .px_2p5()
-                                                .py(px(7.5))
-                                                .rounded(crate::theme::radius::control())
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_2()
-                                                .cursor_pointer()
-                                                .when(active, |r| {
-                                                    r.bg(pal.row_active)
-                                                        .border_1()
-                                                        .border_color(pal.row_active_border)
-                                                })
-                                                .when(!active, |r| {
-                                                    r.border_1()
-                                                        .border_color(rgba(0x00000000))
-                                                        .hover(move |s| s.bg(row_hover))
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.profile_section = tab;
-                                                    cx.notify();
-                                                }))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .items_center()
-                                                        .gap_2()
-                                                        .child(
-                                                            Icon::new(icon)
-                                                                .size(px(13.5))
-                                                                .text_color(if active {
-                                                                    fg
-                                                                } else {
-                                                                    muted
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .truncate()
-                                                                .text_xs()
-                                                                .font_weight(if active {
-                                                                    gpui::FontWeight::SEMIBOLD
-                                                                } else {
-                                                                    gpui::FontWeight::MEDIUM
-                                                                })
-                                                                .text_color(if active {
-                                                                    fg
-                                                                } else {
-                                                                    muted
-                                                                })
-                                                                .child(label),
-                                                        ),
-                                                )
-                                                .when_some(badge, |r, b| {
-                                                    r.child(
-                                                        div()
-                                                            .px_1p5()
-                                                            .py(px(1.))
-                                                            .rounded_full()
-                                                            .bg(pal.pill_bg)
-                                                            .text_size(px(9.5))
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(if tab == ProfileSection::SessionDevices || tab == ProfileSection::PlanLicense {
-                                                                gpui::rgb_to_hsla(pal.ok)
-                                                            } else {
-                                                                muted
-                                                            })
-                                                            .child(b),
-                                                    )
-                                                })
-                                        },
+                                div()
+                                    .text_xs()
+                                    .text_color(fg)
+                                    .child(crate::i18n::t(
+                                        "Send the message",
+                                        "Enviar el mensaje",
                                     )),
                             ),
                     )
-                    // Subtle app version footer
                     .child(
-                        div()
-                            .px_2()
-                            .pt_2()
-                            .border_t_1()
+                        h_flex()
+                            .id("pref-enter-newline")
+                            .w_full()
+                            .px_2p5()
+                            .py_2()
+                            .gap_2p5()
+                            .rounded(crate::theme::radius::control())
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(row_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_enter_starts_new_line(true, cx);
+                            }))
+                            .child(radio_dot(newline_on_enter))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(fg)
+                                    .child(crate::i18n::t(
+                                        "Start a new line (use",
+                                        "Añadir nueva línea (usa",
+                                    ))
+                                    .child(kbd_pill(mod_key))
+                                    .child(kbd_pill("Enter"))
+                                    .child(crate::i18n::t("to send)", "para enviar)")),
+                            ),
+                    );
+                v_flex()
+                    .w_full()
+                    .gap_3p5()
+                    .child(enter_card)
+                    .child(self.render_privacy_transparency_card(false, cx))
+                    .child(self.render_update_settings(cx))
+                    .into_any_element()
+            }
+        };
+
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            // Top horizontal segmented tabs (the global hub sidebar sits on the modal left)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_5()
+                    .pt_3p5()
+                    .pb_2p5()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .p(px(3.))
+                            .gap(px(2.))
+                            .flex_wrap()
+                            .rounded(crate::theme::radius::surface())
+                            .rounded_smoothing_ios()
+                            .bg(pal.pill_bg)
+                            .border_1()
                             .border_color(pal.hairline)
-                            .text_size(px(10.))
-                            .text_color(gpui::Hsla { alpha: 0.65, ..muted })
-                            .child(format!("Cockpit v{}", env!("CARGO_PKG_VERSION"))),
+                            .children(nav_items.into_iter().enumerate().map(
+                                |(ix, (tab, icon, label, badge))| {
+                                    let active = tab == section;
+                                    let row_hover = pal.row_hover;
+                                    h_flex()
+                                        .id(("profile-nav-tab", ix))
+                                        .flex_1()
+                                        .min_w(px(110.))
+                                        .px_2p5()
+                                        .py(px(6.))
+                                        .rounded(crate::theme::radius::control())
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .when(active, |r| {
+                                            r.bg(pal.pill_active_bg)
+                                                .border_1()
+                                                .border_color(pal.row_active_border)
+                                        })
+                                        .when(!active, |r| {
+                                            r.border_1()
+                                                .border_color(rgba(0x00000000))
+                                                .hover(move |s| s.bg(row_hover))
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.profile_section = tab;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(icon)
+                                                .size(px(12.5))
+                                                .flex_shrink_0()
+                                                .text_color(if active { fg } else { muted }),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_weight(if active {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if active { fg } else { muted })
+                                                .child(label),
+                                        )
+                                        .when_some(badge, |r, b| {
+                                            r.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .px_1p5()
+                                                    .py(px(0.5))
+                                                    .rounded_full()
+                                                    .bg(modal_surface_bg(is_dark))
+                                                    .text_size(px(9.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(
+                                                        if tab == ProfileSection::SessionDevices
+                                                            || tab == ProfileSection::PlanLicense
+                                                        {
+                                                            gpui::rgb_to_hsla(pal.ok)
+                                                        } else {
+                                                            muted
+                                                        },
+                                                    )
+                                                    .child(b),
+                                            )
+                                        })
+                                },
+                            )),
                     ),
             )
-            // Right detail pane
+            // Scrollable section content pane
             .child(
                 div()
                     .id("profile-section-scroll")
                     .flex_1()
+                    .w_full()
                     .min_w_0()
-                    .h_full()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .overflow_x_hidden()
                     .px_6()

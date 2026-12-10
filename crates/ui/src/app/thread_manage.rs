@@ -141,6 +141,92 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    /// Reordena un chat al soltarlo sobre otro chat (en Fijados, dentro de un proyecto,
+    /// en Recientes o en Archivados), conservando o actualizando carpeta/fijado según la sección destino.
+    pub(in crate::app) fn drop_thread_onto_thread(
+        &mut self,
+        dragged_id: ThreadId,
+        target_id: ThreadId,
+        target_section: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged_id == target_id {
+            return;
+        }
+        let Some(from_idx) = self.threads.iter().position(|t| t.id == dragged_id) else {
+            return;
+        };
+        let Some(to_idx) = self.threads.iter().position(|t| t.id == target_id) else {
+            return;
+        };
+        if self.threads[from_idx].is_assistant_bot
+            || self.threads[to_idx].is_assistant_bot
+            || self.threads[from_idx].is_trashed()
+            || self.threads[to_idx].is_trashed()
+        {
+            return;
+        }
+        // Archivado solo reordena entre chats archivados (no archiva ni desarchiva por arrastre accidental).
+        if target_section == 3 || self.threads[from_idx].archived || self.threads[to_idx].archived {
+            if !(target_section == 3
+                && self.threads[from_idx].archived
+                && self.threads[to_idx].archived)
+            {
+                return;
+            }
+            if reorder_thread_in_vec(&mut self.threads, dragged_id, target_id) {
+                self.save_workspace_snapshot();
+                cx.notify();
+            }
+            return;
+        }
+
+        let mut changed = false;
+        let target_dir = self.threads[to_idx].working_dir.clone();
+        match target_section {
+            // Fijados: fija el chat arrastrado y lo ubica en la posición destino sin cambiar su carpeta.
+            0 => {
+                if !self.threads[from_idx].pinned {
+                    self.threads[from_idx].pinned = true;
+                    changed = true;
+                }
+            }
+            // Dentro de una carpeta de proyecto: desfija si venía de Fijados y lo mueve a la carpeta destino.
+            1 => {
+                if self.threads[from_idx].pinned {
+                    self.threads[from_idx].pinned = false;
+                    changed = true;
+                }
+                if self.threads[from_idx].working_dir != target_dir {
+                    self.move_thread_to_dir(dragged_id, target_dir, cx);
+                    changed = true;
+                }
+            }
+            // Recientes: desfija si venía de Fijados; si venía de la carpeta expandida actual lo saca a chat general.
+            2 => {
+                if self.threads[from_idx].pinned {
+                    self.threads[from_idx].pinned = false;
+                    changed = true;
+                }
+                let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
+                    && !self.collapsed_folders.contains(&self.working_dir);
+                if cur_folder_expanded && self.threads[from_idx].working_dir == self.working_dir {
+                    self.move_thread_to_dir(dragged_id, general_chat_dir(), cx);
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+
+        if reorder_thread_in_vec(&mut self.threads, dragged_id, target_id) {
+            changed = true;
+        }
+        if changed {
+            self.save_workspace_snapshot();
+            cx.notify();
+        }
+    }
+
     /// Mueve un chat a la papelera (recuperable durante 15 días antes de purgarse).
     pub(in crate::app) fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         if self.renaming_thread.is_some_and(|(id, _)| id == thread_id) {
@@ -2294,6 +2380,30 @@ pub(in crate::app) fn can_complete_chat_from_todos(
     total > 0 && done == total
 }
 
+/// Pure helper: moves `dragged_id` to the visual position of `target_id` in `threads`
+/// (before target when dragging upwards, after target when dragging downwards).
+pub(in crate::app) fn reorder_thread_in_vec(
+    threads: &mut Vec<ChatThread>,
+    dragged_id: ThreadId,
+    target_id: ThreadId,
+) -> bool {
+    if dragged_id == target_id {
+        return false;
+    }
+    let Some(from_idx) = threads.iter().position(|t| t.id == dragged_id) else {
+        return false;
+    };
+    let Some(to_idx) = threads.iter().position(|t| t.id == target_id) else {
+        return false;
+    };
+    if from_idx == to_idx {
+        return false;
+    }
+    let item = threads.remove(from_idx);
+    threads.insert(to_idx, item);
+    true
+}
+
 #[cfg(test)]
 mod todo_logic_tests {
     use super::*;
@@ -2350,5 +2460,29 @@ mod todo_logic_tests {
         assert!(todo_belongs_to_project(&direct, &threads, &dir));
         assert!(todo_belongs_to_project(&via_chat, &threads, &dir));
         assert!(!todo_belongs_to_project(&other, &threads, &dir));
+    }
+
+    #[test]
+    fn reorder_thread_in_vec_moves_up_and_down_cleanly() {
+        let dir = PathBuf::from("/work/proj");
+        let a = ThreadId::new();
+        let b = ThreadId::new();
+        let c = ThreadId::new();
+        let mut threads = vec![
+            ChatThread::blank(a, "A".into(), dir.clone(), AgentKind::ClaudeCode, "Claude".into()),
+            ChatThread::blank(b, "B".into(), dir.clone(), AgentKind::ClaudeCode, "Claude".into()),
+            ChatThread::blank(c, "C".into(), dir, AgentKind::ClaudeCode, "Claude".into()),
+        ];
+
+        assert!(!reorder_thread_in_vec(&mut threads, a, a));
+        // Drag C onto A -> C moves above A: [C, A, B]
+        assert!(reorder_thread_in_vec(&mut threads, c, a));
+        let ids: Vec<ThreadId> = threads.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![c, a, b]);
+
+        // Drag C onto B -> C moves to B's slot (bottom): [A, B, C]
+        assert!(reorder_thread_in_vec(&mut threads, c, b));
+        let ids: Vec<ThreadId> = threads.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![a, b, c]);
     }
 }

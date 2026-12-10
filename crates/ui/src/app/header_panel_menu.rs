@@ -24,6 +24,7 @@ pub(in crate::app) struct HeaderPanelMenuCtx {
     pub(in crate::app) wt_isolate: bool,
     pub(in crate::app) wt_drawer_open: bool,
     pub(in crate::app) is_fullscreen: bool,
+    pub(in crate::app) simple_mode: bool,
 }
 
 pub(in crate::app) fn attach_header_panel_menu(
@@ -52,6 +53,7 @@ pub(in crate::app) fn attach_header_panel_menu(
         wt_isolate,
         wt_drawer_open,
         is_fullscreen,
+        simple_mode,
     } = ctx;
     popover.content(move |_, _, pop_cx| {
                                     let dark_now = pop_cx.theme().is_dark();
@@ -160,16 +162,18 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                 v1.update(cx, |this, cx| this.open_changes_diff(cx));
                                             }),
                                         ))
-                                        .child(panel_row(
-                                            "rp-menu-terminal",
-                                            LucideIconName::Terminal,
-                                            crate::i18n::t("Interactive terminal", "Terminal interactivo").into(),
-                                            None,
-                                            terminal_active,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v14.update(cx, |this, cx| this.open_terminal_panel(cx));
-                                            }),
-                                        ))
+                                        .when(!simple_mode, |col| {
+                                            col.child(panel_row(
+                                                "rp-menu-terminal",
+                                                LucideIconName::Terminal,
+                                                crate::i18n::t("Interactive terminal", "Terminal interactivo").into(),
+                                                None,
+                                                terminal_active,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v14.update(cx, |this, cx| this.open_terminal_panel(cx));
+                                                }),
+                                            ))
+                                        })
                                         .child(panel_row(
                                             "rp-menu-timeline",
                                             LucideIconName::List,

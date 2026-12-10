@@ -66,7 +66,7 @@ impl AgentCockpitApp {
                                                             &turn.model_label,
                                                         )),
                                                 )
-                                                .when(!self.simple_mode && dir_differs, |row| {
+                                                .when(dir_differs, |row| {
                                                     row.child(
                                                         h_flex()
                                                             .id(("turn-dir", turn.id))
@@ -172,8 +172,7 @@ impl AgentCockpitApp {
                                                             }),
                                                     )
                                                 })
-                                                .when(!self.simple_mode, |row| {
-                                                    row.when(!is_active && real_tool_count == 0 && analyzed_count > 0, |row| {
+                                                .when(!is_active && real_tool_count == 0 && analyzed_count > 0, |row| {
                                                         row.child(
                                                             h_flex()
                                                                 .id(("toggle-analyzed", turn.id))
@@ -277,7 +276,7 @@ impl AgentCockpitApp {
                                                                 .child(crate::i18n::t("Review", "Revisar")),
                                                         )
                                                     })
-                                                    .when(has_ansi, |row| {
+                                                    .when(!self.simple_mode && has_ansi, |row| {
                                                         row.child(
                                                             div()
                                                                 .id(("toggle-raw", turn.id))
@@ -316,8 +315,7 @@ impl AgentCockpitApp {
                                                                 ))
                                                                 .child(Icon::new(LucideIconName::SquareTerminal).size(px(11.5))),
                                                         )
-                                                    })
-                                                }),
+                                                    }),
                                         )
     }
 }

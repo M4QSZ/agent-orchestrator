@@ -137,37 +137,36 @@ impl AgentCockpitApp {
                     cx.theme().is_dark(),
                 ))
             })
-            .when(!self.simple_mode, |row| {
-                row.child(
-                    // Compact overflow menu grouping secondary turn actions (Fork / 2da opinión / Verificar)
-                    style_menu_popover(
-                        Popover::new(("turn-more-pop", turn_id))
-                            .anchor(Anchor::BottomLeft),
-                        cx.theme().is_dark(),
+            .child(
+                // Compact overflow menu grouping secondary turn actions (Fork / 2da opinión / Verificar)
+                style_menu_popover(
+                    Popover::new(("turn-more-pop", turn_id))
+                        .anchor(Anchor::BottomLeft),
+                    cx.theme().is_dark(),
+                )
+                    .trigger(
+                        Button::new(("turn-more-btn", turn_id))
+                            .xsmall()
+                            .ghost()
+                            .label("···")
+                            .tooltip(crate::i18n::t(
+                                "More actions (Fork, 2nd opinion, Verify)",
+                                "Más acciones (Fork, 2da opinión, Verificar)",
+                            )),
                     )
-                        .trigger(
-                            Button::new(("turn-more-btn", turn_id))
-                                .xsmall()
-                                .ghost()
-                                .label("···")
-                                .tooltip(crate::i18n::t(
-                                    "More actions (Fork, 2nd opinion, Verify)",
-                                    "Más acciones (Fork, 2da opinión, Verificar)",
-                                )),
-                        )
-                        .content(move |_, _, pop_cx| {
-                            let dark_now = pop_cx.theme().is_dark();
-                            let pal = floating_palette(dark_now);
-                            let p_fg = pop_cx.theme().foreground;
-                            let p_muted = pop_cx.theme().muted_foreground;
-                            let p_hover = pal.row_hover;
-                            let v_fork = view_more.clone();
-                            let v_op = view_more.clone();
-                            let v_ver = view_more.clone();
-                            let ver_files = files_for_menu.clone();
-                            let ver_cwd = cwd_for_menu.clone();
+                    .content(move |_, _, pop_cx| {
+                        let dark_now = pop_cx.theme().is_dark();
+                        let pal = floating_palette(dark_now);
+                        let p_fg = pop_cx.theme().foreground;
+                        let p_muted = pop_cx.theme().muted_foreground;
+                        let p_hover = pal.row_hover;
+                        let v_fork = view_more.clone();
+                        let v_op = view_more.clone();
+                        let v_ver = view_more.clone();
+                        let ver_files = files_for_menu.clone();
+                        let ver_cwd = cwd_for_menu.clone();
 
-                            v_flex()
+                        v_flex()
                                 .w(px(POPOVER_MENU_W))
                                 .gap(px(2.))
                                 .child(menu_section_header(
@@ -238,8 +237,7 @@ impl AgentCockpitApp {
                                     )
                                 })
                         }),
-                )
-            })
+            )
             .when(turn.status == AgentStatus::Error || turn.error_text.is_some(), |bar| {
                 bar.child(
                     Button::new(("resume-cut-turn", turn_id))
@@ -255,7 +253,7 @@ impl AgentCockpitApp {
                         })),
                 )
             })
-            .when(!self.simple_mode && can_verify, |bar| {
+            .when(can_verify, |bar| {
                 match check_state {
                     None => bar,
                     Some(TurnCheckState::Running) => bar.child(
@@ -304,7 +302,7 @@ impl AgentCockpitApp {
                     }
                 }
             })
-            .when(!self.simple_mode && turn.usage.total() > 0, |row| {
+            .when(turn.usage.total() > 0, |row| {
                 let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
                 let short = format!("{} tok", fmt_tokens(turn.usage.total_for(turn.kind)));
                 let mut tip = if is_en {
@@ -597,7 +595,7 @@ impl AgentCockpitApp {
                                         .value(full_copy),
                                 )
                             })
-                            .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
+                            .when(!self.bug_logs.is_empty(), |row| {
                                 row.child(
                                     Button::new(("turn-error-open-bugs", turn_id))
                                         .xsmall()

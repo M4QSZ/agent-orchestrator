@@ -179,59 +179,55 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(11.5))
-                                .when(!self.simple_mode, |row| {
+                                .child({
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;
-                                    row.child(
-                                        div()
-                                            .id("header-project-hub-btn")
-                                            .flex_shrink_0()
-                                            .max_w(px(if is_compact { 120. } else { 150. }))
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_full()
-                                            .truncate()
-                                            .text_color(if hub_active {
-                                                cx.theme().foreground
-                                            } else {
-                                                gpui::Hsla { alpha: 0.78, ..muted }
-                                            })
-                                            .when(is_real_proj, |d| {
-                                                d.cursor_pointer()
-                                                    .hover(move |s| s.bg(hover_bg))
-                                                    .tooltip(|w, cx| {
-                                                        make_wrapped_tooltip(
-                                                            crate::i18n::t("Open project menu", "Abrir menú interno del proyecto").to_string(),
-                                                            w,
-                                                            cx,
-                                                        )
-                                                    })
-                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                    })
-                                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                                        if this.project_hub_dir.as_ref() == Some(&cur_proj_click) {
-                                                            this.project_hub_dir = None;
-                                                            cx.notify();
-                                                        } else {
-                                                            this.open_project_hub(cur_proj_click.clone(), window, cx);
-                                                        }
-                                                    }))
-                                            })
-                                            .child(project_name),
-                                    )
+                                    div()
+                                        .id("header-project-hub-btn")
+                                        .flex_shrink_0()
+                                        .max_w(px(if is_compact { 120. } else { 150. }))
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_full()
+                                        .truncate()
+                                        .text_color(if hub_active {
+                                            cx.theme().foreground
+                                        } else {
+                                            gpui::Hsla { alpha: 0.78, ..muted }
+                                        })
+                                        .when(is_real_proj, |d| {
+                                            d.cursor_pointer()
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .tooltip(|w, cx| {
+                                                    make_wrapped_tooltip(
+                                                        crate::i18n::t("Open project menu", "Abrir menú interno del proyecto").to_string(),
+                                                        w,
+                                                        cx,
+                                                    )
+                                                })
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    if this.project_hub_dir.as_ref() == Some(&cur_proj_click) {
+                                                        this.project_hub_dir = None;
+                                                        cx.notify();
+                                                    } else {
+                                                        this.open_project_hub(cur_proj_click.clone(), window, cx);
+                                                    }
+                                                }))
+                                        })
+                                        .child(project_name)
                                 })
                                 .when_some(
                                     if hub_active || is_compact { None } else { active_chat_title },
                                     |row, title| {
-                                        row.when(!self.simple_mode, |r| {
-                                            r.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .text_color(gpui::Hsla { alpha: 0.35, ..muted })
-                                                    .child("/"),
-                                            )
-                                        })
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_color(gpui::Hsla { alpha: 0.35, ..muted })
+                                                .child("/"),
+                                        )
                                         .child(
                                             div()
                                                 .flex_1()
@@ -255,7 +251,7 @@ impl AgentCockpitApp {
                     .when_some(self.render_update_banner(0, cx), |row, banner| {
                         row.child(banner)
                     })
-                        .when(!self.simple_mode && !self.bug_logs.is_empty(), |row| {
+                        .when(!self.bug_logs.is_empty(), |row| {
                             let total_bugs = self.bug_logs.len();
                             let unseen = self.unseen_bug_count;
                             let pal = crate::theme::current_palette();
@@ -445,10 +441,8 @@ impl AgentCockpitApp {
                                 )
                             },
                         )
-                        .when(!self.simple_mode, |row| {
-                            row.when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
-                                .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
-                        })
+                        .when_some(self.render_colab_header_pill(cx), |r, pill| r.child(pill))
+                        .when(!is_tight, |r| r.child(self.render_usage_bubble(cx)))
                         .child({
                             let view_for_open = view.clone();
                             attach_header_panel_menu(
@@ -534,6 +528,7 @@ impl AgentCockpitApp {
                                         wt_isolate,
                                         wt_drawer_open,
                                         is_fullscreen,
+                                        simple_mode: self.simple_mode,
                                     },
                                 )
                         }),

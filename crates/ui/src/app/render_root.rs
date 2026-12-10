@@ -170,9 +170,14 @@ impl Render for AgentCockpitApp {
                 self.sidebar_menu_anim_seq = self.sidebar_menu_anim_seq.wrapping_add(1);
             }
             if self.active_modal != self.prev_active_modal {
+                let prev = self.prev_active_modal;
                 self.prev_active_modal = self.active_modal;
-                if self.active_modal.is_some() {
-                    self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
+                if let Some(next) = self.active_modal {
+                    let staying_in_hub = prev.is_some_and(extras_overlay::is_menu_hub_modal)
+                        && extras_overlay::is_menu_hub_modal(next);
+                    if !staying_in_hub {
+                        self.modal_anim_seq = self.modal_anim_seq.wrapping_add(1);
+                    }
                 }
             }
             if cur_view_key != self.prev_view_key {

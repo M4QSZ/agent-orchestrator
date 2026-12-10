@@ -329,6 +329,10 @@ pub struct SavedWorkspaceState {
     pub simple_mode: bool,
     #[serde(default)]
     pub simple_fast_mode: bool,
+    /// When `false` (default), `Enter` sends the message and `Shift+Enter` inserts a newline.
+    /// When `true`, `Enter` inserts a newline and `Cmd+Enter` (macOS) / `Ctrl+Enter` (Win/Linux) sends.
+    #[serde(default)]
+    pub enter_starts_new_line: bool,
     #[serde(default)]
     pub theme_preset: String,
     #[serde(default)]

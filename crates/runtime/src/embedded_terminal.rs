@@ -149,33 +149,79 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
     };
 
     while i < bytes.len() {
-        if bytes[i] == 0x1B && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            let mut j = i + 2;
-            while j < bytes.len() && !(0x40..=0x7E).contains(&bytes[j]) {
-                j += 1;
-            }
-            if j < bytes.len() {
-                let final_b = bytes[j];
-                let params = chunk.get(i + 2..j).unwrap_or("");
-                if final_b == b'J' && matches!(params, "2" | "3") {
-                    flush_span(st, parser, &chunk[seg_start..i]);
-                    st.lines.clear();
-                    st.partial.clear();
-                    i = j + 1;
-                    seg_start = i;
-                    continue;
+        if bytes[i] == 0x1B && i + 1 < bytes.len() {
+            // OSC sequence: ESC ] ... BEL  or  ESC ] ... ESC \  (e.g. ConPTY window title)
+            if bytes[i + 1] == b']' {
+                flush_span(st, parser, &chunk[seg_start..i]);
+                let mut j = i + 2;
+                while j < bytes.len() {
+                    if bytes[j] == 0x07 {
+                        j += 1;
+                        break;
+                    }
+                    if bytes[j] == 0x1B && j + 1 < bytes.len() && bytes[j + 1] == b'\\' {
+                        j += 2;
+                        break;
+                    }
+                    j += 1;
                 }
-                if final_b == b'K' && matches!(params, "" | "0" | "2") {
-                    flush_span(st, parser, &chunk[seg_start..i]);
-                    if params == "2" {
+                i = j;
+                seg_start = i;
+                continue;
+            }
+            // CSI sequence: ESC [ <params> <final>
+            if bytes[i + 1] == b'[' {
+                let mut j = i + 2;
+                while j < bytes.len() && !(0x40..=0x7E).contains(&bytes[j]) {
+                    j += 1;
+                }
+                if j < bytes.len() {
+                    let final_b = bytes[j];
+                    let params = chunk.get(i + 2..j).unwrap_or("");
+                    if final_b == b'J' && matches!(params, "2" | "3") {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        st.lines.clear();
                         st.partial.clear();
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    if final_b == b'K' && matches!(params, "" | "0" | "2") {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        if params == "2" {
+                            st.partial.clear();
+                        }
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    // Windows ConPTY moves between rows via CUP (`ESC[r;cH`/`f`) or CNL (`ESC[nE`)
+                    // instead of emitting `\n`; flush the current row cleanly on row jumps.
+                    if matches!(final_b, b'H' | b'f' | b'E') {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        let jumping_to_col1 = final_b == b'E'
+                            || params.is_empty()
+                            || !params.contains(';')
+                            || params.ends_with(";1");
+                        if jumping_to_col1 && !segments_to_plain(&st.partial).trim().is_empty() {
+                            let finished = std::mem::take(&mut st.partial);
+                            push_clean_line(st, finished);
+                        }
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                    // Ignore non-SGR CSI control sequences (e.g. cursor show/hide `?25h`, DSR `6n`)
+                    // while passing SGR (`m`) through to `AnsiParser`.
+                    if final_b != b'm' {
+                        flush_span(st, parser, &chunk[seg_start..i]);
+                        i = j + 1;
+                        seg_start = i;
+                        continue;
                     }
                     i = j + 1;
-                    seg_start = i;
                     continue;
                 }
-                i = j + 1;
-                continue;
             }
         }
         i += 1;
@@ -190,6 +236,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
     mut reader: R,
     state_bg: Arc<Mutex<SharedTermState>>,
     rev_bg: Arc<AtomicU64>,
+    dsr_writer: Option<Arc<Mutex<Option<Box<dyn Write + Send>>>>>,
     mark_stopped_on_eof: bool,
 ) -> Result<(), String> {
     std::thread::Builder::new()
@@ -202,6 +249,16 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let chunk = String::from_utf8_lossy(&buf[..n]);
+                        // Answer VT100 Device Status Report (`ESC[6n` cursor position query)
+                        // immediately so Windows ConPTY + PSReadLine never block waiting for CPR.
+                        if chunk.contains("\x1b[6n")
+                            && let Some(ref w_arc) = dsr_writer
+                            && let Ok(mut guard) = w_arc.lock()
+                            && let Some(ref mut w) = *guard
+                        {
+                            let _ = w.write_all(b"\x1b[1;1R");
+                            let _ = w.flush();
+                        }
                         let mut st = state_bg.lock().unwrap_or_else(|e| e.into_inner());
                         ingest_terminal_chunk(&mut st, &mut parser, &chunk);
                         drop(st);
@@ -274,25 +331,31 @@ impl EmbeddedTerminal {
     pub fn spawn(working_dir: &Path) -> Result<Self, String> {
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
-        // 1) Try native Windows ConPTY first for real interactive TTY, ANSI colors, Ctrl+C & resize.
+        // Fast PATH probe for PowerShell 7 (`pwsh.exe`) without spawning a `.NET` child process.
+        let has_pwsh_on_path = std::env::var_os("PATH").is_some_and(|paths| {
+            std::env::split_paths(&paths).any(|dir| dir.join("pwsh.exe").is_file())
+        });
+        let prefer_piped_fallback = std::env::var_os("CI").is_some();
+
+        // 1) Try native Windows ConPTY for real interactive TTY, ANSI colors, Ctrl+C & resize
+        //    (skip ConPTY on headless CI runners where CreatePseudoConsole can stall without a desktop).
         let pty_sys = native_pty_system();
-        if let Ok(pair) = pty_sys.openpty(PtySize {
-            rows: 32,
-            cols: 110,
-            pixel_width: 0,
-            pixel_height: 0,
-        }) {
-            let shell = if std::process::Command::new("pwsh.exe")
-                .arg("--version")
-                .output()
-                .is_ok_and(|o| o.status.success())
-            {
+        if !prefer_piped_fallback
+            && let Ok(pair) = pty_sys.openpty(PtySize {
+                rows: 32,
+                cols: 110,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+        {
+            let shell = if has_pwsh_on_path {
                 "pwsh.exe"
             } else {
                 "powershell.exe"
             };
             let mut cmd = CommandBuilder::new(shell);
             cmd.arg("-NoLogo");
+            cmd.arg("-NoProfile");
             if working_dir.is_dir() {
                 cmd.cwd(working_dir);
             }
@@ -311,11 +374,14 @@ impl EmbeddedTerminal {
                         cols: 110,
                     }));
                     let revision = Arc::new(AtomicU64::new(1));
+                    let writer_arc: Arc<Mutex<Option<Box<dyn Write + Send>>>> =
+                        Arc::new(Mutex::new(Some(writer)));
                     if spawn_stream_reader(
                         "cockpit-conpty-reader",
                         reader,
                         Arc::clone(&state),
                         Arc::clone(&revision),
+                        Some(Arc::clone(&writer_arc)),
                         true,
                     )
                     .is_ok()
@@ -323,7 +389,7 @@ impl EmbeddedTerminal {
                         return Ok(Self {
                             working_dir: working_dir.to_path_buf(),
                             master: Mutex::new(Some(pair.master)),
-                            writer: Arc::new(Mutex::new(Some(writer))),
+                            writer: writer_arc,
                             state,
                             fallback_child: Arc::new(Mutex::new(None)),
                             pty_child: Arc::new(Mutex::new(Some(child))),
@@ -386,6 +452,7 @@ impl EmbeddedTerminal {
             stdout,
             Arc::clone(&state),
             Arc::clone(&revision),
+            None,
             true,
         )?;
         spawn_stream_reader(
@@ -393,6 +460,7 @@ impl EmbeddedTerminal {
             stderr,
             Arc::clone(&state),
             Arc::clone(&revision),
+            None,
             false,
         )?;
 
@@ -453,18 +521,22 @@ impl EmbeddedTerminal {
         }));
         let revision = Arc::new(AtomicU64::new(1));
 
+        let writer_arc: Arc<Mutex<Option<Box<dyn Write + Send>>>> =
+            Arc::new(Mutex::new(Some(writer)));
+
         spawn_stream_reader(
             "cockpit-pty-reader",
             reader,
             Arc::clone(&state),
             Arc::clone(&revision),
+            Some(Arc::clone(&writer_arc)),
             true,
         )?;
 
         Ok(Self {
             working_dir: working_dir.to_path_buf(),
             master: Mutex::new(Some(pair.master)),
-            writer: Arc::new(Mutex::new(Some(writer))),
+            writer: writer_arc,
             state,
             pty_child: Arc::new(Mutex::new(Some(child))),
             revision,
@@ -722,6 +794,16 @@ mod tests {
         ingest_terminal_chunk(&mut st, &mut parser, "\x1b[2JFresh screen\n");
         assert_eq!(st.lines.len(), 1);
         assert_eq!(segments_to_plain(&st.lines[0]), "Fresh screen");
+
+        // Windows ConPTY OSC window title + CUP row jumps flush lines cleanly
+        ingest_terminal_chunk(
+            &mut st,
+            &mut parser,
+            "\x1b]0;Windows PowerShell\x07\x1b[1;1HPS> echo ok\x1b[2;1HCOCKPIT_TERM_OK_1\x1b[3;1H",
+        );
+        let plain: Vec<String> = st.lines.iter().map(|l| segments_to_plain(l)).collect();
+        assert!(plain.iter().any(|l| l.trim() == "COCKPIT_TERM_OK_1"), "got: {plain:?}");
+        assert!(!plain.iter().any(|l| l.contains("Windows PowerShell")), "OSC leaked: {plain:?}");
     }
 }
 

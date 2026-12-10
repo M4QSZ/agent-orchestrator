@@ -643,17 +643,7 @@ impl AgentCockpitApp {
                     .justify_between()
                     .gap_x(if compact { px(4.) } else { px(8.) })
                     .gap_y_1p5()
-                    .child(if self.simple_mode {
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .gap(if compact { px(2.) } else { px(6.) })
-                            .child(self.render_simple_model_popover(&model, dot, compact, tight, cx))
-                            .child(self.render_skills_popover(tight, cx))
-                            .into_any_element()
-                    } else {
+                    .child(
                         // Left: Clean borderless model selector + permissions + user skills selector
                         h_flex()
                             .flex_1()
@@ -665,8 +655,8 @@ impl AgentCockpitApp {
                             .child(self.render_model_popover(&model, dot, compact, tight, cx))
                             .child(self.render_permissions_popover(tight, cx))
                             .child(self.render_skills_popover(tight, cx))
-                            .into_any_element()
-                    })
+                            .into_any_element(),
+                    )
                     .child(
                         // Right: Uniform 26x26 circular actions (Attach · Dictate · Adaptive Send/Steer/Stop/Voice)
                         h_flex()

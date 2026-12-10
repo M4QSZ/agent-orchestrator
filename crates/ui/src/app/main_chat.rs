@@ -445,10 +445,7 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap(if chat_area_width < 520. { px(16.) } else { px(24.) })
                                                     .child(self.render_welcome_hero_header(chat_area_width, cx))
-                                                    .child(self.render_composer_dock(true, false, chat_area_width, cx))
-                                                    .when(self.simple_mode, |col| {
-                                                        col.child(self.render_welcome_hero_cards(chat_area_width, cx))
-                                                    }),
+                                                    .child(self.render_composer_dock(true, false, chat_area_width, cx)),
                                             )
                                             .child(div().flex_1().min_h(px(16.))),
                                     )

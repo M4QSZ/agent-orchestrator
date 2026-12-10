@@ -6,23 +6,34 @@ impl AgentCockpitApp {
     pub(in crate::app) fn set_simple_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.simple_mode = enabled;
         if enabled {
-            self.auto_mode = true;
-            self.pc_control = true;
-            self.access = PermissionProfile::AcceptEdits;
-            if let Some(thread) = self.active_thread_mut() {
-                thread.permission_profile = PermissionProfile::AcceptEdits;
+            // Simple Mode shows everything from Developer Mode except terminal views/rundown.
+            if self.right_panel_terminal_open {
+                self.right_panel_terminal_open = false;
+                if !self.right_panel_preview_open
+                    && !self.right_panel_changes_open
+                    && !self.right_panel_media_open
+                    && !self.right_panel_roblox_open
+                    && self.subagent_view.is_none()
+                {
+                    self.right_panel_open = false;
+                }
             }
-            self.right_panel_open = false;
-            self.split_thread = None;
-            if self.threads.is_empty() {
-                self.sidebar_open = false;
-                self.chat_timeline_open = false;
+            if self.active_modal == Some(ActiveModal::Commands) {
+                self.active_modal = None;
             }
-            let _ = bridges::save_state_with_pc(&self.bridge_state, true);
-            let _ = bridges::regenerate_mcp_file(&self.bridge_state, &self.custom_bridges, true);
-        } else {
-            self.sidebar_open = true;
         }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    pub(in crate::app) fn set_enter_starts_new_line(
+        &mut self,
+        newline_on_enter: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_starts_new_line = newline_on_enter;
+        self.prompt_input
+            .update(cx, |s, cx| s.set_submit_on_enter(!newline_on_enter, cx));
         self.save_workspace_snapshot();
         cx.notify();
     }

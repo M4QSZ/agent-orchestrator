@@ -79,6 +79,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         auto_include_go: false,
         simple_mode: false,
         simple_fast_mode: false,
+        enter_starts_new_line: false,
         theme_preset: "tokyo-night".into(),
         theme_monochrome_accent: true,
         theme_high_contrast: true,
@@ -307,14 +308,17 @@ fn simple_mode_defaults_false_and_round_trips() {
     let legacy: SavedWorkspaceState = serde_json::from_str(legacy_json).unwrap();
     assert!(!legacy.simple_mode);
     assert!(!legacy.simple_fast_mode);
+    assert!(!legacy.enter_starts_new_line);
 
     let mut custom = SavedWorkspaceState::default();
     custom.simple_mode = true;
     custom.simple_fast_mode = true;
+    custom.enter_starts_new_line = true;
     let encoded = serde_json::to_string(&custom).unwrap();
     let decoded: SavedWorkspaceState = serde_json::from_str(&encoded).unwrap();
     assert!(decoded.simple_mode);
     assert!(decoded.simple_fast_mode);
+    assert!(decoded.enter_starts_new_line);
 }
 
 #[test]

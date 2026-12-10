@@ -1142,7 +1142,8 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_h(px(240.))
                     .w_full()
-                    .rounded(crate::theme::radius::control())
+                    .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
@@ -1186,10 +1187,10 @@ impl AgentCockpitApp {
                         gpui::canvas(
                             move |bounds, window, _cx| {
                                 let next = (
-                                    f32::from(bounds.origin.x),
-                                    f32::from(bounds.origin.y),
-                                    f32::from(bounds.size.width),
-                                    f32::from(bounds.size.height),
+                                    f32::from(bounds.origin.x) + 1.0,
+                                    f32::from(bounds.origin.y) + 1.0,
+                                    (f32::from(bounds.size.width) - 2.0).max(1.0),
+                                    (f32::from(bounds.size.height) - 2.0).max(1.0),
                                 );
                                 let changed = if let Ok(mut g) = bounds_ref.lock() {
                                     let diff = g.is_none_or(|p| {
@@ -1500,7 +1501,8 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_h(px(260.))
                     .w_full()
-                    .rounded(crate::theme::radius::control())
+                    .rounded(crate::theme::radius::surface())
+                    .rounded_smoothing_ios()
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)

@@ -189,7 +189,7 @@ impl AgentCockpitApp {
                                 .min_w_0()
                                 .overflow_x_hidden()
                                 .gap_2()
-                                .when_some(if self.simple_mode { None } else { turn.compacted_note.clone() }, |col, note| {
+                                .when_some(turn.compacted_note.clone(), |col, note| {
                                     let pal = crate::theme::current_palette();
                                     let line_col = pal.hairline;
                                     let pill_bg = pal.pill_bg;

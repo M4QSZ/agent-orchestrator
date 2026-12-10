@@ -158,6 +158,105 @@ mod imp {
         }
     }
 
+    /// Logical corner radius matching `preview_panel.rs` (`radius::SURFACE - 1px` border inset)
+    /// so the native WKWebView (macOS) and WebView2 (Windows) clip smoothly inside the rounded panel.
+    const WEBVIEW_CORNER_RADIUS: f64 = (crate::theme::radius::SURFACE - 1.0) as f64;
+
+    #[cfg(target_os = "macos")]
+    fn apply_webview_rounded_corners(webview: &WebView, _w: i32, _h: i32) {
+        use std::ffi::{c_char, c_void};
+        use wry::WebViewExtMacOS as _;
+
+        unsafe extern "C" {
+            fn sel_registerName(name: *const c_char) -> *mut c_void;
+            fn objc_getClass(name: *const c_char) -> *mut c_void;
+            fn objc_msgSend();
+        }
+
+        let wk = webview.webview();
+        let wk_ptr = &*wk as *const _ as *mut c_void;
+        if wk_ptr.is_null() {
+            return;
+        }
+        unsafe {
+            let msg_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_get_id: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_set_f64: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_set_id: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_nsstring: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            msg_set_bool(wk_ptr, sel_registerName(c"setWantsLayer:".as_ptr()), true);
+            let layer = msg_get_id(wk_ptr, sel_registerName(c"layer".as_ptr()));
+            if !layer.is_null() {
+                msg_set_f64(
+                    layer,
+                    sel_registerName(c"setCornerRadius:".as_ptr()),
+                    WEBVIEW_CORNER_RADIUS,
+                );
+                msg_set_bool(layer, sel_registerName(c"setMasksToBounds:".as_ptr()), true);
+                let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+                if !ns_str_cls.is_null() {
+                    let continuous = msg_nsstring(
+                        ns_str_cls,
+                        sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                        c"continuous".as_ptr(),
+                    );
+                    if !continuous.is_null() {
+                        msg_set_id(
+                            layer,
+                            sel_registerName(c"setCornerCurve:".as_ptr()),
+                            continuous,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn apply_webview_rounded_corners(webview: &WebView, w: i32, h: i32) {
+        use wry::WebViewExtWindows as _;
+
+        #[link(name = "gdi32")]
+        unsafe extern "system" {
+            fn CreateRoundRectRgn(
+                x1: i32,
+                y1: i32,
+                x2: i32,
+                y2: i32,
+                w_ellipse: i32,
+                h_ellipse: i32,
+            ) -> isize;
+            fn DeleteObject(ho: isize) -> i32;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetWindowRgn(hwnd: isize, hrgn: isize, redraw: i32) -> i32;
+            fn GetDpiForWindow(hwnd: isize) -> u32;
+        }
+
+        let hwnd = webview.hwnd().0 as isize;
+        if hwnd == 0 || w <= 2 || h <= 2 {
+            return;
+        }
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = if dpi >= 96 { dpi as f64 / 96.0 } else { 1.0 };
+            let phys_w = ((w as f64) * scale).round() as i32;
+            let phys_h = ((h as f64) * scale).round() as i32;
+            let dia = (WEBVIEW_CORNER_RADIUS * 2.0 * scale).round() as i32;
+            let rgn = CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, dia, dia);
+            if rgn != 0 && SetWindowRgn(hwnd, rgn, 1) == 0 {
+                DeleteObject(rgn);
+            }
+        }
+    }
+
     fn to_wry_rect(bounds: (f32, f32, f32, f32)) -> (Rect, (i32, i32, i32, i32)) {
         let x = bounds.0.round() as i32;
         let y = bounds.1.round() as i32;
@@ -261,6 +360,7 @@ mod imp {
                     && tab.last_bounds != Some(key)
                 {
                     let _ = tab.webview.set_bounds(*rect);
+                    apply_webview_rounded_corners(&tab.webview, key.2, key.3);
                     tab.last_bounds = Some(key);
                 }
                 if tab.visible != want_vis {
@@ -408,6 +508,7 @@ mod imp {
                 let want_vis = ix == self.active_tab;
                 if want_vis && tab.last_bounds != Some(key) {
                     let _ = tab.webview.set_bounds(rect);
+                    apply_webview_rounded_corners(&tab.webview, key.2, key.3);
                     tab.last_bounds = Some(key);
                 }
                 if tab.visible != want_vis {
@@ -574,6 +675,8 @@ mod imp {
                 })
                 .build_as_child(parent)
                 .map_err(|e| format!("No se pudo crear el navegador embebido: {e}"))?;
+
+            apply_webview_rounded_corners(&webview, key.2, key.3);
 
             Ok(NativeBrowserTab {
                 id: self.id,

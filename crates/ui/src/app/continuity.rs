@@ -27,21 +27,29 @@ impl AgentCockpitApp {
             })
             .cloned()
             .collect();
-        let visible_procs: Vec<&orchestrator_runtime::resource_guard::ActiveTerminalProcess> = self
-            .active_processes
-            .iter()
-            .filter(|p| {
-                if let Some(ref ptid) = p.thread_id {
-                    return active_tid_str.as_deref() == Some(ptid.as_str());
-                }
-                if active_is_general {
-                    return false;
-                }
-                p.cwd
-                    .as_deref()
-                    .is_some_and(|c| orchestrator_runtime::resource_guard::path_within_workspace(c, &active_dir))
-            })
-            .collect();
+        // Active terminal process rundown is visible in Developer Mode only (hidden in Simple Mode).
+        let visible_procs: Vec<&orchestrator_runtime::resource_guard::ActiveTerminalProcess> =
+            if self.simple_mode {
+                Vec::new()
+            } else {
+                self.active_processes
+                    .iter()
+                    .filter(|p| {
+                        if let Some(ref ptid) = p.thread_id {
+                            return active_tid_str.as_deref() == Some(ptid.as_str());
+                        }
+                        if active_is_general {
+                            return false;
+                        }
+                        p.cwd.as_deref().is_some_and(|c| {
+                            orchestrator_runtime::resource_guard::path_within_workspace(
+                                c,
+                                &active_dir,
+                            )
+                        })
+                    })
+                    .collect()
+            };
 
         let active_queue: Vec<QueuedPrompt> = active_th
             .map(|t| t.queued_prompts.clone())

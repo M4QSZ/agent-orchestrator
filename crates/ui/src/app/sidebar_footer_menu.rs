@@ -26,7 +26,8 @@ impl AgentCockpitApp {
 
         let (
             simple_mode_now,
-            pc_ctrl_now,
+            enter_newline_now,
+            _pc_ctrl_now,
             caveman_now,
             lean_mcp_now,
             wt_isolate_now,
@@ -68,6 +69,7 @@ impl AgentCockpitApp {
                 });
             (
                 app.simple_mode,
+                app.enter_starts_new_line,
                 app.pc_control,
                 app.caveman_mode,
                 app.lean_mcp,
@@ -268,8 +270,8 @@ impl AgentCockpitApp {
         let v_br = view.clone();
         let v_proj = view.clone();
         let v_eq = view.clone();
-        let v_pc_menu = view.clone();
         let v_simple = view.clone();
+        let v_enter = view.clone();
         let v_onboard = view.clone();
         let v_cav = view.clone();
         let v_lean = view.clone();
@@ -554,21 +556,12 @@ impl AgentCockpitApp {
                                     .child(menu_item(
                                         "opt-accounts",
                                         LucideIconName::LogIn,
-                                        if simple_mode_now {
-                                            crate::i18n::tr(
-                                                ui_language,
-                                                "Accounts (Google, ChatGPT, Claude)",
-                                                "Cuentas (Google, ChatGPT, Claude)",
-                                            )
-                                            .into()
-                                        } else {
-                                            crate::i18n::tr(
-                                                ui_language,
-                                                "Accounts (Claude, Codex, AGY)",
-                                                "Cuentas (Claude, Codex, AGY)",
-                                            )
-                                            .into()
-                                        },
+                                        crate::i18n::tr(
+                                            ui_language,
+                                            "Accounts (Claude, Codex, AGY)",
+                                            "Cuentas (Claude, Codex, AGY)",
+                                        )
+                                        .into(),
                                         "".into(),
                                         true,
                                         std::rc::Rc::new(move |_, cx| {
@@ -579,67 +572,38 @@ impl AgentCockpitApp {
                                             });
                                         }),
                                     ))
-                                    .when(!simple_mode_now, |c| {
-                                        c.child(menu_item(
-                                            "opt-usage",
-                                            LucideIconName::Zap,
-                                            crate::i18n::tr(ui_language, "Usage & limits", "Usos y límites").into(),
-                                            "".into(),
-                                            true,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v_use.update(cx, |this, cx| {
-                                                    this.active_modal = Some(ActiveModal::Usage);
-                                                    this.refresh_all_accounts_telemetry(cx);
-                                                    this.refresh_colab_status_async(cx);
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        ))
-                                        .child(menu_item(
-                                            "opt-bridges",
-                                            LucideIconName::Plug,
-                                            crate::i18n::tr(ui_language, "MCP & PC bridges", "Puentes MCP y PC").into(),
-                                            if bridges_on > 0 {
-                                                format!("{bridges_on} ON")
-                                            } else {
-                                                "OFF".into()
-                                            },
-                                            true,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v_br.update(cx, |this, cx| {
-                                                    this.active_modal = Some(ActiveModal::Bridges);
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        ))
-                                    })
-                                    .when(simple_mode_now, |c| {
-                                        c.child(menu_item(
-                                            "opt-pc-help",
-                                            LucideIconName::Monitor,
-                                            crate::i18n::tr(
-                                                ui_language,
-                                                "On-screen help (PC Control)",
-                                                "Ayuda en pantalla (Control PC)",
-                                            )
-                                            .into(),
-                                            if pc_ctrl_now { "ON".into() } else { "OFF".into() },
-                                            false,
-                                            std::rc::Rc::new(move |_, cx| {
-                                                v_pc_menu.update(cx, |this, cx| {
-                                                    this.pc_control = !this.pc_control;
-                                                    let _ = bridges::save_state_with_pc(&this.bridge_state, this.pc_control);
-                                                    let pc_now = this.pc_control;
-                                                    this.save_workspace_snapshot();
-                                                    cx.background_spawn(async move {
-                                                        let _ = bridges::sync_to_antigravity(pc_now);
-                                                    })
-                                                    .detach();
-                                                    cx.notify();
-                                                });
-                                            }),
-                                        ))
-                                    })
+                                    .child(menu_item(
+                                        "opt-usage",
+                                        LucideIconName::Zap,
+                                        crate::i18n::tr(ui_language, "Usage & limits", "Usos y límites").into(),
+                                        "".into(),
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_use.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Usage);
+                                                this.refresh_all_accounts_telemetry(cx);
+                                                this.refresh_colab_status_async(cx);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
+                                    .child(menu_item(
+                                        "opt-bridges",
+                                        LucideIconName::Plug,
+                                        crate::i18n::tr(ui_language, "MCP & PC bridges", "Puentes MCP y PC").into(),
+                                        if bridges_on > 0 {
+                                            format!("{bridges_on} ON")
+                                        } else {
+                                            "OFF".into()
+                                        },
+                                        true,
+                                        std::rc::Rc::new(move |_, cx| {
+                                            v_br.update(cx, |this, cx| {
+                                                this.active_modal = Some(ActiveModal::Bridges);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ))
                                     .child(menu_item(
                                         "opt-projects",
                                         LucideIconName::FolderOpen,
@@ -673,11 +637,10 @@ impl AgentCockpitApp {
                                             });
                                         }),
                                     ))
-                                    // ── GRUPOS PLEGABLES (MODO PRO) ────────────────────────────
-                                    .when(!simple_mode_now, |c| {
-                                        c.child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
-                                            // Grupo 1: Sesión y ahorro (reemplaza la tuerca del composer)
-                                            .child(group_header(
+                                    // ── GRUPOS PLEGABLES (MODO SIMPLE Y DESARROLLADOR) ─────────
+                                    .child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
+                                    // Grupo 1: Sesión y ahorro (reemplaza la tuerca del composer)
+                                    .child(group_header(
                                                 "grp-session-hdr",
                                                 "session",
                                                 LucideIconName::Flame,
@@ -936,23 +899,25 @@ impl AgentCockpitApp {
                                                                 v_imp.update(cx, |this, cx| this.open_import_history(cx));
                                                             }),
                                                         ))
-                                                        .child(menu_item(
-                                                            "opt-cmd-queue",
-                                                            LucideIconName::SquareTerminal,
-                                                            crate::i18n::tr(
-                                                                ui_language,
-                                                                "Command queue",
-                                                                "Cola de comandos",
-                                                            )
-                                                            .into(),
-                                                            "".into(),
-                                                            true,
-                                                            std::rc::Rc::new(move |_, cx| {
-                                                                v_cmd.update(cx, |this, cx| {
-                                                                    this.show_command_queue(cx);
-                                                                });
-                                                            }),
-                                                        ))
+                                                        .when(!simple_mode_now, |box_c| {
+                                                            box_c.child(menu_item(
+                                                                "opt-cmd-queue",
+                                                                LucideIconName::SquareTerminal,
+                                                                crate::i18n::tr(
+                                                                    ui_language,
+                                                                    "Command queue",
+                                                                    "Cola de comandos",
+                                                                )
+                                                                .into(),
+                                                                "".into(),
+                                                                true,
+                                                                std::rc::Rc::new(move |_, cx| {
+                                                                    v_cmd.update(cx, |this, cx| {
+                                                                        this.show_command_queue(cx);
+                                                                    });
+                                                                }),
+                                                            ))
+                                                        })
                                                         .child(menu_item(
                                                             "opt-workdir",
                                                             LucideIconName::FolderOpen,
@@ -1029,15 +994,43 @@ impl AgentCockpitApp {
                                                             LucideIconName::Sparkles,
                                                             crate::i18n::tr(
                                                                 ui_language,
-                                                                "Simple mode (everyday use)",
-                                                                "Modo sencillo (uso diario)",
+                                                                "Simple mode (hide terminal)",
+                                                                "Modo simple (ocultar terminal)",
                                                             )
                                                             .into(),
                                                             if simple_mode_now { "ON".into() } else { "OFF".into() },
-                                                            true,
+                                                            false,
                                                             std::rc::Rc::new(move |_, cx| {
                                                                 v_simple.update(cx, |this, cx| {
                                                                     this.set_simple_mode(!this.simple_mode, cx);
+                                                                });
+                                                            }),
+                                                        ))
+                                                        .child(menu_item(
+                                                            "opt-enter-behavior",
+                                                            LucideIconName::Send,
+                                                            crate::i18n::tr(
+                                                                ui_language,
+                                                                "Press Enter to…",
+                                                                "Al pulsar Enter…",
+                                                            )
+                                                            .into(),
+                                                            if enter_newline_now {
+                                                                if cfg!(target_os = "macos") {
+                                                                    "⌘↵".into()
+                                                                } else {
+                                                                    "Ctrl+↵".into()
+                                                                }
+                                                            } else {
+                                                                crate::i18n::tr(ui_language, "Send", "Enviar").into()
+                                                            },
+                                                            false,
+                                                            std::rc::Rc::new(move |_, cx| {
+                                                                v_enter.update(cx, |this, cx| {
+                                                                    this.set_enter_starts_new_line(
+                                                                        !this.enter_starts_new_line,
+                                                                        cx,
+                                                                    );
                                                                 });
                                                             }),
                                                         ))
@@ -1139,79 +1132,6 @@ impl AgentCockpitApp {
                                                         }),
                                                 )
                                             })
-                                    })
-                                    // ── MODO SIMPLE (COMPACTO SIN ACORDEONES) ──────────────────
-                                    .when(simple_mode_now, |c| {
-                                        let v_live_s = view.clone();
-                                        let v_onb_s = view.clone();
-                                        let v_simp_s = view.clone();
-                                        let v_clr_s = view.clone();
-                                        c.child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
-                                            .child(menu_item(
-                                                "opt-live-voice-simple",
-                                                LucideIconName::Mic,
-                                                crate::i18n::tr(ui_language, "Live Voice (Gemini Live)", "Voz en Vivo (Gemini Live)").into(),
-                                                if live_voice_active { "ON".into() } else { "BYOK".into() },
-                                                true,
-                                                std::rc::Rc::new(move |_, cx| {
-                                                    v_live_s.update(cx, |this, cx| this.open_live_voice_modal(cx));
-                                                }),
-                                            ))
-                                            .child(menu_item(
-                                                "opt-onboarding-simple",
-                                                LucideIconName::SlidersHorizontal,
-                                                crate::i18n::tr(
-                                                    ui_language,
-                                                    "Setup wizard (connect AI)",
-                                                    "Asistente inicial (conectar IA)",
-                                                )
-                                                .into(),
-                                                "".into(),
-                                                true,
-                                                std::rc::Rc::new(move |_, cx| {
-                                                    v_onb_s.update(cx, |this, cx| {
-                                                        this.onboarding_notice = None;
-                                                        this.active_modal = Some(ActiveModal::Onboarding);
-                                                        this.refresh_all_accounts_telemetry(cx);
-                                                        cx.notify();
-                                                    });
-                                                }),
-                                            ))
-                                            .child(menu_item(
-                                                "opt-simple-mode-toggle",
-                                                LucideIconName::Sparkles,
-                                                crate::i18n::tr(
-                                                    ui_language,
-                                                    "Simple mode (everyday use)",
-                                                    "Modo sencillo (uso diario)",
-                                                )
-                                                .into(),
-                                                "ON".into(),
-                                                true,
-                                                std::rc::Rc::new(move |_, cx| {
-                                                    v_simp_s.update(cx, |this, cx| {
-                                                        this.set_simple_mode(false, cx);
-                                                    });
-                                                }),
-                                            ))
-                                            .when(has_threads, |c2| {
-                                                c2.child(menu_item(
-                                                    "opt-clear-threads-simple",
-                                                    LucideIconName::Delete,
-                                                    crate::i18n::tr(
-                                                        ui_language,
-                                                        "Clear all chats",
-                                                        "Borrar todos los chats",
-                                                    )
-                                                    .into(),
-                                                    "".into(),
-                                                    true,
-                                                    std::rc::Rc::new(move |_, cx| {
-                                                        v_clr_s.update(cx, |this, cx| this.clear_all_threads(cx));
-                                                    }),
-                                                ))
-                                            })
-                                    })
                                     // ── SALIR ──────────────────────────────────────────────────
                                     .child(div().my_1().mx_1().h(px(1.)).bg(sep_col))
                                     .child(menu_item(

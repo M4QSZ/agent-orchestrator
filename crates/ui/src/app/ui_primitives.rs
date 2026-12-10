@@ -5,6 +5,7 @@ use super::*;
 /// Standardized dimensions for all floating modals and dropdown/popover menus
 /// so every overlay shares one predictable, cohesive visual frame across macOS, Linux & Windows.
 pub(in crate::app) const MODAL_MAX_W: f32 = 860.0;
+pub(in crate::app) const MODAL_HUB_MAX_W: f32 = 1060.0;
 pub(in crate::app) const MODAL_MAX_H: f32 = 660.0;
 pub(in crate::app) const POPOVER_MENU_W: f32 = 320.0;
 pub(in crate::app) const POPOVER_MENU_MAX_H: f32 = 420.0;

@@ -250,6 +250,7 @@ impl AgentCockpitApp {
             auto_include_go: self.auto_include_go,
             simple_mode: self.simple_mode,
             simple_fast_mode: self.simple_fast_mode,
+            enter_starts_new_line: self.enter_starts_new_line,
             theme_preset: self.theme_preset.id().to_string(),
             theme_monochrome_accent: self.theme_monochrome_accent,
             theme_high_contrast: self.theme_high_contrast,
