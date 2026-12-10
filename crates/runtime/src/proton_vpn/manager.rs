@@ -70,12 +70,29 @@ impl ProtonVpnManager {
             .file_name()
             .and_then(|n| n.to_str())
             .filter(|n| n.ends_with(".conf"))
-            .map(str::to_string)
+            .map(|n| {
+                let clean: String = n
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    .collect();
+                if clean.ends_with(".conf") && clean.len() > ".conf".len() && !clean.starts_with('.')
+                {
+                    clean
+                } else {
+                    "proton-imported.conf".to_string()
+                }
+            })
             .unwrap_or_else(|| "proton-imported.conf".to_string());
+        ensure_dirs(&self.profiles_dir);
         let dest = self.profiles_dir.join(&file_name);
-        tokio::fs::write(&dest, raw)
-            .await
-            .map_err(|e| format!("Failed saving profile to `{}`: {e}", dest.display()))?;
+        let dest_for_write = dest.clone();
+        let raw_bytes = raw.into_bytes();
+        tokio::task::spawn_blocking(move || {
+            crate::workspace_state::atomic_write_bytes(&dest_for_write, &raw_bytes)
+        })
+        .await
+        .map_err(|e| format!("Failed saving profile to `{}`: {e}", dest.display()))?
+        .map_err(|e| format!("Failed saving profile to `{}`: {e}", dest.display()))?;
 
         let stem = dest
             .file_stem()
@@ -262,10 +279,7 @@ impl ProtonVpnManager {
 
     /// Conecta el túnel WireGuard aislado únicamente para Cockpit y sus agentes.
     pub async fn connect(&self, server_or_country: Option<String>) -> (bool, String) {
-        let mut picked = pick_profile_path(&self.profiles_dir, server_or_country.as_deref());
-        if picked.is_none() && self.scan_and_import_downloads().await.is_ok() {
-            picked = pick_profile_path(&self.profiles_dir, server_or_country.as_deref());
-        }
+        let picked = pick_profile_path(&self.profiles_dir, server_or_country.as_deref());
         let Some(conf_path) = picked else {
             return (
                 false,
@@ -387,5 +401,48 @@ impl ProtonVpnManager {
 impl Default for ProtonVpnManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn import_profile_writes_restricted_permissions_and_connect_does_not_auto_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles_dir = dir.path().join("vpn-profiles");
+        ensure_dirs(&profiles_dir);
+        let mgr = ProtonVpnManager {
+            profiles_dir: profiles_dir.clone(),
+            cached_state: Arc::new(RwLock::new(VpnTunnelInfo::default())),
+            active_tunnel: Arc::new(Mutex::new(None)),
+        };
+
+        // Empty profiles dir must NOT silently auto-import from Downloads on connect().
+        let (ok, _) = mgr.connect(None).await;
+        assert!(!ok);
+
+        let src_conf = dir.path().join("nl-free.conf");
+        std::fs::write(
+            &src_conf,
+            "[Interface]\nPrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n\n[Peer]\nPublicKey = ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\nEndpoint = 149.102.242.89:51820\nAllowedIPs = 0.0.0.0/0\n",
+        )
+        .unwrap();
+        let stem = mgr.import_profile(&src_conf).await.unwrap();
+        assert_eq!(stem, "nl-free");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&profiles_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            let file_mode = std::fs::metadata(profiles_dir.join("nl-free.conf"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(file_mode, 0o600);
+        }
     }
 }

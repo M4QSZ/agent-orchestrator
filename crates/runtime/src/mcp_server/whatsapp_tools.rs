@@ -15,6 +15,34 @@ fn resolve_db(args: &Value) -> PathBuf {
         .unwrap_or_else(whatsapp::default_wa_db_path)
 }
 
+/// Never trust LLM-supplied `approved_by_user: true` to bypass `cfg.require_confirm`.
+/// Requires out-of-band interactive approval via Cockpit's approvals queue, or keeps queued as draft.
+fn resolve_mcp_outbound_approval(
+    cfg: &whatsapp::WhatsAppConfig,
+    summary: &str,
+    requested_approve: bool,
+) -> bool {
+    if !cfg.require_confirm {
+        return true;
+    }
+    if !requested_approve {
+        return false;
+    }
+    if cfg!(test) || std::env::var("COCKPIT_INTERACTIVE_APPROVAL").ok().as_deref() == Some("0") {
+        return false;
+    }
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    crate::approvals::request_and_wait_approval(
+        &format!("whatsapp_send {summary}"),
+        &cwd,
+        "WhatsApp",
+        std::time::Duration::from_secs(90),
+    )
+    .is_allowed()
+}
+
 pub(super) fn handle_whatsapp(args: &Value) -> Value {
     let action = args
         .get("action")
@@ -293,6 +321,13 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
                 return err_text("Falta `file_path` (.ogg/.opus/.mp3/.m4a/.wav) para `transcribe_audio`.".into());
             };
             let path = resolve_fs_path(Some(p_str));
+            let canon = canonicalize_for_security(&path);
+            if crate::hooks::is_sensitive_path(&path) || crate::hooks::is_sensitive_path(&canon) {
+                return err_text(
+                    "Lectura bloqueada por seguridad: la ruta puede contener secretos o credenciales."
+                        .into(),
+                );
+            }
             match crate::voice::transcribe_audio_file(&path, None) {
                 Ok(text) => {
                     let flags = whatsapp::scan_whatsapp_untrusted(&text);
@@ -322,7 +357,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
                 Err(e) => return err_text(e),
             };
             let preview_url = args.get("preview_url").and_then(Value::as_bool).unwrap_or(false);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} text"), requested_approved);
             let payload = whatsapp::build_text_payload(&phone, body, preview_url);
             match whatsapp::queue_or_send_message(&db_path, &cfg, &phone, "text", body, payload, false, approved) {
                 Ok(out) => ok_text(serde_json::to_string_pretty(&out).unwrap_or_default()),
@@ -347,7 +383,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
             let header_img = args.get("header_image_url").and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} template:{tmpl}"), requested_approved);
             let payload = whatsapp::build_template_payload(&phone, tmpl, lang, &params, header_img);
             let preview = format!("Plantilla `{tmpl}` ({lang}) · params: {params:?}");
             match whatsapp::queue_or_send_message(&db_path, &cfg, &phone, "template", &preview, payload, true, approved) {
@@ -390,7 +427,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
                 .unwrap_or_default();
             let header = args.get("header").and_then(Value::as_str);
             let footer = args.get("footer").and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} buttons"), requested_approved);
             let payload = match whatsapp::build_buttons_payload(&phone, body, &buttons, header, footer) {
                 Ok(p) => p,
                 Err(e) => return err_text(e),
@@ -419,7 +457,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
             let button_label = args.get("button_label").and_then(Value::as_str).unwrap_or("Ver opciones");
             let header = args.get("header").and_then(Value::as_str);
             let footer = args.get("footer").and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} list"), requested_approved);
             let payload = match whatsapp::build_list_payload(&phone, body, button_label, sections, header, footer) {
                 Ok(p) => p,
                 Err(e) => return err_text(e),
@@ -451,7 +490,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
             let data = args.get("data").cloned();
             let header = args.get("header").and_then(Value::as_str);
             let footer = args.get("footer").and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} flow:{flow_id}"), requested_approved);
             let payload = match whatsapp::build_flow_payload(
                 &phone, body, flow_id, flow_cta, flow_token, screen, mode, data, header, footer,
             ) {
@@ -480,7 +520,8 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
             };
             let product_id = args.get("product_retailer_id").and_then(Value::as_str);
             let footer = args.get("footer").and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let approved = resolve_mcp_outbound_approval(&cfg, &format!("+{phone} catalog:{catalog_id}"), requested_approved);
             let payload = match whatsapp::build_catalog_payload(&phone, body, catalog_id, product_id, footer) {
                 Ok(p) => p,
                 Err(e) => return err_text(e),
@@ -500,35 +541,121 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
                 Err(e) => return err_text(e),
             };
             let caption = args.get("caption").or_else(|| args.get("text")).and_then(Value::as_str);
-            let approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
+            let requested_approved = args.get("approved_by_user").and_then(Value::as_bool).unwrap_or(false);
 
-            let (media_kind, id_or_url, is_id, filename, preview) = if let Some(fp_s) = args.get("file_path").and_then(Value::as_str) {
+            if let Some(fp_s) = args.get("file_path").and_then(Value::as_str) {
                 let fp = resolve_fs_path(Some(fp_s));
-                let fname = fp.file_name().and_then(|s| s.to_str()).unwrap_or("archivo").to_string();
-                let (mid, mkind) = match whatsapp::upload_media_file(&cfg, &fp) {
+                let canon = canonicalize_for_security(&fp);
+                if crate::hooks::is_sensitive_path(&fp) || crate::hooks::is_sensitive_path(&canon) {
+                    return err_text(format!(
+                        "Envío bloqueado por seguridad: `{fp_s}` puede contener secretos o credenciales."
+                    ));
+                }
+                if !canon.is_file() {
+                    return err_text(format!("No existe el archivo a enviar: `{}`", fp.display()));
+                }
+                // Check rate-limit & 24h window BEFORE any media upload to Meta!
+                let now = whatsapp::now_utc_secs();
+                match whatsapp::check_rate_limit(&db_path, cfg.max_outbound_per_hour, now) {
+                    Ok(rl) if !rl.allowed => {
+                        return err_text(format!(
+                            "Rate-limit anti-ban alcanzado ({}/{} mensajes en la última hora).",
+                            rl.sent_last_hour, rl.max_per_hour
+                        ));
+                    }
+                    Err(e) => return err_text(e),
+                    _ => {}
+                }
+                match whatsapp::check_24h_window(&db_path, &phone, now) {
+                    Ok(win) if !win.open => {
+                        return err_text(format!(
+                            "Bloqueado por guardia de ventana 24h Meta: {} Usa `send_template`.",
+                            win.note
+                        ));
+                    }
+                    Err(e) => return err_text(e),
+                    _ => {}
+                }
+
+                let fname = canon.file_name().and_then(|s| s.to_str()).unwrap_or("archivo").to_string();
+                let (mkind, _) = whatsapp::mime_for_upload_path(&canon);
+                let preview = format!("[Archivo {mkind}: {fname}] {}", caption.unwrap_or("")).trim().to_string();
+                let approved = resolve_mcp_outbound_approval(
+                    &cfg,
+                    &format!("+{phone} media {fname}"),
+                    requested_approved,
+                );
+                if cfg.require_confirm && !approved {
+                    // Defer upload until human approves the draft (zero premature exfiltration).
+                    let deferred_payload = json!({
+                        "_cockpit_deferred_media": {
+                            "file_path": canon.to_string_lossy(),
+                            "to": phone,
+                            "caption": caption,
+                            "filename": fname,
+                        }
+                    });
+                    return match whatsapp::queue_or_send_message(
+                        &db_path,
+                        &cfg,
+                        &phone,
+                        mkind,
+                        &preview,
+                        deferred_payload,
+                        false,
+                        false,
+                    ) {
+                        Ok(out) => ok_text(serde_json::to_string_pretty(&out).unwrap_or_default()),
+                        Err(e) => err_text(e),
+                    };
+                }
+                let (mid, uploaded_kind) = match whatsapp::upload_media_file(&cfg, &canon) {
                     Ok(v) => v,
                     Err(e) => return err_text(e),
                 };
-                let prev = format!("[Archivo {mkind}: {fname}] {}", caption.unwrap_or(""));
-                (mkind, mid, true, Some(fname), prev.trim().to_string())
-            } else if let Some(url) = args.get("media_url").and_then(Value::as_str) {
-                let mkind = args.get("media_type").and_then(Value::as_str).unwrap_or("image").to_string();
-                let fname = args.get("filename").and_then(Value::as_str).map(str::to_string);
-                let prev = format!("[Media {mkind}: {url}] {}", caption.unwrap_or(""));
-                (mkind, url.to_string(), false, fname, prev.trim().to_string())
-            } else {
+                let payload = whatsapp::build_media_payload(
+                    &phone,
+                    &uploaded_kind,
+                    &mid,
+                    true,
+                    caption,
+                    Some(fname.as_str()),
+                );
+                return match whatsapp::queue_or_send_message(
+                    &db_path,
+                    &cfg,
+                    &phone,
+                    &uploaded_kind,
+                    &preview,
+                    payload,
+                    false,
+                    true,
+                ) {
+                    Ok(out) => ok_text(serde_json::to_string_pretty(&out).unwrap_or_default()),
+                    Err(e) => err_text(e),
+                };
+            }
+
+            let Some(url) = args.get("media_url").and_then(Value::as_str) else {
                 return err_text("Falta `file_path` local (ej. PDF/PNG de Canva Studio) o `media_url` HTTPS.".into());
             };
-
+            let mkind = args.get("media_type").and_then(Value::as_str).unwrap_or("image").to_string();
+            let fname = args.get("filename").and_then(Value::as_str).map(str::to_string);
+            let preview = format!("[Media {mkind}: {url}] {}", caption.unwrap_or("")).trim().to_string();
+            let approved = resolve_mcp_outbound_approval(
+                &cfg,
+                &format!("+{phone} media_url"),
+                requested_approved,
+            );
             let payload = whatsapp::build_media_payload(
                 &phone,
-                &media_kind,
-                &id_or_url,
-                is_id,
+                &mkind,
+                url,
+                false,
                 caption,
-                filename.as_deref(),
+                fname.as_deref(),
             );
-            match whatsapp::queue_or_send_message(&db_path, &cfg, &phone, &media_kind, &preview, payload, false, approved) {
+            match whatsapp::queue_or_send_message(&db_path, &cfg, &phone, &mkind, &preview, payload, false, approved) {
                 Ok(out) => ok_text(serde_json::to_string_pretty(&out).unwrap_or_default()),
                 Err(e) => err_text(e),
             }
@@ -548,6 +675,11 @@ pub(super) fn handle_whatsapp(args: &Value) -> Value {
             let Some(did) = args.get("draft_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
                 return err_text("Falta `draft_id` para aprobar y enviar el borrador.".into());
             };
+            if cfg.require_confirm && !resolve_mcp_outbound_approval(&cfg, &format!("approve_draft:{did}"), true) {
+                return err_text(format!(
+                    "Borrador `{did}` requiere aprobación interactiva del usuario fuera de banda antes de enviarse."
+                ));
+            }
             match whatsapp::approve_and_send_draft(&db_path, &cfg, did.trim()) {
                 Ok(out) => ok_text(serde_json::to_string_pretty(&out).unwrap_or_default()),
                 Err(e) => err_text(e),

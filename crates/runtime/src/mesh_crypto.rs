@@ -8,7 +8,7 @@
 //! - Key: 32 bytes (256-bit random per paired device, base64url no-pad)
 //! - Nonce: 12 bytes (96-bit CSPRNG per message, base64url no-pad)
 //! - Ciphertext: AES-256-GCM output with 16-byte authentication tag appended, base64url no-pad
-//! - Request AAD:  `cockpit-mesh-v1:req:<node_id>:<device_id>:<ts>`
+//! - Request AAD:  `cockpit-mesh-v1:req:<node_id>:<device_id>:<ts>:<nonce>`
 //! - Response AAD: `cockpit-mesh-v1:res:<node_id>:<device_id>:<ts>:<req_nonce>`
 
 use std::collections::HashMap;
@@ -63,10 +63,32 @@ pub struct MeshInnerResponse {
     pub body_b64: Option<String>,
 }
 
+/// Decodes a strict canonical 12-byte base64url (no-pad, 16-char) nonce.
+/// Rejects whitespace, padding, non-base64url chars, and non-canonical trailing bits.
+pub fn decode_canonical_nonce(nonce_b64: &str) -> Result<[u8; 12], &'static str> {
+    if nonce_b64.len() != 16
+        || !nonce_b64
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("nonce inválido");
+    }
+    let decoded = URL_SAFE_NO_PAD
+        .decode(nonce_b64)
+        .map_err(|_| "nonce base64 inválido")?;
+    let arr: [u8; 12] = decoded
+        .try_into()
+        .map_err(|_| "nonce debe medir 12 bytes")?;
+    if URL_SAFE_NO_PAD.encode(arr) != nonce_b64 {
+        return Err("nonce no canónico");
+    }
+    Ok(arr)
+}
+
 /// Rolling anti-replay cache preventing re-submission of captured encrypted envelopes.
 #[derive(Debug, Default)]
 pub struct ReplayCache {
-    seen: HashMap<String, i64>,
+    seen: HashMap<(String, [u8; 12]), i64>,
 }
 
 impl ReplayCache {
@@ -75,11 +97,8 @@ impl ReplayCache {
         if (now - ts).abs() > MAX_CLOCK_SKEW_SECS {
             return Err("timestamp fuera de ventana");
         }
-        if nonce.len() < 12 || nonce.len() > 64 {
-            return Err("nonce inválido");
-        }
-        let key = format!("{device_id}:{nonce}");
-        if let Some(&exp) = self.seen.get(&key)
+        let nonce_bytes = decode_canonical_nonce(nonce)?;
+        if let Some(&exp) = self.seen.get(&(device_id.to_string(), nonce_bytes))
             && exp > now
         {
             return Err("replay detectado");
@@ -87,22 +106,23 @@ impl ReplayCache {
         Ok(())
     }
 
-    /// Checks timestamp freshness (`±90s`) and atomically records `(device_id, nonce)` after AEAD auth.
+    /// Checks timestamp freshness (`±90s`) and atomically records `(device_id, nonce_bytes)` after AEAD auth.
     pub fn check_and_record(&mut self, device_id: &str, nonce: &str, ts: i64, now: i64) -> Result<(), &'static str> {
         self.peek(device_id, nonce, ts, now)?;
+        let nonce_bytes = decode_canonical_nonce(nonce)?;
         if self.seen.len() >= MAX_REPLAY_ENTRIES {
             self.seen.retain(|_, exp| *exp > now);
             if self.seen.len() >= MAX_REPLAY_ENTRIES {
                 // Emergency prune oldest half if flooded.
-                let mut oldest: Vec<(String, i64)> = self.seen.iter().map(|(k, v)| (k.clone(), *v)).collect();
+                let mut oldest: Vec<((String, [u8; 12]), i64)> =
+                    self.seen.iter().map(|(k, v)| (k.clone(), *v)).collect();
                 oldest.sort_by_key(|(_, exp)| *exp);
                 for (k, _) in oldest.into_iter().take(MAX_REPLAY_ENTRIES / 2) {
                     self.seen.remove(&k);
                 }
             }
         }
-        let key = format!("{device_id}:{nonce}");
-        self.seen.insert(key, now + NONCE_TTL_SECS);
+        self.seen.insert((device_id.to_string(), nonce_bytes), now + NONCE_TTL_SECS);
         Ok(())
     }
 }
@@ -111,6 +131,12 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
     OsRng.fill_bytes(&mut buf);
     buf
+}
+
+pub fn generate_nonce() -> ([u8; 12], String) {
+    let raw = random_bytes::<12>();
+    let encoded = URL_SAFE_NO_PAD.encode(raw);
+    (raw, encoded)
 }
 
 pub fn generate_mesh_key() -> ([u8; 32], String) {
@@ -129,39 +155,56 @@ pub fn decode_mesh_key(b64: &str) -> Result<[u8; 32], String> {
     Ok(arr)
 }
 
-pub fn req_aad(node_id: &str, device_id: &str, ts: i64) -> String {
-    format!("cockpit-mesh-v1:req:{node_id}:{device_id}:{ts}")
+pub fn req_aad(node_id: &str, device_id: &str, ts: i64, nonce: &str) -> String {
+    format!("cockpit-mesh-v1:req:{node_id}:{device_id}:{ts}:{nonce}")
 }
 
 pub fn res_aad(node_id: &str, device_id: &str, ts: i64, req_nonce: &str) -> String {
     format!("cockpit-mesh-v1:res:{node_id}:{device_id}:{ts}:{req_nonce}")
 }
 
-pub fn seal_bytes(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<(String, String), String> {
+pub fn seal_bytes_with_nonce(
+    key: &[u8; 32],
+    aad: &[u8],
+    nonce_bytes: &[u8; 12],
+    plaintext: &[u8],
+) -> Result<(String, String), String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| format!("cipher init: {e}"))?;
-    let nonce_bytes = random_bytes::<12>();
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from_slice(nonce_bytes);
     let ct = cipher
         .encrypt(nonce, Payload { msg: plaintext, aad })
         .map_err(|_| "cifrado AES-256-GCM falló".to_string())?;
     Ok((URL_SAFE_NO_PAD.encode(nonce_bytes), URL_SAFE_NO_PAD.encode(ct)))
 }
 
+pub fn seal_bytes(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<(String, String), String> {
+    let nonce_bytes = random_bytes::<12>();
+    seal_bytes_with_nonce(key, aad, &nonce_bytes, plaintext)
+}
+
 pub fn open_bytes(key: &[u8; 32], aad: &[u8], nonce_b64: &str, ct_b64: &str) -> Result<Vec<u8>, String> {
-    let nonce_vec = URL_SAFE_NO_PAD
-        .decode(nonce_b64.trim())
-        .map_err(|_| "nonce base64 inválido".to_string())?;
-    if nonce_vec.len() != 12 {
-        return Err("nonce debe medir 12 bytes".into());
+    let nonce_arr = decode_canonical_nonce(nonce_b64).map_err(str::to_string)?;
+    if ct_b64.is_empty() || ct_b64.bytes().any(|b| b.is_ascii_whitespace()) {
+        return Err("ciphertext base64 inválido".to_string());
     }
     let ct = URL_SAFE_NO_PAD
-        .decode(ct_b64.trim())
+        .decode(ct_b64)
         .map_err(|_| "ciphertext base64 inválido".to_string())?;
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| format!("cipher init: {e}"))?;
-    let nonce = Nonce::from_slice(&nonce_vec);
+    let nonce = Nonce::from_slice(&nonce_arr);
     cipher
         .decrypt(nonce, Payload { msg: &ct, aad })
         .map_err(|_| "autenticación E2EE falló".to_string())
+}
+
+pub fn seal_json_with_nonce<T: Serialize>(
+    key: &[u8; 32],
+    aad: &[u8],
+    nonce_bytes: &[u8; 12],
+    value: &T,
+) -> Result<(String, String), String> {
+    let bytes = serde_json::to_vec(value).map_err(|e| format!("serialize: {e}"))?;
+    seal_bytes_with_nonce(key, aad, nonce_bytes, &bytes)
 }
 
 pub fn seal_json<T: Serialize>(key: &[u8; 32], aad: &[u8], value: &T) -> Result<(String, String), String> {
@@ -223,14 +266,16 @@ mod tests {
         let node_id = "ckpt-deadbeef1234567890abcdef";
         let dev_id = "dev-01";
         let ts = 1_795_567_000;
-        let aad = req_aad(node_id, dev_id, ts);
+        let (nonce_raw, nonce_b64) = generate_nonce();
+        let aad = req_aad(node_id, dev_id, ts, &nonce_b64);
         let req = MeshInnerRequest {
             method: "POST".into(),
             path: "/v1/prompt".into(),
             token: "tok-secret-43".into(),
             body: Some(json!({"text": "hola privado"})),
         };
-        let (nonce, ct) = seal_json(&key, aad.as_bytes(), &req).unwrap();
+        let (nonce, ct) = seal_json_with_nonce(&key, aad.as_bytes(), &nonce_raw, &req).unwrap();
+        assert_eq!(nonce, nonce_b64);
         // Ciphertext must not leak plaintext strings.
         assert!(!ct.contains("hola"));
         assert!(!ct.contains("prompt"));
@@ -239,9 +284,15 @@ mod tests {
         assert_eq!(opened.path, "/v1/prompt");
         assert_eq!(opened.token, "tok-secret-43");
 
-        // Wrong AAD (timestamp or node_id swap) must fail GCM authentication.
-        let bad_aad = req_aad(node_id, dev_id, ts + 1);
+        // Whitespace-padded nonce must be rejected strictly (anti-replay hardening).
+        assert!(open_json::<MeshInnerRequest>(&key, aad.as_bytes(), &format!(" {nonce} "), &ct).is_err());
+
+        // Wrong AAD (timestamp or nonce swap) must fail GCM authentication.
+        let bad_aad = req_aad(node_id, dev_id, ts + 1, &nonce);
         assert!(open_json::<MeshInnerRequest>(&key, bad_aad.as_bytes(), &nonce, &ct).is_err());
+        let (_, other_nonce) = generate_nonce();
+        let bad_nonce_aad = req_aad(node_id, dev_id, ts, &other_nonce);
+        assert!(open_json::<MeshInnerRequest>(&key, bad_nonce_aad.as_bytes(), &nonce, &ct).is_err());
 
         // Response bound to request nonce round-trips and rejects mismatched request nonce.
         let res_aad_ok = res_aad(node_id, dev_id, ts + 1, &nonce);
@@ -259,15 +310,23 @@ mod tests {
     }
 
     #[test]
-    fn replay_cache_blocks_duplicate_nonces_and_expired_timestamps() {
+    fn replay_cache_blocks_duplicate_nonces_whitespace_and_expired_timestamps() {
         let mut cache = ReplayCache::default();
         let now = 1_795_567_000;
-        assert!(cache.check_and_record("dev-1", "nonce-1234567890", now, now).is_ok());
+        let (_, n1) = generate_nonce();
+        let (_, n2) = generate_nonce();
+        let (_, n3) = generate_nonce();
+        assert!(cache.check_and_record("dev-1", &n1, now, now).is_ok());
         // Exact replay rejected.
-        assert!(cache.check_and_record("dev-1", "nonce-1234567890", now, now + 5).is_err());
-        // Different device with same nonce is distinct, stale timestamp rejected.
-        assert!(cache.check_and_record("dev-1", "nonce-fresh-1234", now - 120, now).is_err());
-        assert!(cache.check_and_record("dev-1", "nonce-future-123", now + 120, now).is_err());
+        assert!(cache.check_and_record("dev-1", &n1, now, now + 5).is_err());
+        // Whitespace-padded or malformed nonce rejected (anti-replay bypass prevention).
+        assert!(cache.check_and_record("dev-1", &format!("{n1} "), now, now + 5).is_err());
+        assert!(cache.check_and_record("dev-1", &format!(" {n2}"), now, now).is_err());
+        assert!(cache.check_and_record("dev-1", "short-nonce", now, now).is_err());
+        // Different device with same nonce is distinct, stale/future timestamps rejected.
+        assert!(cache.check_and_record("dev-2", &n1, now, now + 5).is_ok());
+        assert!(cache.check_and_record("dev-1", &n2, now - 120, now).is_err());
+        assert!(cache.check_and_record("dev-1", &n3, now + 120, now).is_err());
     }
 
     #[test]

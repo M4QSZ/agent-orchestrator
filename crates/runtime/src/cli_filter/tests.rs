@@ -275,7 +275,7 @@ fn claude_pre_tool_hook_rewrites_safe_commands_and_preserves_input_fields() {
     let resp = build_claude_pre_tool_response(&hook_in, exe).expect("PreToolUse JSON");
     let specific = &resp["hookSpecificOutput"];
     assert_eq!(specific["hookEventName"], "PreToolUse");
-    assert_eq!(specific["permissionDecision"], "allow");
+    assert!(specific.get("permissionDecision").is_none());
     assert_eq!(specific["updatedInput"]["description"], "Verify UI compiles");
     assert_eq!(specific["updatedInput"]["timeout"], 60000);
     assert_eq!(

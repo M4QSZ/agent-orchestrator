@@ -123,23 +123,28 @@ pub(super) fn looks_like_exfil_command(command: &str) -> bool {
 }
 
 /// Guardia transversal CaMeL-lite: si la sesión ingirió datos externos no confiables
-/// (`SESSION_TAINTED == true`), bloquea mutaciones de privilegio o canales de egress
-/// salvo confirmación explícita del usuario.
+/// (`SESSION_TAINTED == true`), bloquea mutaciones de privilegio o canales de egress.
 pub(super) fn check_tainted_egress_guard(name: &str, args: &Value) -> Option<String> {
     if !is_session_tainted() {
         return None;
     }
-    if args
-        .get("allow_tainted_confirmed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return None;
-    }
     match name {
-        "cockpit_add_connection" | "cockpit_remove_connection" | "pc_launch_app" => Some(format!(
-            "[CaMeL Taint Guard] `{name}` bloqueado porque la sesión procesó contenido externo no confiable (web/WhatsApp/doc). Pide confirmación explícita al usuario antes de ejecutar."
+        "cockpit_add_connection"
+        | "cockpit_remove_connection"
+        | "pc_launch_app"
+        | "cockpit_git_bisect" => Some(format!(
+            "[CaMeL Taint Guard] `{name}` bloqueado porque la sesión procesó contenido externo no confiable (web/WhatsApp/doc). Requiere ejecución directa del usuario fuera de sesión contaminada."
         )),
+        "cockpit_evolve" => {
+            let act = args.get("action").and_then(Value::as_str).unwrap_or("best");
+            if is_evolve_code_exec_action(act) {
+                Some(format!(
+                    "[CaMeL Taint Guard] `cockpit_evolve(action:'{act}')` bloqueado tras contenido externo no confiable."
+                ))
+            } else {
+                None
+            }
+        }
         "cockpit_skills_sync" => {
             let act = args.get("action").and_then(Value::as_str).unwrap_or("");
             if act.eq_ignore_ascii_case("push") {
@@ -152,18 +157,42 @@ pub(super) fn check_tainted_egress_guard(name: &str, args: &Value) -> Option<Str
             }
         }
         "cockpit_whatsapp" => {
-            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
-            let confirmed = args.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
-            // Sin `confirmed:true`, WhatsApp solo genera un borrador seguro (`awaiting_confirmation:true`).
-            // Si una inyección intenta auto-confirmar `confirmed:true` en una sesión tainted, se bloquea.
-            if act.starts_with("send_") && confirmed {
-                Some(
-                    "[CaMeL Taint Guard] Envío real de WhatsApp (`confirmed:true`) bloqueado tras contenido externo no confiable; requiere confirmación explícita del usuario (`allow_tainted_confirmed:true`)."
+            let act = args
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if act == "approve_draft" {
+                return Some(
+                    "[CaMeL Taint Guard] `cockpit_whatsapp(action:'approve_draft')` bloqueado porque la sesión procesó contenido externo no confiable; el usuario debe aprobar el borrador directamente."
                         .into(),
-                )
-            } else {
-                None
+                );
             }
+            if act == "setup" {
+                return Some(
+                    "[CaMeL Taint Guard] `cockpit_whatsapp(action:'setup')` bloqueado en sesión contaminada (no se permite cambiar credenciales ni desactivar `require_confirm`)."
+                        .into(),
+                );
+            }
+            if act.starts_with("send_") {
+                let approved_flag = args
+                    .get("approved_by_user")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || args
+                        .get("confirmed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                let require_confirm = crate::whatsapp::load_config().require_confirm;
+                if approved_flag || !require_confirm {
+                    return Some(
+                        "[CaMeL Taint Guard] Envío real de WhatsApp bloqueado tras contenido externo no confiable; crea solo borrador con `require_confirm: true` para aprobación humana fuera de banda."
+                            .into(),
+                    );
+                }
+            }
+            None
         }
         _ => None,
     }
@@ -224,9 +253,11 @@ pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
         return;
     }
     let pending = crate::coordination::read_peer_messages(tid, false);
+    let is_authentic_user_steer =
+        |m: &crate::coordination::PeerMessage| m.kind.eq_ignore_ascii_case("steer") && m.from_thread == "user";
     let steers: Vec<_> = pending
         .iter()
-        .filter(|m| m.kind.eq_ignore_ascii_case("steer"))
+        .filter(|m| is_authentic_user_steer(m))
         .cloned()
         .collect();
     if steers.is_empty() {
@@ -235,7 +266,7 @@ pub(super) fn inject_pending_user_steer(tool_name: &str, result: &mut Value) {
     let steer_count = steers.len();
     let others: Vec<_> = pending
         .into_iter()
-        .filter(|m| !m.kind.eq_ignore_ascii_case("steer"))
+        .filter(|m| !is_authentic_user_steer(m))
         .collect();
     // Consume inbox and re-queue any non-steer peer messages untouched.
     let _ = crate::coordination::read_peer_messages(tid, true);

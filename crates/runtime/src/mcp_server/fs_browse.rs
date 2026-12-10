@@ -16,6 +16,11 @@ pub(super) fn resolve_fs_path(raw: Option<&str>) -> std::path::PathBuf {
     }
 }
 
+/// Resuelve symlinks y `..` hasta el ancestro existente más cercano para comprobaciones de seguridad.
+pub(super) fn canonicalize_for_security(path: &std::path::Path) -> std::path::PathBuf {
+    crate::hooks::canonicalize_for_security(path)
+}
+
 pub(super) fn handle_fs_tree(args: &serde_json::Value) -> serde_json::Value {
     let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
     let max_depth = args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(3).clamp(1, 5) as usize;
@@ -253,6 +258,10 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
         }
         if cur.is_file() {
             if should_skip_fs_search_file(&cur) {
+                continue;
+            }
+            let canon_cur = canonicalize_for_security(&cur);
+            if crate::hooks::is_sensitive_path(&cur) || crate::hooks::is_sensitive_path(&canon_cur) {
                 continue;
             }
             visited_files += 1;

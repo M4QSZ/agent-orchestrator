@@ -89,56 +89,149 @@ pub(super) fn with_permission_profile_for_test<T>(
     f()
 }
 
-/// Tools that are unconditionally blocked in `SafeReadOnly` (Read) mode.
-pub(super) fn is_readonly_blocked_tool(name: &str, args: &Value) -> bool {
+pub(super) fn is_evolve_code_exec_action(action: &str) -> bool {
+    matches!(
+        action.trim().to_ascii_lowercase().as_str(),
+        "math_solve"
+            | "music_render"
+            | "sat_solve"
+            | "lean_verify"
+            | "faust_dsp"
+            | "music_master"
+            | "stem_separate"
+            | "midi_humanize"
+            | "music_analyze"
+            | "audio_to_midi"
+            | "visual_feedback"
+            | "music_score"
+    )
+}
+
+/// Explicit allowlist of verified read-only tools and read-only sub-actions in `SafeReadOnly` mode.
+/// Any tool or sub-action not explicitly verified as read-only is blocked by default.
+pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
+    let act = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     match name {
-        "fs_patch"
-        | "cockpit_self_rebuild"
-        | "cockpit_add_connection"
-        | "cockpit_toggle_bridge"
-        | "cockpit_remove_connection"
-        | "cockpit_save_skill"
-        | "cockpit_sync_antigravity"
-        | "cockpit_add_model"
-        | "cockpit_video_edit"
-        | "cockpit_debug_probes"
-        | "cockpit_compiled_flow"
-        | "cockpit_skills_sync"
-        | "cockpit_media_studio"
-        | "cockpit_generate_image"
-        | "cockpit_git_bisect"
-        | "cockpit_colab"
-        | "cockpit_open_chat"
-        | "cockpit_canva_studio"
-        | "cockpit_whatsapp"
-        | "cockpit_preset"
-        | "pc_act"
-        | "pc_ui_tree"
-        | "pc_screenshot"
-        | "pc_list_windows"
-        | "pc_focus_window"
-        | "pc_mouse"
-        | "pc_keyboard"
-        | "pc_launch_app"
-        | "pc_run_command_queued" => true,
+        "cockpit_app_status"
+        | "cockpit_tool_search"
+        | "cockpit_batch"
+        | "cockpit_terminal_status"
+        | "cockpit_decide"
+        | "cockpit_list_connections"
+        | "cockpit_use_skill"
+        | "cockpit_list_peers"
+        | "cockpit_ask_oracle"
+        | "cockpit_gemini_plan"
+        | "cockpit_gmail_search"
+        | "fs_tree"
+        | "fs_search"
+        | "fs_fast_context"
+        | "fs_read_range"
+        | "fs_skeleton"
+        | "fs_blast_radius"
+        | "cockpit_security_scan"
+        | "cockpit_web_read"
+        | "cockpit_docs_lookup"
+        | "cockpit_diff_radar"
+        | "cockpit_cartridge"
+        | "cockpit_retrace"
+        | "cockpit_video_keyframes" => true,
         "cockpit_settings" => {
-            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
-            !matches!(act, "get" | "list_themes" | "project_get" | "rule_list")
+            if act.is_empty() {
+                // Omitted action defaults to "set" if any mutating setter key is present.
+                let has_setter = [
+                    "simple_mode", "simple_fast_mode", "auto_mode", "coordinator_mode",
+                    "auto_include_go", "game_mode", "caveman_mode", "lean_mcp", "browser",
+                    "pc_control", "sidebar_open", "right_panel_open", "isolate_next_chat_worktree",
+                    "theme_preset", "theme_monochrome_accent", "theme_high_contrast",
+                    "theme_glass", "theme_glass_opacity", "ui_language", "permission_profile",
+                    "effort", "model", "preset", "bridges",
+                ]
+                .iter()
+                .any(|k| args.get(*k).is_some());
+                !has_setter
+            } else {
+                matches!(act.as_str(), "get" | "list_themes" | "project_get" | "rule_list")
+            }
         }
-        "cockpit_offload" => {
-            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
-            !matches!(act, "chats" | "status")
-        }
+        "cockpit_offload" => matches!(act.as_str(), "" | "chats" | "status"),
         "cockpit_memory" => {
-            let act = args.get("action").and_then(Value::as_str).unwrap_or("");
-            matches!(act, "save" | "delete" | "clear" | "prune" | "add")
+            matches!(act.as_str(), "" | "recall" | "list" | "search_threads" | "code_search")
         }
+        "cockpit_doc" => matches!(act.as_str(), "" | "index" | "read_range"),
+        "cockpit_roblox_audit" => matches!(
+            act.as_str(),
+            "" | "audit"
+                | "gatekeeper"
+                | "import_verify"
+                | "ugc_audit"
+                | "deps_graph"
+                | "ui_audit"
+                | "perf_check"
+                | "view_scene"
+                | "view_gui"
+                | "ui_style"
+                | "toolchain"
+                | "rojo"
+                | "compute_layout"
+        ),
+        "cockpit_blender_audit" => {
+            if args.get("run_headless").and_then(Value::as_bool).unwrap_or(false) {
+                return false;
+            }
+            let mode = args
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("audit")
+                .trim()
+                .to_ascii_lowercase();
+            match mode.as_str() {
+                "audit" | "bpy_docs" | "bpy_lint" | "scene_measure" | "quad_view"
+                | "topology_xray" | "contact_sheet" | "plan_3d" => true,
+                "art_style" => args.get("style_card").is_none(),
+                _ => false,
+            }
+        }
+        "cockpit_unity_audit" => matches!(act.as_str(), "" | "audit" | "toolchain"),
+        "cockpit_delegate_agent" => {
+            let is_ro = args.get("read_only").and_then(Value::as_bool) == Some(true);
+            let has_verify = args
+                .get("verify_cmd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            is_ro && !has_verify
+        }
+        "cockpit_benchmark_models" => matches!(act.as_str(), "" | "status" | "traces"),
+        "cockpit_tasks" => matches!(
+            act.as_str(),
+            "" | "list" | "get" | "delegate_status" | "delegates" | "delegate"
+        ),
+        "cockpit_timer" => act == "list",
+        "cockpit_lsp" => act != "shutdown",
+        "cockpit_style_profile" => act == "read",
+        "cockpit_personal" => matches!(
+            act.as_str(),
+            "" | "list_notes" | "read_note" | "list_reminders" | "list_calendar"
+        ),
+        "cockpit_research" => matches!(act.as_str(), "" | "list" | "read"),
+        "cockpit_message_peer" => act == "read",
         _ => false,
     }
 }
 
+/// Tools that are blocked in `SafeReadOnly` (Read) mode (deny-by-default over explicit allowlist).
+pub(super) fn is_readonly_blocked_tool(name: &str, args: &Value) -> bool {
+    !is_readonly_allowed_tool(name, args)
+}
+
 /// Builds a human-readable approval label for tools that require interactive user confirmation
-/// in `AcceptEdits` (`Edit`) mode (PC/app control, queued shell commands, self-rebuild restart).
+/// in `AcceptEdits` (`Edit`) mode (PC/app control, queued shell commands, bisect/evolve code exec, self-rebuild restart).
 fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
     match name {
         "pc_act" => {
@@ -169,6 +262,18 @@ fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
                 }
             }
             None
+        }
+        "cockpit_git_bisect" => {
+            let test_cmd = args.get("test_cmd").and_then(Value::as_str).unwrap_or("");
+            Some(format!("cockpit_git_bisect {test_cmd}"))
+        }
+        "cockpit_evolve" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("best");
+            if is_evolve_code_exec_action(action) {
+                Some(format!("cockpit_evolve {action}"))
+            } else {
+                None
+            }
         }
         "cockpit_self_rebuild" => {
             if args
@@ -323,6 +428,17 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
             let good_rev = args.get("good_rev").and_then(Value::as_str).unwrap_or_default();
             let bad_rev = args.get("bad_rev").and_then(Value::as_str).unwrap_or("HEAD");
             let test_cmd = args.get("test_cmd").and_then(Value::as_str).unwrap_or_default();
+            if let Some(guard_err) = crate::hooks::check_swe_guardrails(
+                "pc_run_command_queued",
+                &json!({ "command": test_cmd }),
+            ) {
+                return err_text(guard_err);
+            }
+            if is_session_tainted() && looks_like_exfil_command(test_cmd) {
+                return err_text(
+                    "IFC Taint Guard: `cockpit_git_bisect` con comando de red/exfiltración bloqueado tras leer datos externos no confiables.".into(),
+                );
+            }
             match crate::worktree::bisect_in_worktree(&cwd, good_rev, bad_rev, test_cmd) {
                 Ok(rep) => ok_text(format!(
                     "Culprit commit: {} ({})\nFiles: {}\n\n{}",

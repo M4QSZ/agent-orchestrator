@@ -415,7 +415,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(plain.iter().any(|arg| arg.contains("cockpit_unity_audit.approval_mode=\"approve\"")));
     assert!(plain.iter().any(|arg| arg.contains("cockpit_web_read.approval_mode=\"approve\"")));
     assert!(plain.iter().any(|arg| arg.contains("cockpit_doc.approval_mode=\"approve\"")));
-    assert!(plain.iter().any(|arg| arg.contains("cockpit_evolve.approval_mode=\"approve\"")));
+    assert!(!plain.iter().any(|arg| arg.contains("cockpit_evolve.approval_mode=\"approve\"")));
     assert!(!plain.iter().any(|arg| arg.contains("cockpit_delegate_agent.approval_mode=\"approve\"")));
     assert!(!plain.iter().any(|arg| arg.contains("cockpit_offload.approval_mode=\"approve\"")));
     assert!(!plain.iter().any(|arg| arg.contains("fs_patch.approval_mode=\"approve\"")));
@@ -431,7 +431,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(!scope.iter().any(|arg| arg.contains("fs_patch.approval_mode=\"approve\"")));
     assert!(!scope.iter().any(|arg| arg.contains("cockpit_colab.approval_mode=\"approve\"")));
     assert!(scope.iter().any(|arg| arg.contains("COCKPIT_COORD_WRITE=\"0\"")));
-    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 37);
+    assert_eq!(scope.iter().filter(|arg| arg.contains("approval_mode")).count(), 36);
 
     spec.permission_profile = PermissionProfile::AcceptEdits;
     spec.pc_control = true;

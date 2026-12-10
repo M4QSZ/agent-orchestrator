@@ -81,7 +81,6 @@ pub(super) fn codex_bridge_args(
                     "cockpit_unity_audit",
                     "cockpit_web_read",
                     "cockpit_doc",
-                    "cockpit_evolve",
                     "cockpit_video_keyframes",
                     "cockpit_use_skill",
                     "fs_tree",
@@ -94,6 +93,7 @@ pub(super) fn codex_bridge_args(
                 if spec.permission_profile != PermissionProfile::SafeReadOnly {
                     nested_tools.extend([
                         "fs_patch",
+                        "cockpit_evolve",
                         "cockpit_rts",
                         "cockpit_debug_probes",
                         "cockpit_compiled_flow",
@@ -154,7 +154,6 @@ pub(super) fn codex_bridge_args(
                 "cockpit_unity_audit",
                 "cockpit_web_read",
                 "cockpit_doc",
-                "cockpit_evolve",
                 "cockpit_video_keyframes",
                 "cockpit_ask_oracle",
                 "cockpit_gemini_plan",
@@ -187,6 +186,7 @@ pub(super) fn codex_bridge_args(
             if spec.permission_profile != PermissionProfile::SafeReadOnly {
                 approved_tools.extend([
                     "fs_patch",
+                    "cockpit_evolve",
                     "cockpit_self_rebuild",
                     "cockpit_rts",
                     "cockpit_debug_probes",

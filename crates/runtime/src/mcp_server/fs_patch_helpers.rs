@@ -122,7 +122,7 @@ pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> Strin
         if let Some(ref sm) = sourcemap {
             luau_cmd.arg(format!("--sourcemap={}", sm.display()));
         }
-        luau_cmd.arg(edited_path);
+        luau_cmd.arg("--").arg(edited_path);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -147,7 +147,7 @@ pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> Strin
         if let Some(cfg) = crate::roblox_loop::ensure_default_selene_config(selene_root) {
             selene_cmd.arg("--config").arg(cfg);
         }
-        selene_cmd.args(["--display-style=quiet", &edited_path.to_string_lossy()]);
+        selene_cmd.args(["--display-style=quiet", "--", &edited_path.to_string_lossy()]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -206,6 +206,7 @@ pub(super) fn run_inline_post_edit_check(edited_path: &std::path::Path) -> Strin
         ruff.args([
             "check",
             "--output-format=concise",
+            "--",
             &edited_path.to_string_lossy(),
         ]);
         #[cfg(windows)]

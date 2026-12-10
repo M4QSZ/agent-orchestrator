@@ -192,14 +192,29 @@ fn repo_root(root: &Path) -> Result<PathBuf, String> {
 fn uuid_name() -> String {
     orchestrator_core::AgentId::new().to_string()
 }
-fn file(id: &str) -> PathBuf {
-    app_data_dir()
-        .join("checkpoints")
-        .join(format!("{id}.json"))
+fn validate_run_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("Identificador de ejecución inválido.".into());
+    }
+    Ok(())
 }
+
+fn file(id: &str) -> Result<PathBuf, String> {
+    validate_run_id(id)?;
+    Ok(app_data_dir()
+        .join("checkpoints")
+        .join(format!("{id}.json")))
+}
+
 fn save(cp: &Checkpoint) -> Result<(), String> {
+    let path = file(&cp.run_id)?;
     crate::workspace_state::atomic_write_bytes(
-        &file(&cp.run_id),
+        &path,
         &serde_json::to_vec(cp).map_err(|e| e.to_string())?,
     )
 }
@@ -216,6 +231,7 @@ pub fn begin_with_meta(
     model_id: Option<String>,
     task_class: Option<crate::router::TaskClass>,
 ) -> Result<Checkpoint, String> {
+    validate_run_id(run_id)?;
     // Do not automatically create a repository: the user may intentionally work without Git.
     let root = repo_root(root)?;
     let cp = Checkpoint {
@@ -243,6 +259,7 @@ pub fn begin_with_meta(
     Ok(cp)
 }
 pub fn finish(mut cp: Checkpoint) -> Result<(), String> {
+    validate_run_id(&cp.run_id)?;
     let after = tree(&cp.root)?;
     git(
         &cp.root,
@@ -260,13 +277,7 @@ pub fn finish(mut cp: Checkpoint) -> Result<(), String> {
 }
 
 fn green_file(run_id: &str) -> Result<PathBuf, String> {
-    if run_id.is_empty()
-        || !run_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    {
-        return Err("Identificador de ejecución inválido.".into());
-    }
+    validate_run_id(run_id)?;
     Ok(app_data_dir()
         .join("checkpoints")
         .join(format!("{run_id}.green.json")))
@@ -543,8 +554,18 @@ mod tests {
             "cambio previo"
         );
         assert!(!root.join("nuevo.txt").exists());
-        let _ = std::fs::remove_file(file(&run));
+        let _ = std::fs::remove_file(file(&run).unwrap());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn validates_run_id_in_file_and_green_file() {
+        assert!(file("run_123-abc").is_ok());
+        assert!(green_file("run_123-abc").is_ok());
+        for bad in ["", ".", "..", "../escape", "a/b", r"a\b", "run.1", "run id"] {
+            assert!(file(bad).is_err(), "file() must reject {bad:?}");
+            assert!(green_file(bad).is_err(), "green_file() must reject {bad:?}");
+        }
     }
 
     #[test]

@@ -443,11 +443,24 @@ fn collect_sway_windows(node: &serde_json::Value, out: &mut Vec<WindowInfo>) {
     }
 }
 
+fn escape_sway_title(q: &str) -> Result<String, String> {
+    if q.contains(';') || q.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(
+            "La consulta de ventana contiene caracteres no permitidos (`;` o caracteres de control)."
+                .into(),
+        );
+    }
+    Ok(q.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// Enfoca la primera ventana/aplicación que coincida con `query` en macOS o Linux.
 pub(super) fn focus_window(query: &str) -> Result<String, String> {
     let q = query.trim();
     if q.is_empty() {
         return Err("La consulta de ventana no puede estar vacía.".into());
+    }
+    if q.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("La consulta de ventana contiene caracteres de control inválidos.".into());
     }
     if cfg!(target_os = "macos") {
         let safe = q.replace('\\', "\\\\").replace('"', "\\\"");
@@ -483,7 +496,7 @@ pub(super) fn focus_window(query: &str) -> Result<String, String> {
     {
         return Ok(q.to_string());
     }
-    let sway_escaped = q.replace('"', "\\\"");
+    let sway_escaped = escape_sway_title(q)?;
     if Command::new("swaymsg")
         .arg(format!("[title=\"{sway_escaped}\"] focus"))
         .status()

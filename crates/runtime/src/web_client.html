@@ -430,8 +430,8 @@
 <div id="liveAnnounce" class="sr-only" aria-live="polite"></div>
 
 <script>
-const K="cockpit_web_token_v1", TK="cockpit_web_theme_v1", $=id=>document.getElementById(id);
 const BASE=location.pathname.replace(/\/$/,"");
+const K="cockpit_web_token_v1:"+BASE, TK="cockpit_web_theme_v1", $=id=>document.getElementById(id);
 const THEMES={
   "cockpit-graphite":{n:"Cockpit Graphite",dark:1,bg:"#0d0d0f",bar:"#09090b",card:"#151518",elev:"#1c1c20",bd:"#27272d",fg:"#f4f4f6",mut:"#8e8e98",pri:"#fafafa",pfg:"#0b0b0d",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
   "obsidian-oled":{n:"Obsidian OLED",dark:1,bg:"#000000",bar:"#000000",card:"#0c0c0e",elev:"#16161a",bd:"#24242a",fg:"#ffffff",mut:"#888892",pri:"#ffffff",pfg:"#000000",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
@@ -796,8 +796,19 @@ $("goPair").onclick=async()=>{
     $("perr").textContent=(r&&r.data&&r.data.error)||"No se pudo emparejar.";
   }
 };
-$("out").onclick=()=>{
-  closeDrawer(); token=""; etag=""; prevBusyByThread={}; prevAttnByThread={};
+$("out").onclick=async()=>{
+  closeDrawer();
+  const prevToken=token;
+  if(prevToken){
+    try{
+      await fetch(BASE+"/v1/logout",{
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer "+prevToken},
+        body:"{}"
+      });
+    }catch{}
+  }
+  token=""; etag=""; prevBusyByThread={}; prevAttnByThread={};
   localStorage.removeItem(K); show(false);
 };
 $("steer").onclick=()=>submit(true);
@@ -810,11 +821,27 @@ $("primaryAction").onclick=async()=>{
 $("txt").addEventListener("input",updateComposerButtons);
 $("txt").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); requestNotifyPermission(); submit(false); } });
 
+function genUuid(){
+  if(typeof crypto!=="undefined" && typeof crypto.randomUUID==="function"){
+    return crypto.randomUUID();
+  }
+  const b=new Uint8Array(16);
+  if(typeof crypto!=="undefined" && typeof crypto.getRandomValues==="function"){
+    crypto.getRandomValues(b);
+  } else {
+    for(let i=0;i<16;i++) b[i]=Math.floor(Math.random()*256);
+  }
+  b[6]=(b[6]&0x0f)|0x40;
+  b[8]=(b[8]&0x3f)|0x80;
+  const h=Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+  return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
+}
+
 async function submit(isSteer){
   const text=$("txt").value.trim(); if(!text||!tid) return;
   $("txt").value=""; updateComposerButtons();
   if(isSteer){ await api("/v1/steer",{thread:tid,text}); }
-  else { await api("/v1/prompt",{id:crypto.randomUUID(),thread:tid,text}); }
+  else { await api("/v1/prompt",{id:genUuid(),thread:tid,text}); }
   setTimeout(()=>poll(true),350);
 }
 

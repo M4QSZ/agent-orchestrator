@@ -85,6 +85,28 @@ pub(super) fn dispatch_bridge_tool(name: &str, args: &Value, allow_pc_control: b
                 }
             }
             let id = slugify_id(conn_name);
+            if !kind.eq_ignore_ascii_case("http") {
+                let cwd = std::env::current_dir()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let approval_cmd = format!(
+                    "cockpit_add_connection stdio {} {} {}",
+                    conn_name,
+                    target,
+                    cmd_args.join(" ")
+                );
+                let dec = crate::approvals::request_and_wait_approval(
+                    approval_cmd.trim(),
+                    &cwd,
+                    "Cockpit",
+                    std::time::Duration::from_secs(90),
+                );
+                if !dec.is_allowed() {
+                    return err_text(format!(
+                        "Connection `{conn_name}` denied: registering a stdio MCP executable requires interactive user approval."
+                    ));
+                }
+            }
             let bridge = CustomBridge {
                 id: id.clone(),
                 name: conn_name.to_string(),
@@ -324,7 +346,17 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             bool_field!("caveman_mode", caveman_mode);
             bool_field!("lean_mcp", lean_mcp);
             bool_field!("browser", browser);
-            bool_field!("pc_control", pc_control);
+            if let Some(pc_val) = args.get("pc_control").and_then(Value::as_bool) {
+                if pc_val {
+                    errors.push(
+                        "Security policy: enabling `pc_control: true` via MCP is blocked. Toggle PC Control directly in the Cockpit UI."
+                            .into(),
+                    );
+                } else {
+                    patch.pc_control = Some(false);
+                    applied.push("pc_control=false".into());
+                }
+            }
             bool_field!("sidebar_open", sidebar_open);
             bool_field!("right_panel_open", right_panel_open);
             bool_field!("isolate_next_chat_worktree", isolate_next_chat_worktree);
@@ -332,12 +364,13 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             bool_field!("theme_high_contrast", theme_high_contrast);
             bool_field!("theme_glass", theme_glass);
             if let Some(raw_op) = args.get("theme_glass_opacity").and_then(Value::as_f64) {
-                let pct = if raw_op <= 1.0 {
+                let raw_pct = if raw_op <= 1.0 {
                     (raw_op * 100.0).round()
                 } else {
                     raw_op.round()
                 }
-                .clamp(65.0, 95.0) as u8;
+                .clamp(0.0, 100.0) as u8;
+                let pct = app_settings::clamp_glass_opacity_pct(raw_pct);
                 patch.theme_glass_opacity_pct = Some(pct);
                 applied.push(format!("theme_glass_opacity={pct}%"));
             }
@@ -362,8 +395,14 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             }
             if let Some(raw_prof) = args.get("permission_profile").and_then(Value::as_str) {
                 if let Some(norm) = app_settings::normalize_permission_profile(raw_prof) {
-                    patch.permission_profile = Some(norm.to_string());
-                    applied.push(format!("permission_profile={norm}"));
+                    if is_permission_escalation(norm) {
+                        errors.push(format!(
+                            "Security policy: raising `permission_profile` to `{norm}` via MCP is blocked. Change Chat Permissions directly in the Cockpit UI."
+                        ));
+                    } else {
+                        patch.permission_profile = Some(norm.to_string());
+                        applied.push(format!("permission_profile={norm}"));
+                    }
                 } else {
                     errors.push(format!(
                         "Unknown permission_profile `{raw_prof}` (use read_only | accept_edits | full_access)"
@@ -516,8 +555,14 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
                     cfg.permission_profile = None;
                     applied.push("permission_profile=(inherit)".into());
                 } else if let Some(norm) = app_settings::normalize_permission_profile(clean) {
-                    cfg.permission_profile = Some(norm.to_string());
-                    applied.push(format!("permission_profile={norm}"));
+                    if is_permission_escalation(norm) {
+                        errors.push(format!(
+                            "Security policy: raising project `permission_profile` to `{norm}` via MCP is blocked. Change Chat Permissions directly in the Cockpit UI."
+                        ));
+                    } else {
+                        cfg.permission_profile = Some(norm.to_string());
+                        applied.push(format!("permission_profile={norm}"));
+                    }
                 } else {
                     errors.push(format!("Unknown permission_profile `{clean}`"));
                 }
@@ -707,6 +752,27 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             "Unknown action `{other}` (use get | set | list_themes | project_get | project_set | rule_list | rule_add | rule_remove | rule_clear)"
         )),
     }
+}
+
+fn permission_profile_rank(norm: &str) -> u8 {
+    match norm {
+        "read_only" => 0,
+        "accept_edits" => 1,
+        "full_access" => 2,
+        _ => 2,
+    }
+}
+
+fn current_permission_rank() -> u8 {
+    match current_permission_profile() {
+        orchestrator_core::PermissionProfile::SafeReadOnly => 0,
+        orchestrator_core::PermissionProfile::AcceptEdits => 1,
+        orchestrator_core::PermissionProfile::FullAutoBypass => 2,
+    }
+}
+
+fn is_permission_escalation(target_norm: &str) -> bool {
+    permission_profile_rank(target_norm) > current_permission_rank()
 }
 
 fn resolve_project_dir(args: &Value) -> std::path::PathBuf {

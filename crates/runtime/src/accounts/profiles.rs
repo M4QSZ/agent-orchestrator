@@ -35,9 +35,23 @@ fn kind_root(kind: AgentKind) -> PathBuf {
     app_data_dir().join("accounts").join(slug(kind))
 }
 
+fn is_valid_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 /// Devuelve el directorio de configuración de un perfil concreto.
 pub fn profile_dir(kind: AgentKind, name: &str) -> PathBuf {
-    kind_root(kind).join(name)
+    if is_valid_profile_name(name) {
+        kind_root(kind).join(name)
+    } else {
+        kind_root(kind).join("_invalid")
+    }
 }
 
 /// Lista los perfiles guardados ordenados alfabéticamente.
@@ -74,10 +88,18 @@ pub fn create_profile(kind: AgentKind) -> Result<String, String> {
 
 /// Elimina un perfil local validando que no escape del directorio raíz.
 pub fn delete_profile(kind: AgentKind, name: &str) -> Result<(), String> {
-    let dir = profile_dir(kind, name);
-    let root = kind_root(kind);
-    if name.is_empty() || name.contains(['/', '\\']) || !dir.starts_with(&root) {
+    if !is_valid_profile_name(name) {
         return Err("Invalid account name".into());
+    }
+    let root = kind_root(kind);
+    let dir = root.join(name);
+    if dir.parent() != Some(root.as_path()) || !dir.starts_with(&root) {
+        return Err("Invalid account name".into());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err("Invalid account symlink".into());
     }
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
@@ -85,7 +107,7 @@ pub fn delete_profile(kind: AgentKind, name: &str) -> Result<(), String> {
 /// Variables de entorno necesarias para activar el perfil (vacío para cuenta por defecto).
 pub fn env_for(kind: AgentKind, profile: Option<&str>) -> Vec<(String, String)> {
     match (profile, env_var(kind)) {
-        (Some(name), Some(var)) => vec![(
+        (Some(name), Some(var)) if is_valid_profile_name(name) => vec![(
             var.to_string(),
             profile_dir(kind, name).to_string_lossy().to_string(),
         )],
@@ -254,4 +276,26 @@ pub(super) fn run_hidden_status(
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     ))
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_traversal_and_invalid_profile_names() {
+        assert!(is_valid_profile_name("account-1"));
+        assert!(is_valid_profile_name("work_profile_2"));
+        for bad in ["", ".", "..", "../claude", "a/b", r"a\b", ".hidden", "acc.1", "a b"] {
+            assert!(!is_valid_profile_name(bad), "expected invalid: {bad:?}");
+            assert!(
+                delete_profile(AgentKind::ClaudeCode, bad).is_err(),
+                "delete_profile must reject {bad:?}"
+            );
+            assert!(
+                env_for(AgentKind::ClaudeCode, Some(bad)).is_empty(),
+                "env_for must reject {bad:?}"
+            );
+        }
+    }
 }

@@ -48,17 +48,28 @@ pub(super) fn handle_server_discover(id: Value) -> Value {
     })
 }
 
+pub(super) fn normalize_job_status(state: &str, exit_code: Option<i32>) -> &'static str {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "queued" | "running" | "en espera" | "ejecutando" => "working",
+        "done" | "ok" | "completed" | "listo" => "completed",
+        "cancelled" | "canceled" | "cancelado" => "cancelled",
+        "failed" | "error" | "fallido" => "failed",
+        _ => {
+            if exit_code == Some(0) {
+                "completed"
+            } else {
+                "failed"
+            }
+        }
+    }
+}
+
 /// Lista tareas asíncronas activas/recientes de Cockpit en formato MCP 2.0 (`tasks/list`).
 pub(super) fn handle_tasks_list(id: Value) -> Value {
     let mut tasks = Vec::new();
     let now = chrono::Utc::now().timestamp();
     for job in resource_guard::jobs().into_iter().rev().take(24) {
-        let status = match job.state.as_str() {
-            "queued" | "running" => "working",
-            "done" | "ok" | "completed" => "completed",
-            "cancelled" | "canceled" => "cancelled",
-            _ => "failed",
-        };
+        let status = normalize_job_status(&job.state, job.exit_code);
         tasks.push(json!({
             "taskId": format!("job:{}", job.id),
             "status": status,
@@ -99,7 +110,7 @@ pub(super) fn handle_tasks_get(id: Value, params: &Value) -> Value {
             "id": id,
             "result": {
                 "taskId": task_id,
-                "status": if matches!(job.state.as_str(), "queued" | "running") { "working" } else if job.state == "cancelled" { "cancelled" } else if job.exit_code == Some(0) { "completed" } else { "failed" },
+                "status": normalize_job_status(&job.state, job.exit_code),
                 "statusMessage": job.command,
                 "outputTail": tail
             }

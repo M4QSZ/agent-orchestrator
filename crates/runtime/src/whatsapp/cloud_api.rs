@@ -934,12 +934,58 @@ pub fn sync_from_relay(
 // 4. Descarga / Subida de Medios + Transcripción Automática Whisper
 // ---------------------------------------------------------------------------
 
+pub(crate) fn is_valid_meta_media_id(media_id: &str) -> bool {
+    !media_id.is_empty()
+        && media_id.len() <= 128
+        && media_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+pub(crate) fn is_allowed_meta_media_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+    else {
+        return false;
+    };
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..auth_end];
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host_raw = match authority.rsplit_once(':') {
+        Some((h, p)) => {
+            if p != "443" {
+                return false;
+            }
+            h
+        }
+        None => authority,
+    };
+    let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+    const ALLOWED: &[&str] = &["fbcdn.net", "facebook.com", "whatsapp.net", "fbsbx.com"];
+    ALLOWED
+        .iter()
+        .any(|dom| host == *dom || host.ends_with(&format!(".{dom}")))
+}
+
 pub fn download_media_by_id(
     db_path: &Path,
     cfg: &WhatsAppConfig,
     media_id: &str,
     auto_transcribe: bool,
 ) -> Result<DownloadedMedia, String> {
+    if !is_valid_meta_media_id(media_id) {
+        return Err(
+            "`media_id` inválido: solo se permiten caracteres ASCII alfanuméricos, `_` y `-`."
+                .into(),
+        );
+    }
     let (base, _, token) = require_cloud_creds(cfg)?;
     let bearer = format!("Bearer {token}");
     let meta_url = format!("{base}/{media_id}");
@@ -957,6 +1003,12 @@ pub fn download_media_by_id(
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| "Meta no devolvió `url` para este media_id.".to_string())?;
+    if !is_allowed_meta_media_url(dl_url) {
+        return Err(
+            "URL de descarga de media rechazada por seguridad: debe usar HTTPS en un dominio oficial de Meta CDN."
+                .into(),
+        );
+    }
     let mime = meta_json
         .get("mime_type")
         .and_then(Value::as_str)
@@ -1010,11 +1062,18 @@ pub fn download_media_by_id(
 }
 
 pub fn upload_media_file(cfg: &WhatsAppConfig, file_path: &Path) -> Result<(String, String), String> {
-    if !file_path.is_file() {
+    let canon = crate::hooks::canonicalize_for_security(file_path);
+    if crate::hooks::is_sensitive_path(file_path) || crate::hooks::is_sensitive_path(&canon) {
+        return Err(format!(
+            "Subida bloqueada por seguridad: `{}` puede contener secretos o credenciales.",
+            file_path.display()
+        ));
+    }
+    if !canon.is_file() {
         return Err(format!("No existe el archivo a enviar: `{}`", file_path.display()));
     }
     let (base, phone_id, token) = require_cloud_creds(cfg)?;
-    let (media_kind, mime) = mime_for_upload_path(file_path);
+    let (media_kind, mime) = mime_for_upload_path(&canon);
     let url = format!("{base}/{phone_id}/media");
     let bearer = format!("Bearer {token}");
     let resp = http_client::post_multipart_file(
@@ -1022,7 +1081,7 @@ pub fn upload_media_file(cfg: &WhatsAppConfig, file_path: &Path) -> Result<(Stri
         &[("Authorization", bearer.as_str())],
         &[("messaging_product", "whatsapp"), ("type", mime)],
         "file",
-        file_path,
+        &canon,
         mime,
         40,
         None,
@@ -1186,8 +1245,24 @@ pub fn approve_and_send_draft(
             "La ventana de 24h cerró antes de aprobar el borrador `{draft_id}`. Usa una plantilla aprobada (`send_template`)."
         ));
     }
-    let payload: Value = serde_json::from_str(&draft.payload_json)
+    let raw_payload: Value = serde_json::from_str(&draft.payload_json)
         .map_err(|e| format!("Payload corrupto en borrador `{draft_id}`: {e}"))?;
+    let payload = if let Some(def) = raw_payload.get("_cockpit_deferred_media") {
+        let fp = def
+            .get("file_path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Falta `file_path` en borrador multimedia diferido.".to_string())?;
+        let to = def
+            .get("to")
+            .and_then(Value::as_str)
+            .unwrap_or(&draft.to_phone);
+        let caption = def.get("caption").and_then(Value::as_str);
+        let filename = def.get("filename").and_then(Value::as_str);
+        let (mid, mkind) = upload_media_file(cfg, Path::new(fp))?;
+        build_media_payload(to, &mkind, &mid, true, caption, filename)
+    } else {
+        raw_payload
+    };
 
     let wa_id = dispatch_graph_message(cfg, &payload)?;
     set_draft_status(db_path, draft_id, "sent")?;

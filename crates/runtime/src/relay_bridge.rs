@@ -95,11 +95,92 @@ pub fn last_relay_error() -> Option<String> {
         .and_then(|g| g.clone())
 }
 
+fn is_local_http_relay(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+    {
+        return false;
+    }
+    let Ok(uri) = trimmed.parse::<hyper::Uri>() else {
+        return false;
+    };
+    if uri.scheme_str() != Some("http") {
+        return false;
+    }
+    let Some(auth) = uri.authority() else {
+        return false;
+    };
+    if auth.as_str().contains('@') {
+        return false;
+    }
+    if let Some(port) = auth.port_u16()
+        && port == 0
+    {
+        return false;
+    }
+    matches!(auth.host().to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost")
+}
+
 fn is_allowed_relay_base(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1:")
-        || trimmed.starts_with("http://localhost:")
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+    {
+        return false;
+    }
+    let Ok(uri) = trimmed.parse::<hyper::Uri>() else {
+        return false;
+    };
+    let Some(auth) = uri.authority() else {
+        return false;
+    };
+    if auth.as_str().contains('@') {
+        return false;
+    }
+    if let Some(port) = auth.port_u16()
+        && port == 0
+    {
+        return false;
+    }
+    let host = auth.host().to_ascii_lowercase();
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return false;
+    }
+    match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => matches!(host.as_str(), "127.0.0.1" | "localhost"),
+        _ => false,
+    }
+}
+
+fn is_allowed_tunnel_local_path(raw_path: &str) -> bool {
+    if raw_path.is_empty()
+        || raw_path.len() > 4096
+        || raw_path.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || raw_path.contains('\\')
+        || raw_path.contains('#')
+    {
+        return false;
+    }
+    let (path_only, _query) = match raw_path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (raw_path, None),
+    };
+    if path_only.contains("..") || path_only.starts_with("//") || path_only.contains('@') {
+        return false;
+    }
+    if path_only == "/" {
+        return true;
+    }
+    path_only.starts_with("/v1/") && path_only.len() > 4
 }
 
 pub fn load_config() -> RelayConfig {
@@ -220,7 +301,7 @@ pub fn probe_relay(local_port: u16) -> RelayProbeResult {
         timeout_secs: 8,
         connect_timeout_secs: 5,
         max_bytes: 16 * 1024,
-        allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+        allow_http: is_local_http_relay(&url),
         proxy: None,
     };
     let res = crate::http_client::send(&req);
@@ -310,7 +391,7 @@ pub fn notify_mobile_push(title: &str, body: &str, kind: &str) {
             timeout_secs: 6,
             connect_timeout_secs: 3,
             max_bytes: 32 * 1024,
-            allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+            allow_http: is_local_http_relay(&url),
             proxy: None,
         };
         let _ = crate::http_client::send(&req);
@@ -341,7 +422,7 @@ pub fn forward_push_registration(device_id: &str, platform: &str, push_token: &s
             timeout_secs: 6,
             connect_timeout_secs: 3,
             max_bytes: 16 * 1024,
-            allow_http: url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"),
+            allow_http: is_local_http_relay(&url),
             proxy: None,
         };
         let _ = crate::http_client::send(&req);
@@ -367,11 +448,15 @@ fn quote_curl(value: &str) -> String {
 }
 
 fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
-    let safe_path = if req.path.starts_with('/') {
-        req.path.as_str()
-    } else {
-        "/"
-    };
+    let safe_path = req.path.as_str();
+    if !is_allowed_tunnel_local_path(safe_path) {
+        return json!({
+            "req_id": req.req_id,
+            "status": 403,
+            "headers": { "content-type": "application/json; charset=utf-8" },
+            "body": json!({"error": "ruta local no permitida en túnel"}).to_string(),
+        });
+    }
     let url = format!("http://127.0.0.1:{local_port}{safe_path}");
     let method = match req.method.to_ascii_uppercase().as_str() {
         "POST" => "POST",
@@ -379,10 +464,20 @@ fn forward_to_local(local_port: u16, req: &TunnelRequest) -> Value {
         _ => "GET",
     };
     let mut hdr_owned: Vec<(String, String)> = Vec::new();
+    hdr_owned.push(("x-cockpit-tunneled".into(), "1".into()));
     for (k, v) in &req.headers {
         let low = k.to_ascii_lowercase();
         if matches!(low.as_str(), "authorization" | "content-type" | "if-none-match") {
             hdr_owned.push((low, v.clone()));
+        } else if low == "x-cockpit-client-hash" {
+            let clean = v.trim();
+            if (8..=64).contains(&clean.len())
+                && clean
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                hdr_owned.push(("x-cockpit-client-hash".into(), clean.to_string()));
+            }
         }
     }
     let hdr_refs: Vec<(&str, &str)> = hdr_owned
@@ -500,7 +595,8 @@ async fn run_ws_tunnel_once(active: &ActiveRelay, local_port: u16, my_gen: u64) 
 
     set_last_error(None);
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
-    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::channel::<String>(64);
+    let forward_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     let mut check_tick = tokio::time::interval(Duration::from_secs(2));
     check_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -529,10 +625,35 @@ async fn run_ws_tunnel_once(active: &ActiveRelay, local_port: u16, my_gen: u64) 
                 match incoming {
                     Some(Ok(Message::Text(txt))) => {
                         if let Ok(req) = serde_json::from_str::<TunnelRequest>(&txt) {
+                            let Ok(permit) = forward_sem.clone().try_acquire_owned() else {
+                                let busy_reply = json!({
+                                    "req_id": req.req_id,
+                                    "status": 503,
+                                    "headers": { "content-type": "application/json; charset=utf-8" },
+                                    "body": json!({"error": "túnel saturado, reintenta en breve"}).to_string(),
+                                });
+                                let _ = reply_tx.try_send(busy_reply.to_string());
+                                continue;
+                            };
                             let tx = reply_tx.clone();
-                            tokio::task::spawn_blocking(move || {
-                                let reply_payload = forward_to_local(local_port, &req);
-                                let _ = tx.send(reply_payload.to_string());
+                            tokio::spawn(async move {
+                                let _permit = permit;
+                                let req_id_fallback = req.req_id.clone();
+                                let reply_payload = tokio::task::spawn_blocking(move || {
+                                    forward_to_local(local_port, &req)
+                                })
+                                .await
+                                .unwrap_or_else(|_| json!({
+                                    "req_id": req_id_fallback,
+                                    "status": 500,
+                                    "headers": { "content-type": "application/json; charset=utf-8" },
+                                    "body": json!({"error": "worker local falló"}).to_string(),
+                                }));
+                                let _ = tokio::time::timeout(
+                                    Duration::from_secs(5),
+                                    tx.send(reply_payload.to_string()),
+                                )
+                                .await;
                             });
                         }
                     }
@@ -573,7 +694,7 @@ fn run_http_long_poll_once(active: &ActiveRelay, local_port: u16) -> Result<bool
         timeout_secs: 28,
         connect_timeout_secs: 6,
         max_bytes: 4 * 1024 * 1024,
-        allow_http: poll_url.starts_with("http://127.0.0.1:") || poll_url.starts_with("http://localhost:"),
+        allow_http: is_local_http_relay(&poll_url),
         proxy: None,
     };
     match crate::http_client::send(&poll_req) {
@@ -595,7 +716,7 @@ fn run_http_long_poll_once(active: &ActiveRelay, local_port: u16) -> Result<bool
                     timeout_secs: 10,
                     connect_timeout_secs: 5,
                     max_bytes: 256 * 1024,
-                    allow_http: reply_url.starts_with("http://127.0.0.1:") || reply_url.starts_with("http://localhost:"),
+                    allow_http: is_local_http_relay(&reply_url),
                     proxy: None,
                 };
                 let _ = crate::http_client::send(&reply_req);
@@ -726,8 +847,27 @@ mod tests {
     fn relay_base_requires_https_except_localhost() {
         assert!(is_allowed_relay_base("https://cockpit-relay.demo.workers.dev"));
         assert!(is_allowed_relay_base("http://127.0.0.1:8787"));
+        assert!(is_allowed_relay_base("http://localhost:8787"));
         assert!(!is_allowed_relay_base("http://cockpit-relay.demo.workers.dev"));
         assert!(!is_allowed_relay_base("http://192.168.1.5:8787"));
+        // Reject userinfo / prefix confusion bypasses.
+        assert!(!is_allowed_relay_base("http://127.0.0.1:80@attacker.example"));
+        assert!(!is_allowed_relay_base("http://localhost.attacker.example:8787"));
+        assert!(!is_allowed_relay_base("https://user:pass@cockpit-relay.demo.workers.dev"));
+        assert!(!is_allowed_relay_base("http://127.0.0.1.attacker.example:8787"));
+    }
+
+    #[test]
+    fn tunnel_local_path_allowlist_blocks_mcp_and_traversal() {
+        assert!(is_allowed_tunnel_local_path("/"));
+        assert!(is_allowed_tunnel_local_path("/v1/hello"));
+        assert!(is_allowed_tunnel_local_path("/v1/state?foo=bar"));
+        assert!(is_allowed_tunnel_local_path("/v1/logout"));
+        assert!(!is_allowed_tunnel_local_path("/mcp"));
+        assert!(!is_allowed_tunnel_local_path("/.well-known/mcp.json"));
+        assert!(!is_allowed_tunnel_local_path("/v1/../mcp"));
+        assert!(!is_allowed_tunnel_local_path("//127.0.0.1/mcp"));
+        assert!(!is_allowed_tunnel_local_path("/v1/"));
     }
 
     #[test]

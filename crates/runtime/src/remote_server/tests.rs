@@ -14,10 +14,13 @@ use orchestrator_core::{AgentId, PermissionProfile};
 use serde_json::{Value, json};
 
 use super::lifecycle::next_action;
-use super::pairing::{pair, sanitize_prompt};
+use super::pairing::{exchange_peer_link_inbound, pair, sanitize_prompt};
 use super::routes_get::WEB_CLIENT_HTML;
-use super::security::{ct_eq, etag_matches, is_allowed_browser_origin, mac};
-use super::types::{Device, Pairing, State};
+use super::routes_post::parse_public_https_webhook;
+use super::security::{
+    ct_eq, etag_matches, is_allowed_browser_origin, is_allowed_local_host, mac, rate_limit_key,
+};
+use super::types::{Device, Pairing, PendingPeerLink, State};
 use super::*;
 
 fn mock_device(client: &str, trusted: bool) -> Device {
@@ -228,8 +231,8 @@ fn security_blocks_public_ips_cross_origin_csrf_and_brute_force_ip_lockout() {
 async fn mesh_e2ee_round_trip_blocks_replay_and_revocation() {
     use crate::mesh_crypto::{
         MESH_VERSION, MeshInnerRequest, MeshInnerResponse, MeshRequestEnvelope,
-        MeshResponseEnvelope, generate_mesh_key, open_json, req_aad, res_aad, seal_json,
-        wrap_key_at_rest,
+        MeshResponseEnvelope, generate_mesh_key, generate_nonce, open_json, req_aad, res_aad,
+        seal_json_with_nonce, wrap_key_at_rest,
     };
     let host_secret = vec![9u8; 32];
     let dev_id = AgentId::new();
@@ -261,14 +264,15 @@ async fn mesh_e2ee_round_trip_blocks_replay_and_revocation() {
         token: token.clone(),
         body: None,
     };
-    let aad = req_aad(&node_id, &dev_id.to_string(), now);
-    let (nonce, ct) = seal_json(&mesh_key, aad.as_bytes(), &inner).unwrap();
+    let (nonce_raw, nonce_b64) = generate_nonce();
+    let aad = req_aad(&node_id, &dev_id.to_string(), now, &nonce_b64);
+    let (nonce, ct) = seal_json_with_nonce(&mesh_key, aad.as_bytes(), &nonce_raw, &inner).unwrap();
     let env_bytes = serde_json::to_vec(&MeshRequestEnvelope {
         v: MESH_VERSION,
         dev: dev_id.to_string(),
         ts: now,
         nonce: nonce.clone(),
-        ct,
+        ct: ct.clone(),
     })
     .unwrap();
 
@@ -284,11 +288,26 @@ async fn mesh_e2ee_round_trip_blocks_replay_and_revocation() {
     assert_eq!(hello_json["label"], "Pixel E2EE");
     assert_eq!(hello_json["mesh"], true);
 
+    // Exact replay rejected.
     let replayed = remote.handle_mesh_envelope(&env_bytes, lan_ip).await;
     assert_eq!(replayed.status(), StatusCode::UNAUTHORIZED);
 
+    // Whitespace-padded nonce replay bypass attempt MUST be rejected.
+    let padded_env = serde_json::to_vec(&MeshRequestEnvelope {
+        v: MESH_VERSION,
+        dev: dev_id.to_string(),
+        ts: now,
+        nonce: format!(" {nonce} "),
+        ct,
+    })
+    .unwrap();
+    let padded_resp = remote.handle_mesh_envelope(&padded_env, lan_ip).await;
+    assert_eq!(padded_resp.status(), StatusCode::UNAUTHORIZED);
+
     remote.0.lock().unwrap().devices.clear();
-    let (nonce2, ct2) = seal_json(&mesh_key, aad.as_bytes(), &inner).unwrap();
+    let (nonce2_raw, nonce2_b64) = generate_nonce();
+    let aad2 = req_aad(&node_id, &dev_id.to_string(), now, &nonce2_b64);
+    let (nonce2, ct2) = seal_json_with_nonce(&mesh_key, aad2.as_bytes(), &nonce2_raw, &inner).unwrap();
     let env2 = serde_json::to_vec(&MeshRequestEnvelope {
         v: MESH_VERSION,
         dev: dev_id.to_string(),
@@ -299,4 +318,466 @@ async fn mesh_e2ee_round_trip_blocks_replay_and_revocation() {
     .unwrap();
     let revoked = remote.handle_mesh_envelope(&env2, lan_ip).await;
     assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn dns_rebinding_host_allowlist_blocks_external_domains() {
+    assert!(is_allowed_local_host("127.0.0.1:47823"));
+    assert!(is_allowed_local_host("localhost:47823"));
+    assert!(is_allowed_local_host("localhost"));
+    assert!(is_allowed_local_host("[::1]:47823"));
+    assert!(is_allowed_local_host("192.168.1.42:47823"));
+    assert!(is_allowed_local_host("10.0.0.5:47823"));
+    assert!(is_allowed_local_host("172.16.0.9:47823"));
+
+    assert!(!is_allowed_local_host("attacker.example:47823"));
+    assert!(!is_allowed_local_host("169.254.169.254:47823"));
+    assert!(!is_allowed_local_host("8.8.8.8:47823"));
+    assert!(!is_allowed_local_host("localhost.attacker.example:47823"));
+    assert!(!is_allowed_local_host("127.0.0.1:0"));
+
+    // Even when Origin matches Host (classic DNS rebinding) or Origin is absent, external Host is blocked.
+    assert!(!is_allowed_browser_origin(
+        &Method::POST,
+        "/mcp",
+        Some("attacker.example:47823"),
+        Some("http://attacker.example:47823"),
+        Some("same-origin"),
+    ));
+    assert!(!is_allowed_browser_origin(
+        &Method::GET,
+        "/.well-known/mcp.json",
+        Some("attacker.example:47823"),
+        None,
+        None,
+    ));
+}
+
+#[tokio::test]
+async fn untrusted_device_blocked_from_privileged_routes_and_logout_revokes_self() {
+    let host_secret = vec![5u8; 32];
+    let now = chrono::Utc::now().timestamp();
+    let untrusted_tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let trusted_tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let mut st = empty_state(host_secret.clone());
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Untrusted Phone".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&host_secret, &untrusted_tok).finalize().into_bytes()),
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: false,
+        mesh_key_enc: String::new(),
+    });
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Trusted Phone".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&host_secret, &trusted_tok).finalize().into_bytes()),
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let ip: IpAddr = "192.168.1.20".parse().unwrap();
+
+    // Untrusted device MUST be denied on approvals/decide, peers/dispatch, sync/push, push/register.
+    let r_ap = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/approvals/decide",
+            "",
+            Some(&untrusted_tok),
+            Some(json!({"id":"abc","decision":"allow_once"})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_ap.status(), StatusCode::FORBIDDEN);
+
+    let r_disp = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/peers/dispatch",
+            "",
+            Some(&untrusted_tok),
+            Some(json!({"peer_id":"p1","text":"hi"})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_disp.status(), StatusCode::FORBIDDEN);
+
+    let r_sync = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/sync/push",
+            "",
+            Some(&untrusted_tok),
+            Some(json!({"threads":[]})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_sync.status(), StatusCode::FORBIDDEN);
+
+    let r_push = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/push/register",
+            "",
+            Some(&untrusted_tok),
+            Some(json!({"platform":"ios","push_token":"tok"})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_push.status(), StatusCode::FORBIDDEN);
+
+    // Even a trusted remote device MUST NOT be able to grant allow_forever or allow_all_forever.
+    for perm in ["allow_forever", "allow_all_forever"] {
+        let r_perm = remote
+            .dispatch_api(
+                Method::POST,
+                "/v1/approvals/decide",
+                "",
+                Some(&trusted_tok),
+                Some(json!({"id":"abc","decision":perm})),
+                None,
+                ip,
+            )
+            .await;
+        assert_eq!(r_perm.status(), StatusCode::FORBIDDEN, "decision={perm}");
+    }
+
+    // /v1/steer enforces 48-action queue cap.
+    {
+        let mut guard = remote.lock_state();
+        for _ in 0..48 {
+            guard.actions.push_back(Action::Stop(AgentId::new()));
+        }
+    }
+    let r_steer = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/steer",
+            "",
+            Some(&trusted_tok),
+            Some(json!({"thread": AgentId::new(), "text": "slow down"})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_steer.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // /v1/logout revokes calling device immediately.
+    let r_out = remote
+        .dispatch_api(
+            Method::POST,
+            "/v1/logout",
+            "",
+            Some(&untrusted_tok),
+            Some(json!({})),
+            None,
+            ip,
+        )
+        .await;
+    assert_eq!(r_out.status(), StatusCode::OK);
+    let r_after = remote
+        .dispatch_api(Method::GET, "/v1/hello", "", Some(&untrusted_tok), None, None, ip)
+        .await;
+    assert_eq!(r_after.status(), StatusCode::UNAUTHORIZED);
+    // Other device stays valid.
+    let r_trusted = remote
+        .dispatch_api(Method::GET, "/v1/hello", "", Some(&trusted_tok), None, None, ip)
+        .await;
+    assert_eq!(r_trusted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn attachment_blocks_chat_referenced_bypass_outside_allowed_roots() {
+    let host_secret = vec![3u8; 32];
+    let now = chrono::Utc::now().timestamp();
+    let tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let temp = tempfile::tempdir().unwrap();
+    let outside_png = temp.path().join("secret.png");
+    std::fs::write(&outside_png, b"\x89PNG\r\n\x1a\nfake").unwrap();
+    let outside_str = outside_png.to_string_lossy().to_string();
+
+    let mut st = empty_state(host_secret.clone());
+    // Even if the path appears verbatim in the chat snapshot, /v1/attachment MUST reject it.
+    let snap = json!({
+        "rev": 1,
+        "threads": [{"id": "t1", "turns": [{"text": outside_str}]}]
+    });
+    st.snapshot = Arc::new(Bytes::from(snap.to_string()));
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Phone".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&host_secret, &tok).finalize().into_bytes()),
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let query = format!("path={outside_str}&download=1");
+    let resp = remote
+        .dispatch_get("/v1/attachment", &query, Some(&tok), None)
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn peer_link_exchange_enforces_origin_match_rate_limit_cap_and_mesh_key() {
+    let mut state = empty_state(vec![8u8; 32]);
+    let secret = "super-secret-peer-link-token-0123456789";
+    let peer_token = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    state.peer_links.push(PendingPeerLink {
+        secret: secret.into(),
+        peer_url: "http://192.168.1.50:47823".into(),
+        peer_host: "Laptop".into(),
+        requested_by: "Phone".into(),
+        trusted: true,
+        accepted: true,
+        until: Instant::now() + Duration::from_secs(300),
+    });
+    let rl_ip: IpAddr = "192.168.1.50".parse().unwrap();
+
+    // Mismatched origin MUST be rejected without consuming the pending link.
+    let mismatch = exchange_peer_link_inbound(
+        &mut state,
+        &json!({
+            "secret": secret,
+            "origin": "http://192.168.1.99:47823",
+            "peer_token": peer_token,
+            "host": "Evil"
+        }),
+        rl_ip,
+    );
+    assert_eq!(mismatch.status(), StatusCode::FORBIDDEN);
+    assert_eq!(state.peer_links.len(), 1);
+
+    // Rate limit kicks in after 5 failed attempts.
+    let bad_ip: IpAddr = "192.168.1.77".parse().unwrap();
+    for _ in 0..5 {
+        let _ = exchange_peer_link_inbound(
+            &mut state,
+            &json!({
+                "secret": "wrong-secret-01234567890123456789",
+                "origin": "http://192.168.1.50:47823",
+                "peer_token": peer_token,
+            }),
+            bad_ip,
+        );
+    }
+    let locked = exchange_peer_link_inbound(
+        &mut state,
+        &json!({
+            "secret": secret,
+            "origin": "http://192.168.1.50:47823",
+            "peer_token": peer_token,
+        }),
+        bad_ip,
+    );
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 20-device cap enforced before consuming pending link.
+    let now = chrono::Utc::now().timestamp();
+    for _ in 0..20 {
+        state.devices.push(Device {
+            id: AgentId::new(),
+            label: "D".into(),
+            signature: "s".into(),
+            expires_at: now + 3600,
+            client: String::new(),
+            trusted: false,
+            mesh_key_enc: String::new(),
+        });
+    }
+    let capped = exchange_peer_link_inbound(
+        &mut state,
+        &json!({
+            "secret": secret,
+            "origin": "http://192.168.1.50:47823",
+            "peer_token": peer_token,
+            "host": "Laptop"
+        }),
+        rl_ip,
+    );
+    assert_eq!(capped.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(state.peer_links.len(), 1);
+}
+
+#[test]
+fn tunneled_rate_limit_keys_isolate_remote_clients_from_loopback() {
+    let lo: IpAddr = "127.0.0.1".parse().unwrap();
+    let k_a = rate_limit_key(lo, true, Some("aaaaaaaaaaaaaaaa"));
+    let k_b = rate_limit_key(lo, true, Some("bbbbbbbbbbbbbbbb"));
+    let k_direct = rate_limit_key(lo, false, None);
+    assert_eq!(k_direct, lo);
+    assert_ne!(k_a, lo);
+    assert_ne!(k_a, k_b);
+    assert!(!is_allowed_remote_ip(k_a));
+}
+
+#[test]
+fn webhook_url_validation_and_web_client_hardening() {
+    assert!(parse_public_https_webhook("https://hooks.example.com/notify").is_some());
+    assert!(parse_public_https_webhook("http://hooks.example.com/notify").is_none());
+    assert!(parse_public_https_webhook("https://user:pass@hooks.example.com/notify").is_none());
+    assert!(parse_public_https_webhook("https://169.254.169.254/latest").is_none());
+    assert!(parse_public_https_webhook("https://127.0.0.1/hook").is_none());
+    assert!(parse_public_https_webhook("https://8.8.8.8/hook").is_none());
+    assert!(parse_public_https_webhook("https://localhost/hook").is_none());
+    assert!(parse_public_https_webhook("https://printer.local/hook").is_none());
+
+    assert!(WEB_CLIENT_HTML.contains("\"cockpit_web_token_v1:\"+BASE"));
+    assert!(WEB_CLIENT_HTML.contains("crypto.getRandomValues"));
+    assert!(WEB_CLIENT_HTML.contains("/v1/logout"));
+}
+
+#[tokio::test]
+async fn mcp_route_enforces_auth_blocks_tunneled_and_dns_rebinding() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let host_secret = vec![4u8; 32];
+    let now = chrono::Utc::now().timestamp();
+    let untrusted_tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let trusted_tok = URL_SAFE_NO_PAD
+        .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
+    let mut st = empty_state(host_secret.clone());
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Untrusted".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&host_secret, &untrusted_tok).finalize().into_bytes()),
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: false,
+        mesh_key_enc: String::new(),
+    });
+    st.devices.push(Device {
+        id: AgentId::new(),
+        label: "Trusted".into(),
+        signature: URL_SAFE_NO_PAD.encode(mac(&host_secret, &trusted_tok).finalize().into_bytes()),
+        expires_at: now + 3600,
+        client: String::new(),
+        trusted: true,
+        mesh_key_enc: String::new(),
+    });
+    let remote = Remote(Arc::new(Mutex::new(st)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = remote.clone();
+    let srv_handle = tokio::spawn(async move {
+        for _ in 0..8 {
+            let Ok((stream, peer_addr)) = listener.accept().await else {
+                break;
+            };
+            let r = srv.clone();
+            tokio::spawn(async move {
+                let svc = hyper::service::service_fn(move |req| {
+                    let r = r.clone();
+                    async move { Ok::<_, std::convert::Infallible>(r.route(req, peer_addr.ip()).await) }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+
+    let send_raw = |raw_req: String| async move {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(raw_req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        let text = String::from_utf8_lossy(&resp).to_string();
+        let code: u16 = text
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0);
+        (code, text)
+    };
+
+    let init_body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    let port = addr.port();
+
+    // 1. Unauthenticated loopback POST /mcp MUST be rejected (401).
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 401);
+
+    // 2. DNS rebinding Host MUST be rejected (403).
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: attacker.example:{port}\r\nAuthorization: Bearer {trusted_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 403);
+
+    // 3. Tunneled POST /mcp MUST ALWAYS be rejected (403), even with trusted Bearer token.
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Cockpit-Tunneled: 1\r\nAuthorization: Bearer {trusted_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 403);
+
+    // 4. Untrusted paired device POST /mcp MUST be rejected (403).
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {untrusted_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 403);
+
+    // 5. Trusted paired device POST /mcp succeeds (200).
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {trusted_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 200);
+
+    // 6. Direct loopback with local_mcp_token() succeeds (200).
+    let mcp_tok = local_mcp_token();
+    let (code, _) = send_raw(format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {mcp_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ))
+    .await;
+    assert_eq!(code, 200);
+
+    // 7. Tunneled GET /.well-known/mcp.json MUST be rejected (403).
+    let (code, _) = send_raw(format!(
+        "GET /.well-known/mcp.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Cockpit-Tunneled: 1\r\nConnection: close\r\n\r\n"
+    ))
+    .await;
+    assert_eq!(code, 403);
+
+    // 8. Direct loopback GET /.well-known/mcp.json succeeds (200).
+    let (code, body) = send_raw(format!(
+        "GET /.well-known/mcp.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    ))
+    .await;
+    assert_eq!(code, 200);
+    assert!(body.contains(&format!("http://127.0.0.1:{port}/mcp")));
+
+    let _ = srv_handle.await;
 }

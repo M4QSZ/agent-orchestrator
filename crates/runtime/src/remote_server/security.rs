@@ -1,6 +1,7 @@
 //! Seguridad del servidor remoto: validación de IP, anti-CSRF, HMAC Bearer, OTP y respuestas HTTP.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::OnceLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
@@ -9,9 +10,10 @@ use hyper::body::Bytes;
 use hyper::{Method, Response, StatusCode};
 use orchestrator_core::AgentId;
 use serde_json::{Value, json};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::skills::app_data_dir;
+use crate::workspace_state::atomic_write_bytes;
 
 use super::types::{Device, State};
 
@@ -50,7 +52,153 @@ pub fn is_allowed_remote_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Guardia anti-CSRF estricta: clientes nativos pasan; navegadores solo en mismo origen o `GET /`.
+/// Comprueba si una IP NO es pública (loopback, RFC1918, link-local/metadata, CGNAT, ULA, etc.).
+pub(super) fn is_non_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (b == 18 || b == 19))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(IpAddr::V4(mapped));
+            }
+            let s0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s0 & 0xfe00) == 0xfc00
+                || (s0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Valida estrictamente el header `Host` contra la lista local permitida para bloquear DNS rebinding:
+/// solo `localhost`, `127.0.0.1` (loopback), `[::1]` o IPv4 privada RFC1918 con `:puerto` opcional.
+pub(super) fn is_allowed_local_host(raw_host: &str) -> bool {
+    let h = raw_host.trim();
+    if h.is_empty()
+        || h.len() > 128
+        || h.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'@' | b'/' | b'\\' | b'?' | b'#')
+        })
+    {
+        return false;
+    }
+    if let Some(rest) = h.strip_prefix('[') {
+        let Some((ip_part, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if !tail.is_empty() {
+            let Some(port_str) = tail.strip_prefix(':') else {
+                return false;
+            };
+            if port_str.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
+                return false;
+            }
+        }
+        return ip_part
+            .parse::<Ipv6Addr>()
+            .ok()
+            .is_some_and(|v6| v6.is_loopback());
+    }
+    let (host_only, port_opt) = match h.split_once(':') {
+        Some((host_part, port_part)) => (host_part, Some(port_part)),
+        None => (h, None),
+    };
+    if let Some(port_str) = port_opt
+        && port_str.parse::<u16>().ok().filter(|&p| p > 0).is_none()
+    {
+        return false;
+    }
+    if host_only.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host_only
+        .parse::<Ipv4Addr>()
+        .ok()
+        .is_some_and(|v4| v4.is_loopback() || v4.is_private())
+}
+
+/// Token secreto por proceso para acceso MCP HTTP local en loopback (sin túnel).
+/// Se lee de `COCKPIT_MCP_TOKEN` o se genera CSPRNG y guarda en `remote_mcp_token` (`0600`).
+pub fn local_mcp_token() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        if let Ok(env_tok) = std::env::var("COCKPIT_MCP_TOKEN") {
+            let trimmed = env_tok.trim();
+            if trimmed.len() >= 24 && !trimmed.chars().any(char::is_whitespace) {
+                return trimmed.to_string();
+            }
+        }
+        let raw = crate::mesh_crypto::random_bytes::<32>();
+        let tok = URL_SAFE_NO_PAD.encode(raw);
+        let path = app_data_dir().join("remote_mcp_token");
+        if atomic_write_bytes(&path, tok.as_bytes()).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        tok
+    })
+}
+
+/// Sanea el header `X-Cockpit-Client-Hash` reenviado por el relay para rate-limit por cliente remoto.
+pub(super) fn sanitize_client_hash(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.len() < 8
+        || s.len() > 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+/// Calcula la clave de rate-limit para `/v1/pair` y `/v1/peer-link/exchange`.
+/// Cuando la petición llega por túnel (`X-Cockpit-Tunneled`), usa una IPv6 sintética RFC 3849
+/// derivada del hash del cliente remoto para no bloquear `127.0.0.1` a otros usuarios 4G.
+pub(super) fn rate_limit_key(
+    peer_ip: IpAddr,
+    is_tunneled: bool,
+    client_hash: Option<&str>,
+) -> IpAddr {
+    if !is_tunneled {
+        return peer_ip;
+    }
+    let mut h = Sha256::new();
+    h.update(b"cockpit-tunneled-client-v1:");
+    match client_hash {
+        Some(ch) if !ch.is_empty() => h.update(ch.as_bytes()),
+        _ => return IpAddr::V6(Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0xffff, 0xffff)),
+    }
+    let digest = h.finalize();
+    let mut octets = [0u8; 16];
+    // Prefijo 2001:db8::/32 (documentación RFC 3849): jamás colisiona con IPs reales permitidas.
+    octets[0] = 0x20;
+    octets[1] = 0x01;
+    octets[2] = 0x0d;
+    octets[3] = 0xb8;
+    octets[4..16].copy_from_slice(&digest[..12]);
+    IpAddr::V6(Ipv6Addr::from(octets))
+}
+
+/// Guardia anti-CSRF y anti-DNS-rebinding estricta: valida `Host` contra la lista local,
+/// y exige mismo origen (o `GET /`) para peticiones de navegador.
 pub(super) fn is_allowed_browser_origin(
     method: &Method,
     path: &str,
@@ -58,6 +206,11 @@ pub(super) fn is_allowed_browser_origin(
     origin: Option<&str>,
     sec_fetch_site: Option<&str>,
 ) -> bool {
+    if let Some(h) = host
+        && !is_allowed_local_host(h)
+    {
+        return false;
+    }
     if let Some(sfs) = sec_fetch_site {
         let low = sfs.trim().to_ascii_lowercase();
         let ok = low == "same-origin" || (low == "none" && *method == Method::GET && path == "/");
@@ -66,7 +219,7 @@ pub(super) fn is_allowed_browser_origin(
         }
     }
     if let Some(orig) = origin {
-        let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) else {
+        let Some(host) = host.map(str::trim).filter(|h| is_allowed_local_host(h)) else {
             return false;
         };
         let expected_http = format!("http://{host}");

@@ -1,6 +1,6 @@
 //! Flujos de emparejamiento OTP (`/v1/pair`), intercambio mutuo PC-a-PC y saneamiento de prompts.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -10,9 +10,38 @@ use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
 use orchestrator_core::AgentId;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::security::{audit, ct_eq, mac, normalize_otp, reply};
 use super::types::{DESKTOP_CLIENT, Device, Prompt, State, store};
+
+fn record_rate_fail(state: &mut State, key: IpAddr, now_instant: Instant) {
+    if state.failed_pairs_by_ip.len() >= 512 {
+        state.failed_pairs_by_ip.retain(|_, (_, until)| *until > now_instant);
+    }
+    let entry = state
+        .failed_pairs_by_ip
+        .entry(key)
+        .or_insert((0, now_instant + Duration::from_secs(900)));
+    entry.0 = entry.0.saturating_add(1);
+    entry.1 = now_instant + Duration::from_secs(900);
+}
+
+fn peer_link_rate_key(base: IpAddr) -> IpAddr {
+    let mut h = Sha256::new();
+    h.update(b"cockpit-peer-link-rl-v1:");
+    h.update(base.to_string().as_bytes());
+    let digest = h.finalize();
+    let mut octets = [0u8; 16];
+    octets[0] = 0x20;
+    octets[1] = 0x01;
+    octets[2] = 0x0d;
+    octets[3] = 0xb8;
+    octets[4] = 0x00;
+    octets[5] = 0x01;
+    octets[6..16].copy_from_slice(&digest[..10]);
+    IpAddr::V6(Ipv6Addr::from(octets))
+}
 
 /// Procesa `POST /v1/pair` con protección contra fuerza bruta por IP y ventana de gracia de 30s.
 pub(super) fn pair(state: &mut State, value: &Value, peer_ip: IpAddr) -> Response<Full<Bytes>> {
@@ -30,12 +59,7 @@ pub(super) fn pair(state: &mut State, value: &Value, peer_ip: IpAddr) -> Respons
         }
     }
     let record_ip_fail = |state: &mut State| {
-        let entry = state
-            .failed_pairs_by_ip
-            .entry(peer_ip)
-            .or_insert((0, now_instant + Duration::from_secs(900)));
-        entry.0 = entry.0.saturating_add(1);
-        entry.1 = now_instant + Duration::from_secs(900);
+        record_rate_fail(state, peer_ip, now_instant);
     };
     let Some(raw_otp) = value.get("otp").and_then(Value::as_str) else {
         record_ip_fail(state);
@@ -179,7 +203,25 @@ pub(super) fn pair(state: &mut State, value: &Value, peer_ip: IpAddr) -> Respons
 }
 
 /// Procesa `POST /v1/peer-link/exchange` para completar el intercambio mutuo entre dos PCs.
-pub(super) fn exchange_peer_link_inbound(state: &mut State, value: &Value) -> Response<Full<Bytes>> {
+pub(super) fn exchange_peer_link_inbound(
+    state: &mut State,
+    value: &Value,
+    rate_key: IpAddr,
+) -> Response<Full<Bytes>> {
+    let now_inst = Instant::now();
+    let rl_key = peer_link_rate_key(rate_key);
+    if let Some(&(fails, until)) = state.failed_pairs_by_ip.get(&rl_key) {
+        if until > now_inst && fails >= 5 {
+            audit(None, "peer_link_rate_limited", None);
+            return reply(
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({"error":"Demasiados intentos fallidos de enlace. Espera 15 minutos."}),
+            );
+        }
+        if until <= now_inst {
+            state.failed_pairs_by_ip.remove(&rl_key);
+        }
+    }
     let secret = value.get("secret").and_then(Value::as_str).map(str::trim).unwrap_or_default();
     let raw_origin = value.get("origin").and_then(Value::as_str).unwrap_or_default();
     let peer_token = value.get("peer_token").and_then(Value::as_str).map(str::trim).unwrap_or_default();
@@ -193,37 +235,70 @@ pub(super) fn exchange_peer_link_inbound(state: &mut State, value: &Value) -> Re
         .take(60)
         .collect::<String>();
     if secret.len() < 24 || peer_token.len() != 43 {
+        record_rate_fail(state, rl_key, now_inst);
         return reply(StatusCode::BAD_REQUEST, json!({"error":"Parámetros de enlace no válidos."}));
     }
     let Some(origin) = crate::remote_client::normalize_origin(raw_origin) else {
+        record_rate_fail(state, rl_key, now_inst);
         return reply(StatusCode::BAD_REQUEST, json!({"error":"Dirección de origen no válida."}));
     };
-    let now_inst = Instant::now();
     state.peer_links.retain(|l| l.until > now_inst);
     let Some(pos) = state.peer_links.iter().position(|l| ct_eq(&l.secret, secret)) else {
+        record_rate_fail(state, rl_key, now_inst);
+        audit(None, "peer_link_secret_failed", None);
         return reply(StatusCode::FORBIDDEN, json!({"error":"Solicitud de enlace no encontrada o caducada."}));
     };
+    if !origin.eq_ignore_ascii_case(&state.peer_links[pos].peer_url) {
+        record_rate_fail(state, rl_key, now_inst);
+        audit(None, "peer_link_origin_mismatch", None);
+        return reply(
+            StatusCode::FORBIDDEN,
+            json!({"error":"El origen del equipo no coincide con el enlace propuesto."}),
+        );
+    }
     if !state.peer_links[pos].accepted {
         return reply(StatusCode::ACCEPTED, json!({"waiting":true}));
     }
-    let link = state.peer_links.remove(pos);
     let now = chrono::Utc::now().timestamp();
+    let mut devices = state
+        .devices
+        .iter()
+        .filter(|d| d.expires_at > now)
+        .cloned()
+        .collect::<Vec<_>>();
+    if devices.len() >= 20 {
+        return reply(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error":"Límite de dispositivos emparejados alcanzado."}),
+        );
+    }
+    let link = state.peer_links.remove(pos);
     let dev_id = AgentId::new();
     let token_for_them = URL_SAFE_NO_PAD
         .encode([AgentId::new().0.into_bytes(), AgentId::new().0.into_bytes()].concat());
     let expires_at = now + 30 * 86_400;
     let sig = URL_SAFE_NO_PAD.encode(mac(&state.secret, &token_for_them).finalize().into_bytes());
-    state.devices.retain(|d| d.expires_at > now);
-    state.devices.push(Device {
+    let (mesh_key_raw, mesh_key_b64) = crate::mesh_crypto::generate_mesh_key();
+    let mesh_key_enc =
+        crate::mesh_crypto::wrap_key_at_rest(&state.secret, &dev_id.to_string(), &mesh_key_raw)
+            .unwrap_or_default();
+    devices.push(Device {
         id: dev_id,
         label: peer_host.clone(),
         signature: sig,
         expires_at,
         client: DESKTOP_CLIENT.into(),
         trusted: link.trusted,
-        mesh_key_enc: String::new(),
+        mesh_key_enc,
     });
-    let _ = store("remote_devices.json", &state.devices);
+    if store("remote_devices.json", &devices).is_err() {
+        return reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"No se pudo guardar el dispositivo emparejado."}),
+        );
+    }
+    state.devices = devices;
+    state.failed_pairs_by_ip.remove(&rl_key);
     let peer_relay = value
         .get("relay_url")
         .and_then(Value::as_str)
@@ -246,7 +321,10 @@ pub(super) fn exchange_peer_link_inbound(state: &mut State, value: &Value) -> Re
         StatusCode::OK,
         json!({
             "ok": true,
+            "device_id": dev_id.to_string(),
             "token": token_for_them,
+            "mesh_key": mesh_key_b64,
+            "mesh_version": crate::mesh_crypto::MESH_VERSION,
             "host": my_host,
             "relay_url": my_relay,
             "trusted": link.trusted,

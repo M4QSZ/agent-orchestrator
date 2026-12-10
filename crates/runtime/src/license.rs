@@ -22,18 +22,73 @@ fn generate_device_id() -> String {
     format!("dev_{hex}")
 }
 
+fn parse_strict_uri(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let uri: hyper::Uri = trimmed.parse().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let authority = uri.authority()?;
+    // Reject embedded userinfo (`user:pass@host`) which breaks host/scheme assumptions.
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let host = authority.host().to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some((scheme, host))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1")
+}
+
+pub(crate) fn is_valid_https_or_local_http_url(raw: &str) -> bool {
+    let Some((scheme, host)) = parse_strict_uri(raw) else {
+        return false;
+    };
+    match scheme.as_str() {
+        "https" => true,
+        "http" => is_loopback_host(&host),
+        _ => false,
+    }
+}
+
+fn is_local_http_url(raw: &str) -> bool {
+    matches!(parse_strict_uri(raw), Some((scheme, host)) if scheme == "http" && is_loopback_host(&host))
+}
+
+pub(crate) fn is_valid_wss_or_local_ws_url(raw: &str) -> bool {
+    let Some((scheme, host)) = parse_strict_uri(raw) else {
+        return false;
+    };
+    match scheme.as_str() {
+        "wss" => true,
+        "ws" => is_loopback_host(&host),
+        _ => false,
+    }
+}
+
 fn post_json_billing(
     url: &str,
     headers: &[(&str, &str)],
     body: &serde_json::Value,
     timeout_secs: u64,
 ) -> Result<(u16, String), String> {
+    if !is_valid_https_or_local_http_url(url) {
+        return Err("Billing URL must use HTTPS (or localhost HTTP for local dev).".into());
+    }
     let payload = serde_json::to_vec(body).map_err(|e| format!("Serialize JSON: {e}"))?;
     let mut req = crate::http_client::HttpRequest::post(url, &payload, "application/json");
     req.headers = headers;
     req.timeout_secs = timeout_secs;
     req.max_bytes = 64 * 1024;
-    req.allow_http = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
+    req.allow_http = is_local_http_url(url);
     let resp = crate::http_client::send(&req)?;
     Ok((resp.status, resp.text_lossy()))
 }
@@ -281,13 +336,8 @@ pub fn save_license(lic: &StoredLicense) -> Result<(), String> {
 }
 
 pub fn save_license_to(path: &Path, lic: &StoredLicense) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating license dir: {e}"))?;
-    }
-    let body = serde_json::to_string_pretty(lic).map_err(|e| format!("Serialize license: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, body).map_err(|e| format!("Write temp license: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("Commit license.json: {e}"))
+    let bytes = serde_json::to_vec_pretty(lic).map_err(|e| format!("Serialize license: {e}"))?;
+    crate::workspace_state::atomic_write_bytes(path, &bytes)
 }
 
 pub fn clear_license() -> Result<StoredLicense, String> {
@@ -411,7 +461,7 @@ pub fn verify_license_online(
     billing_url: &str,
 ) -> Result<StoredLicense, String> {
     let base = billing_url.trim().trim_end_matches('/');
-    if !base.starts_with("https://") && !base.starts_with("http://127.0.0.1") && !base.starts_with("http://localhost") {
+    if !is_valid_https_or_local_http_url(base) {
         return Err("Billing URL must use HTTPS.".into());
     }
     let endpoint = format!("{base}/v1/licenses/verify");
@@ -461,10 +511,7 @@ pub fn verify_license_online(
     }
     if let Some(mr) = parsed.get("managed_relay_url").and_then(|v| v.as_str()) {
         let trimmed = mr.trim().trim_end_matches('/');
-        if trimmed.starts_with("https://")
-            || trimmed.starts_with("http://127.0.0.1:")
-            || trimmed.starts_with("http://localhost:")
-        {
+        if is_valid_https_or_local_http_url(trimmed) {
             next.managed_relay_url = trimmed.to_string();
         } else {
             next.managed_relay_url.clear();
@@ -513,7 +560,11 @@ pub fn request_managed_voice_token(lic: &StoredLicense) -> Result<ManagedVoiceGr
         .get("ws_endpoint")
         .and_then(|v| v.as_str())
         .unwrap_or(crate::live_voice::protocol::LIVE_CONSTRAINED_WS_ENDPOINT)
+        .trim()
         .to_string();
+    if !is_valid_wss_or_local_ws_url(&ws_endpoint) {
+        return Err("Server returned an insecure or invalid ws_endpoint (must use wss://).".into());
+    }
     let model = parsed
         .get("model")
         .and_then(|v| v.as_str())
@@ -676,5 +727,40 @@ mod tests {
         assert_eq!(claims.voice_min_mo, 350);
         assert_eq!(claims.gpu_credits, 100);
         assert_eq!(LicenseTier::from_str_lossy(&claims.tier), LicenseTier::Pro);
+    }
+
+    #[test]
+    fn validates_billing_https_and_ws_endpoints_strictly() {
+        assert!(is_valid_https_or_local_http_url("https://billing.example.com"));
+        assert!(is_valid_https_or_local_http_url("http://127.0.0.1:8787"));
+        assert!(is_valid_https_or_local_http_url("http://localhost:8787"));
+        assert!(is_valid_https_or_local_http_url("http://[::1]:8787"));
+
+        assert!(!is_valid_https_or_local_http_url("http://127.0.0.1.evil.com"));
+        assert!(!is_valid_https_or_local_http_url("http://localhost.evil.com"));
+        assert!(!is_valid_https_or_local_http_url("http://localhost@evil.com"));
+        assert!(!is_valid_https_or_local_http_url("https://user:pass@billing.example.com"));
+        assert!(!is_valid_https_or_local_http_url("http://billing.example.com"));
+
+        assert!(is_valid_wss_or_local_ws_url(
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
+        ));
+        assert!(is_valid_wss_or_local_ws_url("ws://127.0.0.1:9000/ws"));
+        assert!(is_valid_wss_or_local_ws_url("ws://localhost:9000/ws"));
+        assert!(!is_valid_wss_or_local_ws_url("ws://evil.example.com/ws"));
+        assert!(!is_valid_wss_or_local_ws_url("ws://localhost.evil.com/ws"));
+        assert!(!is_valid_wss_or_local_ws_url("ws://localhost@evil.com/ws"));
+        assert!(!is_valid_wss_or_local_ws_url("https://evil.example.com/ws"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_license_sets_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("license.json");
+        save_license_to(&path, &StoredLicense::default()).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }

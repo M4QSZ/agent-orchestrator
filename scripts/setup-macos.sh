@@ -26,11 +26,13 @@ fi
 
 # 4. Auto-importar perfil Proton WireGuard .conf para VPN integrada wgproxyrs
 DATA_DIR="$HOME/Library/Application Support/agent-orchestrator"
-mkdir -p "$DATA_DIR"
+VPN_DIR="$DATA_DIR/vpn-profiles"
+mkdir -p "$VPN_DIR"
+chmod 700 "$VPN_DIR"
 for wg in "$HOME/Downloads"/*.conf; do
-  dest="$DATA_DIR/$(basename "$wg")"
+  dest="$VPN_DIR/$(basename "$wg")"
   if [ -f "$wg" ] && [ ! -f "$dest" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
-    cp "$wg" "$dest" && echo "VPN WireGuard importado en $dest"
+    install -m 600 "$wg" "$dest" && echo "VPN WireGuard importado en $dest (permisos 600)"
   fi
 done
 

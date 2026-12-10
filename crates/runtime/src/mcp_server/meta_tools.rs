@@ -281,7 +281,23 @@ pub(super) fn handle_message_peer(args: &serde_json::Value) -> serde_json::Value
             let Some(body) = args.get("body").and_then(|v| v.as_str()) else {
                 return err_text("Missing `body` for action=send".into());
             };
-            let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("note");
+            let kind_raw = args.get("kind").and_then(|v| v.as_str()).unwrap_or("note").trim();
+            let kind = match kind_raw.to_ascii_lowercase().as_str() {
+                "note" => "note",
+                "handoff" => "handoff",
+                "lock_request" => "lock_request",
+                "steer" => {
+                    return err_text(
+                        "Security policy: `kind: \"steer\"` is reserved for live user corrections and cannot be sent by peer agents."
+                            .into(),
+                    );
+                }
+                other => {
+                    return err_text(format!(
+                        "Invalid peer message `kind`: `{other}`. Allowed kinds: `note`, `handoff`, `lock_request`."
+                    ));
+                }
+            };
             match crate::coordination::send_peer_message(&own, to, kind, body) {
                 Ok(msg) => ok_text(format!(
                     "Peer message `{}` delivered to `{}` ({}).",

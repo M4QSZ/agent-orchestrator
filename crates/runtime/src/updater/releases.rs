@@ -38,12 +38,38 @@ pub fn is_newer_semver(current: &str, latest: &str) -> bool {
     parse(latest) > parse(current)
 }
 
-fn configured_repo_slug() -> String {
-    std::env::var("COCKPIT_UPDATE_REPO")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.contains('/') && !s.contains(char::is_whitespace))
-        .unwrap_or_else(|| REPO_SLUG.to_string())
+const FALLBACK_REPO_SLUG: &str = "M4QSZ/agent-orchestrator";
+
+pub(super) fn is_valid_repo_slug(slug: &str) -> bool {
+    let Some((owner, repo)) = slug.split_once('/') else {
+        return false;
+    };
+    if repo.contains('/') {
+        return false;
+    }
+    let valid_part = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    };
+    valid_part(owner) && valid_part(repo)
+}
+
+pub(super) fn configured_repo_slug() -> String {
+    if let Ok(raw) = std::env::var("COCKPIT_UPDATE_REPO") {
+        let trimmed = raw.trim();
+        if is_valid_repo_slug(trimmed) {
+            return trimmed.to_string();
+        }
+    }
+    if is_valid_repo_slug(REPO_SLUG) {
+        REPO_SLUG.to_string()
+    } else {
+        FALLBACK_REPO_SLUG.to_string()
+    }
 }
 
 pub(super) fn matches_os_and_arch(lower_name: &str, os: &str, arch: &str) -> bool {
@@ -210,4 +236,24 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
         install_asset_name,
         notes_preview,
     })
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn validates_github_repo_slug_strictly() {
+        assert!(is_valid_repo_slug("M4QSZ/agent-orchestrator"));
+        assert!(is_valid_repo_slug("org_1/repo.name-2"));
+        assert!(!is_valid_repo_slug(""));
+        assert!(!is_valid_repo_slug("onlyowner"));
+        assert!(!is_valid_repo_slug("owner/repo/extra"));
+        assert!(!is_valid_repo_slug("../evil"));
+        assert!(!is_valid_repo_slug("owner/.."));
+        assert!(!is_valid_repo_slug("owner/repo?foo=bar"));
+        assert!(!is_valid_repo_slug("owner/repo#frag"));
+        assert!(!is_valid_repo_slug("owner/repo@evil"));
+        assert!(!is_valid_repo_slug("owner/repo with space"));
+    }
 }

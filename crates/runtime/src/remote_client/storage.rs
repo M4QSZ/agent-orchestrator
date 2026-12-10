@@ -39,45 +39,83 @@ fn is_rfc1918_ipv4(host: &str) -> bool {
     a == 10 || (a == 192 && b == 168) || (a == 172 && (16..=31).contains(&b))
 }
 
+fn is_forbidden_remote_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_private()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || a == 0
+        || (a == 169 && b == 254)
+        || (a == 100 && (64..=127).contains(&b))
+}
+
 /// Valida y normaliza orígenes LAN privados (`http://<rfc1918>[:puerto]`) o remotos HTTPS:
 /// - `https://<relay>[:puerto][/n/<node_id>]` (Cloudflare Worker / relay HTTPS propio)
+/// Parsea con `hyper::Uri`, rechaza userinfo `@`, IPs de metadata (`169.254.0.0/16`) y loopback.
 pub fn normalize_origin(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if let Some(rest) = trimmed.strip_prefix("https://") {
-        if rest.contains('@') || rest.contains('?') || rest.contains('#') || rest.contains('\\') {
-            return None;
-        }
-        let (authority, path_part) = match rest.split_once('/') {
-            Some((a, p)) => (a, Some(p)),
-            None => (rest, None),
-        };
-        let authority_low = authority.to_ascii_lowercase();
-        let (host, port_opt) = match authority_low.split_once(':') {
-            Some((h, p)) => {
-                let port: u16 = p.parse().ok()?;
-                if port == 0 {
-                    return None;
-                }
-                (h, (port != 443).then_some(port))
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+    {
+        return None;
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let uri = candidate.parse::<hyper::Uri>().ok()?;
+    let scheme = uri.scheme_str()?;
+    let auth = uri.authority()?;
+    if auth.as_str().contains('@') {
+        return None;
+    }
+    let host = auth.host().to_ascii_lowercase();
+    if host.is_empty() || host.len() > 253 || host.starts_with('[') || host.contains(':') {
+        return None;
+    }
+    match scheme {
+        "https" => {
+            let port_opt = match auth.port_u16() {
+                Some(0) => return None,
+                Some(443) | None => None,
+                Some(p) => Some(p),
+            };
+            if host == "localhost"
+                || host.ends_with(".localhost")
+                || host.ends_with(".local")
+                || host.ends_with(".internal")
+            {
+                return None;
             }
-            None => (authority_low.as_str(), None),
-        };
-        let valid_host = !host.is_empty()
-            && host.len() <= 253
-            && host.contains('.')
-            && host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-            && !host.starts_with('.')
-            && !host.ends_with('.')
-            && !host.contains("..");
-        if !valid_host {
-            return None;
-        }
-        let clean_path = match path_part {
-            None | Some("") => String::new(),
-            Some(p) => {
-                let node = p.strip_prefix("n/")?;
+            if let Ok(v4) = host.parse::<Ipv4Addr>()
+                && is_forbidden_remote_ipv4(v4)
+            {
+                return None;
+            }
+            let valid_host = host.contains('.')
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+                && !host.contains("..");
+            if !valid_host {
+                return None;
+            }
+            let path = uri.path();
+            let clean_path = if path.is_empty() || path == "/" {
+                String::new()
+            } else {
+                let node = path.strip_prefix("/n/")?;
                 let ok_node = !node.is_empty()
                     && node.len() <= 64
                     && !node.contains('/')
@@ -88,26 +126,24 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
                     return None;
                 }
                 format!("/n/{node}")
-            }
-        };
-        let port_str = port_opt.map(|p| format!(":{p}")).unwrap_or_default();
-        return Some(format!("https://{host}{port_str}{clean_path}"));
-    }
-    let rest = trimmed.strip_prefix("http://").unwrap_or(trimmed);
-    if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
-        return None;
-    }
-    let (host, port) = match rest.split_once(':') {
-        Some((h, p)) => {
-            let port: u16 = p.parse().ok()?;
-            if port == 0 {
+            };
+            let port_str = port_opt.map(|p| format!(":{p}")).unwrap_or_default();
+            Some(format!("https://{host}{port_str}{clean_path}"))
+        }
+        "http" => {
+            let path = uri.path();
+            if !path.is_empty() && path != "/" {
                 return None;
             }
-            (h, port)
+            let port = match auth.port_u16() {
+                Some(0) => return None,
+                Some(p) => p,
+                None => crate::remote_server::PORT,
+            };
+            is_rfc1918_ipv4(&host).then(|| format!("http://{host}:{port}"))
         }
-        None => (rest, crate::remote_server::PORT),
-    };
-    is_rfc1918_ipv4(host).then(|| format!("http://{host}:{port}"))
+        _ => None,
+    }
 }
 
 /// Valida un código OTP de 8 dígitos ignorando espacios y guiones.
@@ -117,4 +153,25 @@ pub fn normalize_otp(raw: &str) -> Option<String> {
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect::<String>();
     (digits.len() == 8 && digits.chars().all(|c| c.is_ascii_digit())).then_some(digits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_origin_blocks_metadata_loopback_and_userinfo() {
+        for bad in [
+            "https://169.254.169.254",
+            "https://169.254.169.254/n/abc12345",
+            "http://169.254.169.254:47823",
+            "https://127.0.0.1",
+            "http://127.0.0.1:47823",
+            "https://localhost",
+            "https://user:pass@relay.example.dev",
+            "http://192.168.1.5@10.0.0.1:47823",
+        ] {
+            assert!(normalize_origin(bad).is_none(), "should reject {bad}");
+        }
+    }
 }

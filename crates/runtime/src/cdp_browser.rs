@@ -114,6 +114,38 @@ pub fn normalize_navigation_url(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Valida estrictamente que una URL WebSocket CDP apunte únicamente a loopback local
+/// (`127.0.0.1`, `localhost` o `[::1]`) sin userinfo (`@`) ni confusión de prefijo.
+pub fn is_local_cdp_ws_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+    {
+        return false;
+    }
+    let Ok(uri) = trimmed.parse::<hyper::Uri>() else {
+        return false;
+    };
+    if uri.scheme_str() != Some("ws") {
+        return false;
+    }
+    let Some(auth) = uri.authority() else {
+        return false;
+    };
+    if auth.as_str().contains('@') {
+        return false;
+    }
+    if auth.port_u16().filter(|&p| p > 0).is_none() {
+        return false;
+    }
+    matches!(
+        auth.host().to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "[::1]" | "::1"
+    )
+}
+
 /// Parsea el JSON de `http://127.0.0.1:{port}/json/list` en pestañas `type == "page"`.
 pub fn parse_cdp_pages_json(raw: &str, port: u16) -> Result<Vec<CdpPageInfo>, String> {
     let arr: Vec<Value> =
@@ -129,7 +161,7 @@ pub fn parse_cdp_pages_json(raw: &str, port: u16) -> Result<Vec<CdpPageInfo>, St
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        if ws.is_empty() {
+        if ws.is_empty() || !is_local_cdp_ws_url(ws) {
             continue;
         }
         let url = item
@@ -226,9 +258,8 @@ pub struct CdpScreencastSession {
 
 impl CdpScreencastSession {
     pub fn connect(page: CdpPageInfo) -> Result<Self, String> {
-        if !page.ws_url.starts_with("ws://127.0.0.1:") && !page.ws_url.starts_with("ws://localhost:")
-        {
-            return Err("Solo se permiten conexiones WebSocket CDP locales (127.0.0.1).".into());
+        if !is_local_cdp_ws_url(&page.ws_url) {
+            return Err("Solo se permiten conexiones WebSocket CDP locales (127.0.0.1 / localhost / [::1]).".into());
         }
         let (cmd_tx, cmd_rx) = flume::unbounded::<CdpCommand>();
         let state = Arc::new(Mutex::new(CdpFrameSnapshot {
@@ -357,19 +388,13 @@ async fn run_cdp_loop(
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
     let mut next_id = 0u64;
 
-    // Permitir descargas directas hacia ~/Downloads desde páginas abiertas en el Preview CDP.
-    let downloads_dir = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
-        .unwrap_or_else(std::env::temp_dir);
-    let _ = std::fs::create_dir_all(&downloads_dir);
+    // Mantener comportamiento seguro por defecto de Chrome para descargas (sin auto-descarga silenciosa).
     let _ = send_cdp_method(
         &mut ws_tx,
         &mut next_id,
         "Browser.setDownloadBehavior",
         json!({
-            "behavior": "allow",
-            "downloadPath": downloads_dir.display().to_string(),
+            "behavior": "default",
             "eventsEnabled": false
         }),
     )
@@ -597,5 +622,16 @@ mod tests {
     fn maps_canvas_coordinates_clamped_to_viewport() {
         assert_eq!(map_canvas_to_viewport(0.5, 0.25, 1200.0, 800.0), (600.0, 200.0));
         assert_eq!(map_canvas_to_viewport(-0.2, 1.5, 1000.0, 500.0), (0.0, 500.0));
+    }
+
+    #[test]
+    fn local_cdp_ws_url_blocks_userinfo_and_host_prefix_bypasses() {
+        assert!(is_local_cdp_ws_url("ws://127.0.0.1:9223/devtools/page/1"));
+        assert!(is_local_cdp_ws_url("ws://localhost:9222/devtools/page/2"));
+        assert!(is_local_cdp_ws_url("ws://[::1]:9223/devtools/page/3"));
+        assert!(!is_local_cdp_ws_url("ws://127.0.0.1:9223@attacker.example/devtools/page/1"));
+        assert!(!is_local_cdp_ws_url("ws://localhost.attacker.example:9223/devtools/page/1"));
+        assert!(!is_local_cdp_ws_url("wss://127.0.0.1:9223/devtools/page/1"));
+        assert!(!is_local_cdp_ws_url("ws://192.168.1.5:9223/devtools/page/1"));
     }
 }

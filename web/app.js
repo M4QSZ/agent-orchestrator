@@ -681,13 +681,19 @@ function syncNavbarLayout(force = false) {
 }
 
 function setupResponsiveNavbar() {
-  if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
-    import("https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js").catch(() => {});
-  }
   const header = document.getElementById("site-header");
   const menu = document.getElementById("site-menu");
   const menuBtn = header?.querySelector(".menu-button");
   if (!header || !menu) return;
+
+  // Graceful local fallback for older browsers without native Popover API (no external CDN polyfill).
+  if (!Object.hasOwn(HTMLElement.prototype, "popover") && menuBtn) {
+    menuBtn.addEventListener("click", () => {
+      if (!menu.hasAttribute("popover")) return;
+      const open = menu.classList.toggle(":popover-open");
+      menuBtn.setAttribute("aria-expanded", String(open));
+    });
+  }
 
   menu.addEventListener("toggle", (event) => {
     if (menuBtn) menuBtn.setAttribute("aria-expanded", String(event.newState === "open"));
@@ -695,8 +701,13 @@ function setupResponsiveNavbar() {
 
   menu.querySelectorAll("a[href^='#']").forEach((link) => {
     link.addEventListener("click", () => {
-      if (menu.hasAttribute("popover") && isPopoverOpen(menu) && typeof menu.hidePopover === "function") {
-        menu.hidePopover();
+      if (menu.hasAttribute("popover") && isPopoverOpen(menu)) {
+        if (typeof menu.hidePopover === "function") {
+          menu.hidePopover();
+        } else {
+          menu.classList.remove(":popover-open");
+          if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
+        }
       }
     });
   });

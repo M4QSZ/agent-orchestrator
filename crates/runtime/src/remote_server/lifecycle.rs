@@ -1,7 +1,7 @@
 //! Ciclo de vida del servidor `Remote`, gestión de dispositivos emparejados, enlaces PC-a-PC y cola de acciones.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::TcpListener;
+use std::net::{IpAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -82,22 +82,64 @@ impl Remote {
     }
 
     async fn serve(self, listener: TcpListener) {
+        const MAX_CONNS_PER_LAN_IP: usize = 6;
+        struct PerIpConnGuard {
+            ip: IpAddr,
+            counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+        }
+        impl Drop for PerIpConnGuard {
+            fn drop(&mut self) {
+                let mut map = self
+                    .counts
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(c) = map.get_mut(&self.ip) {
+                    if *c <= 1 {
+                        map.remove(&self.ip);
+                    } else {
+                        *c -= 1;
+                    }
+                }
+            }
+        }
+
         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
             return;
         };
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
+        let per_ip_conns: Arc<Mutex<HashMap<IpAddr, usize>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         while let Ok((stream, peer_addr)) = listener.accept().await {
-            if !is_allowed_remote_ip(peer_addr.ip()) {
+            let peer_ip = peer_addr.ip();
+            if !is_allowed_remote_ip(peer_ip) {
                 audit(None, "blocked_public_ip", None);
                 continue;
             }
+            let ip_guard = if !peer_ip.is_loopback() {
+                let mut map = per_ip_conns
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let count = map.entry(peer_ip).or_insert(0);
+                if *count >= MAX_CONNS_PER_LAN_IP {
+                    audit(None, "per_ip_conn_limit", None);
+                    continue;
+                }
+                *count += 1;
+                Some(PerIpConnGuard {
+                    ip: peer_ip,
+                    counts: Arc::clone(&per_ip_conns),
+                })
+            } else {
+                None
+            };
             let Ok(permit) = limit.clone().try_acquire_owned() else {
+                drop(ip_guard);
                 continue;
             };
-            let peer_ip = peer_addr.ip();
             let remote = self.clone();
             tokio::spawn(async move {
                 let _permit = permit;
+                let _ip_guard = ip_guard;
                 let service = hyper::service::service_fn(move |request| {
                     let remote = remote.clone();
                     async move { Ok::<_, std::convert::Infallible>(remote.route(request, peer_ip).await) }
@@ -144,9 +186,7 @@ impl Remote {
     /// Lista los dispositivos emparejados cuya sesión aún no caduca.
     pub fn devices(&self) -> Vec<PairedDevice> {
         let now = chrono::Utc::now().timestamp();
-        self.0
-            .lock()
-            .unwrap()
+        self.lock_state()
             .devices
             .iter()
             .filter(|d| d.expires_at > now)
@@ -265,6 +305,7 @@ impl Remote {
     pub fn revoke_all(&self) -> Result<(), String> {
         let mut state = self.lock_state();
         store("remote_devices.json", &Vec::<Device>::new())?;
+        let _ = store("remote_push_tokens.json", &Vec::<Value>::new());
         state.devices.clear();
         state.pairing = None;
         state.previous_pairing = None;

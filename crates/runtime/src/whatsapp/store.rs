@@ -2,7 +2,10 @@
 //!
 //! 100% local (`$0`, privacidad total sin SaaS externos, multiplataforma Windows/macOS/Linux).
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -19,9 +22,23 @@ pub fn open_wa_db(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let already_non_empty = std::fs::metadata(path).is_ok_and(|m| m.len() > 0);
     let conn = Connection::open(path)
         .map_err(|e| format!("No se pudo abrir SQLite WhatsApp `{}`: {e}", path.display()))?;
-    init_wa_schema(&conn)?;
+    let _ = conn.busy_timeout(Duration::from_millis(1500));
+    static INITIALIZED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let set = INITIALIZED.get_or_init(|| Mutex::new(HashSet::new()));
+    let needs_init = !already_non_empty
+        || set
+            .lock()
+            .map(|guard| !guard.contains(path))
+            .unwrap_or(true);
+    if needs_init {
+        init_wa_schema(&conn)?;
+        if let Ok(mut guard) = set.lock() {
+            guard.insert(path.to_path_buf());
+        }
+    }
     Ok(conn)
 }
 

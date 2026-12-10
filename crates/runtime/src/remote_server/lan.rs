@@ -133,9 +133,15 @@ pub fn open_lan_firewall_elevated() -> Result<(), String> {
     {
         let cmd = format!(
             "if command -v ufw >/dev/null 2>&1; then \
-               ufw allow {PORT}/tcp && ufw allow {DISCOVERY_PORT}/udp; \
+               for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do \
+                 ufw allow from \"$net\" to any port {PORT} proto tcp && \
+                 ufw allow from \"$net\" to any port {DISCOVERY_PORT} proto udp || exit 1; \
+               done; \
              elif command -v firewall-cmd >/dev/null 2>&1; then \
-               firewall-cmd --permanent --add-port={PORT}/tcp && firewall-cmd --permanent --add-port={DISCOVERY_PORT}/udp && firewall-cmd --reload; \
+               for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do \
+                 firewall-cmd --permanent --add-rich-rule=\"rule family=ipv4 source address=$net port port={PORT} protocol=tcp accept\" && \
+                 firewall-cmd --permanent --add-rich-rule=\"rule family=ipv4 source address=$net port port={DISCOVERY_PORT} protocol=udp accept\" || exit 1; \
+               done && firewall-cmd --reload; \
              else exit 1; fi"
         );
         std::process::Command::new("pkexec")
@@ -187,11 +193,30 @@ pub(super) fn spawn_lan_discovery_responder() {
     let _ = std::thread::Builder::new()
         .name("cockpit-lan-discover".into())
         .spawn(|| {
+            use std::collections::HashMap;
+            use std::net::IpAddr;
+            use std::time::{Duration, Instant};
+
             let Ok(sock) = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT)) else {
                 return;
             };
+            let mut last_seen_by_ip: HashMap<IpAddr, Instant> = HashMap::new();
             let mut buf = [0u8; 256];
             while let Ok((len, peer)) = sock.recv_from(&mut buf) {
+                let ip = peer.ip();
+                if !super::security::is_allowed_remote_ip(ip) {
+                    continue;
+                }
+                let now = Instant::now();
+                if let Some(&prev) = last_seen_by_ip.get(&ip)
+                    && now.duration_since(prev) < Duration::from_millis(500)
+                {
+                    continue;
+                }
+                if last_seen_by_ip.len() >= 256 {
+                    last_seen_by_ip.retain(|_, t| now.duration_since(*t) < Duration::from_secs(60));
+                }
+                last_seen_by_ip.insert(ip, now);
                 let msg = std::str::from_utf8(&buf[..len]).unwrap_or("").trim();
                 if msg != "COCKPIT_DISCOVER" {
                     continue;

@@ -18,7 +18,9 @@ pub use lan::{
     lan_bind_enabled, lan_firewall_rule_exists, local_lan_origin, open_lan_firewall_elevated,
     run_open_lan_firewall_cli, set_lan_bind_enabled,
 };
-pub use security::{format_otp, is_allowed_remote_ip, normalize_otp, pairing_uri};
+pub use security::{
+    format_otp, is_allowed_remote_ip, local_mcp_token, normalize_otp, pairing_uri,
+};
 pub use types::{
     Action, DESKTOP_CLIENT, DISCOVERY_PORT, DeviceRequest, DeviceResponse, PORT, PairedDevice,
     PendingPeerLink, Prompt, Remote,

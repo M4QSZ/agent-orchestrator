@@ -976,11 +976,28 @@ pub fn vectorize_to_canva_svg(
     })
 }
 
+fn percent_encode_file_path(clean: &str) -> String {
+    let mut out = String::with_capacity(clean.len() + 16);
+    let bytes = clean.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        let is_drive_colon = idx == 1 && b == b':' && bytes[0].is_ascii_alphabetic();
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~')
+            || is_drive_colon
+        {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn path_to_file_url(p: &Path) -> String {
     let abs = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let raw = abs.to_string_lossy().replace('\\', "/");
     let clean = raw.strip_prefix("//?/").unwrap_or(&raw);
-    let encoded = clean.replace(' ', "%20").replace('#', "%23");
+    let encoded = percent_encode_file_path(clean);
     if encoded.starts_with('/') {
         format!("file://{encoded}")
     } else {
@@ -1010,8 +1027,8 @@ fn render_before_after_html(
     };
     let w = 1600u32;
     let h = 980u32;
-    let before_url = path_to_file_url(before_path);
-    let after_url = path_to_file_url(after_path);
+    let before_url = html_esc(&path_to_file_url(before_path));
+    let after_url = html_esc(&path_to_file_url(after_path));
     let note_html = if opts.summary_note.trim().is_empty() {
         String::new()
     } else {

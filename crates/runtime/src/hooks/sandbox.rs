@@ -5,9 +5,61 @@
 //! - Linux: `bwrap` (Bubblewrap) o `firejail` con raíz solo-lectura, bind del proyecto y `--unshare-net`/`--net=none` + PGID kill.
 //! - En todos los SO: purga variables de secretos (`*_API_KEY`, `*_TOKEN`, `AWS_*`) y aplica timeout estricto.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+const MAX_SANDBOX_PIPE_BYTES: usize = 256 * 1024;
+
+/// Escapa de forma segura un argumento antes de interpolarlo en comandos de shell de hooks.
+pub(super) fn shell_quote_arg(raw: &str) -> Result<String, String> {
+    if raw.contains('\0') {
+        return Err("Argumento de hook inválido: contiene byte NUL.".into());
+    }
+    #[cfg(windows)]
+    {
+        if raw
+            .chars()
+            .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '!' | '\r' | '\n' | '"'))
+        {
+            return Err(
+                "Argumento de hook bloqueado por seguridad: contiene metacaracteres de cmd.exe."
+                    .into(),
+            );
+        }
+        Ok(format!("\"{raw}\""))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(format!("'{}'", raw.replace('\'', "'\\''")))
+    }
+}
+
+fn spawn_bounded_pipe_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let Some(mut r) = pipe else {
+            return Vec::new();
+        };
+        let mut captured = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if captured.len() < MAX_SANDBOX_PIPE_BYTES {
+                        let take = (MAX_SANDBOX_PIPE_BYTES - captured.len()).min(n);
+                        captured.extend_from_slice(&buf[..take]);
+                    }
+                    // Continue draining remaining bytes so the child never deadlocks on a full pipe buffer.
+                }
+            }
+        }
+        captured
+    })
+}
 
 const SCRUBBED_ENV_KEYS: &[&str] = &[
     "OPENAI_API_KEY",
@@ -155,11 +207,19 @@ pub fn run_sandboxed_command(
     #[cfg(windows)]
     let _job_guard = attach_sandbox_job(&child, policy);
 
+    // Drain stdout and stderr concurrently BEFORE the wait loop to prevent pipe-buffer deadlock.
+    let stdout_handle = spawn_bounded_pipe_reader(child.stdout.take());
+    let stderr_handle = spawn_bounded_pipe_reader(child.stderr.take());
+
     let deadline = Instant::now() + Duration::from_millis(policy.timeout_ms.clamp(500, 120_000));
     let mut timed_out = false;
+    let mut exit_status = None;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(st)) => {
+                exit_status = Some(st);
+                break;
+            }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
@@ -174,13 +234,18 @@ pub fn run_sandboxed_command(
         }
     }
 
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("Error leyendo salida del sandbox: {e}"))?;
+    let status = match exit_status {
+        Some(st) => st,
+        None => child
+            .wait()
+            .map_err(|e| format!("Error esperando fin de proceso en sandbox: {e}"))?,
+    };
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
     Ok(SandboxOutput {
-        status_code: out.status.code().unwrap_or(if timed_out { 124 } else { 1 }),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        status_code: status.code().unwrap_or(if timed_out { 124 } else { 1 }),
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
         timed_out,
         backend,
     })
@@ -203,17 +268,42 @@ fn build_sandboxed_command(
     #[cfg(target_os = "macos")]
     {
         if Path::new("/usr/bin/sandbox-exec").exists() {
-            let root_esc = project_root
-                .to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"");
+            let esc = |p: &Path| {
+                p.to_string_lossy()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+            };
+            let root_esc = esc(project_root);
+            let root_canon = super::glob::canonicalize_for_security(project_root);
+            let root_canon_esc = esc(&root_canon);
             let net_rule = if policy.allow_network {
                 "(allow network*)"
             } else {
                 "(deny network*)"
             };
+            let mut deny_reads = Vec::new();
+            if let Ok(home) = std::env::var("HOME")
+                && !home.trim().is_empty()
+            {
+                let h = Path::new(&home);
+                for rel in [".ssh", ".aws"] {
+                    let p = h.join(rel);
+                    deny_reads.push(format!("(subpath \"{}\")", esc(&p)));
+                    let pc = super::glob::canonicalize_for_security(&p);
+                    if pc != p {
+                        deny_reads.push(format!("(subpath \"{}\")", esc(&pc)));
+                    }
+                }
+            }
+            let app_dir = crate::skills::app_data_dir();
+            deny_reads.push(format!("(subpath \"{}\")", esc(&app_dir)));
+            let app_canon = super::glob::canonicalize_for_security(&app_dir);
+            if app_canon != app_dir {
+                deny_reads.push(format!("(subpath \"{}\")", esc(&app_canon)));
+            }
+            let deny_read_rule = format!("(deny file-read* {})", deny_reads.join(" "));
             let profile = format!(
-                "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"{root_esc}\") (subpath \"/tmp\") (subpath \"/private/tmp\")){net_rule}"
+                "(version 1)(allow default){deny_read_rule}(deny file-write*)(allow file-write* (subpath \"{root_esc}\") (subpath \"{root_canon_esc}\") (subpath \"/tmp\") (subpath \"/private/tmp\")){net_rule}"
             );
             let mut c = Command::new("/usr/bin/sandbox-exec");
             c.args(["-p", &profile, "/bin/sh", "-c", cmd_line]);

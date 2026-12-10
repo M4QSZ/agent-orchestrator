@@ -15,6 +15,17 @@ fn sensitive_path_guard_blocks_secrets_but_allows_templates() {
     )));
     assert!(is_sensitive_path(Path::new("C:/Users/demo/.ssh/id_ed25519")));
     assert!(is_sensitive_path(Path::new("certs/prod.pem")));
+    assert!(is_sensitive_path(Path::new("/tmp/whatsapp_config.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/cockpit_brain.db")));
+    assert!(is_sensitive_path(Path::new("/tmp/permanent_approvals.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/trusted_workspaces.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/remote_push_tokens.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/p2p_identity.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/license.json")));
+    assert!(is_sensitive_path(Path::new("/tmp/cloud_session.json")));
+    assert!(is_sensitive_path(Path::new("/home/u/.git-credentials")));
+    assert!(is_sensitive_path(Path::new("/home/u/vpn-profiles/work.conf")));
+    assert!(is_sensitive_path(&crate::skills::app_data_dir().join("custom_secrets.json")));
 
     assert!(!is_sensitive_path(Path::new(".env.example")));
     assert!(!is_sensitive_path(Path::new("crates/runtime/src/router.rs")));
@@ -327,6 +338,25 @@ fn sandbox_runs_hidden_command_and_lifecycle_hooks_respect_trust_and_block_rules
     let out = run_sandboxed_command(dir.path(), cmd, &[], SandboxPolicy::default()).unwrap();
     assert!(out.success(), "stderr={}", out.stderr);
     assert!(out.stdout.trim().contains('1'), "stdout={}", out.stdout);
+
+    // Large stdout (>128KB) must NOT deadlock the pipe buffer and must cap captured bytes.
+    #[cfg(not(windows))]
+    {
+        let big = run_sandboxed_command(
+            dir.path(),
+            "head -c 350000 /dev/zero | tr '\\0' 'A'",
+            &[],
+            SandboxPolicy {
+                timeout_ms: 8_000,
+                ..SandboxPolicy::default()
+            },
+        )
+        .unwrap();
+        assert!(big.success(), "big stderr={}", big.stderr);
+        assert!(!big.timed_out);
+        assert!(big.stdout.len() <= 256 * 1024);
+        assert!(big.stdout.len() >= 128 * 1024);
+    }
 
     // PreCompact hook fires during compact_context::build_with_cwd.
     std::fs::write(

@@ -243,15 +243,42 @@ pub fn launch_app(target: &str) -> Result<(), String> {
     if clean.is_empty() {
         return Err("Target application or URL cannot be empty".into());
     }
+    if clean.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("Target application or URL contains invalid control characters".into());
+    }
     crate::pc_overlay::begin_pc_action(&format!("Abriendo {clean}"))?;
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.args(["/C", "start", "", clean]);
-        cmd.creation_flags(0x0800_0000);
-        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        // Usar Win32 ShellExecuteW directamente evita cualquier inyección de comandos vía `cmd.exe /C start`.
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let file: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                0,
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // SW_SHOWNORMAL
+            )
+        };
+        if rc > 32 {
+            Ok(())
+        } else {
+            Err(format!("No se pudo abrir `{clean}` (ShellExecuteW={rc})."))
+        }
     }
     #[cfg(target_os = "macos")]
     {

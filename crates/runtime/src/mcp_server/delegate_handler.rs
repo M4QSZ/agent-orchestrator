@@ -59,6 +59,52 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     }
     let read_only = subagent_profile == orchestrator_core::PermissionProfile::SafeReadOnly;
 
+    let verify_cmd = args
+        .get("verify_cmd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref vcmd) = verify_cmd {
+        if read_only {
+            return err_text(
+                "Permission denied: `verify_cmd` is forbidden when `read_only` / `SafeReadOnly` is active."
+                    .into(),
+            );
+        }
+        if let Some(guard_err) = crate::hooks::check_swe_guardrails(
+            "pc_run_command_queued",
+            &json!({ "command": vcmd }),
+        ) {
+            return err_text(guard_err);
+        }
+        if is_session_tainted() {
+            return err_text(
+                "[CaMeL Taint Guard] `verify_cmd` bloqueado porque la sesión procesó contenido externo no confiable."
+                    .into(),
+            );
+        }
+        if subagent_profile != orchestrator_core::PermissionProfile::FullAutoBypass
+            && std::env::var("COCKPIT_INTERACTIVE_APPROVAL").ok().as_deref() != Some("0")
+        {
+            let (risk, _) = crate::approvals::classify_command_risk(vcmd);
+            if risk != crate::approvals::CommandRisk::Safe {
+                let cwd_str = cwd.to_string_lossy().to_string();
+                let dec = crate::approvals::request_and_wait_approval(
+                    vcmd,
+                    &cwd_str,
+                    "Cockpit",
+                    std::time::Duration::from_secs(90),
+                );
+                if !dec.is_allowed() {
+                    return err_text(
+                        "Action denied (`verify_cmd`): requires user approval in Edit mode.".into(),
+                    );
+                }
+            }
+        }
+    }
+
     let engine_raw = args
         .get("engine")
         .and_then(|v| v.as_str())
@@ -252,12 +298,6 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
             .get("cascade")
             .and_then(Value::as_bool)
             .unwrap_or_else(|| std::env::var("COCKPIT_RLM_CASCADE").as_deref() == Ok("1"));
-    let verify_cmd = args
-        .get("verify_cmd")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
 
     let run_params = DelegateRunParams {
         spec,

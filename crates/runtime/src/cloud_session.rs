@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orchestrator_core::AgentId;
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -363,44 +364,6 @@ fn auth_post_json(cfg: &SupabaseConfig, path: &str, body: &Value, bearer: Option
     serde_json::from_str(&text).map_err(|e| format!("JSON Auth inválido: {e}"))
 }
 
-fn fetch_auth_user(cfg: &SupabaseConfig, access_token: &str) -> Result<(String, String, String), String> {
-    let url = format!("{}/auth/v1/user", cfg.normalized_url());
-    let bearer = format!("Bearer {access_token}");
-    let headers = [
-        ("apikey", cfg.publishable_key.as_str()),
-        ("Authorization", bearer.as_str()),
-    ];
-    let req = HttpRequest {
-        method: "GET",
-        url: &url,
-        headers: &headers,
-        body: None,
-        content_type: None,
-        timeout_secs: 12,
-        connect_timeout_secs: 5,
-        max_bytes: 128 * 1024,
-        allow_http: allow_http_for(&url),
-        proxy: None,
-    };
-    let resp = http_send(&req)?;
-    let text = resp.text_lossy();
-    if !(200..300).contains(&resp.status) {
-        return Err(extract_supabase_error(&text, resp.status));
-    }
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("JSON user inválido: {e}"))?;
-    let uid = v.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    let email = v.get("email").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    let prov = v
-        .pointer("/app_metadata/provider")
-        .and_then(|x| x.as_str())
-        .unwrap_or("oauth")
-        .to_string();
-    if uid.is_empty() {
-        return Err("No se pudo verificar el usuario de la sesión.".into());
-    }
-    Ok((uid, email, prov))
-}
-
 /// Genera un par PKCE S256 `(code_verifier, code_challenge)` RFC 7636.
 pub fn generate_pkce_pair() -> (String, String) {
     let mut raw = Vec::with_capacity(48);
@@ -463,16 +426,57 @@ fn parse_query_params(query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn http_html_response(title: &str, body_msg: &str, script: &str) -> String {
+fn generate_oauth_state() -> String {
+    let mut bytes = [0u8; 32];
+    if SystemRandom::new().fill(&mut bytes).is_err() {
+        let a = AgentId::new();
+        let b = AgentId::new();
+        bytes[..16].copy_from_slice(a.0.as_bytes());
+        bytes[16..].copy_from_slice(b.0.as_bytes());
+    }
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let diff = ab
+        .iter()
+        .zip(bb.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn http_html_response(title: &str, body_msg: &str) -> String {
+    let safe_title = html_escape(title);
+    let safe_body = html_escape(body_msg);
     let html = format!(
-        "<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>\
+        "<!doctype html><html><head><meta charset='utf-8'><title>{safe_title}</title>\
          <style>body{{font-family:system-ui,sans-serif;background:#111318;color:#eef1f6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}\
          .card{{max-width:420px;padding:28px;border-radius:16px;background:#191c24;border:1px solid #2b303d;text-align:center}}\
          h2{{margin:0 0 10px;font-size:18px}}p{{margin:0;color:#9aa3b2;font-size:14px;line-height:1.5}}</style></head>\
-         <body><div class='card'><h2>{title}</h2><p>{body_msg}</p></div>{script}</body></html>"
+         <body><div class='card'><h2>{safe_title}</h2><p>{safe_body}</p></div></body></html>"
     );
     format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         html.len(),
         html
     )
@@ -493,13 +497,15 @@ pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, S
         .map_err(|e| format!("Error configurando socket OAuth: {e}"))?;
 
     let (verifier, challenge) = generate_pkce_pair();
+    let expected_state = generate_oauth_state();
     let redirect_to = format!("http://127.0.0.1:{port}/auth/callback");
     let auth_url = format!(
-        "{}/auth/v1/authorize?provider={}&redirect_to={}&code_challenge={}&code_challenge_method=S256",
+        "{}/auth/v1/authorize?provider={}&redirect_to={}&code_challenge={}&code_challenge_method=S256&state={}",
         cfg.normalized_url(),
         provider.as_str(),
         percent_encode(&redirect_to),
         percent_encode(&challenge),
+        percent_encode(&expected_state),
     );
     crate::browser_open::open_url(&auth_url)
         .map_err(|e| format!("No se pudo abrir el navegador para {}: {e}", provider.label()))?;
@@ -529,8 +535,24 @@ pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, S
                         .filter(|v| !v.is_empty())
                 };
 
+                let returned_state = get_param("state");
+                if !returned_state
+                    .as_deref()
+                    .is_some_and(|s| constant_time_eq(s, &expected_state))
+                {
+                    let html = http_html_response(
+                        "Error de seguridad OAuth",
+                        "Parámetro de estado OAuth inválido o ausente. Intenta iniciar sesión de nuevo desde Cockpit.",
+                    );
+                    let _ = stream.write_all(html.as_bytes());
+                    return Err(format!(
+                        "OAuth {}: parámetro `state` inválido o ausente (posible CSRF).",
+                        provider.label()
+                    ));
+                }
+
                 if let Some(err) = get_param("error_description").or_else(|| get_param("error")) {
-                    let html = http_html_response("Inicio de sesión cancelado", &err, "");
+                    let html = http_html_response("Inicio de sesión cancelado", &err);
                     let _ = stream.write_all(html.as_bytes());
                     return Err(format!("OAuth {}: {err}", provider.label()));
                 }
@@ -539,7 +561,6 @@ pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, S
                     let html = http_html_response(
                         "¡Sesión iniciada en Cockpit!",
                         "Ya puedes cerrar esta pestaña y volver a Cockpit.",
-                        "",
                     );
                     let _ = stream.write_all(html.as_bytes());
                     let val = auth_post_json(
@@ -553,39 +574,15 @@ pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, S
                     return Ok(session);
                 }
 
-                if let Some(access_token) = get_param("access_token") {
-                    let refresh_token = get_param("refresh_token").unwrap_or_default();
-                    let expires_in = get_param("expires_in")
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(3600);
-                    let html = http_html_response(
-                        "¡Sesión iniciada en Cockpit!",
-                        "Ya puedes cerrar esta pestaña y volver a Cockpit.",
-                        "",
-                    );
-                    let _ = stream.write_all(html.as_bytes());
-                    let (user_id, email, prov) = fetch_auth_user(&cfg, &access_token)?;
-                    let session = CloudSession {
-                        user_id,
-                        email,
-                        provider: prov,
-                        access_token,
-                        refresh_token,
-                        expires_at: chrono::Utc::now().timestamp() + expires_in,
-                        devices: Vec::new(),
-                    };
-                    save_session(&session)?;
-                    return Ok(session);
-                }
-
-                // Fallback si Supabase devolvió tokens en fragmento `#access_token=...`
-                let bridge_script = "<script>if(location.hash&&location.hash.length>1){location.replace('/auth/callback?'+location.hash.slice(1));}</script>";
                 let html = http_html_response(
-                    "Completando sesión…",
-                    "Redirigiendo de vuelta a Cockpit…",
-                    bridge_script,
+                    "Error en la respuesta OAuth",
+                    "No se recibió un código de autorización PKCE válido.",
                 );
                 let _ = stream.write_all(html.as_bytes());
+                return Err(format!(
+                    "OAuth {}: respuesta inválida sin código de autorización PKCE.",
+                    provider.label()
+                ));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(120));
@@ -942,5 +939,30 @@ mod tests {
             got.devices[0].preferred_origin(),
             Some("http://192.168.1.20:47823")
         );
+    }
+
+    #[test]
+    fn oauth_html_response_escapes_xss_and_sets_security_headers() {
+        let resp = http_html_response(
+            "Error <script>alert(1)</script>",
+            "Bad \"quote\" & 'single' <img src=x onerror=alert(1)>",
+        );
+        assert!(resp.contains("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'"));
+        assert!(resp.contains("X-Content-Type-Options: nosniff"));
+        assert!(!resp.contains("<script>"));
+        assert!(!resp.contains("<img "));
+        assert!(resp.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(resp.contains("&quot;quote&quot; &amp; &#39;single&#39;"));
+    }
+
+    #[test]
+    fn oauth_state_token_is_random_and_constant_time_verified() {
+        let s1 = generate_oauth_state();
+        let s2 = generate_oauth_state();
+        assert!(s1.len() >= 40);
+        assert_ne!(s1, s2);
+        assert!(constant_time_eq(&s1, &s1));
+        assert!(!constant_time_eq(&s1, &s2));
+        assert!(!constant_time_eq(&s1, ""));
     }
 }

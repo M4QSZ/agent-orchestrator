@@ -447,12 +447,34 @@ pub fn servers_to_opencode_json(servers: &[ServerSpec]) -> String {
     serde_json::to_string(&serde_json::json!({ "mcp": { "servers": map } })).unwrap_or_default()
 }
 
+fn toml_inline_key(k: &str) -> Option<String> {
+    if k.is_empty() || k.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    if k.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Some(k.to_string())
+    } else {
+        serde_json::to_string(k).ok()
+    }
+}
+
 /// Genera los argumentos `-c key=value` para registrar servidores MCP en una ejecución de Codex CLI.
 pub fn codex_overrides(servers: &[ServerSpec]) -> Vec<String> {
     let js = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
     let mut out = Vec::new();
     for s in servers {
-        let key = format!("mcp_servers.{}", s.id.replace('-', "_"));
+        let safe_id: String = s
+            .id
+            .replace('-', "_")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if safe_id.is_empty() {
+            continue;
+        }
+        let key = format!("mcp_servers.{safe_id}");
         match &s.transport {
             ServerTransport::Stdio { command, args, env } => {
                 #[cfg(windows)]
@@ -466,15 +488,13 @@ pub fn codex_overrides(servers: &[ServerSpec]) -> Vec<String> {
                     "{key}.args=[{}]",
                     args.iter().map(|a| js(a)).collect::<Vec<_>>().join(",")
                 ));
-                if !env.is_empty() {
+                let env_entries: Vec<String> = env
+                    .iter()
+                    .filter_map(|(k, v)| toml_inline_key(k).map(|tk| format!("{tk}={}", js(v))))
+                    .collect();
+                if !env_entries.is_empty() {
                     out.push("-c".to_string());
-                    out.push(format!(
-                        "{key}.env={{{}}}",
-                        env.iter()
-                            .map(|(k, v)| format!("{k}={}", js(v)))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ));
+                    out.push(format!("{key}.env={{{}}}", env_entries.join(",")));
                 }
                 if matches!(
                     s.id.as_str(),
@@ -491,16 +511,13 @@ pub fn codex_overrides(servers: &[ServerSpec]) -> Vec<String> {
                     out.push("-c".to_string());
                     out.push(format!("{key}.tool_timeout_sec=90"));
                 }
-                if !headers.is_empty() {
+                let hdr_entries: Vec<String> = headers
+                    .iter()
+                    .filter_map(|(k, v)| toml_inline_key(k).map(|tk| format!("{tk}={}", js(v))))
+                    .collect();
+                if !hdr_entries.is_empty() {
                     out.push("-c".to_string());
-                    out.push(format!(
-                        "{key}.http_headers={{{}}}",
-                        headers
-                            .iter()
-                            .map(|(k, v)| format!("{k}={}", js(v)))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ));
+                    out.push(format!("{key}.http_headers={{{}}}", hdr_entries.join(",")));
                 }
             }
         }

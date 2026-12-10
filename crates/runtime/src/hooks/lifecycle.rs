@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::glob::glob_matches;
 use super::handlers::{HookEvent, LifecycleHook, run_lifecycle_hooks};
-use super::sandbox::{SandboxPolicy, run_sandboxed_command};
+use super::sandbox::{SandboxPolicy, run_sandboxed_command, shell_quote_arg};
 use super::trust::is_workspace_trusted_for_execution;
 
 /// Configuración raíz de `.cockpit/hooks.json` (retrocompatible + ciclo de vida completo 2026).
@@ -183,7 +183,21 @@ pub fn run_on_file_edit(project_root: &Path, edited_file: &Path) -> Option<Strin
         if !glob_matches(&hook.glob, &rel) {
             continue;
         }
-        let cmd_line = hook.command.replace("{file}", &file_str);
+        let cmd_line = if hook.command.contains("{file}") {
+            let quoted_file = match shell_quote_arg(&file_str) {
+                Ok(q) => q,
+                Err(e) => {
+                    notes.push(format!("✗ `{}` ({e})", hook.command));
+                    continue;
+                }
+            };
+            hook.command
+                .replace("\"{file}\"", &quoted_file)
+                .replace("'{file}'", &quoted_file)
+                .replace("{file}", &quoted_file)
+        } else {
+            hook.command.clone()
+        };
         if cmd_line.trim().is_empty() {
             continue;
         }

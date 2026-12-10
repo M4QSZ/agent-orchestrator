@@ -37,17 +37,40 @@ fn unescape_xml(raw: &str) -> String {
         .replace("&apos;", "'")
 }
 
+const MAX_ZIP_ENTRY_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_zip_entry_bounded(
+    entry: impl Read,
+    max_entry: u64,
+    remaining_total: &mut usize,
+) -> Result<String, String> {
+    let cap = (max_entry as usize).min(*remaining_total);
+    let mut buf = Vec::new();
+    entry
+        .take((cap as u64).saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Error leyendo entrada ZIP: {e}"))?;
+    if buf.len() > cap {
+        return Err(
+            "Entrada ZIP excede el límite seguro de descompresión (protección anti-ZIP-bomb)."
+                .into(),
+        );
+    }
+    *remaining_total = remaining_total.saturating_sub(buf.len());
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Extrae texto estructurado de `word/document.xml` (`.docx`) sin dependencias XML pesadas.
 fn extract_docx_markdown(path: &Path) -> Result<String, String> {
     let file = fs::File::open(path).map_err(|e| format!("No se pudo abrir `{}`: {e}", path.display()))?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| format!("DOCX inválido `{}`: {e}", path.display()))?;
-    let mut xml = String::new();
-    archive
+    let mut remaining_total = MAX_ZIP_TOTAL_BYTES;
+    let entry = archive
         .by_name("word/document.xml")
-        .map_err(|e| format!("DOCX sin word/document.xml: {e}"))?
-        .read_to_string(&mut xml)
-        .map_err(|e| format!("Error leyendo word/document.xml: {e}"))?;
+        .map_err(|e| format!("DOCX sin word/document.xml: {e}"))?;
+    let xml = read_zip_entry_bounded(entry, MAX_ZIP_ENTRY_BYTES, &mut remaining_total)?;
 
     let mut out = Vec::new();
     for para in xml.split("</w:p>") {
@@ -117,23 +140,24 @@ fn extract_pptx_markdown(path: &Path) -> Result<String, String> {
         }
     }
     slide_names.sort_by_key(|(n, _)| *n);
+    slide_names.truncate(500);
+    let mut remaining_total = MAX_ZIP_TOTAL_BYTES;
     let mut out = Vec::new();
     for (num, name) in slide_names {
-        let mut xml = String::new();
-        if let Ok(mut f) = archive.by_name(&name)
-            && f.read_to_string(&mut xml).is_ok()
-        {
-            out.push(format!("## Slide {num}"));
-            for seg in xml.split("<a:t>") {
-                if let Some(end) = seg.find("</a:t>") {
-                    let txt = unescape_xml(seg[..end].trim());
-                    if !txt.is_empty() {
-                        out.push(txt);
-                    }
+        let Ok(entry) = archive.by_name(&name) else {
+            continue;
+        };
+        let xml = read_zip_entry_bounded(entry, MAX_ZIP_ENTRY_BYTES, &mut remaining_total)?;
+        out.push(format!("## Slide {num}"));
+        for seg in xml.split("<a:t>") {
+            if let Some(end) = seg.find("</a:t>") {
+                let txt = unescape_xml(seg[..end].trim());
+                if !txt.is_empty() {
+                    out.push(txt);
                 }
             }
-            out.push(String::new());
         }
+        out.push(String::new());
     }
     Ok(out.join("\n"))
 }
@@ -183,6 +207,13 @@ fn extract_spreadsheet_markdown(path: &Path) -> Result<String, String> {
 }
 
 fn convert_to_markdown(path: &Path) -> Result<String, String> {
+    let canon = crate::hooks::canonicalize_for_security(path);
+    if crate::hooks::is_sensitive_path(path) || crate::hooks::is_sensitive_path(&canon) {
+        return Err(format!(
+            "Lectura bloqueada por seguridad: `{}` puede contener secretos o credenciales.",
+            path.display()
+        ));
+    }
     if !path.is_file() {
         return Err(format!("Archivo no encontrado: `{}`", path.display()));
     }
@@ -212,7 +243,7 @@ fn convert_to_markdown(path: &Path) -> Result<String, String> {
         "Para leer PDF instala `uv` (Windows: `winget install astral-sh.uv`, macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`) para ejecutar `uvx markitdown`.".to_string()
     })?;
     let mut cmd = Command::new(uvx);
-    cmd.args(["markitdown", &path.to_string_lossy()]);
+    cmd.args(["markitdown", "--", &path.to_string_lossy()]);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     let out = cmd
@@ -403,5 +434,13 @@ mod tests {
         let body = read_document_range(&tmp, 1, 5).unwrap();
         assert!(body.contains("Hola & mundo"));
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn blocks_sensitive_files_in_convert_to_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_file = dir.path().join(".env");
+        fs::write(&env_file, "API_KEY=secret\n").unwrap();
+        assert!(index_document(&env_file).is_err());
     }
 }

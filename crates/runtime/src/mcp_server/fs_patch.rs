@@ -35,11 +35,148 @@ pub(super) fn apply_single_hunk_lf(
 }
 
 
+fn norm_path_slash_lower(p: &std::path::Path) -> String {
+    p.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+fn is_path_within(candidate: &std::path::Path, root: &std::path::Path) -> bool {
+    let c = norm_path_slash_lower(candidate);
+    let r = norm_path_slash_lower(root);
+    !r.is_empty() && (c == r || c.starts_with(&format!("{r}/")))
+}
+
+/// Valida que `fs_patch` nunca escriba en directorios de control/secretos del usuario ni
+/// escape del workspace activo (incluso a través de symlinks o `..`).
+pub(super) fn validate_fs_patch_path(
+    target: &std::path::Path,
+    workspace_root: Option<&std::path::Path>,
+    allow_temp_dir: bool,
+    allow_sensitive: bool,
+) -> Result<std::path::PathBuf, String> {
+    let canon = canonicalize_for_security(target);
+    let norm = norm_path_slash_lower(&canon);
+    let file_name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // 1. Bloqueo incondicional sobre `app_data_dir()` de Cockpit (jamás auto-editar aprobaciones,
+    //    confianza de workspace ni configuración global).
+    let app_dir = canonicalize_for_security(&crate::skills::app_data_dir());
+    if is_path_within(&canon, &app_dir) {
+        return Err(format!(
+            "Escritura bloqueada por seguridad: `{}` está dentro del directorio de datos interno de Cockpit (`app_data_dir`).",
+            target.display()
+        ));
+    }
+    if matches!(
+        file_name.as_str(),
+        "permanent_approvals.json"
+            | "pending_approvals.json"
+            | "trusted_workspaces.json"
+            | "app_settings.json"
+            | "ui_settings_snapshot.json"
+            | "whatsapp_config.json"
+            | "remote_key.json"
+            | "remote_devices.json"
+            | "remote_push_tokens.json"
+            | "p2p_identity.json"
+            | "license.json"
+            | "cloud_session.json"
+    ) {
+        return Err(format!(
+            "Escritura bloqueada por seguridad: `{}` es un archivo de seguridad protegido de Cockpit.",
+            target.display()
+        ));
+    }
+
+    // 2. Bloqueo incondicional sobre ~/.ssh, ~/.aws, scripts de arranque de shell y .git/hooks/*
+    if norm.contains("/.ssh/")
+        || norm.ends_with("/.ssh")
+        || norm.contains("/.aws/")
+        || norm.ends_with("/.aws")
+        || norm.contains("/.git/hooks/")
+        || norm.ends_with("/.git/hooks")
+        || norm.contains("/.config/fish/config.fish")
+        || matches!(
+            file_name.as_str(),
+            ".zshrc"
+                | ".zshenv"
+                | ".zprofile"
+                | ".zlogin"
+                | ".bashrc"
+                | ".bash_profile"
+                | ".bash_login"
+                | ".profile"
+                | ".cshrc"
+                | ".tcshrc"
+                | ".kshrc"
+        )
+    {
+        return Err(format!(
+            "Escritura bloqueada por seguridad: `{}` es una ruta crítica del sistema/shell/git-hooks.",
+            target.display()
+        ));
+    }
+
+    // 3. Bloqueo de archivos sensibles (ej. .env, claves privadas) salvo opt-in en sesión limpia.
+    if (!allow_sensitive || is_session_tainted())
+        && (crate::hooks::is_sensitive_path(target) || crate::hooks::is_sensitive_path(&canon))
+    {
+        return Err(format!(
+            "Escritura bloqueada por seguridad: `{}` apunta a una ruta sensible/credenciales.",
+            target.display()
+        ));
+    }
+
+    // 4. Confinamiento al workspace activo (permitiendo `temp_dir` en tests cuando se solicita).
+    if let Some(ws) = workspace_root {
+        let ws_canon = canonicalize_for_security(ws);
+        let in_ws = is_path_within(&canon, &ws_canon);
+        let in_tmp = allow_temp_dir && {
+            let tmp_canon = canonicalize_for_security(&std::env::temp_dir());
+            is_path_within(&canon, &tmp_canon)
+        };
+        if !in_ws && !in_tmp {
+            return Err(format!(
+                "Escritura bloqueada por seguridad: `{}` queda fuera del workspace activo `{}`.",
+                target.display(),
+                ws_canon.display()
+            ));
+        }
+    }
+
+    Ok(canon)
+}
+
 pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
     let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
         return err_text("Missing `path`".into());
     };
     let resolved = resolve_fs_path(Some(path));
+    let workspace_root = std::env::var("COCKPIT_PROJECT_ROOT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok());
+    let allow_sensitive = args
+        .get("allow_sensitive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let canon = match validate_fs_patch_path(
+        &resolved,
+        workspace_root.as_deref(),
+        cfg!(test),
+        allow_sensitive,
+    ) {
+        Ok(c) => c,
+        Err(msg) => return err_text(msg),
+    };
+    let resolved = canon;
     let own_thread = std::env::var("COCKPIT_THREAD_ID")
         .ok()
         .filter(|s| !s.trim().is_empty())

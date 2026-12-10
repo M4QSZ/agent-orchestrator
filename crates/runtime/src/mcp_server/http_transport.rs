@@ -6,17 +6,169 @@
 //! - `DELETE /mcp`: cierre limpio de sesión MCP.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::protocol::handle_request;
 use super::protocol_modern::discovery_document;
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+/// Carga el token Bearer desde `COCKPIT_MCP_HTTP_TOKEN` o genera 32 bytes aleatorios en hex.
+fn load_or_generate_http_token() -> (String, bool) {
+    if let Ok(raw) = std::env::var("COCKPIT_MCP_HTTP_TOKEN") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return (trimmed.to_string(), true);
+        }
+    }
+    let rng = SystemRandom::new();
+    let mut buf = [0u8; 32];
+    let _ = rng.fill(&mut buf);
+    let mut hex = String::with_capacity(64);
+    for b in buf {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    (hex, false)
+}
+
+fn redacted_token_hint(token: &str) -> String {
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() <= 8 {
+        "***".to_string()
+    } else {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}...{tail}")
+    }
+}
+
+fn is_loopback_host_port(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix("[::1]") {
+        return rest.is_empty()
+            || rest
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.parse::<u16>().is_ok());
+    }
+    let (host, port_opt) = match trimmed.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (trimmed, None),
+    };
+    if let Some(p) = port_opt
+        && (p.is_empty() || p.parse::<u16>().is_err())
+    {
+        return false;
+    }
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
+}
+
+fn is_loopback_origin(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let rest = if let Some(r) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("HTTP://"))
+    {
+        r
+    } else if let Some(r) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+    {
+        r
+    } else {
+        return false;
+    };
+    if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
+        return false;
+    }
+    is_loopback_host_port(rest)
+}
+
+/// Valida cabeceras anti-DNS-rebinding, anti-CSRF (`Origin`/`Sec-Fetch-Site`), `Content-Type`
+/// y autenticación `Authorization: Bearer <token>` en tiempo constante.
+pub(super) fn validate_loopback_http_request(
+    method: &Method,
+    headers: &HeaderMap,
+    expected_token: &str,
+) -> Result<(), (u16, &'static str)> {
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !is_loopback_host_port(host) {
+        return Err((403, "Forbidden: non-loopback Host header"));
+    }
+
+    if let Some(origin_val) = headers.get("origin") {
+        let Ok(origin_str) = origin_val.to_str() else {
+            return Err((403, "Forbidden: invalid Origin header"));
+        };
+        if !is_loopback_origin(origin_str) {
+            return Err((403, "Forbidden: non-loopback Origin header"));
+        }
+    }
+
+    if let Some(sfs_val) = headers.get("sec-fetch-site") {
+        let sfs = sfs_val
+            .to_str()
+            .unwrap_or("cross-site")
+            .trim()
+            .to_ascii_lowercase();
+        if sfs == "cross-site" || sfs == "same-site" {
+            return Err((403, "Forbidden: cross-site browser request rejected"));
+        }
+    }
+
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let Some(provided) = auth
+        .strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))
+        .map(str::trim)
+    else {
+        return Err((401, "Unauthorized: missing Bearer token"));
+    };
+    if expected_token.is_empty()
+        || !constant_time_eq(provided.as_bytes(), expected_token.as_bytes())
+    {
+        return Err((401, "Unauthorized: invalid Bearer token"));
+    }
+
+    if *method == Method::POST {
+        let ct = headers
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let media_type = ct.split(';').next().unwrap_or("").trim();
+        if !media_type.eq_ignore_ascii_case("application/json") {
+            return Err((415, "Unsupported Media Type: expected Content-Type: application/json"));
+        }
+    }
+
+    Ok(())
+}
 
 /// Resultado serializado de un despacho HTTP MCP para reutilizar tanto en el servidor
 /// dedicado (`--mcp-http`) como en `remote_server`.
@@ -150,18 +302,39 @@ pub async fn run_streamable_http(port: u16, allow_pc_control: bool) -> Result<()
         .await
         .map_err(|e| format!("No se pudo abrir MCP Streamable HTTP en {addr}: {e}"))?;
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
-    eprintln!("Cockpit MCP 2.0 Streamable HTTP listening on {endpoint} (discover: http://127.0.0.1:{port}/.well-known/mcp.json)");
+    let (token, from_env) = load_or_generate_http_token();
+    let token = Arc::new(token);
+    let token_src = if from_env {
+        "env:COCKPIT_MCP_HTTP_TOKEN"
+    } else {
+        "ephemeral-random (set COCKPIT_MCP_HTTP_TOKEN for deterministic clients)"
+    };
+    eprintln!(
+        "Cockpit MCP 2.0 Streamable HTTP listening on {endpoint} (discover: http://127.0.0.1:{port}/.well-known/mcp.json, auth=Bearer {} [{token_src}])",
+        redacted_token_hint(&token)
+    );
 
     loop {
         let Ok((stream, _peer)) = listener.accept().await else {
             continue;
         };
         let ep = endpoint.clone();
+        let expected_token = Arc::clone(&token);
         tokio::spawn(async move {
             let io = TokioIo::new(stream);
             let svc = service_fn(move |req: Request<Incoming>| {
                 let ep_req = ep.clone();
+                let tok_req = Arc::clone(&expected_token);
                 async move {
+                    if let Err((status, msg)) =
+                        validate_loopback_http_request(req.method(), req.headers(), &tok_req)
+                    {
+                        return Ok::<_, hyper::Error>(into_hyper_response(McpHttpReply {
+                            status,
+                            session_id: None,
+                            body: Some(json!({ "error": msg })),
+                        }));
+                    }
                     let method = req.method().as_str().to_string();
                     let path = req.uri().path().to_string();
                     let sid = req
@@ -206,5 +379,72 @@ pub async fn run_streamable_http(port: u16, allow_pc_control: bool) -> Result<()
                 .serve_connection(io, svc)
                 .await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue, ORIGIN};
+
+    fn base_headers(host: &str, token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(HOST, HeaderValue::from_str(host).unwrap());
+        h.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        h
+    }
+
+    #[test]
+    fn validates_bearer_host_origin_sec_fetch_site_and_content_type() {
+        let tok = "0123456789abcdef0123456789abcdef";
+
+        // Valid loopback hosts
+        for host in ["127.0.0.1:48621", "127.0.0.1", "localhost:48621", "localhost", "[::1]:48621", "[::1]"] {
+            let h = base_headers(host, tok);
+            assert!(validate_loopback_http_request(&Method::POST, &h, tok).is_ok(), "host={host}");
+        }
+
+        // DNS rebinding Host rejected
+        let bad_host = base_headers("evil.example:48621", tok);
+        assert_eq!(validate_loopback_http_request(&Method::POST, &bad_host, tok).unwrap_err().0, 403);
+        let spoof_host = base_headers("127.0.0.1.evil.com", tok);
+        assert_eq!(validate_loopback_http_request(&Method::POST, &spoof_host, tok).unwrap_err().0, 403);
+
+        // Non-loopback Origin rejected, loopback Origin allowed
+        let mut bad_origin = base_headers("127.0.0.1:48621", tok);
+        bad_origin.insert(ORIGIN, HeaderValue::from_static("https://attacker.test"));
+        assert_eq!(validate_loopback_http_request(&Method::POST, &bad_origin, tok).unwrap_err().0, 403);
+
+        let mut ok_origin = base_headers("127.0.0.1:48621", tok);
+        ok_origin.insert(ORIGIN, HeaderValue::from_static("http://localhost:3000"));
+        assert!(validate_loopback_http_request(&Method::POST, &ok_origin, tok).is_ok());
+
+        // Cross-site / same-site Sec-Fetch-Site rejected
+        for sfs in ["cross-site", "same-site"] {
+            let mut h = base_headers("127.0.0.1:48621", tok);
+            h.insert("sec-fetch-site", HeaderValue::from_static(sfs));
+            assert_eq!(validate_loopback_http_request(&Method::POST, &h, tok).unwrap_err().0, 403);
+        }
+
+        // Wrong or missing Bearer rejected
+        let bad_tok = base_headers("127.0.0.1:48621", "wrong");
+        assert_eq!(validate_loopback_http_request(&Method::POST, &bad_tok, tok).unwrap_err().0, 401);
+        let mut no_tok = base_headers("127.0.0.1:48621", tok);
+        no_tok.remove(AUTHORIZATION);
+        assert_eq!(validate_loopback_http_request(&Method::POST, &no_tok, tok).unwrap_err().0, 401);
+
+        // POST requires application/json
+        let mut bad_ct = base_headers("127.0.0.1:48621", tok);
+        bad_ct.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        assert_eq!(validate_loopback_http_request(&Method::POST, &bad_ct, tok).unwrap_err().0, 415);
+
+        // GET does not require Content-Type
+        let mut get_h = base_headers("127.0.0.1:48621", tok);
+        get_h.remove(CONTENT_TYPE);
+        assert!(validate_loopback_http_request(&Method::GET, &get_h, tok).is_ok());
     }
 }

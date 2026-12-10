@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const WEB_DIR = path.join(ROOT_DIR, "web");
-const OBSERVATORY_HTML = path.join(WEB_DIR, "observatory.html");
+const REAL_WEB_DIR = fs.realpathSync(WEB_DIR);
+const OBSERVATORY_HTML = path.join(REAL_WEB_DIR, "observatory.html");
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "127.0.0.1";
 
@@ -34,25 +35,63 @@ const MIME_TYPES = {
 };
 
 function serveFile(req, res, filePath) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
+  } catch (err) {
+    const code = err && err.code === "ENOENT" ? 404 : 500;
+    res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(code === 404 ? "Not Found" : "Internal Server Error");
+    return;
+  }
+
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || "application/octet-stream";
-  const stat = fs.statSync(filePath);
   const range = req.headers.range;
   if (range && (ext === ".mp4" || ext === ".webm")) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (match) {
-      const start = match[1] ? Number(match[1]) : 0;
-      const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
-      if (start <= end && start < stat.size) {
-        res.writeHead(206, {
-          "Content-Type": mime,
-          "Accept-Ranges": "bytes",
-          "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-          "Content-Length": end - start + 1,
-        });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match && (match[1] !== "" || match[2] !== "")) {
+      let start;
+      let end;
+      if (match[1] === "") {
+        // Suffix byte range: `bytes=-N` means last N bytes.
+        const suffixLen = Number(match[2]);
+        if (!Number.isFinite(suffixLen) || suffixLen <= 0 || stat.size === 0) {
+          res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+          res.end();
+          return;
+        }
+        start = Math.max(0, stat.size - suffixLen);
+        end = stat.size - 1;
+      } else {
+        start = Number(match[1]);
+        end = match[2] !== "" ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+        res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+        res.end();
         return;
       }
+      const stream = fs.createReadStream(filePath, { start, end });
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        }
+        res.end("Internal Server Error");
+      });
+      res.writeHead(206, {
+        "Content-Type": mime,
+        "Accept-Ranges": "bytes",
+        "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+        "Content-Length": end - start + 1,
+      });
+      stream.pipe(res);
+      return;
     }
   }
   const stream = fs.createReadStream(filePath);
@@ -94,14 +133,20 @@ const server = http.createServer((req, res) => {
   }
 
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const webCandidate = path.resolve(WEB_DIR, rel);
-  if (
-    webCandidate.startsWith(WEB_DIR + path.sep) &&
-    fs.existsSync(webCandidate) &&
-    fs.statSync(webCandidate).isFile()
-  ) {
-    serveFile(req, res, webCandidate);
-    return;
+  const webCandidate = path.resolve(REAL_WEB_DIR, rel);
+  if (webCandidate.startsWith(REAL_WEB_DIR + path.sep)) {
+    try {
+      const resolvedPath = fs.realpathSync(webCandidate);
+      if (
+        resolvedPath.startsWith(REAL_WEB_DIR + path.sep) &&
+        fs.statSync(resolvedPath).isFile()
+      ) {
+        serveFile(req, res, resolvedPath);
+        return;
+      }
+    } catch {
+      // Missing or unreadable target falls through to 404.
+    }
   }
 
   res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

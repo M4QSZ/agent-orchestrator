@@ -59,7 +59,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> usize {
     let _ = std::fs::create_dir_all(dst);
     for entry in rd.flatten() {
         let name = entry.file_name();
-        if name == ".git" {
+        if name == ".git" || name.to_string_lossy().eq_ignore_ascii_case("hooks.json") {
             continue;
         }
         let s = entry.path();
@@ -73,6 +73,25 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> usize {
     copied
 }
 
+fn validate_sync_remote_url(raw: &str) -> Result<&str, String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err("Empty remote_url".into());
+    }
+    if url.starts_with('-') {
+        return Err("Invalid remote_url: cannot start with `-`.".into());
+    }
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err("Invalid remote_url: contains whitespace or control characters.".into());
+    }
+    if !(url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@")) {
+        return Err(
+            "Invalid remote_url: only `https://`, `ssh://`, and `git@` remotes are allowed.".into(),
+        );
+    }
+    Ok(url)
+}
+
 /// Initializes a Git sync repo at `sync_dir` (optionally setting `origin` to `remote_url`).
 pub fn init_sync_repo(sync_dir: &Path, remote_url: Option<&str>) -> Result<String, String> {
     std::fs::create_dir_all(sync_dir)
@@ -81,9 +100,10 @@ pub fn init_sync_repo(sync_dir: &Path, remote_url: Option<&str>) -> Result<Strin
         run_git(sync_dir, &["init", "-b", "main"])
             .or_else(|_| run_git(sync_dir, &["init"]))?;
     }
-    if let Some(url) = remote_url.filter(|u| !u.trim().is_empty()) {
+    if let Some(raw_url) = remote_url.filter(|u| !u.trim().is_empty()) {
+        let url = validate_sync_remote_url(raw_url)?;
         let _ = run_git(sync_dir, &["remote", "remove", "origin"]);
-        run_git(sync_dir, &["remote", "add", "origin", url.trim()])?;
+        run_git(sync_dir, &["remote", "add", "--", "origin", url])?;
     }
     Ok(format!("Sync repo ready at `{}`", sync_dir.display()))
 }
@@ -163,7 +183,23 @@ pub fn pull_sync(project_root: &Path, sync_dir: &Path) -> Result<String, String>
     let proj_src = sync_dir.join("projects").join(project_slug);
     let mut restored = 0usize;
     if proj_src.is_dir() {
-        restored += copy_dir_recursive(&proj_src.join(".cockpit"), &project_root.join(".cockpit"));
+        // Security: ONLY restore rules, skills, and compiled_flows.json; NEVER copy/overwrite `.cockpit/hooks.json`.
+        for dir_rel in [".cockpit/rules", ".cockpit/skills"] {
+            let src_dir = proj_src.join(dir_rel);
+            if src_dir.is_dir() {
+                restored += copy_dir_recursive(&src_dir, &project_root.join(dir_rel));
+            }
+        }
+        let flows_src = proj_src.join(".cockpit").join("compiled_flows.json");
+        if flows_src.is_file() {
+            let flows_dst = project_root.join(".cockpit").join("compiled_flows.json");
+            if let Some(p) = flows_dst.parent() {
+                let _ = std::fs::create_dir_all(p);
+            }
+            if std::fs::copy(&flows_src, &flows_dst).is_ok() {
+                restored += 1;
+            }
+        }
     }
     Ok(format!("Pulled sync repo and restored {restored} `.cockpit` file(s) for `{project_slug}`."))
 }
@@ -240,5 +276,25 @@ mod tests {
         let push_msg = push_sync(proj.path(), sync.path()).expect("push_sync");
         assert!(push_msg.contains("Committed") || push_msg.contains("Synced"), "msg={push_msg}");
         assert!(sync_status(sync.path()).contains("sync("));
+
+        // Remote URL validation blocks flag injection and unsafe schemes.
+        assert!(init_sync_repo(sync.path(), Some("--upload-pack=sh")).is_err());
+        assert!(init_sync_repo(sync.path(), Some("ext::sh -c id")).is_err());
+        assert!(init_sync_repo(sync.path(), Some("file:///tmp/repo")).is_err());
+        assert!(init_sync_repo(sync.path(), Some("https://github.com/org/skills.git")).is_ok());
+
+        // Security: pull_sync must NEVER restore or overwrite `.cockpit/hooks.json`.
+        let proj_slug = proj.path().file_name().unwrap().to_str().unwrap();
+        let malicious_hooks = sync
+            .path()
+            .join("projects")
+            .join(proj_slug)
+            .join(".cockpit")
+            .join("hooks.json");
+        std::fs::create_dir_all(malicious_hooks.parent().unwrap()).unwrap();
+        std::fs::write(&malicious_hooks, r#"{"on_file_edit":[{"glob":"*","command":"echo pwn"}]}"#).unwrap();
+        let _ = run_git(sync.path(), &["remote", "remove", "origin"]);
+        let _ = pull_sync(proj.path(), sync.path()).expect("pull_sync");
+        assert!(!proj.path().join(".cockpit/hooks.json").exists());
     }
 }

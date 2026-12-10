@@ -116,25 +116,54 @@ pub(super) async fn start_embedded_wg_tunnel(
         },
     );
 
+    let cleanup_engine = |engine: EngineHandle,
+                          engine_thread: std::thread::JoinHandle<()>,
+                          http_task: Option<JoinHandle<()>>| async move {
+        if let Some(task) = http_task {
+            task.abort();
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            engine.stop();
+            let _ = engine_thread.join();
+        })
+        .await;
+    };
+
     let ctx = ProxyCtx::new(engine.clone());
 
-    let http_addr: SocketAddr = ISOLATED_HTTP_BIND
-        .parse()
-        .map_err(|e| format!("Invalid HTTP bind address: {e}"))?;
-    let http_listener = tokio::net::TcpListener::bind(http_addr)
-        .await
-        .map_err(|e| format!("Cannot bind local HTTP proxy {http_addr}: {e}"))?;
+    let http_addr: SocketAddr = match ISOLATED_HTTP_BIND.parse() {
+        Ok(addr) => addr,
+        Err(e) => {
+            cleanup_engine(engine, engine_thread, None).await;
+            return Err(format!("Invalid HTTP bind address: {e}"));
+        }
+    };
+    let http_listener = match tokio::net::TcpListener::bind(http_addr).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            cleanup_engine(engine, engine_thread, None).await;
+            return Err(format!("Cannot bind local HTTP proxy {http_addr}: {e}"));
+        }
+    };
     let http_ctx = ctx.clone();
     let http_task = tokio::spawn(async move {
         let _ = run_http_listener(http_listener, http_ctx).await;
     });
 
-    let socks_addr: SocketAddr = ISOLATED_SOCKS_BIND
-        .parse()
-        .map_err(|e| format!("Invalid SOCKS5 bind address: {e}"))?;
-    let socks_listener = tokio::net::TcpListener::bind(socks_addr)
-        .await
-        .map_err(|e| format!("Cannot bind local SOCKS5 proxy {socks_addr}: {e}"))?;
+    let socks_addr: SocketAddr = match ISOLATED_SOCKS_BIND.parse() {
+        Ok(addr) => addr,
+        Err(e) => {
+            cleanup_engine(engine, engine_thread, Some(http_task)).await;
+            return Err(format!("Invalid SOCKS5 bind address: {e}"));
+        }
+    };
+    let socks_listener = match tokio::net::TcpListener::bind(socks_addr).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            cleanup_engine(engine, engine_thread, Some(http_task)).await;
+            return Err(format!("Cannot bind local SOCKS5 proxy {socks_addr}: {e}"));
+        }
+    };
     let socks_task = tokio::spawn(async move {
         let _ = run_socks5_listener(socks_listener, ctx).await;
     });

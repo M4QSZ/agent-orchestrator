@@ -311,6 +311,51 @@ function el(tag, className, text) {
   return node;
 }
 
+const ALLOWED_CHECKOUT_EXACT_HOSTS = new Set([
+  "checkout.stripe.com",
+  "billing.stripe.com",
+  "paypal.com",
+  "www.paypal.com",
+  "sandbox.paypal.com",
+  "www.sandbox.paypal.com",
+  "nowpayments.io",
+]);
+
+const ALLOWED_CHECKOUT_SUFFIX_DOMAINS = [
+  "lemonsqueezy.com",
+  "paddle.com",
+  "polar.sh",
+  "paypal.com",
+  "nowpayments.io",
+];
+
+export function isSafeCheckoutUrl(rawUrl, currentOrigin = typeof window !== "undefined" ? window.location.origin : "") {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!host) return false;
+    if (currentOrigin) {
+      try {
+        const cur = new URL(currentOrigin);
+        if (cur.protocol === "https:" && parsed.origin === cur.origin) {
+          return true;
+        }
+      } catch {}
+    }
+    if (ALLOWED_CHECKOUT_EXACT_HOSTS.has(host)) {
+      return true;
+    }
+    return ALLOWED_CHECKOUT_SUFFIX_DOMAINS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function validatePricingRequest({ email, rail, reference }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
@@ -725,17 +770,22 @@ function mountPricingSection() {
             feedback.textContent = data.error || `Server error (${res.status}).`;
             return;
           }
+          if (!isSafeCheckoutUrl(data.checkout_url)) {
+            feedback.className = "checkout-feedback err";
+            feedback.textContent = "Blocked untrusted checkout redirect URL.";
+            return;
+          }
           if (data.claim_token) {
             try {
               sessionStorage.setItem("cockpit_checkout_claim", data.claim_token);
-              localStorage.setItem("cockpit_checkout_claim", data.claim_token);
+              localStorage.removeItem("cockpit_checkout_claim");
             } catch {}
           }
           feedback.replaceChildren();
           feedback.className = "checkout-feedback ok";
           const link = el("a", "claim-checkout-link", t.openCheckoutLink(railSpec.label));
           link.href = data.checkout_url;
-          link.rel = "noopener";
+          link.rel = "noopener noreferrer";
           feedback.append(el("span", "", `${t.redirecting(railSpec.label)} `), link);
           window.location.assign(data.checkout_url);
           return;
@@ -780,17 +830,22 @@ function mountPricingSection() {
 
   // Check post-checkout return query (`?checkout=success&claim=...` or `?checkout=cancel`).
   try {
+    localStorage.removeItem("cockpit_checkout_claim");
     const params = new URLSearchParams(window.location.search);
+    const urlClaim = params.get("claim");
+    if (urlClaim) {
+      sessionStorage.setItem("cockpit_checkout_claim", urlClaim);
+      params.delete("claim");
+      const cleanQuery = params.toString();
+      const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ""}${window.location.hash || ""}`;
+      history.replaceState(history.state, "", cleanUrl);
+    }
     const status = params.get("checkout");
     if (status === "cancel") {
       feedback.className = "checkout-feedback err";
       feedback.textContent = ui().checkoutCancelled;
     } else if (status === "success") {
-      const claim =
-        params.get("claim") ||
-        sessionStorage.getItem("cockpit_checkout_claim") ||
-        localStorage.getItem("cockpit_checkout_claim") ||
-        "";
+      const claim = urlClaim || sessionStorage.getItem("cockpit_checkout_claim") || "";
       if (claim) {
         pollCheckoutClaim(claim, 0);
       }

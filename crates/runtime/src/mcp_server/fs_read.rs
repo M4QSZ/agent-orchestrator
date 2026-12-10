@@ -15,11 +15,13 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
         None
     };
     let path = resolved_spill.as_deref().unwrap_or(raw_path);
+    let path_ref = std::path::Path::new(path);
+    let canon_path = canonicalize_for_security(path_ref);
     let allow_sensitive = args.get("allow_sensitive").and_then(|v| v.as_bool()).unwrap_or(false)
         && !is_session_tainted();
     if resolved_spill.is_none()
         && !allow_sensitive
-        && crate::hooks::is_sensitive_path(std::path::Path::new(path))
+        && (crate::hooks::is_sensitive_path(path_ref) || crate::hooks::is_sensitive_path(&canon_path))
     {
         return err_text(if is_session_tainted() {
             format!(
@@ -59,17 +61,24 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
     }
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
-    let start = args.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as usize;
-    let end = args
-        .get("end_line")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(start + 120)
-        .min(start + 250)
-        .min(total);
+    let raw_start = args.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
+    let start = usize::try_from(raw_start).unwrap_or(usize::MAX);
     if start > total && total > 0 {
         return err_text(format!("start_line {start} > total lines {total}"));
     }
+    let raw_end = args.get("end_line").and_then(|v| v.as_u64());
+    if let Some(re) = raw_end {
+        let req_end = usize::try_from(re).unwrap_or(usize::MAX);
+        if req_end < start {
+            return err_text(format!("end_line {req_end} < start_line {start}"));
+        }
+    }
+    let end = raw_end
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+        .unwrap_or_else(|| start.saturating_add(120))
+        .min(start.saturating_add(250))
+        .max(start)
+        .min(total);
 
     let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     let compact = args.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -214,12 +223,22 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
     let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
         return err_text("Missing `path`".into());
     };
-    let allow_sensitive = args.get("allow_sensitive").and_then(|v| v.as_bool()).unwrap_or(false);
+    let allow_sensitive = args.get("allow_sensitive").and_then(|v| v.as_bool()).unwrap_or(false)
+        && !is_session_tainted();
     let path_ref = std::path::Path::new(path);
-    if !allow_sensitive && crate::hooks::is_sensitive_path(path_ref) {
-        return err_text(format!(
-            "Lectura bloqueada por seguridad: `{path}` puede contener secretos/credenciales."
-        ));
+    let canon_path = canonicalize_for_security(path_ref);
+    if !allow_sensitive
+        && (crate::hooks::is_sensitive_path(path_ref) || crate::hooks::is_sensitive_path(&canon_path))
+    {
+        return err_text(if is_session_tainted() {
+            format!(
+                "IFC Taint Guard: lectura de `{path}` bloqueada (sesión contaminada por datos externos no confiables)."
+            )
+        } else {
+            format!(
+                "Lectura bloqueada por seguridad: `{path}` puede contener secretos/credenciales."
+            )
+        });
     }
     let include_docstrings = args
         .get("include_docstrings")

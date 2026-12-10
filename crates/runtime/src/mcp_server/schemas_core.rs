@@ -32,6 +32,8 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
                     | "cockpit_canva_studio"
                     | "cockpit_whatsapp"
                     | "cockpit_preset"
+                    | "cockpit_evolve"
+                    | "cockpit_rts"
             )
         });
     }

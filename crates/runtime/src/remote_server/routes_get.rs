@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 use crate::skills::app_data_dir;
 
 use super::security::{
-    device, etag_matches, is_allowed_browser_origin, percent_decode_simple, reply,
+    ct_eq, device, etag_matches, is_allowed_browser_origin, is_allowed_local_host, local_mcp_token,
+    percent_decode_simple, rate_limit_key, reply, sanitize_client_hash,
 };
-use super::types::{DESKTOP_CLIENT, DeviceRequest, DeviceResponse, Remote};
+use super::types::{DESKTOP_CLIENT, DeviceRequest, DeviceResponse, PORT, Remote};
 
 pub(super) const WEB_CLIENT_HTML: &str = include_str!("../web_client.html");
 
@@ -29,38 +30,88 @@ impl Remote {
         let host = request.headers().get(hyper::header::HOST).and_then(|h| h.to_str().ok());
         let origin = request.headers().get(hyper::header::ORIGIN).and_then(|h| h.to_str().ok());
         let sfs = request.headers().get("sec-fetch-site").and_then(|h| h.to_str().ok());
+        let is_tunneled = request.headers().get("x-cockpit-tunneled").is_some();
+        let client_hash = if is_tunneled {
+            sanitize_client_hash(
+                request
+                    .headers()
+                    .get("x-cockpit-client-hash")
+                    .and_then(|h| h.to_str().ok()),
+            )
+        } else {
+            None
+        };
+        let rate_key = rate_limit_key(peer_ip, is_tunneled, client_hash.as_deref());
         if !is_allowed_browser_origin(&method, &path, host, origin, sfs) {
             return reply(
                 StatusCode::FORBIDDEN,
                 json!({"error":"cross-origin request blocked"}),
             );
         }
+        let token = request
+            .headers()
+            .get(hyper::header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(str::to_string);
+        let safe_host = host
+            .map(str::trim)
+            .filter(|h| is_allowed_local_host(h))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("127.0.0.1:{PORT}"));
         if method == Method::GET && path == "/.well-known/mcp.json" {
-            let host_hdr = host.unwrap_or("127.0.0.1:48621");
-            let ep = format!("http://{host_hdr}/mcp");
+            if is_tunneled {
+                return reply(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "MCP discovery is not accessible through relay tunnel" }),
+                );
+            }
+            let trusted_device = device(&self.lock_state(), token.as_deref()).is_some_and(|d| d.trusted);
+            let direct_loopback = peer_ip.is_loopback() && !is_tunneled;
+            if !trusted_device && !direct_loopback {
+                return reply(
+                    StatusCode::UNAUTHORIZED,
+                    json!({ "error": "MCP discovery requires non-tunneled loopback or trusted device" }),
+                );
+            }
+            let ep = format!("http://{safe_host}/mcp");
             let rep = crate::mcp_server::dispatch_mcp_http("GET", &path, None, &[], &ep, false);
             return crate::mcp_server::into_hyper_response(rep);
         }
         if (method == Method::POST || method == Method::DELETE) && path == "/mcp" {
-            let ep = format!("http://{}/mcp", host.unwrap_or("127.0.0.1:48621"));
+            if is_tunneled {
+                return reply(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "MCP HTTP is not accessible through relay tunnel" }),
+                );
+            }
+            let ep = format!("http://{safe_host}/mcp");
             let sid = request
                 .headers()
                 .get("mcp-session-id")
                 .and_then(|h| h.to_str().ok())
                 .map(str::to_string);
-            let bearer = request
-                .headers()
-                .get(hyper::header::AUTHORIZATION)
-                .and_then(|h| h.to_str().ok())
-                .and_then(|h| h.strip_prefix("Bearer "))
-                .map(str::to_string);
-            let allowed = peer_ip.is_loopback()
-                || device(&self.lock_state(), bearer.as_deref()).is_some();
-            if !allowed {
-                return reply(
-                    StatusCode::UNAUTHORIZED,
-                    json!({ "error": "MCP HTTP requires loopback or paired Bearer token" }),
-                );
+            let local_secret_ok = peer_ip.is_loopback()
+                && token
+                    .as_deref()
+                    .is_some_and(|t| ct_eq(t, local_mcp_token()));
+            if !local_secret_ok {
+                let caller = device(&self.lock_state(), token.as_deref()).cloned();
+                match caller {
+                    Some(d) if d.trusted => {}
+                    Some(_) => {
+                        return reply(
+                            StatusCode::FORBIDDEN,
+                            json!({ "error": "MCP HTTP requires a trusted paired device" }),
+                        );
+                    }
+                    None => {
+                        return reply(
+                            StatusCode::UNAUTHORIZED,
+                            json!({ "error": "MCP HTTP requires trusted Bearer token or local MCP secret" }),
+                        );
+                    }
+                }
             }
             let body_bytes = if method == Method::POST {
                 match Limited::new(request.into_body(), 2 * 1024 * 1024).collect().await {
@@ -108,14 +159,8 @@ impl Remote {
             let Ok(collected) = Limited::new(request.into_body(), 4_200_000).collect().await else {
                 return reply(StatusCode::PAYLOAD_TOO_LARGE, Value::Null);
             };
-            return self.handle_mesh_envelope(&collected.to_bytes(), peer_ip).await;
+            return self.handle_mesh_envelope(&collected.to_bytes(), rate_key).await;
         }
-        let token = request
-            .headers()
-            .get(hyper::header::AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .map(str::to_string);
         let client_etag = request
             .headers()
             .get(hyper::header::IF_NONE_MATCH)
@@ -140,7 +185,7 @@ impl Remote {
             token.as_deref(),
             body_value,
             client_etag.as_deref(),
-            peer_ip,
+            rate_key,
         )
         .await
     }
@@ -228,7 +273,10 @@ impl Remote {
             let Ok(canon) = std::fs::canonicalize(&pb) else {
                 return Some(reply(StatusCode::NOT_FOUND, json!({"error":"archivo no encontrado"})));
             };
-            let mut allowed_roots = vec![app_data_dir(), std::env::temp_dir()];
+            let mut allowed_roots = vec![
+                app_data_dir().join("attachments"),
+                app_data_dir().join("previews"),
+            ];
             if let Ok(snap_val) = serde_json::from_slice::<Value>(&snapshot_bytes) {
                 for key in ["projects", "threads"] {
                     if let Some(arr) = snap_val.get(key).and_then(Value::as_array) {
@@ -237,6 +285,8 @@ impl Remote {
                                 .get("path")
                                 .or_else(|| item.get("project_path"))
                                 .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
                             {
                                 allowed_roots.push(std::path::PathBuf::from(pp));
                             }
@@ -248,21 +298,7 @@ impl Remote {
                 .into_iter()
                 .filter_map(|root| std::fs::canonicalize(root).ok())
                 .any(|root| canon.starts_with(&root));
-            let referenced_in_chat = !clean_path.is_empty()
-                && std::str::from_utf8(&snapshot_bytes).is_ok_and(|snap| {
-                    let normalized = clean_path.replace('\\', "/");
-                    let json_escaped = clean_path.replace('\\', "\\\\");
-                    let canon_str = canon.to_string_lossy();
-                    let canon_norm = canon_str.replace('\\', "/");
-                    let canon_esc = canon_str.replace('\\', "\\\\");
-                    snap.contains(clean_path.as_str())
-                        || snap.contains(&normalized)
-                        || snap.contains(&json_escaped)
-                        || snap.contains(canon_str.as_ref())
-                        || snap.contains(&canon_norm)
-                        || snap.contains(&canon_esc)
-                });
-            if !in_allowed_root && !referenced_in_chat {
+            if !in_allowed_root {
                 return Some(reply(
                     StatusCode::FORBIDDEN,
                     json!({"error":"adjunto fuera de los directorios autorizados"}),
@@ -283,21 +319,33 @@ impl Remote {
                 .header("cache-control", "private, max-age=300")
                 .header("x-content-type-options", "nosniff");
             if download_mode {
-                let fname = canon
+                let raw_fname = canon
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("imagen.png")
-                    .replace('"', "");
+                    .unwrap_or("imagen.png");
+                let cleaned: String = raw_fname
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
+                    .take(128)
+                    .collect();
+                let trimmed = cleaned.trim();
+                let fname = if trimmed.is_empty() || trimmed.starts_with('.') {
+                    "imagen.png"
+                } else {
+                    trimmed
+                };
                 builder = builder.header(
                     "content-disposition",
                     format!("attachment; filename=\"{fname}\""),
                 );
             }
-            return Some(
-                builder
-                    .body(Full::new(Bytes::from(bytes)))
-                    .expect("static headers"),
-            );
+            return Some(match builder.body(Full::new(Bytes::from(bytes))) {
+                Ok(resp) => resp,
+                Err(_) => reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error construyendo respuesta de adjunto"}),
+                ),
+            });
         }
         if path == "/v1/diff" {
             let snapshot_bytes = {

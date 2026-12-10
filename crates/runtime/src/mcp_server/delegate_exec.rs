@@ -35,7 +35,7 @@ pub(super) fn execute_delegate_run(mut p: DelegateRunParams) -> DelegateRunOutco
                             && !draft_res.output.starts_with("Error:")
                             && !draft_res.output.contains("[Error:"))))
                     || (draft_clean && !draft_res.modified_files.is_empty());
-                let verify_err = if draft_ok {
+                let verify_err = if draft_ok && !p.read_only {
                     p.verify_cmd
                         .as_deref()
                         .and_then(|cmd| run_verify_cmd_quiet(&p.spec.working_dir, cmd).err())

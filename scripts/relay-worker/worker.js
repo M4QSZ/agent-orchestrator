@@ -19,13 +19,14 @@ import {
 
 const MAX_BODY_BYTES = 4_500_000;
 const PAIR_WINDOW_MS = 15 * 60 * 1000;
-const PAIR_MAX_FAILS = 6;
+const PAIR_MAX_FAILS = 4;
 const LICENSE_RECHECK_SECS = 6 * 3600;
 const NEGATIVE_CACHE_SECS = 10 * 60;
 const ALLOWED_FORWARD_PATHS = new Set([
   "/",
   "/v1/mesh",
   "/v1/pair",
+  "/v1/logout",
   "/v1/state",
   "/v1/hello",
   "/v1/prompt",
@@ -125,6 +126,126 @@ async function verifyMetaSignature(rawBytes, sigHeader, appSecret) {
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, rawBytes));
   const expectedHex = Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
   return constTimeEq(expectedHex, providedHex);
+}
+
+async function readBodyLimited(request, maxBytes) {
+  const clHeader = request.headers.get("content-length");
+  if (clHeader !== null) {
+    const cl = Number(clHeader);
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      return { ok: false, status: 413, error: "payload demasiado grande" };
+    }
+  }
+  if (!request.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {}
+        return { ok: false, status: 413, error: "payload demasiado grande" };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return { ok: true, bytes: out };
+}
+
+async function readJsonLimited(request, maxBytes) {
+  const res = await readBodyLimited(request, maxBytes);
+  if (!res.ok) return res;
+  try {
+    const text = new TextDecoder().decode(res.bytes);
+    return { ok: true, value: JSON.parse(text), byteLength: res.bytes.byteLength };
+  } catch {
+    return { ok: false, status: 400, error: "invalid json" };
+  }
+}
+
+async function hashClientIp(clientIp, salt) {
+  const enc = new TextEncoder();
+  const data = enc.encode(`cockpit-client-ip-v1:${salt}:${clientIp}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function buildSafeTunnelHeaders(rawHeaders, cleanSubPath, isBlindMesh) {
+  const outHeaders = new Headers();
+  const lowerMap = new Map();
+  if (rawHeaders && typeof rawHeaders === "object") {
+    for (const [k, v] of Object.entries(rawHeaders)) {
+      if (typeof v === "string") {
+        lowerMap.set(k.toLowerCase(), v);
+      }
+    }
+  }
+  const rawCt = (lowerMap.get("content-type") || "").trim();
+  if (cleanSubPath === "/") {
+    outHeaders.set("content-type", "text/html; charset=utf-8");
+    outHeaders.set(
+      "content-security-policy",
+      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    );
+  } else {
+    const lowCt = rawCt.toLowerCase();
+    const isDangerousHtmlOrSvg =
+      lowCt.includes("text/html") ||
+      lowCt.includes("application/xhtml") ||
+      lowCt.includes("image/svg+xml");
+    if (!rawCt || isDangerousHtmlOrSvg) {
+      outHeaders.set(
+        "content-type",
+        cleanSubPath === "/v1/attachment"
+          ? "application/octet-stream"
+          : "text/plain; charset=utf-8",
+      );
+    } else if (!/[\r\n]/.test(rawCt)) {
+      outHeaders.set("content-type", rawCt);
+    } else {
+      outHeaders.set("content-type", "application/json; charset=utf-8");
+    }
+    outHeaders.set("content-security-policy", "default-src 'none'; sandbox");
+  }
+  const etag = lowerMap.get("etag");
+  if (etag && etag.length <= 128 && !/[\r\n]/.test(etag)) {
+    outHeaders.set("etag", etag);
+  }
+  const retryAfter = lowerMap.get("retry-after");
+  if (retryAfter && /^[0-9]{1,8}$/.test(retryAfter.trim())) {
+    outHeaders.set("retry-after", retryAfter.trim());
+  }
+  if (cleanSubPath === "/v1/attachment") {
+    const disp = lowerMap.get("content-disposition");
+    if (disp && disp.length <= 200 && !/[\r\n]/.test(disp)) {
+      outHeaders.set("content-disposition", disp);
+    }
+  }
+  outHeaders.set("cache-control", "no-store");
+  outHeaders.set("x-content-type-options", "nosniff");
+  outHeaders.set("x-frame-options", "DENY");
+  outHeaders.set("referrer-policy", "no-referrer");
+  outHeaders.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  if (isBlindMesh) outHeaders.set("x-cockpit-mesh", "e2ee-v1");
+  return outHeaders;
 }
 
 function extractNodeId(pathname) {
@@ -239,6 +360,36 @@ export class RelayRoom {
       return true;
     }
     return constTimeEq(stored, provided);
+  }
+
+  /**
+   * Authenticates desktop PC requests without allowing unauthenticated room squatting:
+   * - Validates secret syntax + optional global RELAY_SECRET + already-pinned node_secret first.
+   * - Runs verifyManagedDesktopAccess() BEFORE verifyOrPinSecret() ever pins a new node_secret!
+   */
+  async authenticateDesktop(request, nodeId) {
+    const provided = (request.headers.get("x-cockpit-secret") || "").trim();
+    if (provided.length < 32 || provided.length > 256) {
+      return { ok: false, status: 403, error: "invalid tunnel secret" };
+    }
+    if (this.env && this.env.RELAY_SECRET) {
+      const globalSecret = String(this.env.RELAY_SECRET);
+      if (!constTimeEq(globalSecret, provided)) {
+        return { ok: false, status: 403, error: "invalid tunnel secret" };
+      }
+    }
+    const existingSecret = await this.state.storage.get("node_secret");
+    if (existingSecret && !constTimeEq(existingSecret, provided)) {
+      return { ok: false, status: 403, error: "invalid tunnel secret" };
+    }
+    const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+    if (!lic.ok) {
+      return lic;
+    }
+    if (!(await this.verifyOrPinSecret(request))) {
+      return { ok: false, status: 403, error: "invalid tunnel secret" };
+    }
+    return lic;
   }
 
   async getCachedLicense() {
@@ -476,10 +627,7 @@ export class RelayRoom {
 
     // 0. Authenticated Relay status & daily quota inspection: GET /relay-status/<node_id>
     if (url.pathname.startsWith("/relay-status/") && request.method === "GET") {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       const day = utcDayKey();
       const storedQ = this.quotaCache || (await this.state.storage.get("quota_daily")) || freshDailyCounters(day);
@@ -496,10 +644,7 @@ export class RelayRoom {
 
     // 1a. Desktop PC outbound WebSocket tunnel (Hibernation API -> $0 idle cost): wss://<worker>/tunnel/<node_id>
     if (url.pathname.startsWith("/tunnel/")) {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
         return new Response("Expected WebSocket", { status: 426 });
@@ -517,10 +662,7 @@ export class RelayRoom {
 
     // 1b. Desktop PC outbound HTTP Long-Poll fallback tunnel: GET /tunnel-poll/<node_id>
     if (url.pathname.startsWith("/tunnel-poll/")) {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       const q = await this.consumeRoomQuota(lic.limits, "long_poll", 0);
       if (!q.ok) return jsonReply(q, q.status || 429);
@@ -568,101 +710,85 @@ export class RelayRoom {
 
     // 1c. Desktop PC posts tunnel response: POST /tunnel-reply/<node_id>
     if (url.pathname.startsWith("/tunnel-reply/")) {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       this.lastSeen = Date.now();
-      try {
-        const msg = await request.json();
-        const resolver = this.pending.get(msg.req_id);
-        if (resolver) {
-          this.pending.delete(msg.req_id);
-          resolver(msg);
-        }
-        return jsonReply({ ok: true });
-      } catch {
-        return jsonReply({ error: "bad reply json" }, 400);
+      const parsed = await readJsonLimited(request, MAX_BODY_BYTES * 2);
+      if (!parsed.ok) {
+        return jsonReply({ error: parsed.error || "bad reply json" }, parsed.status || 400);
       }
+      const msg = parsed.value;
+      const resolver = this.pending.get(msg.req_id);
+      if (resolver) {
+        this.pending.delete(msg.req_id);
+        resolver(msg);
+      }
+      return jsonReply({ ok: true });
     }
 
     // 1d. Register mobile push target (Android/iOS webhook/token) for background alerts
     if (url.pathname.startsWith("/push-register/")) {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
-      try {
-        const reg = await request.json();
-        const existing = (await this.state.storage.get("push_targets")) || [];
-        const filtered = existing.filter((x) => x.device_id !== reg.device_id);
-        const rawHook = String(reg.webhook_url || "").trim().slice(0, 512);
-        const safeHook = rawHook && isPublicHttpsWebhook(rawHook) ? rawHook : "";
-        filtered.push({
-          device_id: String(reg.device_id || "").slice(0, 80),
-          platform: String(reg.platform || "mobile").slice(0, 24),
-          push_token: String(reg.push_token || "").slice(0, 512),
-          webhook_url: safeHook,
-          updated_at: Date.now(),
-        });
-        await this.state.storage.put("push_targets", filtered.slice(-12));
-        return jsonReply({ ok: true, count: filtered.length });
-      } catch {
-        return jsonReply({ error: "bad push registration json" }, 400);
+      const parsed = await readJsonLimited(request, 16_384);
+      if (!parsed.ok) {
+        return jsonReply({ error: parsed.error || "bad push registration json" }, parsed.status || 400);
       }
+      const reg = parsed.value || {};
+      const existing = (await this.state.storage.get("push_targets")) || [];
+      const filtered = existing.filter((x) => x.device_id !== reg.device_id);
+      const rawHook = String(reg.webhook_url || "").trim().slice(0, 512);
+      const safeHook = rawHook && isPublicHttpsWebhook(rawHook) ? rawHook : "";
+      filtered.push({
+        device_id: String(reg.device_id || "").slice(0, 80),
+        platform: String(reg.platform || "mobile").slice(0, 24),
+        push_token: String(reg.push_token || "").slice(0, 512),
+        webhook_url: safeHook,
+        updated_at: Date.now(),
+      });
+      await this.state.storage.put("push_targets", filtered.slice(-12));
+      return jsonReply({ ok: true, count: filtered.length });
     }
 
     // 1e. Desktop triggers mobile push notification (approval needed / long run finished)
     if (url.pathname.startsWith("/push-notify/")) {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       const q = await this.consumeRoomQuota(lic.limits, "push", 0, true);
       if (!q.ok) return jsonReply(q, q.status || 429);
-      try {
-        const evt = await request.json();
-        const targets = (await this.state.storage.get("push_targets")) || [];
-        let delivered = 0;
-        for (const t of targets) {
-          if (t.webhook_url && isPublicHttpsWebhook(t.webhook_url)) {
-            try {
-              await fetch(t.webhook_url, {
-                method: "POST",
-                redirect: "manual",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                  title: evt.title || "Cockpit",
-                  body: evt.body || "",
-                  kind: evt.kind || "info",
-                  platform: t.platform,
-                }),
-              });
-              delivered += 1;
-            } catch {}
-          }
-        }
-        return jsonReply({ ok: true, delivered, targets: targets.length });
-      } catch {
-        return jsonReply({ error: "bad push notify json" }, 400);
+      const parsed = await readJsonLimited(request, 32_768);
+      if (!parsed.ok) {
+        return jsonReply({ error: parsed.error || "bad push notify json" }, parsed.status || 400);
       }
+      const evt = parsed.value || {};
+      const targets = (await this.state.storage.get("push_targets")) || [];
+      let delivered = 0;
+      for (const t of targets) {
+        if (t.webhook_url && isPublicHttpsWebhook(t.webhook_url)) {
+          try {
+            await fetch(t.webhook_url, {
+              method: "POST",
+              redirect: "manual",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                title: evt.title || "Cockpit",
+                body: evt.body || "",
+                kind: evt.kind || "info",
+                platform: t.platform,
+              }),
+            });
+            delivered += 1;
+          } catch {}
+        }
+      }
+      return jsonReply({ ok: true, delivered, targets: targets.length });
     }
 
     // 1f. Ephemeral 5-min TTL file staging for Canva MCP `import-design-from-url` (1-click upload)
     if (url.pathname.startsWith("/ephemeral-put/") && request.method === "POST") {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       this.purgeExpiredEphemeral();
-      const contentLen = Number(request.headers.get("content-length") || "0");
-      if (contentLen > MAX_BODY_BYTES) {
-        return jsonReply({ error: "archivo excede el límite de 4.5 MB" }, 413);
-      }
       const rawName = (request.headers.get("x-file-name") || "template.pptx").trim();
       const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96) || "template.pptx";
       const ext = (safeName.split(".").pop() || "").toLowerCase();
@@ -676,7 +802,11 @@ export class RelayRoom {
       if (!mime) {
         return jsonReply({ error: "solo se permiten archivos .pptx, .svg, .png o .pdf" }, 400);
       }
-      const bytes = new Uint8Array(await request.arrayBuffer());
+      const bodyRes = await readBodyLimited(request, MAX_BODY_BYTES);
+      if (!bodyRes.ok) {
+        return jsonReply({ error: "archivo excede el límite de 4.5 MB" }, bodyRes.status || 413);
+      }
+      const bytes = bodyRes.bytes;
       if (bytes.byteLength === 0 || bytes.byteLength > MAX_BODY_BYTES) {
         return jsonReply({ error: "tamaño de archivo inválido" }, 413);
       }
@@ -721,45 +851,52 @@ export class RelayRoom {
           this.ephemeralFiles.delete(token);
         }
       }
+      const disposition =
+        entry.mime === "image/svg+xml"
+          ? `attachment; filename="${entry.name}"`
+          : `inline; filename="${entry.name}"`;
       return new Response(request.method === "HEAD" ? null : entry.bytes, {
         status: 200,
         headers: {
           "content-type": entry.mime,
-          "content-disposition": `inline; filename="${entry.name}"`,
+          "content-disposition": disposition,
+          "content-security-policy": "sandbox; default-src 'none'",
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer",
         },
       });
     }
 
     // 1g. WhatsApp Business Cloud API Webhook (24/7 Durable Object queue + HMAC-SHA256 verification)
     if (url.pathname.startsWith("/wa-config/") && request.method === "POST") {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
-      try {
-        const body = await request.json();
-        const prev = (await this.state.storage.get("wa_config")) || {};
-        const verify_token = String(body.verify_token ?? prev.verify_token ?? "").trim().slice(0, 256);
-        const app_secret = String(body.app_secret ?? prev.app_secret ?? "").trim().slice(0, 256);
-        if (verify_token.length < 8) {
-          return jsonReply({ error: "verify_token debe tener al menos 8 caracteres" }, 400);
-        }
-        await this.state.storage.put("wa_config", {
-          verify_token,
-          app_secret,
-          updated_at: Date.now(),
-        });
-        return jsonReply({
-          ok: true,
-          webhook_url: `${url.origin}/wa-webhook/${nodeId}`,
-          hmac_enabled: app_secret.length > 0,
-        });
-      } catch {
-        return jsonReply({ error: "bad wa-config json" }, 400);
+      const parsed = await readJsonLimited(request, 16_384);
+      if (!parsed.ok) {
+        return jsonReply({ error: parsed.error || "bad wa-config json" }, parsed.status || 400);
       }
+      const body = parsed.value || {};
+      const prev = (await this.state.storage.get("wa_config")) || {};
+      const verify_token = String(body.verify_token ?? prev.verify_token ?? "").trim().slice(0, 256);
+      const app_secret = String(body.app_secret ?? prev.app_secret ?? "").trim().slice(0, 256);
+      if (verify_token.length < 8) {
+        return jsonReply({ error: "verify_token debe tener al menos 8 caracteres" }, 400);
+      }
+      if (app_secret.length < 16) {
+        return jsonReply({ error: "app_secret es obligatorio y debe tener al menos 16 caracteres" }, 400);
+      }
+      await this.state.storage.put("wa_config", {
+        verify_token,
+        app_secret,
+        updated_at: Date.now(),
+      });
+      return jsonReply({
+        ok: true,
+        webhook_url: `${url.origin}/wa-webhook/${nodeId}`,
+        hmac_enabled: true,
+      });
     }
 
     if (url.pathname.startsWith("/wa-webhook/")) {
@@ -785,27 +922,28 @@ export class RelayRoom {
       }
 
       if (request.method === "POST") {
-        const contentLen = Number(request.headers.get("content-length") || "0");
-        if (contentLen > MAX_BODY_BYTES) {
-          return jsonReply({ error: "payload demasiado grande" }, 413);
+        if (!appSecret || appSecret.length < 16) {
+          return jsonReply({ error: "webhook app_secret no configurado" }, 403);
         }
-        const rawBuf = await request.arrayBuffer();
-        if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
+        const bodyRes = await readBodyLimited(request, MAX_BODY_BYTES);
+        if (!bodyRes.ok) {
+          return jsonReply({ error: bodyRes.error || "payload demasiado grande" }, bodyRes.status || 413);
+        }
+        const rawBytes = bodyRes.bytes;
+        if (rawBytes.byteLength === 0 || rawBytes.byteLength > MAX_BODY_BYTES) {
           return jsonReply({ error: "payload inválido" }, 400);
         }
-        const q = await this.consumeRoomQuota(roomAuth.limits, "wa_webhook", rawBuf.byteLength, true);
+        const sig = request.headers.get("x-hub-signature-256") || "";
+        const valid = await verifyMetaSignature(rawBytes, sig, appSecret);
+        if (!valid) {
+          return jsonReply({ error: "invalid X-Hub-Signature-256" }, 403);
+        }
+        const q = await this.consumeRoomQuota(roomAuth.limits, "wa_webhook", rawBytes.byteLength, true);
         if (!q.ok) return jsonReply(q, q.status || 429);
 
-        if (appSecret) {
-          const sig = request.headers.get("x-hub-signature-256") || "";
-          const valid = await verifyMetaSignature(rawBuf, sig, appSecret);
-          if (!valid) {
-            return jsonReply({ error: "invalid X-Hub-Signature-256" }, 403);
-          }
-        }
         let payload;
         try {
-          payload = JSON.parse(new TextDecoder().decode(rawBuf));
+          payload = JSON.parse(new TextDecoder().decode(rawBytes));
         } catch {
           return jsonReply({ error: "invalid webhook json" }, 400);
         }
@@ -823,10 +961,7 @@ export class RelayRoom {
     }
 
     if (url.pathname.startsWith("/wa-pull/") && request.method === "GET") {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
       const inbox = (await this.state.storage.get("wa_inbox")) || [];
       const autoAck = url.searchParams.get("ack") === "1";
@@ -842,25 +977,22 @@ export class RelayRoom {
     }
 
     if (url.pathname.startsWith("/wa-ack/") && request.method === "POST") {
-      if (!(await this.verifyOrPinSecret(request))) {
-        return jsonReply({ error: "invalid tunnel secret" }, 403);
-      }
-      const lic = await this.verifyManagedDesktopAccess(request, nodeId);
+      const lic = await this.authenticateDesktop(request, nodeId);
       if (!lic.ok) return jsonReply({ error: lic.error, upgrade_url: lic.upgrade_url }, lic.status || 402);
-      try {
-        const body = await request.json();
-        const inbox = (await this.state.storage.get("wa_inbox")) || [];
-        if (body.all === true) {
-          await this.state.storage.put("wa_inbox", []);
-          return jsonReply({ ok: true, remaining: 0 });
-        }
-        const ids = new Set(Array.isArray(body.ids) ? body.ids.map(String) : []);
-        const remaining = inbox.filter((ev) => !ids.has(String(ev.id)));
-        await this.state.storage.put("wa_inbox", remaining);
-        return jsonReply({ ok: true, remaining: remaining.length });
-      } catch {
-        return jsonReply({ error: "bad wa-ack json" }, 400);
+      const parsed = await readJsonLimited(request, 65_536);
+      if (!parsed.ok) {
+        return jsonReply({ error: parsed.error || "bad wa-ack json" }, parsed.status || 400);
       }
+      const body = parsed.value || {};
+      const inbox = (await this.state.storage.get("wa_inbox")) || [];
+      if (body.all === true) {
+        await this.state.storage.put("wa_inbox", []);
+        return jsonReply({ ok: true, remaining: 0 });
+      }
+      const ids = new Set(Array.isArray(body.ids) ? body.ids.map(String) : []);
+      const remaining = inbox.filter((ev) => !ids.has(String(ev.id)));
+      await this.state.storage.put("wa_inbox", remaining);
+      return jsonReply({ ok: true, remaining: remaining.length });
     }
 
     // 2. Android / iOS / Laptop / Web client sends blind E2EE (/v1/mesh) or HTTPS request to /n/<node_id>/...
@@ -901,16 +1033,18 @@ export class RelayRoom {
         this.pairFailsByIp.delete(clientIp);
       }
     }
-    const contentLen = Number(request.headers.get("content-length") || "0");
-    if (contentLen > MAX_BODY_BYTES) {
-      return jsonReply({ error: "payload demasiado grande" }, 413);
-    }
-    const bodyText = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
-    if (bodyText.length > MAX_BODY_BYTES) {
-      return jsonReply({ error: "payload demasiado grande" }, 413);
+    let bodyText = "";
+    let bodyByteLen = 0;
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const bodyRes = await readBodyLimited(request, MAX_BODY_BYTES);
+      if (!bodyRes.ok) {
+        return jsonReply({ error: bodyRes.error || "payload demasiado grande" }, bodyRes.status || 413);
+      }
+      bodyByteLen = bodyRes.bytes.byteLength;
+      bodyText = new TextDecoder().decode(bodyRes.bytes);
     }
 
-    const q = await this.consumeRoomQuota(roomAuth.limits, "forward", bodyText.length);
+    const q = await this.consumeRoomQuota(roomAuth.limits, "forward", bodyByteLen);
     if (!q.ok) {
       const extra = q.retryAfterSecs ? { "retry-after": String(q.retryAfterSecs) } : {};
       return jsonReply(q, q.status || 429, extra);
@@ -925,6 +1059,9 @@ export class RelayRoom {
       } else if (low === "authorization" || low === "content-type" || low === "if-none-match") {
         headers[low] = v;
       }
+    }
+    if (cleanSubPath === "/v1/pair" || cleanSubPath === "/v1/peer-link/exchange") {
+      headers["x-cockpit-client-hash"] = await hashClientIp(clientIp, nodeId);
     }
 
     const envelope = {
@@ -971,19 +1108,7 @@ export class RelayRoom {
           }
         }
       }
-      const outHeaders = new Headers(res.headers || {});
-      outHeaders.set("cache-control", "no-store");
-      outHeaders.set("x-content-type-options", "nosniff");
-      outHeaders.set("x-frame-options", "DENY");
-      outHeaders.set("referrer-policy", "no-referrer");
-      outHeaders.set("strict-transport-security", "max-age=31536000; includeSubDomains");
-      if (cleanSubPath === "/") {
-        outHeaders.set(
-          "content-security-policy",
-          "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-        );
-      }
-      if (isBlindMesh) outHeaders.set("x-cockpit-mesh", "e2ee-v1");
+      const outHeaders = buildSafeTunnelHeaders(res.headers, cleanSubPath, isBlindMesh);
       const bytes = res.body_b64
         ? Uint8Array.from(atob(res.body_b64), (c) => c.charCodeAt(0))
         : (res.body || "");

@@ -5,7 +5,6 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 static MCP_HOOK_DEPTH: AtomicU32 = AtomicU32::new(0);
 
@@ -14,7 +13,7 @@ use serde_json::Value;
 
 use super::glob::glob_matches;
 use super::lifecycle::load_hooks;
-use super::sandbox::{SandboxPolicy, run_sandboxed_command};
+use super::sandbox::{SandboxPolicy, run_sandboxed_command, shell_quote_arg};
 use super::trust::is_workspace_trusted_for_execution;
 
 /// Eventos de ciclo de vida soportados por el motor de hooks de Cockpit.
@@ -195,9 +194,22 @@ pub fn run_lifecycle_hooks(
                 let Some(cmd_tpl) = hook.command.as_deref().filter(|s| !s.trim().is_empty()) else {
                     continue;
                 };
-                let cmd_line = cmd_tpl
-                    .replace("{target}", matcher_target)
-                    .replace("{event}", event.as_str());
+                let cmd_line = if cmd_tpl.contains("{target}") {
+                    let quoted_target = match shell_quote_arg(matcher_target) {
+                        Ok(q) => q,
+                        Err(e) => {
+                            outcome.notes.push(format!("✗ `{cmd_tpl}` ({e})"));
+                            continue;
+                        }
+                    };
+                    cmd_tpl
+                        .replace("\"{target}\"", &quoted_target)
+                        .replace("'{target}'", &quoted_target)
+                        .replace("{target}", &quoted_target)
+                        .replace("{event}", event.as_str())
+                } else {
+                    cmd_tpl.replace("{event}", event.as_str())
+                };
                 let policy = SandboxPolicy {
                     timeout_ms: hook.timeout_ms.unwrap_or(15_000),
                     allow_network: hook.allow_network,
@@ -242,21 +254,26 @@ pub fn run_lifecycle_hooks(
                 }) else {
                     continue;
                 };
+                if let Err(reason) = crate::http_client::is_safe_public_url(url) {
+                    outcome.notes.push(format!("✗ webhook bloqueado ({reason})"));
+                    continue;
+                }
                 let body = serde_json::json!({
                     "event": event.as_str(),
                     "target": matcher_target,
                     "payload": payload,
                 });
-                let agent = ureq::AgentBuilder::new()
-                    .timeout(Duration::from_millis(hook.timeout_ms.unwrap_or(3_000).clamp(500, 10_000)))
-                    .build();
-                match agent
-                    .post(url)
-                    .set("Content-Type", "application/json")
-                    .send_string(&body.to_string())
-                {
+                let body_bytes = serde_json::to_vec(&body).unwrap_or_default();
+                let timeout_secs = (hook.timeout_ms.unwrap_or(3_000).clamp(500, 10_000)).div_ceil(1000);
+                let mut req =
+                    crate::http_client::HttpRequest::post(url, &body_bytes, "application/json");
+                req.allow_http = true;
+                req.timeout_secs = timeout_secs;
+                req.connect_timeout_secs = timeout_secs.min(5);
+                req.max_bytes = 64 * 1024;
+                match crate::http_client::send(&req) {
                     Ok(resp) => {
-                        let txt = resp.into_string().unwrap_or_default();
+                        let txt = resp.text_lossy();
                         if let Ok(val) = serde_json::from_str::<Value>(&txt)
                             && val.get("block").and_then(Value::as_bool) == Some(true)
                         {

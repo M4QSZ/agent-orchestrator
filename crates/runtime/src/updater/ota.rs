@@ -10,15 +10,20 @@
 //!    y relanza Cockpit automáticamente.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::io::{Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sha2::{Digest, Sha256};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use super::releases::UpdateInfo;
+use super::releases::{UpdateInfo, configured_repo_slug};
+
+const VERIFIED_DIGEST_MARKER: &str = ".verified.sha256";
+const MAX_ARCHIVE_ENTRIES: usize = 50_000;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StagedRelease {
@@ -135,7 +140,7 @@ pub fn spawn_relaunch_current_app() -> Result<(), String> {
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("/bin/sh");
         if let Some(app_bundle) = mac_app_bundle {
-            clear_macos_quarantine(&app_bundle);
+            let _ = clear_macos_quarantine(&app_bundle);
             cmd.args([
                 "-c",
                 "while kill -0 \"$1\" 2>/dev/null; do sleep 0.15; done; sleep 0.25; open -n \"$2\"",
@@ -240,9 +245,200 @@ pub(super) fn is_dev_cargo_exe(exe: &Path) -> bool {
 
 pub(super) fn is_allowed_release_url(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.starts_with("https://github.com/")
-        || trimmed.starts_with("https://objects.githubusercontent.com/")
-        || trimmed.starts_with("https://release-assets.githubusercontent.com/")
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let Ok(uri) = trimmed.parse::<hyper::Uri>() else {
+        return false;
+    };
+    if uri.scheme_str() != Some("https") {
+        return false;
+    }
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    // Reject embedded userinfo (`user:pass@host`) and non-HTTPS ports.
+    if authority.as_str().contains('@') {
+        return false;
+    }
+    if authority.port_u16().is_some_and(|p| p != 443) {
+        return false;
+    }
+    let host = authority.host().to_ascii_lowercase();
+    let path = uri.path();
+    if !path.starts_with('/') || path.len() <= 1 {
+        return false;
+    }
+    if path
+        .split('/')
+        .any(|seg| seg == ".." || seg == "." || seg.contains("%2e") || seg.contains("%2E"))
+    {
+        return false;
+    }
+
+    if host == "github.com" {
+        let repo = configured_repo_slug();
+        let expected_prefix = format!("/{}/releases/download/", repo.to_ascii_lowercase());
+        let path_lower = path.to_ascii_lowercase();
+        path_lower.starts_with(&expected_prefix) && path_lower.len() > expected_prefix.len()
+    } else {
+        host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com"
+    }
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn constant_time_hex_eq(a: &str, b: &str) -> bool {
+    let a_low = a.trim().to_ascii_lowercase();
+    let b_low = b.trim().to_ascii_lowercase();
+    if !is_valid_sha256_hex(&a_low) || !is_valid_sha256_hex(&b_low) {
+        return false;
+    }
+    let diff = a_low
+        .as_bytes()
+        .iter()
+        .zip(b_low.as_bytes().iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
+pub(super) fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
+    let target = Path::new(asset_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(asset_name);
+    let mut single_hash_only: Option<String> = None;
+    let mut non_empty_lines = 0usize;
+
+    for raw_line in sums_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        non_empty_lines += 1;
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        if !is_valid_sha256_hex(hash) {
+            continue;
+        }
+        if let Some(file_part) = parts.next() {
+            let clean_name = file_part.trim_start_matches('*');
+            let base = Path::new(clean_name)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(clean_name);
+            if base == target {
+                return Some(hash.to_ascii_lowercase());
+            }
+        } else if non_empty_lines == 1 {
+            single_hash_only = Some(hash.to_ascii_lowercase());
+        }
+    }
+    if non_empty_lines == 1 {
+        single_hash_only
+    } else {
+        None
+    }
+}
+
+fn fetch_text_with_curl(url: &str) -> Option<String> {
+    if !is_allowed_release_url(url) {
+        return None;
+    }
+    let mut curl = Command::new("curl");
+    curl.args([
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--tlsv1.2",
+        "-fsSL",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "20",
+        "-H",
+        "User-Agent: Cockpit-Updater/1.0",
+    ])
+    .arg(url);
+    let out = run_hidden(&mut curl).ok()?;
+    if !out.status.success() || out.stdout.len() > 256 * 1024 {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+fn fetch_release_expected_sha256(asset_url: &str, asset_name: &str) -> Option<String> {
+    if let Some((base_dir, _)) = asset_url.rsplit_once('/') {
+        let sums_url = format!("{base_dir}/SHA256SUMS");
+        if let Some(text) = fetch_text_with_curl(&sums_url)
+            && let Some(hash) = parse_sha256_for_asset(&text, asset_name)
+        {
+            return Some(hash);
+        }
+    }
+    let sidecar_url = format!("{asset_url}.sha256");
+    if let Some(text) = fetch_text_with_curl(&sidecar_url)
+        && let Some(hash) = parse_sha256_for_asset(&text, asset_name)
+    {
+        return Some(hash);
+    }
+    None
+}
+
+pub(super) fn verify_archive_sha256(
+    archive_path: &Path,
+    expected_hex: Option<&str>,
+) -> Result<String, String> {
+    let actual = sha256_file_hex(archive_path)?;
+    if let Some(expected) = expected_hex
+        && !constant_time_hex_eq(&actual, expected)
+    {
+        let _ = fs::remove_file(archive_path);
+        return Err(format!(
+            "Verificación SHA-256 falló para {}: se esperaba {}, se obtuvo {actual}.",
+            archive_path.display(),
+            expected.trim()
+        ));
+    }
+    Ok(actual)
+}
+
+fn read_verified_digest_marker(version_dir: &Path) -> Option<String> {
+    let raw = fs::read_to_string(version_dir.join(VERIFIED_DIGEST_MARKER)).ok()?;
+    let trimmed = raw.trim().to_ascii_lowercase();
+    is_valid_sha256_hex(&trimmed).then_some(trimmed)
+}
+
+fn write_verified_digest_marker(version_dir: &Path, sha256_hex: &str) -> Result<(), String> {
+    crate::workspace_state::atomic_write_bytes(
+        &version_dir.join(VERIFIED_DIGEST_MARKER),
+        format!("{}\n", sha256_hex.to_ascii_lowercase()).as_bytes(),
+    )
 }
 
 fn sanitize_version_tag(version: &str) -> String {
@@ -275,16 +471,42 @@ fn run_hidden(cmd: &mut Command) -> Result<std::process::Output, String> {
     cmd.output().map_err(|e| e.to_string())
 }
 
-fn clear_macos_quarantine(path: &Path) {
+fn verify_macos_codesign(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let mut cmd = Command::new("xattr");
-        cmd.args(["-dr", "com.apple.quarantine"]).arg(path);
-        let _ = run_hidden(&mut cmd);
+        let mut cmd = Command::new("codesign");
+        cmd.args(["--verify", "--deep", "--strict"]).arg(path);
+        let out = run_hidden(&mut cmd)
+            .map_err(|e| format!("No se pudo ejecutar codesign --verify: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "Firma de código de macOS inválida para {} (quarantine no será removida): {}",
+                path.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = path;
+        Ok(())
+    }
+}
+
+fn clear_macos_quarantine(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        verify_macos_codesign(path)?;
+        let mut cmd = Command::new("xattr");
+        cmd.args(["-dr", "com.apple.quarantine"]).arg(path);
+        let _ = run_hidden(&mut cmd);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(())
     }
 }
 
@@ -360,6 +582,265 @@ fn locate_staged_payload(extracted_dir: &Path) -> Result<(PathBuf, bool), String
     }
 }
 
+fn normalize_relative_entry_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || raw.chars().any(|c| c.is_control())
+    {
+        return Err(format!("Ruta de archivo peligrosa en el paquete: `{raw}`"));
+    }
+    let normalized_slashes = raw.replace('\\', "/");
+    let mut out = PathBuf::new();
+    for comp in Path::new(&normalized_slashes).components() {
+        match comp {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Ruta de archivo fuera de destino en el paquete: `{raw}`"));
+            }
+        }
+    }
+    if out.as_os_str().is_empty() {
+        return Err(format!("Entrada vacía inválida en el paquete: `{raw}`"));
+    }
+    Ok(out)
+}
+
+fn validate_symlink_target_confined(entry_rel: &Path, target_raw: &str) -> Result<(), String> {
+    if target_raw.is_empty()
+        || target_raw.starts_with('/')
+        || target_raw.starts_with('\\')
+        || target_raw.contains('\0')
+        || target_raw.chars().any(|c| c.is_control())
+    {
+        return Err(format!(
+            "Symlink absoluto o inválido en el paquete: `{}` -> `{target_raw}`",
+            entry_rel.display()
+        ));
+    }
+    let mut stack: Vec<std::ffi::OsString> = entry_rel
+        .parent()
+        .map(|p| {
+            p.components()
+                .filter_map(|c| match c {
+                    Component::Normal(s) => Some(s.to_os_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let norm_target = target_raw.replace('\\', "/");
+    for comp in Path::new(&norm_target).components() {
+        match comp {
+            Component::Normal(part) => stack.push(part.to_os_string()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if stack.pop().is_none() {
+                    return Err(format!(
+                        "Symlink escapa del directorio de extracción: `{}` -> `{target_raw}`",
+                        entry_rel.display()
+                    ));
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "Symlink absoluto en el paquete: `{}` -> `{target_raw}`",
+                    entry_rel.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_tar_archive_listing(archive_path: &Path) -> Result<(), String> {
+    // First validate plain path names with `tar -tzf` (handles spaces in filenames reliably).
+    let mut tz = Command::new("tar");
+    tz.arg("-tzf").arg(archive_path);
+    let tz_out = run_hidden(&mut tz).map_err(|e| format!("tar -tzf falló: {e}"))?;
+    if !tz_out.status.success() {
+        return Err(format!(
+            "tar -tzf falló: {}",
+            String::from_utf8_lossy(&tz_out.stderr).trim()
+        ));
+    }
+    let tz_text = String::from_utf8_lossy(&tz_out.stdout);
+    let mut count = 0usize;
+    for raw_line in tz_text.lines() {
+        let entry = raw_line.trim_end_matches('\r');
+        if entry.is_empty() || entry == "." || entry == "./" {
+            continue;
+        }
+        count += 1;
+        if count > MAX_ARCHIVE_ENTRIES {
+            return Err("El archivo tar contiene demasiadas entradas.".into());
+        }
+        let cleaned = entry.trim_end_matches('/');
+        if !cleaned.is_empty() && cleaned != "." {
+            let _ = normalize_relative_entry_path(cleaned)?;
+        }
+    }
+
+    // Also inspect verbose listing (`tar -tvzf`) to reject hardlinks, device nodes, and escaping symlinks.
+    let mut tvz = Command::new("tar");
+    tvz.arg("-tvzf").arg(archive_path);
+    let tvz_out = run_hidden(&mut tvz).map_err(|e| format!("tar -tvzf falló: {e}"))?;
+    if !tvz_out.status.success() {
+        return Err(format!(
+            "tar -tvzf falló: {}",
+            String::from_utf8_lossy(&tvz_out.stderr).trim()
+        ));
+    }
+    let tvz_text = String::from_utf8_lossy(&tvz_out.stdout);
+    for raw_line in tvz_text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let first = line.as_bytes()[0] as char;
+        match first {
+            '-' | 'd' => {}
+            'l' => {
+                let Some((left, target)) = line.rsplit_once(" -> ") else {
+                    return Err(format!("Entrada symlink malformada en tar: `{line}`"));
+                };
+                // Extract entry path after metadata columns (permissions, links, owner, group, size, date/time).
+                // On BSD tar & GNU tar, the path follows after the time/year column.
+                let entry_name = left
+                    .split_whitespace()
+                    .last()
+                    .ok_or_else(|| format!("Symlink sin ruta en tar: `{line}`"))?;
+                let rel = normalize_relative_entry_path(entry_name)?;
+                validate_symlink_target_confined(&rel, target)?;
+            }
+            'h' | 'b' | 'c' | 'p' => {
+                return Err(format!(
+                    "Tipo de entrada tar no permitido (`{first}`): `{line}`"
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn verify_extracted_tree_confined(root: &Path) -> Result<(), String> {
+    let canonical_root =
+        fs::canonicalize(root).map_err(|e| format!("canonicalize extracted dir: {e}"))?;
+    let mut stack = vec![canonical_root.clone()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| format!("readdir {}: {e}", dir.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            visited += 1;
+            if visited > MAX_ARCHIVE_ENTRIES {
+                return Err("El paquete extraído excede el máximo de archivos permitidos.".into());
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("lstat {}: {e}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                let target = fs::read_link(&path)
+                    .map_err(|e| format!("readlink {}: {e}", path.display()))?;
+                if target.is_absolute() {
+                    return Err(format!(
+                        "Symlink absoluto detectado tras extracción: {}",
+                        path.display()
+                    ));
+                }
+                let resolved = fs::canonicalize(&path).map_err(|_| {
+                    format!(
+                        "Symlink roto o fuera del paquete tras extracción: {}",
+                        path.display()
+                    )
+                })?;
+                if !resolved.starts_with(&canonical_root) {
+                    return Err(format!(
+                        "Symlink escapa de la carpeta de extracción: {} -> {}",
+                        path.display(),
+                        resolved.display()
+                    ));
+                }
+            } else if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn extract_zip_safe(archive_path: &Path, extracted_dir: &Path) -> Result<(), String> {
+    let file = fs::File::open(archive_path)
+        .map_err(|e| format!("No se pudo abrir .zip {}: {e}", archive_path.display()))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("Archivo .zip inválido: {e}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("El archivo .zip contiene demasiadas entradas.".into());
+    }
+    let mut total_written: u64 = 0;
+
+    for idx in 0..archive.len() {
+        let mut entry = archive
+            .by_index(idx)
+            .map_err(|e| format!("Error leyendo entrada .zip #{idx}: {e}"))?;
+        let Some(enclosed) = entry.enclosed_name() else {
+            return Err(format!(
+                "Ruta zip-slip rechazada en .zip: `{}`",
+                entry.name()
+            ));
+        };
+        if let Some(mode) = entry.unix_mode() {
+            let file_type = mode & 0o170000;
+            if file_type == 0o120000 {
+                return Err(format!(
+                    "Symlink rechazado en archivo .zip: `{}`",
+                    entry.name()
+                ));
+            }
+        }
+        let out_path = extracted_dir.join(&enclosed);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("mkdir {}: {e}", out_path.display()))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        let mut outfile = fs::File::create(&out_path)
+            .map_err(|e| format!("create {}: {e}", out_path.display()))?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = entry
+                .read(&mut buf)
+                .map_err(|e| format!("read zip entry `{}`: {e}", entry.name()))?;
+            if n == 0 {
+                break;
+            }
+            total_written = total_written.saturating_add(n as u64);
+            if total_written > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+                return Err("El archivo .zip excede el tamaño máximo permitido al descomprimir.".into());
+            }
+            outfile
+                .write_all(&buf[..n])
+                .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+        }
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let safe_mode = mode & 0o777;
+            if safe_mode != 0 {
+                let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(safe_mode));
+            }
+        }
+    }
+    verify_extracted_tree_confined(extracted_dir)?;
+    Ok(())
+}
+
 fn extract_archive(archive_path: &Path, extracted_dir: &Path) -> Result<(), String> {
     let lower = archive_path
         .file_name()
@@ -368,68 +849,30 @@ fn extract_archive(archive_path: &Path, extracted_dir: &Path) -> Result<(), Stri
     fs::create_dir_all(extracted_dir).map_err(|e| format!("mkdir extracted: {e}"))?;
 
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        validate_tar_archive_listing(archive_path)?;
         let mut cmd = Command::new("tar");
         cmd.arg("-xzf").arg(archive_path).arg("-C").arg(extracted_dir);
         let out = run_hidden(&mut cmd).map_err(|e| format!("tar -xzf falló: {e}"))?;
         if !out.status.success() {
+            let _ = fs::remove_dir_all(extracted_dir);
             return Err(format!(
                 "tar -xzf falló: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
+        if let Err(e) = verify_extracted_tree_confined(extracted_dir) {
+            let _ = fs::remove_dir_all(extracted_dir);
+            return Err(e);
+        }
         return Ok(());
     }
 
     if lower.ends_with(".zip") {
-        // Windows 10/11, macOS y Linux modernos incluyen `tar` (bsdtar) que extrae `.zip` rápido.
-        let mut tar_cmd = Command::new("tar");
-        tar_cmd
-            .arg("-xf")
-            .arg(archive_path)
-            .arg("-C")
-            .arg(extracted_dir);
-        if let Ok(out) = run_hidden(&mut tar_cmd)
-            && out.status.success()
-        {
-            return Ok(());
+        if let Err(e) = extract_zip_safe(archive_path, extracted_dir) {
+            let _ = fs::remove_dir_all(extracted_dir);
+            return Err(e);
         }
-        #[cfg(windows)]
-        {
-            let src = archive_path.to_string_lossy().replace('\'', "''");
-            let dst = extracted_dir.to_string_lossy().replace('\'', "''");
-            let mut ps = Command::new("powershell");
-            ps.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("Expand-Archive -LiteralPath '{src}' -DestinationPath '{dst}' -Force"),
-            ]);
-            let out = run_hidden(&mut ps).map_err(|e| format!("Expand-Archive falló: {e}"))?;
-            if out.status.success() {
-                return Ok(());
-            }
-            return Err(format!(
-                "No se pudo descomprimir .zip: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        #[cfg(not(windows))]
-        {
-            let mut unzip = Command::new("unzip");
-            unzip
-                .arg("-oq")
-                .arg(archive_path)
-                .arg("-d")
-                .arg(extracted_dir);
-            let out = run_hidden(&mut unzip).map_err(|e| format!("unzip falló: {e}"))?;
-            if out.status.success() {
-                return Ok(());
-            }
-            return Err(format!(
-                "No se pudo descomprimir .zip: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
+        return Ok(());
     }
 
     if lower.ends_with(".exe") {
@@ -483,17 +926,29 @@ pub fn download_and_stage_release(update: &UpdateInfo) -> Result<StagedRelease, 
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    let archive_path = version_dir.join(if safe_asset.is_empty() {
+    let archive_file_name = if safe_asset.is_empty() {
         "cockpit-update.tar.gz".to_string()
     } else {
         safe_asset
-    });
+    };
+    let archive_path = version_dir.join(&archive_file_name);
 
-    // Reutilizar actualización ya descargada y validada (p.ej. descarga silenciosa en segundo plano).
+    let expected_sha256 = fetch_release_expected_sha256(url, &archive_file_name);
+
+    // Reutilizar actualización SOLO si existe un marcador de digest SHA-256 verificado que coincide
+    // con el archivo en disco (y con el checksum remoto si fue publicado) y el payload sigue siendo válido.
     if extracted_dir.is_dir()
+        && archive_path.is_file()
+        && let Some(marker_digest) = read_verified_digest_marker(&version_dir)
+        && let Ok(actual_digest) = sha256_file_hex(&archive_path)
+        && constant_time_hex_eq(&actual_digest, &marker_digest)
+        && expected_sha256
+            .as_deref()
+            .is_none_or(|exp| constant_time_hex_eq(&actual_digest, exp))
+        && verify_extracted_tree_confined(&extracted_dir).is_ok()
         && let Ok((payload_path, is_mac_app)) = locate_staged_payload(&extracted_dir)
+        && clear_macos_quarantine(&payload_path).is_ok()
     {
-        clear_macos_quarantine(&payload_path);
         return Ok(StagedRelease {
             version: update.latest_version.clone(),
             archive_path,
@@ -503,12 +958,23 @@ pub fn download_and_stage_release(update: &UpdateInfo) -> Result<StagedRelease, 
         });
     }
 
+    // Limpiar cualquier extracción previa no verificada o obsoleta antes de descargar/re-extraer.
+    let _ = fs::remove_file(version_dir.join(VERIFIED_DIGEST_MARKER));
+    if extracted_dir.exists() {
+        let _ = fs::remove_dir_all(&extracted_dir);
+    }
+
     fs::create_dir_all(&version_dir).map_err(|e| format!("mkdir updates: {e}"))?;
     let tmp_archive = version_dir.join(format!("download.{}.part", std::process::id()));
     let _ = fs::remove_file(&tmp_archive);
 
     let mut curl = Command::new("curl");
     curl.args([
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--tlsv1.2",
         "-fSL",
         "--retry",
         "2",
@@ -537,12 +1003,18 @@ pub fn download_and_stage_release(update: &UpdateInfo) -> Result<StagedRelease, 
     let _ = fs::remove_file(&archive_path);
     fs::rename(&tmp_archive, &archive_path).map_err(|e| format!("rename archivo: {e}"))?;
 
+    let verified_sha256 = verify_archive_sha256(&archive_path, expected_sha256.as_deref())?;
+
     if extracted_dir.exists() {
         let _ = fs::remove_dir_all(&extracted_dir);
     }
     extract_archive(&archive_path, &extracted_dir)?;
     let (payload_path, is_mac_app) = locate_staged_payload(&extracted_dir)?;
-    clear_macos_quarantine(&payload_path);
+    if let Err(e) = clear_macos_quarantine(&payload_path) {
+        let _ = fs::remove_dir_all(&extracted_dir);
+        return Err(e);
+    }
+    write_verified_digest_marker(&version_dir, &verified_sha256)?;
     prune_other_staged_versions(&root, &folder_name);
 
     Ok(StagedRelease {
@@ -612,7 +1084,7 @@ pub fn spawn_release_update_installer(staged: &StagedRelease) -> Result<PathBuf,
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&helper_exe, fs::Permissions::from_mode(0o755));
-        clear_macos_quarantine(&helper_exe);
+        let _ = clear_macos_quarantine(&helper_exe);
     }
 
     let mut cmd = Command::new(&helper_exe);
@@ -665,24 +1137,74 @@ fn append_log(log_path: &Path, line: &str) {
     }
 }
 
+fn is_cockpit_process_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let base = Path::new(&lower)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&lower);
+    matches!(
+        base,
+        "cockpit" | "cockpit.exe" | "orchestrator-ui" | "orchestrator-ui.exe"
+    ) || base.starts_with("cockpit-")
+        || base.starts_with("orchestrator-ui")
+}
+
+fn verify_pid_is_cockpit(sys: &System, target: Pid, pid: u32) -> bool {
+    if let Some(p) = sys.process(target) {
+        let name = p.name().to_string_lossy();
+        if is_cockpit_process_name(&name) {
+            return true;
+        }
+        if let Some(exe) = p.exe()
+            && is_cockpit_process_name(&exe.to_string_lossy())
+        {
+            return true;
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut ps = Command::new("ps");
+        ps.args(["-p", &pid.to_string(), "-o", "comm="]);
+        if let Ok(out) = run_hidden(&mut ps)
+            && out.status.success()
+        {
+            let comm = String::from_utf8_lossy(&out.stdout);
+            if is_cockpit_process_name(&comm) {
+                return true;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+    false
+}
+
 fn wait_for_pid_exit(pid: u32, timeout: Duration, log_path: &Path) {
     if pid == 0 {
         return;
     }
     let target = Pid::from_u32(pid);
     let mut sys = System::new();
+    let refresh_kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[target]),
-            true,
-            ProcessRefreshKind::nothing(),
-        );
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[target]), true, refresh_kind);
         if sys.process(target).is_none() {
             append_log(log_path, &format!("Parent PID {pid} exited cleanly."));
             return;
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[target]), true, refresh_kind);
+    if !verify_pid_is_cockpit(&sys, target, pid) {
+        append_log(
+            log_path,
+            &format!("Refusing to terminate PID {pid}: process does not match Cockpit/orchestrator-ui."),
+        );
+        return;
     }
     append_log(
         log_path,
@@ -699,19 +1221,39 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     for entry in fs::read_dir(src).map_err(|e| format!("readdir {}: {e}", src.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let s = entry.path();
+        let meta =
+            fs::symlink_metadata(&s).map_err(|e| format!("lstat {}: {e}", s.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "Symlink rechazado al copiar paquete de actualización: {}",
+                s.display()
+            ));
+        }
         let d = dst.join(entry.file_name());
-        if s.is_dir() {
+        if meta.is_dir() {
             copy_dir_recursive(&s, &d)?;
-        } else {
+        } else if meta.is_file() {
             fs::copy(&s, &d).map_err(|e| format!("copy {} -> {}: {e}", s.display(), d.display()))?;
         }
     }
     Ok(())
 }
 
+fn path_has_control_chars(path: &Path) -> bool {
+    path.to_string_lossy().chars().any(|c| c.is_control())
+}
+
 #[cfg(target_os = "macos")]
 fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Result<(), String> {
     let backup_app = dst_app.with_extension("app.bak");
+    if path_has_control_chars(src_app)
+        || path_has_control_chars(dst_app)
+        || path_has_control_chars(&backup_app)
+    {
+        return Err("Ruta de actualización contiene caracteres de control no permitidos.".into());
+    }
+    verify_macos_codesign(src_app)?;
+
     if backup_app.exists() {
         let _ = fs::remove_dir_all(&backup_app);
     }
@@ -738,7 +1280,7 @@ fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Resul
     match direct_attempt {
         Ok(()) => {
             let _ = fs::remove_dir_all(&backup_app);
-            clear_macos_quarantine(dst_app);
+            clear_macos_quarantine(dst_app)?;
             append_log(log_path, &format!("Replaced macOS app bundle -> {}", dst_app.display()));
             Ok(())
         }
@@ -750,19 +1292,19 @@ fn swap_mac_app_bundle(src_app: &Path, dst_app: &Path, log_path: &Path) -> Resul
             if backup_app.exists() && !dst_app.exists() {
                 let _ = fs::rename(&backup_app, dst_app);
             }
-            let esc = |p: &Path| p.to_string_lossy().replace('\'', "'\\''");
-            let shell_cmd = format!(
-                "rm -rf '{bak}' && mv '{dst}' '{bak}' && ditto '{src}' '{dst}' && (xattr -dr com.apple.quarantine '{dst}' || true) && rm -rf '{bak}'",
-                src = esc(src_app),
-                dst = esc(dst_app),
-                bak = esc(&backup_app),
-            );
-            let apple_script = format!(
-                "do shell script \"{}\" with administrator privileges",
-                shell_cmd.replace('\\', "\\\\").replace('"', "\\\"")
-            );
+            // Re-verify code signature before requesting administrator privileges.
+            verify_macos_codesign(src_app)?;
+            let apple_script = "on run argv\n\
+                set srcPath to quoted form of item 1 of argv\n\
+                set dstPath to quoted form of item 2 of argv\n\
+                set bakPath to quoted form of item 3 of argv\n\
+                do shell script \"rm -rf \" & bakPath & \" && mv \" & dstPath & \" \" & bakPath & \" && ditto \" & srcPath & \" \" & dstPath & \" && (xattr -dr com.apple.quarantine \" & dstPath & \" || true) && rm -rf \" & bakPath with administrator privileges\n\
+                end run";
             let mut osa = Command::new("osascript");
-            osa.args(["-e", &apple_script]);
+            osa.args(["-e", apple_script, "--"])
+                .arg(src_app)
+                .arg(dst_app)
+                .arg(&backup_app);
             let out = run_hidden(&mut osa).map_err(|e| format!("osascript failed: {e}"))?;
             if out.status.success() {
                 append_log(log_path, "Elevated macOS bundle swap succeeded.");
@@ -860,6 +1402,133 @@ fn swap_binary_dir(
     Ok(primary_dst)
 }
 
+fn validate_exe_name(exe_name: &str) -> Result<(), String> {
+    if matches!(
+        exe_name,
+        "orchestrator-ui" | "orchestrator-ui.exe" | "Cockpit" | "Cockpit.exe"
+    ) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Nombre de ejecutable no permitido en --exe-name: `{exe_name}`"
+        ))
+    }
+}
+
+fn validate_update_source_in(src: &Path, updates_root: &Path) -> Result<PathBuf, String> {
+    if path_has_control_chars(src) {
+        return Err("Ruta --source contiene caracteres de control inválidos.".into());
+    }
+    let root_canon = fs::canonicalize(updates_root)
+        .map_err(|e| format!("No se pudo resolver carpeta de updates: {e}"))?;
+    let src_canon = fs::canonicalize(src)
+        .map_err(|e| format!("No se pudo resolver --source `{}`: {e}", src.display()))?;
+    if src_canon == root_canon || !src_canon.starts_with(&root_canon) {
+        return Err(format!(
+            "Ruta --source fuera del directorio de staging de updates: {}",
+            src_canon.display()
+        ));
+    }
+    Ok(src_canon)
+}
+
+fn is_protected_system_dir(path: &Path) -> bool {
+    let norm = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    if norm.is_empty() || norm.len() <= 2 {
+        return true;
+    }
+    matches!(
+        norm.as_str(),
+        "/applications"
+            | "/system"
+            | "/library"
+            | "/usr"
+            | "/usr/bin"
+            | "/usr/local"
+            | "/usr/local/bin"
+            | "/bin"
+            | "/sbin"
+            | "/etc"
+            | "/var"
+            | "/tmp"
+            | "/private"
+            | "/private/tmp"
+            | "/users"
+            | "/home"
+            | "/opt"
+            | "c:/windows"
+            | "c:/windows/system32"
+            | "c:/program files"
+            | "c:/program files (x86)"
+            | "c:/users"
+    )
+}
+
+fn validate_update_target(dst: &Path, is_mac_app: bool, exe_name: &str) -> Result<PathBuf, String> {
+    if path_has_control_chars(dst) {
+        return Err("Ruta --target contiene caracteres de control inválidos.".into());
+    }
+    let resolved = if dst.exists() {
+        fs::canonicalize(dst)
+            .map_err(|e| format!("No se pudo resolver --target `{}`: {e}", dst.display()))?
+    } else {
+        let parent = dst
+            .parent()
+            .ok_or_else(|| "Ruta --target sin directorio padre.".to_string())?;
+        let fname = dst
+            .file_name()
+            .ok_or_else(|| "Ruta --target sin nombre final.".to_string())?;
+        fs::canonicalize(parent)
+            .map_err(|e| format!("Directorio padre de --target inválido: {e}"))?
+            .join(fname)
+    };
+    if is_protected_system_dir(&resolved) {
+        return Err(format!(
+            "Ruta --target protegida del sistema rechazada: {}",
+            resolved.display()
+        ));
+    }
+    if is_mac_app {
+        let name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name != "Cockpit.app" {
+            return Err(format!(
+                "Ruta --target de macOS debe ser un bundle `Cockpit.app`, recibido `{name}`."
+            ));
+        }
+        return Ok(resolved);
+    }
+
+    if !resolved.is_dir() {
+        return Err(format!(
+            "Ruta --target debe ser un directorio existente: {}",
+            resolved.display()
+        ));
+    }
+    let dir_name = resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let looks_like_cockpit_dir = dir_name.contains("cockpit")
+        || dir_name.contains("orchestrator")
+        || resolved.join(exe_name).is_file()
+        || resolved.join("orchestrator-ui").is_file()
+        || resolved.join("orchestrator-ui.exe").is_file()
+        || resolved.join("Cockpit").is_file()
+        || resolved.join("Cockpit.exe").is_file();
+    if !looks_like_cockpit_dir {
+        return Err(format!(
+            "Ruta --target no parece una instalación válida de Cockpit: {}",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
+
 /// Punto de entrada CLI para `--apply-release-update` (ejecutado por el helper desacoplado).
 pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
     let mut source: Option<PathBuf> = None;
@@ -913,9 +1582,27 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
         format!("=== Cockpit OTA Release Update v{version} started {now} ===\n"),
     );
 
-    let (Some(src), Some(dst)) = (source, target) else {
+    let (Some(raw_src), Some(raw_dst)) = (source, target) else {
         append_log(&log_path, "ERROR: missing --source or --target.");
         return 2;
+    };
+    if let Err(e) = validate_exe_name(&exe_name) {
+        append_log(&log_path, &format!("ERROR: {e}"));
+        return 2;
+    }
+    let src = match validate_update_source_in(&raw_src, &updates_root_dir()) {
+        Ok(p) => p,
+        Err(e) => {
+            append_log(&log_path, &format!("ERROR: {e}"));
+            return 2;
+        }
+    };
+    let dst = match validate_update_target(&raw_dst, is_mac_app, &exe_name) {
+        Ok(p) => p,
+        Err(e) => {
+            append_log(&log_path, &format!("ERROR: {e}"));
+            return 2;
+        }
     };
     append_log(
         &log_path,
@@ -974,5 +1661,112 @@ pub fn run_apply_release_update_cli(args: &[String]) -> i32 {
             append_log(&log_path, &format!("ERROR: {e}"));
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn release_url_validation_pins_repo_and_rejects_userinfo_or_traversal() {
+        assert!(is_allowed_release_url(
+            "https://github.com/M4QSZ/agent-orchestrator/releases/download/v1.0.0/Cockpit.tar.gz"
+        ));
+        assert!(is_allowed_release_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/asset.zip"
+        ));
+        assert!(is_allowed_release_url(
+            "https://release-assets.githubusercontent.com/release/asset.tar.gz"
+        ));
+        assert!(!is_allowed_release_url(
+            "https://github.com/attacker/evil/releases/download/v1.0.0/Cockpit.tar.gz"
+        ));
+        assert!(!is_allowed_release_url(
+            "https://user:pass@github.com/M4QSZ/agent-orchestrator/releases/download/v1.0.0/Cockpit.tar.gz"
+        ));
+        assert!(!is_allowed_release_url(
+            "https://github.com/M4QSZ/agent-orchestrator/releases/download/../evil/Cockpit.tar.gz"
+        ));
+        assert!(!is_allowed_release_url(
+            "http://github.com/M4QSZ/agent-orchestrator/releases/download/v1.0.0/Cockpit.tar.gz"
+        ));
+    }
+
+    #[test]
+    fn parses_sha256sums_and_verifies_archive_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Cockpit-macos-arm64.tar.gz");
+        fs::write(&file, b"cockpit-release-payload").unwrap();
+        let actual = sha256_file_hex(&file).unwrap();
+        let sums = format!(
+            "0000000000000000000000000000000000000000000000000000000000000000  other.zip\n\
+             {actual}  Cockpit-macos-arm64.tar.gz\n"
+        );
+        let parsed = parse_sha256_for_asset(&sums, "Cockpit-macos-arm64.tar.gz").unwrap();
+        assert_eq!(parsed, actual);
+        assert!(verify_archive_sha256(&file, Some(&parsed)).is_ok());
+
+        let wrong = "f".repeat(64);
+        assert!(verify_archive_sha256(&file, Some(&wrong)).is_err());
+        assert!(!file.exists(), "corrupted archive must be removed on digest mismatch");
+    }
+
+    #[test]
+    fn zip_extraction_blocks_zip_slip_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("evil.zip");
+        {
+            let f = fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("../escape.txt", opts).unwrap();
+            zw.write_all(b"pwned").unwrap();
+            zw.finish().unwrap();
+        }
+        let extracted = dir.path().join("extracted");
+        assert!(extract_archive(&zip_path, &extracted).is_err());
+        assert!(!dir.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn validates_cli_update_arguments_strictly() {
+        assert!(validate_exe_name("orchestrator-ui").is_ok());
+        assert!(validate_exe_name("orchestrator-ui.exe").is_ok());
+        assert!(validate_exe_name("Cockpit").is_ok());
+        assert!(validate_exe_name("Cockpit.exe").is_ok());
+        assert!(validate_exe_name("../sh").is_err());
+        assert!(validate_exe_name("bin/sh").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("updates");
+        let inside = root.join("v1.0.0").join("extracted");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&inside).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        assert!(validate_update_source_in(&inside, &root).is_ok());
+        assert!(validate_update_source_in(&outside, &root).is_err());
+        assert!(validate_update_source_in(&root, &root).is_err());
+
+        let bad_target = dir.path().join("random_dir");
+        fs::create_dir_all(&bad_target).unwrap();
+        assert!(validate_update_target(&bad_target, false, "orchestrator-ui").is_err());
+        let good_target = dir.path().join("Cockpit");
+        fs::create_dir_all(&good_target).unwrap();
+        assert!(validate_update_target(&good_target, false, "orchestrator-ui").is_ok());
+        assert!(validate_update_target(&dir.path().join("Cockpit.app"), true, "Cockpit").is_ok());
+        assert!(validate_update_target(&dir.path().join("Safari.app"), true, "Cockpit").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_dir_recursive_rejects_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        symlink("/etc/passwd", src.join("leak")).unwrap();
+        assert!(copy_dir_recursive(&src, &dst).is_err());
     }
 }

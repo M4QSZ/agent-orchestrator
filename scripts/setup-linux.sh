@@ -28,15 +28,19 @@ else
   echo "[!] Gestor de paquetes no reconocido; instala manualmente libxkbcommon, wayland, vulkan, alsa y openssl."
 fi
 
-# 2. Open LAN remote + auto-discovery ports (TCP 47823 + UDP 47824)
+# 2. Open LAN remote + auto-discovery ports (TCP 47823 + UDP 47824) restricted to RFC1918 private LAN CIDRs
 if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -qi "Status: active"; then
-  echo "Abriendo puertos LAN en ufw (47823/tcp, 47824/udp)..."
-  sudo ufw allow 47823/tcp comment "Cockpit Remote LAN"
-  sudo ufw allow 47824/udp comment "Cockpit LAN Discovery"
+  echo "Abriendo puertos LAN privados (RFC1918) en ufw (47823/tcp, 47824/udp)..."
+  for cidr in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    sudo ufw allow from "$cidr" to any port 47823 proto tcp comment "Cockpit Remote LAN"
+    sudo ufw allow from "$cidr" to any port 47824 proto udp comment "Cockpit LAN Discovery"
+  done
 elif command -v firewall-cmd >/dev/null 2>&1 && sudo firewall-cmd --state >/dev/null 2>&1; then
-  echo "Abriendo puertos LAN en firewalld (47823/tcp, 47824/udp)..."
-  sudo firewall-cmd --permanent --add-port=47823/tcp
-  sudo firewall-cmd --permanent --add-port=47824/udp
+  echo "Abriendo puertos LAN privados (RFC1918) en firewalld (47823/tcp, 47824/udp)..."
+  for cidr in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    sudo firewall-cmd --permanent --add-rich-rule="rule family=\"ipv4\" source address=\"$cidr\" port port=\"47823\" protocol=\"tcp\" accept"
+    sudo firewall-cmd --permanent --add-rich-rule="rule family=\"ipv4\" source address=\"$cidr\" port port=\"47824\" protocol=\"udp\" accept"
+  done
   sudo firewall-cmd --reload
 fi
 
@@ -49,11 +53,13 @@ fi
 
 # 4. Auto-import Proton WireGuard .conf for built-in wgproxyrs VPN (matches app_data_dir())
 DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agent-orchestrator"
-mkdir -p "$DATA_DIR"
+VPN_DIR="$DATA_DIR/vpn-profiles"
+mkdir -p "$VPN_DIR"
+chmod 700 "$VPN_DIR"
 for wg in "$HOME/Downloads"/*.conf; do
-  dest="$DATA_DIR/$(basename "$wg")"
+  dest="$VPN_DIR/$(basename "$wg")"
   if [ -f "$wg" ] && [ ! -f "$dest" ] && grep -qi "\[Interface\]" "$wg" && grep -qi "\[Peer\]" "$wg"; then
-    cp "$wg" "$dest" && echo "VPN WireGuard importado en $dest"
+    install -m 600 "$wg" "$dest" && echo "VPN WireGuard importado en $dest (permisos 600)"
   fi
 done
 

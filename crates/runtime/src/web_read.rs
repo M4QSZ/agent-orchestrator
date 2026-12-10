@@ -24,9 +24,7 @@ fn fetch_url_text(url: &str, headers: &[(&str, &str)], max_bytes: usize) -> Resu
 
 pub fn read_url_markdown(url: &str, token_budget: usize, max_chars: usize) -> Result<WebReadResult, String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("URL inválida: debe empezar con http:// o https://".into());
-    }
+    crate::http_client::is_safe_public_url(trimmed)?;
     let budget = token_budget.clamp(500, 30_000);
     let char_cap = max_chars.clamp(1_000, 60_000);
     let byte_cap = (char_cap.saturating_mul(4)).clamp(64 * 1024, 512 * 1024);
@@ -137,7 +135,14 @@ pub fn strip_html_to_text(html: &str) -> String {
             continue;
         }
         if !in_tag {
-            out.push(bytes[i] as char);
+            let next_lt = bytes[i..]
+                .iter()
+                .position(|&b| b == b'<')
+                .map(|rel| i + rel)
+                .unwrap_or(bytes.len());
+            out.push_str(&html[i..next_lt]);
+            i = next_lt;
+            continue;
         }
         i += 1;
     }
@@ -179,5 +184,17 @@ mod tests {
         assert!(text.contains("Tabla & datos"));
         assert!(!text.contains("alert(1)"));
         assert!(!text.contains("color:red"));
+    }
+
+    #[test]
+    fn preserves_multibyte_utf8_and_blocks_ssrf_urls() {
+        let html = "<html><body><h1>Clínica Diseño ñ € 🚀</h1><p>Español &amp; 日本語</p></body></html>";
+        let text = strip_html_to_text(html);
+        assert!(text.contains("Clínica Diseño ñ € 🚀"), "got={text}");
+        assert!(text.contains("Español & 日本語"), "got={text}");
+
+        assert!(read_url_markdown("http://127.0.0.1:8080/secret", 1000, 2000).is_err());
+        assert!(read_url_markdown("http://169.254.169.254/latest/meta-data/", 1000, 2000).is_err());
+        assert!(read_url_markdown("http://localhost/admin", 1000, 2000).is_err());
     }
 }

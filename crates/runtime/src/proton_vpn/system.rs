@@ -18,6 +18,11 @@ pub(super) fn default_app_data_dir() -> PathBuf {
 
 pub(super) fn ensure_dirs(profiles_dir: &Path) {
     let _ = std::fs::create_dir_all(profiles_dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(profiles_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let readme = profiles_dir.join("README.txt");
     if !readme.exists() {
         let _ = std::fs::write(

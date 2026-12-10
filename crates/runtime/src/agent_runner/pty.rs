@@ -229,6 +229,10 @@ fn read_pty_stream(
     loop {
         match reader.read(&mut raw_buf) {
             Ok(0) => {
+                if !utf8_carry.is_empty() {
+                    line_buf.push_str(&String::from_utf8_lossy(&utf8_carry));
+                    utf8_carry.clear();
+                }
                 if !line_buf.trim().is_empty() {
                     emit_normalized_line(
                         agent_id,
@@ -243,18 +247,41 @@ fn read_pty_stream(
             }
             Ok(n) => {
                 utf8_carry.extend_from_slice(&raw_buf[..n]);
-                let valid_up_to = match std::str::from_utf8(&utf8_carry) {
-                    Ok(_) => utf8_carry.len(),
-                    Err(e) => e.valid_up_to(),
-                };
+                let mut appended = false;
+                loop {
+                    match std::str::from_utf8(&utf8_carry) {
+                        Ok(valid) => {
+                            if !valid.is_empty() {
+                                line_buf.push_str(valid);
+                                appended = true;
+                            }
+                            utf8_carry.clear();
+                            break;
+                        }
+                        Err(e) => {
+                            let valid_up_to = e.valid_up_to();
+                            if valid_up_to > 0 {
+                                let prefix = std::str::from_utf8(&utf8_carry[..valid_up_to])
+                                    .expect("valid UTF-8 prefix");
+                                line_buf.push_str(prefix);
+                                appended = true;
+                            }
+                            if let Some(err_len) = e.error_len() {
+                                line_buf.push('\u{FFFD}');
+                                appended = true;
+                                utf8_carry.drain(..valid_up_to + err_len);
+                            } else {
+                                // Incomplete multi-byte UTF-8 sequence at buffer tail; wait for more bytes.
+                                if valid_up_to > 0 {
+                                    utf8_carry.drain(..valid_up_to);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
 
-                if valid_up_to > 0 {
-                    let chunk = std::str::from_utf8(&utf8_carry[..valid_up_to])
-                        .expect("valid UTF-8 prefix")
-                        .to_string();
-                    utf8_carry.drain(..valid_up_to);
-                    line_buf.push_str(&chunk);
-
+                if appended {
                     while let Some(newline_pos) = line_buf.find('\n') {
                         let line = line_buf[..=newline_pos].to_string();
                         line_buf.drain(..=newline_pos);
@@ -372,4 +399,31 @@ pub(super) fn extract_opencode_stderr_error(line: &str) -> Option<String> {
     };
     let clean = raw_err.replace("\\\"", "\"").trim().to_string();
     (!clean.is_empty()).then_some(clean)
+}
+
+#[cfg(test)]
+mod pty_utf8_tests {
+    use super::*;
+
+    #[test]
+    fn read_pty_stream_recovers_from_invalid_utf8_without_stalling() {
+        let (tx, rx) = flume::unbounded();
+        let data: Vec<u8> = b"ok \xff\xfe after\ncaf\xc3\xa9\n".to_vec();
+        read_pty_stream(
+            AgentId::new(),
+            AgentKind::CodexCli,
+            Box::new(std::io::Cursor::new(data)),
+            &tx,
+        );
+        drop(tx);
+        let mut lines = Vec::new();
+        while let Ok(ev) = rx.recv() {
+            if let RuntimeEvent::Agent(AgentEvent::AnsiOutput { raw_ansi, .. }) = ev {
+                lines.push(raw_ansi);
+            }
+        }
+        assert_eq!(lines.len(), 2, "lines={lines:?}");
+        assert!(lines[0].contains("ok \u{FFFD}\u{FFFD} after"), "line0={}", lines[0]);
+        assert!(lines[1].contains("café"), "line1={}", lines[1]);
+    }
 }

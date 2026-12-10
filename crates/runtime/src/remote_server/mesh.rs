@@ -51,7 +51,7 @@ impl Remote {
             (key, dev.signature.clone(), state.secret.clone())
         };
 
-        let aad = req_aad(&node_id, &env.dev, env.ts);
+        let aad = req_aad(&node_id, &env.dev, env.ts, &env.nonce);
         let Ok(inner) = open_json::<MeshInnerRequest>(&mesh_key, aad.as_bytes(), &env.nonce, &env.ct)
         else {
             return reply(StatusCode::UNAUTHORIZED, json!({"error":"autenticación E2EE falló"}));

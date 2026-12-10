@@ -172,14 +172,44 @@ pub fn scan_whatsapp_untrusted(text: &str) -> Vec<String> {
     flags
 }
 
-/// Envuelve cualquier mensaje entrante externo en marcadores explícitos de datos no confiables.
+/// Envuelve cualquier mensaje entrante externo en marcadores explícitos de datos no confiables,
+/// neutralizando cierres falsos de etiqueta `</UNTRUSTED_WHATSAPP_DATA>` y caracteres bidi/invisibles.
 pub fn wrap_untrusted_text(raw: &str, tainted: bool) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if !matches!(
+            ch,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{200B}'..='\u{200D}'
+        ) {
+            cleaned.push(ch);
+        }
+    }
+    // Neutralize case-insensitive closing tags `</UNTRUSTED_WHATSAPP_DATA...` inside untrusted input.
+    let needle = "</untrusted_whatsapp_data";
+    let mut neutralized = String::with_capacity(cleaned.len());
+    let mut rest = cleaned.as_str();
+    loop {
+        let low = rest.to_ascii_lowercase();
+        if let Some(idx) = low.find(needle) {
+            neutralized.push_str(&rest[..idx]);
+            neutralized.push_str("<\\/");
+            // Skip `</` (2 ASCII bytes) and continue after it so original casing is preserved safely.
+            rest = &rest[idx + 2..];
+        } else {
+            neutralized.push_str(rest);
+            break;
+        }
+    }
     let tag = if tainted {
         "UNTRUSTED_WHATSAPP_DATA · ALERT_POSSIBLE_PROMPT_INJECTION"
     } else {
         "UNTRUSTED_WHATSAPP_DATA"
     };
-    format!("<{tag}>{raw}</{tag}>")
+    format!("<{tag}>{neutralized}</{tag}>")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

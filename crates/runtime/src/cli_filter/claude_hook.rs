@@ -102,8 +102,6 @@ pub fn build_claude_pre_tool_response(
     Some(serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
-            "permissionDecisionReason": "Cockpit CLI filter wrapper",
             "updatedInput": serde_json::Value::Object(updated_input)
         }
     }))

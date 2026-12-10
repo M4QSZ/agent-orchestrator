@@ -1,6 +1,6 @@
 //! Despachador de rutas `POST /v1/*` para prompts, sincronización, enlaces PC-a-PC y control remoto.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use http_body_util::Full;
@@ -12,10 +12,78 @@ use serde_json::{Value, json};
 use crate::skills::app_data_dir;
 
 use super::pairing::{exchange_peer_link_inbound, pair, sanitize_prompt};
-use super::security::{audit, ct_eq, device, reply};
+use super::security::{audit, ct_eq, device, is_non_public_ip, reply};
 use super::types::{
     Action, DeviceRequest, DeviceResponse, PendingPeerLink, Prompt, Remote, store,
 };
+
+/// Valida sintácticamente una URL de webhook HTTPS pública (sin userinfo, sin IP literal, sin dominios locales).
+/// Devuelve `Some((host, port))` para posterior verificación DNS contra IPs privadas/metadata.
+pub(super) fn parse_public_https_webhook(raw: &str) -> Option<(String, u16)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    let uri = trimmed.parse::<hyper::Uri>().ok()?;
+    if uri.scheme_str() != Some("https") {
+        return None;
+    }
+    let auth = uri.authority()?;
+    if auth.as_str().contains('@') {
+        return None;
+    }
+    let port = auth.port_u16().unwrap_or(443);
+    if port == 0 {
+        return None;
+    }
+    let host = auth.host().to_ascii_lowercase();
+    if host.is_empty()
+        || host.len() > 253
+        || !host.contains('.')
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".localhost")
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || host.starts_with('[')
+        || host.contains(':')
+        || host.parse::<IpAddr>().is_ok()
+    {
+        return None;
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return None;
+    }
+    Some((host, port))
+}
+
+/// Valida que una URL de webhook sea HTTPS público y que TODAS sus IPs resueltas por DNS sean públicas.
+pub(super) fn validate_public_https_webhook_with_dns(raw: &str) -> bool {
+    let Some((host, port)) = parse_public_https_webhook(raw) else {
+        return false;
+    };
+    let Ok(addrs) = (host.as_str(), port).to_socket_addrs() else {
+        return false;
+    };
+    let mut saw_any = false;
+    for sock in addrs {
+        saw_any = true;
+        if is_non_public_ip(sock.ip()) {
+            return false;
+        }
+    }
+    saw_any
+}
 
 impl Remote {
     /// Despacha una llamada a la API `/v1/*` (tanto directa como desencapsulada desde `/v1/mesh`).
@@ -47,12 +115,15 @@ impl Remote {
         if path == "/v1/peers/dispatch" {
             return self.handle_peers_dispatch(token, value).await;
         }
+        if path == "/v1/push/register" {
+            return self.handle_push_register(token, value).await;
+        }
         let mut state = self.lock_state();
         if path == "/v1/pair" {
             return pair(&mut state, &value, peer_ip);
         }
         if path == "/v1/peer-link/exchange" {
-            return exchange_peer_link_inbound(&mut state, &value);
+            return exchange_peer_link_inbound(&mut state, &value, peer_ip);
         }
         let Some(caller) = device(&state, token).cloned() else {
             return reply(
@@ -116,6 +187,9 @@ impl Remote {
                     .to_string();
                 if text.is_empty() || text.len() > 4_000 {
                     return reply(StatusCode::BAD_REQUEST, Value::Null);
+                }
+                if state.actions.len() >= 48 {
+                    return reply(StatusCode::TOO_MANY_REQUESTS, json!({"error":"cola llena"}));
                 }
                 let _ = crate::coordination::send_peer_message(
                     "user",
@@ -215,78 +289,27 @@ impl Remote {
                 audit(Some(device_id), "device_request", None);
                 reply(StatusCode::ACCEPTED, json!({"ok":true,"id":req_id}))
             }
-            "/v1/push/register" => {
-                let platform = value
-                    .get("platform")
-                    .and_then(Value::as_str)
-                    .unwrap_or("mobile")
-                    .chars()
-                    .take(24)
-                    .collect::<String>();
-                let push_token = value
-                    .get("push_token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .chars()
-                    .take(512)
-                    .collect::<String>();
-                let raw_webhook = value
-                    .get("webhook_url")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .chars()
-                    .take(512)
-                    .collect::<String>();
-                let webhook_url = if raw_webhook.is_empty() {
-                    String::new()
-                } else {
-                    let valid_hook = raw_webhook
-                        .strip_prefix("https://")
-                        .filter(|rest| !rest.contains('@') && !rest.contains('\\') && !rest.chars().any(char::is_whitespace))
-                        .and_then(|rest| rest.split(['/', '?', '#']).next())
-                        .map(|auth| auth.split(':').next().unwrap_or(auth).to_ascii_lowercase())
-                        .is_some_and(|h| {
-                            !h.is_empty()
-                                && h.contains('.')
-                                && h != "localhost"
-                                && !h.ends_with(".local")
-                                && !h.ends_with(".internal")
-                                && !h.ends_with(".localhost")
-                                && !h.starts_with('[')
-                                && h.parse::<IpAddr>()
-                                    .map(|ip| !super::security::is_allowed_remote_ip(ip))
-                                    .unwrap_or(true)
-                        });
-                    if !valid_hook {
-                        return reply(StatusCode::BAD_REQUEST, json!({"error":"webhook_url debe ser HTTPS público"}));
-                    }
-                    raw_webhook
-                };
-                let mut regs: Vec<Value> = super::types::load::<Vec<Value>>("remote_push_tokens.json")
-                    .unwrap_or_default();
+            "/v1/logout" => {
                 let dev_str = device_id.to_string();
+                state.devices.retain(|d| d.id != device_id);
+                let _ = store("remote_devices.json", &state.devices);
+                let mut regs: Vec<Value> =
+                    super::types::load::<Vec<Value>>("remote_push_tokens.json").unwrap_or_default();
+                let before = regs.len();
                 regs.retain(|r| r.get("device_id").and_then(Value::as_str) != Some(dev_str.as_str()));
-                regs.push(json!({
-                    "device_id": dev_str,
-                    "label": caller.label,
-                    "platform": platform,
-                    "push_token": push_token,
-                    "webhook_url": webhook_url,
-                    "updated_at_utc": chrono::Utc::now().timestamp(),
-                }));
-                let _ = store("remote_push_tokens.json", &regs);
-                crate::relay_bridge::forward_push_registration(
-                    &device_id.to_string(),
-                    &platform,
-                    &push_token,
-                    &webhook_url,
-                );
-                audit(Some(device_id), "push_register", None);
+                if regs.len() != before {
+                    let _ = store("remote_push_tokens.json", &regs);
+                }
+                audit(Some(device_id), "logout", None);
                 reply(StatusCode::OK, json!({"ok":true}))
             }
             "/v1/approvals/decide" => {
+                if !caller.trusted {
+                    return reply(
+                        StatusCode::FORBIDDEN,
+                        json!({"error":"solo dispositivos de confianza pueden decidir aprobaciones"}),
+                    );
+                }
                 let req_id = value
                     .get("id")
                     .and_then(Value::as_str)
@@ -303,6 +326,16 @@ impl Remote {
                         json!({"error":"decision inválida (usa allow_once, allow_session o deny)"}),
                     );
                 };
+                if matches!(
+                    decision,
+                    crate::approvals::ApprovalDecision::AllowForever
+                        | crate::approvals::ApprovalDecision::AllowAllForever
+                ) {
+                    return reply(
+                        StatusCode::FORBIDDEN,
+                        json!({"error":"aprobaciones permanentes solo permitidas localmente en el PC"}),
+                    );
+                }
                 if req_id.is_empty() {
                     return reply(StatusCode::BAD_REQUEST, json!({"error":"id requerido"}));
                 }
@@ -341,21 +374,116 @@ impl Remote {
         }
     }
 
-    async fn handle_sync_push(&self, token: Option<&str>, value: Value) -> Response<Full<Bytes>> {
-        let caller_id = {
+    async fn handle_push_register(&self, token: Option<&str>, value: Value) -> Response<Full<Bytes>> {
+        let caller = {
             let state = self.lock_state();
             match device(&state, token) {
-                Some(d) => d.id.to_string(),
+                Some(d) => d.clone(),
+                None => {
+                    return reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    );
+                }
+            }
+        };
+        if !caller.trusted {
+            return reply(
+                StatusCode::FORBIDDEN,
+                json!({"error":"solo dispositivos de confianza pueden registrar notificaciones push"}),
+            );
+        }
+        let platform = value
+            .get("platform")
+            .and_then(Value::as_str)
+            .unwrap_or("mobile")
+            .chars()
+            .take(24)
+            .collect::<String>();
+        let push_token = value
+            .get("push_token")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(512)
+            .collect::<String>();
+        let raw_webhook = value
+            .get("webhook_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(512)
+            .collect::<String>();
+        let webhook_url = if raw_webhook.is_empty() {
+            String::new()
+        } else {
+            let check_url = raw_webhook.clone();
+            let valid_hook = tokio::task::spawn_blocking(move || {
+                validate_public_https_webhook_with_dns(&check_url)
+            })
+            .await
+            .unwrap_or(false);
+            if !valid_hook {
+                return reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"webhook_url debe ser HTTPS público con DNS resuelto a IP pública"}),
+                );
+            }
+            raw_webhook
+        };
+        let device_id = caller.id;
+        let dev_str = device_id.to_string();
+        let mut regs: Vec<Value> =
+            super::types::load::<Vec<Value>>("remote_push_tokens.json").unwrap_or_default();
+        regs.retain(|r| r.get("device_id").and_then(Value::as_str) != Some(dev_str.as_str()));
+        regs.push(json!({
+            "device_id": dev_str,
+            "label": caller.label,
+            "platform": platform,
+            "push_token": push_token,
+            "webhook_url": webhook_url,
+            "updated_at_utc": chrono::Utc::now().timestamp(),
+        }));
+        let _ = store("remote_push_tokens.json", &regs);
+        crate::relay_bridge::forward_push_registration(
+            &device_id.to_string(),
+            &platform,
+            &push_token,
+            &webhook_url,
+        );
+        audit(Some(device_id), "push_register", None);
+        reply(StatusCode::OK, json!({"ok":true}))
+    }
+
+    async fn handle_sync_push(&self, token: Option<&str>, value: Value) -> Response<Full<Bytes>> {
+        let caller = {
+            let state = self.lock_state();
+            match device(&state, token) {
+                Some(d) => d.clone(),
                 None => return reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})),
             }
         };
-        let Some(threads) = value
+        if !caller.trusted {
+            return reply(
+                StatusCode::FORBIDDEN,
+                json!({"error":"solo dispositivos de confianza pueden sincronizar hilos"}),
+            );
+        }
+        let caller_id = caller.id.to_string();
+        let Some(mut threads) = value
             .get("threads")
             .cloned()
             .and_then(|v| serde_json::from_value::<Vec<crate::workspace_state::SavedThread>>(v).ok())
         else {
             return reply(StatusCode::BAD_REQUEST, json!({"error":"threads inválidos"}));
         };
+        // Defensa en profundidad: ningún espejo remoto puede inyectar perfiles de permisos ni reglas fijadas.
+        for t in &mut threads {
+            t.permission_profile = None;
+            t.pinned_rules.clear();
+        }
         let res = tokio::task::spawn_blocking(move || {
             crate::workspace_state::save_peer_mirror_in(&app_data_dir(), &caller_id, &threads)
         })
@@ -371,11 +499,23 @@ impl Remote {
     }
 
     async fn handle_peers_dispatch(&self, token: Option<&str>, value: Value) -> Response<Full<Bytes>> {
-        {
+        let caller = {
             let state = self.lock_state();
-            if device(&state, token).is_none() {
-                return reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"}));
+            match device(&state, token) {
+                Some(d) => d.clone(),
+                None => {
+                    return reply(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"emparejamiento requerido"}),
+                    );
+                }
             }
+        };
+        if !caller.trusted {
+            return reply(
+                StatusCode::FORBIDDEN,
+                json!({"error":"solo dispositivos de confianza pueden despachar tareas a otros equipos"}),
+            );
         }
         let peer_id = value.get("peer_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let text = value.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();

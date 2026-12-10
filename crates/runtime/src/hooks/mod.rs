@@ -15,7 +15,7 @@ mod trust;
 mod tests;
 
 pub use arch::{ArchConfig, ArchRule, check_architecture_drift, load_arch_config};
-pub use glob::{detect_hook_root, glob_matches, is_sensitive_path};
+pub use glob::{canonicalize_for_security, detect_hook_root, glob_matches, is_sensitive_path};
 pub use guardrails::{
     audit_diff_reward_hacking, audit_diff_reward_hacking_text, check_reward_hacking_patch,
     check_swe_guardrails, is_test_file_path,
