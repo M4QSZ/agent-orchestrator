@@ -28,9 +28,9 @@ impl AgentCockpitApp {
                     .ghost()
                     .w_full()
                     .h(px(44.))
-                    .px_2()
+                    .px_2p5()
                     .py_1()
-                    .rounded(crate::theme::radius::control())
+                    .rounded_full()
                     .tooltip(format!(
                         "{identity} · {subtitle}\n{}",
                         crate::i18n::t(
@@ -134,9 +134,9 @@ pub(in crate::app) fn render_footer_menu_chrome_top(
     let pal = floating_palette(dark_now);
     h_flex()
         .w_full()
-        .px_2p5()
+        .px_3()
         .py_2()
-        .rounded(crate::theme::radius::control())
+        .rounded_full()
         .bg(pal.pill_bg)
         .border_1()
         .border_color(pal.hairline)
