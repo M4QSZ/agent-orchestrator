@@ -2,7 +2,8 @@
 
 use super::*;
 
-pub(in crate::app) const SIDEBAR_MIN_W: f32 = 240.0;
+pub(in crate::app) const SIDEBAR_MIN_W: f32 = 260.0;
+pub(in crate::app) const RIGHT_PANEL_MIN_W: f32 = 260.0;
 pub(in crate::app) const SIDEBAR_MAX_W: f32 = 420.0;
 pub(in crate::app) const SIDEBAR_COMPACT_BREAKPOINT: f32 = 860.0;
 pub(in crate::app) const SIDEBAR_RESTORE_BREAKPOINT: f32 = 920.0;
@@ -46,7 +47,7 @@ pub(in crate::app) fn compute_responsive_layout(
         vp_w
     };
     let min_chat_for_right = if workspace_w <= 720.0 { 320.0 } else { 360.0 };
-    let min_right_panel_w = (workspace_w - min_chat_for_right).clamp(200.0, 260.0);
+    let min_right_panel_w = RIGHT_PANEL_MIN_W;
     let max_right_panel_w = if workspace_w <= 720.0 {
         (workspace_w * 0.46).clamp(min_right_panel_w, 320.0)
     } else {
@@ -1280,6 +1281,14 @@ mod responsive_layout_tests {
         assert!((lay.sidebar_w - 300.0).abs() < 0.01);
         assert!((lay.right_panel_w - 380.0).abs() < 0.01);
         assert!((lay.chat_area_w - 760.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn side_panels_enforce_260px_minimum() {
+        let lay = compute_responsive_layout(1280.0, 180.0, 180.0, true, true);
+        assert!(lay.sidebar_w >= 260.0, "sidebar_w={} < 260", lay.sidebar_w);
+        assert!(lay.right_panel_w >= 260.0, "right_panel_w={} < 260", lay.right_panel_w);
+        assert!(lay.min_right_panel_w >= 260.0);
     }
 }
 

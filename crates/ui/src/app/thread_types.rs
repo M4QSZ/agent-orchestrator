@@ -162,6 +162,8 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) quota: Option<String>,
     pub(in crate::app) pinned: bool,
     pub(in crate::app) archived: bool,
+    pub(in crate::app) archived_at: Option<i64>,
+    pub(in crate::app) trashed_at: Option<i64>,
     pub(in crate::app) is_assistant_bot: bool,
     pub(in crate::app) pinned_rules: Vec<String>,
     pub(in crate::app) worktree: Option<orchestrator_runtime::worktree::WorktreeInfo>,
@@ -204,6 +206,8 @@ impl ChatThread {
             quota: None,
             pinned: false,
             archived: false,
+            archived_at: None,
+            trashed_at: None,
             is_assistant_bot: false,
             pinned_rules: Vec::new(),
             worktree: None,
@@ -215,6 +219,10 @@ impl ChatThread {
             epoch_base_sha: None,
             anchor_refresh_in_flight: false,
         }
+    }
+
+    pub(in crate::app) fn is_trashed(&self) -> bool {
+        self.trashed_at.is_some()
     }
 
     pub(in crate::app) fn refresh_cached_images(&mut self) {

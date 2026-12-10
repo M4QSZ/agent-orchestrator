@@ -83,6 +83,8 @@ impl AgentCockpitApp {
             quota: None,
             pinned: false,
             archived: false,
+            archived_at: None,
+            trashed_at: None,
             is_assistant_bot: orig.is_assistant_bot,
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
@@ -258,7 +260,7 @@ impl AgentCockpitApp {
             .filter(|&sid| Some(sid) != self.active_thread)
             .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
 
-        let show_timeline = if split_peer.is_some() || chat_area_width < 600.0 {
+        let show_timeline = if split_peer.is_some() || chat_area_width < 520.0 {
             None
         } else {
             active.filter(|thread| {
@@ -269,11 +271,9 @@ impl AgentCockpitApp {
 
         // Consistent outer window safe margins (Discord/Gemini style) so messages, cards,
         // and the floating composer never touch or clip against the window edges at any size.
-        let (rail_width, gutter) = if chat_area_width < 640. {
-            (32., 20.)
-        } else {
-            (40., 24.)
-        };
+        // Keep rail_width stable so opening/closing the sidebar never causes a sudden timeline snap.
+        let rail_width = 36.0_f32;
+        let gutter = if chat_area_width < 640. { 20.0_f32 } else { 24.0_f32 };
         let dock_px = px(gutter);
         let stack_split = split_peer.is_some() && chat_area_width < 680.0;
         let bottom_clearance = self.bottom_dock_clearance_px(cx);

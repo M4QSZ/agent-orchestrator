@@ -48,6 +48,8 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         usage: SavedUsageTotals::default(),
         pinned: false,
         archived: false,
+        archived_at: None,
+        trashed_at: None,
         is_assistant_bot: false,
         pinned_rules: Vec::new(),
         worktree: None,

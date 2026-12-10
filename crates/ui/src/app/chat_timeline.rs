@@ -412,16 +412,6 @@ impl AgentCockpitApp {
         let fixed_slot_h: f32 = (240.0 / slot_count as f32).clamp(10.0, 14.0);
         let tick_inset = 6.0_f32;
         let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
-        let capsule_bg = if self.timeline_hovered {
-            pal.glass_composer_scrolled_bg()
-        } else {
-            rgba(0x00000000)
-        };
-        let capsule_border = if self.timeline_hovered {
-            pal.glass_border()
-        } else {
-            rgba(0x00000000)
-        };
 
         let mut bar_specs = Vec::with_capacity(slots.len());
         for (idx, slot) in slots.iter().enumerate() {
@@ -479,15 +469,72 @@ impl AgentCockpitApp {
             });
         }
 
-        let audio_bars_el = TimelineAudioBarsElement {
-            id: gpui::ElementId::Name("chat-timeline-audio-bars".into()),
-            spec: TimelineBarsSpec {
-                bars: bar_specs,
-                fixed_slot_h,
-                tick_inset,
-                max_tick_width,
-                game_mode: self.game_mode,
-            },
+        let panels_sliding = self
+            .sidebar_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(640))
+            || self
+                .right_panel_anim_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
+        let (_, _, audio_active_now) = if self.game_mode || panels_sliding {
+            (
+                [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
+                0.0_f32,
+                false,
+            )
+        } else {
+            orchestrator_runtime::system_audio::snapshot()
+        };
+        let bars_layer: gpui::AnyElement = if audio_active_now && !panels_sliding {
+            TimelineAudioBarsElement {
+                id: gpui::ElementId::Name("chat-timeline-audio-bars".into()),
+                spec: TimelineBarsSpec {
+                    bars: bar_specs,
+                    fixed_slot_h,
+                    tick_inset,
+                    max_tick_width,
+                    game_mode: self.game_mode,
+                },
+            }
+            .into_any_element()
+        } else {
+            let blend_rgba = |a: gpui::Rgba, b: gpui::Rgba, t: f32| -> gpui::Rgba {
+                let k = t.clamp(0.0, 1.0);
+                gpui::Rgba::new(
+                    a.red + (b.red - a.red) * k,
+                    a.green + (b.green - a.green) * k,
+                    a.blue + (b.blue - a.blue) * k,
+                    a.alpha + (b.alpha - a.alpha) * k,
+                )
+            };
+            v_flex()
+                .w_full()
+                .items_start()
+                .justify_center()
+                .children(bar_specs.into_iter().map(|bar| {
+                    let wave_energy = bar.prox;
+                    let w = (bar.base_w + bar.prox * 11.5).clamp(0.0, max_tick_width);
+                    let bloom = ((w - bar.base_w) / 8.5).clamp(0.0, 1.0);
+                    let h = bar.base_tick_h + bloom * 1.25;
+                    let row_op = if bar.is_running || bar.row_op_idle >= 0.999 {
+                        1.0
+                    } else if bar.is_hidden && bar.is_normal {
+                        (0.62 + wave_energy * 0.38).min(1.0)
+                    } else {
+                        (0.86 + wave_energy * 0.14).min(1.0)
+                    };
+                    let tick_col = blend_rgba(bar.base_col, bar.active_mono, wave_energy * 0.88);
+                    div()
+                        .w_full()
+                        .h(px(fixed_slot_h))
+                        .opacity(row_op)
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_start()
+                        .pl(px(tick_inset))
+                        .child(div().w(px(w)).h(px(h)).rounded_full().bg(tick_col))
+                }))
+                .into_any_element()
         };
         let app_weak = cx.weak_entity();
 
@@ -507,11 +554,6 @@ impl AgentCockpitApp {
                     .relative()
                     .w_full()
                     .py_2p5()
-                    .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
-                    .bg(capsule_bg)
-                    .border_1()
-                    .border_color(capsule_border)
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         let changed = this.timeline_hovered != *hovered
                             || (!*hovered && this.timeline_hover_slot.is_some());
@@ -523,8 +565,8 @@ impl AgentCockpitApp {
                             cx.notify();
                         }
                     }))
-                    // Isolated audio-reactive visual bars layer (never notifies AgentCockpitApp).
-                    .child(audio_bars_el)
+                    // Visual bars layer (inline during panel slide / idle so it tracks sidebar spring 1:1).
+                    .child(bars_layer)
                     // Transparent interactive hit-target stack with lazy tooltip formatting.
                     .child(
                         v_flex()

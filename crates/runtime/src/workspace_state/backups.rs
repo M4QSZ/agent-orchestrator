@@ -273,6 +273,8 @@ pub(super) fn reconstruct_thread_from_turns(
         usage,
         pinned: false,
         archived: false,
+        archived_at: None,
+        trashed_at: None,
         is_assistant_bot: false,
         pinned_rules: Vec::new(),
         worktree: None,

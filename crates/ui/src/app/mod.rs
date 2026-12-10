@@ -152,6 +152,7 @@ mod state;
 mod subagent_panel;
 mod terminal_panel;
 mod theme_modal;
+mod todo_trash_modals;
 mod thread_actions;
 mod thread_manage;
 mod thread_types;

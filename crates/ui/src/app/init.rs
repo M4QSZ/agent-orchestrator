@@ -458,6 +458,18 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let todo_title_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add a task (e.g. Buy materials)…")
+        });
+        let _todo_title_sub = cx.subscribe_in(
+            &todo_title_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_todo_item(false, window, cx);
+                }
+            },
+        );
 
         let _input_sub = cx.subscribe_in(
             &prompt_input,
@@ -583,6 +595,8 @@ impl AgentCockpitApp {
             theme_glass,
             theme_glass_opacity_pct,
             ui_language,
+            todos,
+            trashed_projects,
             restored_threads,
             restored_active_thread,
             next_turn_uid,
@@ -1108,6 +1122,12 @@ impl AgentCockpitApp {
             recents_collapsed: false,
             sidebar_more_open: false,
             sidebar_archived_open: false,
+            todos,
+            trashed_projects,
+            todo_title_input,
+            _todo_title_sub,
+            todo_selected_project: None,
+            todo_link_picker_for: None,
             sidebar_width: 280.0,
             sidebar_drag_preview: None,
             sidebar_auto_collapsed: false,

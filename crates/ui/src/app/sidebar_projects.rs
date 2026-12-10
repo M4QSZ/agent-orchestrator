@@ -720,7 +720,7 @@ impl AgentCockpitApp {
         let mut any_error = false;
         let mut any_running = false;
         for t in &self.threads {
-            if !t.is_assistant_bot && !t.archived && t.working_dir == folder {
+            if !t.is_assistant_bot && !t.archived && !t.is_trashed() && t.working_dir == folder {
                 total_in_folder += 1;
                 if !t.pinned {
                     if let Some(ref att) = t.needs_attention {
@@ -999,7 +999,7 @@ impl AgentCockpitApp {
                                         this.new_chat_in_folder(f_new.clone(), window, cx);
                                     })),
                             )
-                            .when(can_close_project && total_in_folder == 0, |r| {
+                            .when(can_close_project, |r| {
                                 r.child(
                                     Button::new(("folder-close-proj", f_ix))
                                         .xsmall()
@@ -1007,8 +1007,8 @@ impl AgentCockpitApp {
                                         .icon(LucideIconName::Close)
                                         .tooltip(crate::i18n::tr(
                                             lang,
-                                            "Remove empty project",
-                                            "Quitar proyecto vacío",
+                                            "Move project to Trash (15d recovery)",
+                                            "Mover proyecto a la papelera (recuperable 15d)",
                                         ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();

@@ -30,6 +30,8 @@ pub(in crate::app) enum ActiveModal {
     AssistantBot,
     WhatsNew,
     StarredOutputs,
+    TodoList,
+    Trash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

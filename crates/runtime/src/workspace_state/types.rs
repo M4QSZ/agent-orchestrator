@@ -185,6 +185,10 @@ pub struct SavedThread {
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_assistant_bot: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -203,6 +207,88 @@ pub struct SavedThread {
     pub epoch_base_sha: Option<String>,
     #[serde(default)]
     pub turns: Vec<SavedTurn>,
+}
+
+/// Días antes de purgar automáticamente chats archivados.
+pub const ARCHIVE_RETENTION_DAYS: i64 = 60;
+/// Días antes de purgar automáticamente chats y proyectos en la papelera.
+pub const TRASH_RETENTION_DAYS: i64 = 15;
+
+/// Calcula días restantes antes de expirar un elemento archivado o en papelera.
+pub fn retention_days_remaining(timestamp_unix: i64, retention_days: i64, now_unix: i64) -> i64 {
+    let elapsed_secs = (now_unix - timestamp_unix).max(0);
+    let total_secs = retention_days.max(1) * 86_400;
+    let remaining_secs = total_secs.saturating_sub(elapsed_secs);
+    (remaining_secs + 86_399) / 86_400
+}
+
+/// Purga hilos archivados (>= 60 días), hilos en papelera (>= 15 días) y proyectos en papelera (>= 15 días).
+/// Retorna `(archivados_purgados, chats_papelera_purgados, proyectos_papelera_purgados)`.
+pub fn purge_expired_workspace_items(
+    state: &mut SavedWorkspaceState,
+    now_unix: i64,
+) -> (usize, usize, usize) {
+    let archive_ttl = ARCHIVE_RETENTION_DAYS * 86_400;
+    let trash_ttl = TRASH_RETENTION_DAYS * 86_400;
+    let mut purged_archived = 0usize;
+    let mut purged_trashed_threads = 0usize;
+
+    state.threads.retain_mut(|t| {
+        if let Some(trashed_at) = t.trashed_at {
+            if now_unix.saturating_sub(trashed_at) >= trash_ttl {
+                purged_trashed_threads += 1;
+                return false;
+            }
+            return true;
+        }
+        if t.archived {
+            let archived_at = *t.archived_at.get_or_insert(now_unix);
+            if now_unix.saturating_sub(archived_at) >= archive_ttl {
+                purged_archived += 1;
+                return false;
+            }
+        }
+        true
+    });
+
+    let before_proj = state.trashed_projects.len();
+    state
+        .trashed_projects
+        .retain(|p| now_unix.saturating_sub(p.trashed_at) < trash_ttl);
+    let purged_trashed_projects = before_proj.saturating_sub(state.trashed_projects.len());
+
+    (
+        purged_archived,
+        purged_trashed_threads,
+        purged_trashed_projects,
+    )
+}
+
+/// Tarea de la lista To-Do opcionalmente vinculada a un proyecto y a un chat específico.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TodoItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<i64>,
+}
+
+/// Proyecto enviado a la papelera (recuperable durante 15 días antes de purgarse).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrashedProject {
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<String>,
+    pub trashed_at: i64,
 }
 
 /// Sección personalizable de proyectos en la barra lateral (estilo ChatGPT / Slack).
@@ -255,6 +341,10 @@ pub struct SavedWorkspaceState {
     pub theme_glass_opacity_pct: u8,
     #[serde(default)]
     pub ui_language: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<TodoItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trashed_projects: Vec<TrashedProject>,
     #[serde(default)]
     pub threads: Vec<SavedThread>,
 }

@@ -20,6 +20,8 @@ pub(in crate::app) struct RestoredWorkspace {
     pub(in crate::app) theme_glass: bool,
     pub(in crate::app) theme_glass_opacity_pct: u8,
     pub(in crate::app) ui_language: crate::i18n::UiLanguage,
+    pub(in crate::app) todos: Vec<orchestrator_runtime::workspace_state::TodoItem>,
+    pub(in crate::app) trashed_projects: Vec<orchestrator_runtime::workspace_state::TrashedProject>,
     pub(in crate::app) restored_threads: Vec<ChatThread>,
     pub(in crate::app) restored_active_thread: Option<ThreadId>,
     pub(in crate::app) next_turn_uid: usize,
@@ -48,10 +50,17 @@ pub(in crate::app) fn restore_saved_workspace(
             theme_glass,
             theme_glass_opacity_pct,
             ui_language,
+            todos,
+            trashed_projects,
             restored_threads,
             restored_active_thread,
             next_turn_uid,
-        ) = if let Some(ws) = saved_ws {
+        ) = if let Some(mut ws) = saved_ws {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let _ = orchestrator_runtime::workspace_state::purge_expired_workspace_items(&mut ws, now_unix);
             let _ = general_chat_dir();
             let mut projs: Vec<PathBuf> = ws
                 .open_projects
@@ -263,6 +272,8 @@ pub(in crate::app) fn restore_saved_workspace(
                     quota: None,
                     pinned: st.pinned,
                     archived: st.archived,
+                    archived_at: st.archived_at,
+                    trashed_at: st.trashed_at,
                     is_assistant_bot: st.is_assistant_bot,
                     pinned_rules: st.pinned_rules,
                     worktree: st.worktree,
@@ -312,7 +323,11 @@ pub(in crate::app) fn restore_saved_workspace(
                 .active_thread_id
                 .as_deref()
                 .and_then(AgentId::from_uuid_str)
-                .filter(|id| threads.iter().any(|t| t.id == *id && usable_working_dir(&t.working_dir)));
+                .filter(|id| {
+                    threads
+                        .iter()
+                        .any(|t| t.id == *id && !t.is_trashed() && usable_working_dir(&t.working_dir))
+                });
             (
                 active_dir,
                 projs,
@@ -331,6 +346,8 @@ pub(in crate::app) fn restore_saved_workspace(
                 ws.theme_glass,
                 crate::theme::clamp_glass_opacity_pct(ws.theme_glass_opacity_pct),
                 crate::i18n::UiLanguage::from_code(&ws.ui_language),
+                ws.todos,
+                ws.trashed_projects,
                 threads,
                 active_tid,
                 max_uid,
@@ -355,6 +372,8 @@ pub(in crate::app) fn restore_saved_workspace(
                 crate::theme::DEFAULT_GLASS_OPACITY_PCT,
                 crate::i18n::UiLanguage::Es,
                 Vec::new(),
+                Vec::new(),
+                Vec::new(),
                 None,
                 1usize,
             )
@@ -377,6 +396,8 @@ pub(in crate::app) fn restore_saved_workspace(
             theme_glass,
             theme_glass_opacity_pct,
             ui_language,
+            todos,
+            trashed_projects,
             restored_threads,
             restored_active_thread,
             next_turn_uid,

@@ -13,105 +13,103 @@ impl AgentCockpitApp {
         let avatar_border = pal.border;
         let avatar_rev = self.avatar_revision as usize;
 
+        let row_hover_bg = pal.row_hover;
+        let tip_text = format!(
+            "{identity} · {subtitle}\n{}",
+            crate::i18n::t(
+                "Accounts, Usage, Devices, MCP, Skills & VPN",
+                "Cuentas, Usos, Equipos, MCP, Skills y VPN",
+            )
+        );
         div()
             .w_full()
             .flex_shrink_0()
             .px_2p5()
             .py_2()
-            .border_t_1()
-            .border_color(pal.hairline)
             .child(
-                Button::new("sidebar-account-options-btn")
-                    .ghost()
+                h_flex()
+                    .id("sidebar-account-options-btn")
                     .w_full()
                     .h(px(44.))
                     .px_3()
                     .py_1()
                     .rounded_full()
-                    .tooltip(format!(
-                        "{identity} · {subtitle}\n{}",
-                        crate::i18n::t(
-                            "Accounts, Usage, Devices, MCP, Skills & VPN",
-                            "Cuentas, Usos, Equipos, MCP, Skills y VPN",
-                        )
-                    ))
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(row_hover_bg))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip_text.clone(), w, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar_menu_open = true;
                         cx.notify();
                     }))
                     .child(
                         h_flex()
-                            .w_full()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
-                            .justify_between()
                             .gap_2()
                             .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(28.))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(avatar_bg)
+                                    .border_1()
+                                    .border_color(avatar_border)
+                                    .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .size(px(28.))
-                                            .rounded_full()
-                                            .overflow_hidden()
-                                            .bg(avatar_bg)
-                                            .border_1()
-                                            .border_color(avatar_border)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .when_some(avatar_path.clone(), |box_d, img_path| {
-                                                box_d.child(
-                                                    crate::thumb_cache::thumbnail_img(img_path, 48.0)
-                                                        .id(("sb-footer-avatar", avatar_rev))
-                                                        .size(px(28.))
-                                                        .rounded_full()
-                                                        .object_fit(gpui::ObjectFit::Cover),
-                                                )
-                                            })
-                                            .when(!has_avatar, |box_d| {
-                                                box_d.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(cx.theme().foreground)
-                                                        .child(initial.clone()),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(identity.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(10.5))
-                                                    .text_color(muted)
-                                                    .child(if simple_mode_now {
-                                                        crate::i18n::t("Simple mode", "Modo sencillo").to_string()
-                                                    } else {
-                                                        subtitle.clone()
-                                                    }),
-                                            ),
-                                    ),
+                                    .justify_center()
+                                    .when_some(avatar_path.clone(), |box_d, img_path| {
+                                        box_d.child(
+                                            crate::thumb_cache::thumbnail_img(img_path, 48.0)
+                                                .id(("sb-footer-avatar", avatar_rev))
+                                                .size(px(28.))
+                                                .rounded_full()
+                                                .object_fit(gpui::ObjectFit::Cover),
+                                        )
+                                    })
+                                    .when(!has_avatar, |box_d| {
+                                        box_d.child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(cx.theme().foreground)
+                                                .child(initial.clone()),
+                                        )
+                                    }),
                             )
                             .child(
-                                Icon::new(LucideIconName::ChevronUp)
-                                    .size(px(12.))
-                                    .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(cx.theme().foreground)
+                                            .child(identity.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(10.5))
+                                            .text_color(muted)
+                                            .child(if simple_mode_now {
+                                                crate::i18n::t("Simple mode", "Modo sencillo").to_string()
+                                            } else {
+                                                subtitle.clone()
+                                            }),
+                                    ),
                             ),
+                    )
+                    .child(
+                        Icon::new(LucideIconName::ChevronUp)
+                            .size(px(12.))
+                            .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                     ),
             )
     }

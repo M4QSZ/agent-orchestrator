@@ -182,6 +182,8 @@ impl AgentCockpitApp {
                 },
                 pinned: t.pinned,
                 archived: t.archived,
+                archived_at: t.archived_at,
+                trashed_at: t.trashed_at,
                 is_assistant_bot: t.is_assistant_bot,
                 pinned_rules: t.pinned_rules.clone(),
                 worktree: t.worktree.clone(),
@@ -254,6 +256,8 @@ impl AgentCockpitApp {
             theme_glass: self.theme_glass,
             theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
             ui_language: self.ui_language.code().to_string(),
+            todos: self.todos.clone(),
+            trashed_projects: self.trashed_projects.clone(),
             threads: saved_threads,
         }
     }
@@ -353,6 +357,53 @@ impl AgentCockpitApp {
     pub(in crate::app) fn close_project(&mut self, dir: &Path, cx: &mut Context<Self>) {
         if self.open_projects.len() <= 1 {
             return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let dir_str = dir.display().to_string();
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| dir_str.clone());
+        let mut prev_section_id = None;
+        for sec in &mut self.project_sections {
+            if sec.projects.iter().any(|p| p == &dir_str) {
+                prev_section_id = Some(sec.id.clone());
+                sec.projects.retain(|p| p != &dir_str);
+            }
+        }
+        self.trashed_projects.retain(|p| p.path != dir_str);
+        self.trashed_projects.insert(
+            0,
+            orchestrator_runtime::workspace_state::TrashedProject {
+                path: dir_str,
+                name,
+                section_id: prev_section_id,
+                trashed_at: now,
+            },
+        );
+        // Move any active threads belonging to this project to Trash too so they recover together.
+        for t in &mut self.threads {
+            if !t.is_assistant_bot && !t.is_trashed() && t.working_dir == dir {
+                t.trashed_at = Some(now);
+                t.pinned = false;
+                t.needs_attention = None;
+            }
+        }
+        if let Some(active_id) = self.active_thread
+            && self
+                .threads
+                .iter()
+                .any(|t| t.id == active_id && t.is_trashed())
+        {
+            self.active_thread = self
+                .threads
+                .iter()
+                .find(|t| !t.is_trashed() && !t.archived && !t.is_assistant_bot)
+                .map(|t| t.id);
         }
         self.open_projects.retain(|p| p != dir);
         self.collapsed_folders.remove(dir);

@@ -495,10 +495,11 @@ impl AgentCockpitApp {
                     ),
             )
             .when(glass_now, |col| {
-                let frac = ((f32::from(glass_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
-                let stage_label = if glass_pct <= 39 {
+                let snapped_pct = (((glass_pct as u16 + 5) / 10) * 10).clamp(20, 90) as u8;
+                let frac = ((f32::from(snapped_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
+                let stage_label = if snapped_pct <= 30 {
                     crate::i18n::tr(lang, "Clear", "Claro")
-                } else if glass_pct >= 69 {
+                } else if snapped_pct >= 70 {
                     crate::i18n::tr(lang, "Tinted", "Tintado")
                 } else {
                     crate::i18n::tr(lang, "Balanced", "Equilibrado")
@@ -578,7 +579,7 @@ impl AgentCockpitApp {
                                         .text_size(px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(fg)
-                                        .child(format!("{stage_label} · {glass_pct}%")),
+                                        .child(format!("{stage_label} · {snapped_pct}%")),
                                 ),
                         )
                         // Apple-style Liquid Glass slider pill: Clear <-> Tinted
@@ -593,7 +594,7 @@ impl AgentCockpitApp {
                                 .bg(pal.pill_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                // Left button: Clear (25%)
+                                // Left button: Clear (20%)
                                 .child(
                                     h_flex()
                                         .id("theme-glass-clear-btn")
@@ -603,7 +604,7 @@ impl AgentCockpitApp {
                                         .cursor_pointer()
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Clear (25%)", "Claro (25%)").into(),
+                                                crate::i18n::tr(lang, "Clear (20%)", "Claro (20%)").into(),
                                                 w,
                                                 cx,
                                             )
@@ -614,7 +615,7 @@ impl AgentCockpitApp {
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                25,
+                                                20,
                                                 window,
                                                 cx,
                                             );
@@ -651,7 +652,7 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
-                                                .text_color(if glass_pct <= 39 { fg } else { muted })
+                                                .text_color(if snapped_pct <= 30 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Clear", "Claro")),
                                         ),
                                 )
@@ -683,7 +684,7 @@ impl AgentCockpitApp {
                                                         .bg(cx.theme().primary),
                                                 ),
                                         )
-                                        // Subtle tick dots below the rail
+                                        // Subtle tick dots below the rail (10% increments: 20%..=90%)
                                         .child(
                                             h_flex()
                                                 .absolute()
@@ -692,11 +693,15 @@ impl AgentCockpitApp {
                                                 .bottom(px(2.))
                                                 .justify_between()
                                                 .items_center()
-                                                .children((0..3).map(|_| {
+                                                .children((20u8..=90u8).step_by(10).map(|pct| {
                                                     div()
                                                         .size(px(3.))
                                                         .rounded_full()
-                                                        .bg(tick_col)
+                                                        .bg(if snapped_pct == pct {
+                                                            cx.theme().primary
+                                                        } else {
+                                                            tick_col
+                                                        })
                                                 })),
                                         )
                                         // Glossy pill thumb positioned along the padded rail
@@ -723,7 +728,7 @@ impl AgentCockpitApp {
                                                         .border_color(thumb_border),
                                                 ),
                                         )
-                                        // 36 fine hit-segments (20..=90 step 2) aligned 1:1 with the padded rail
+                                        // 8 crisp 10% hit-segments (20..=90 step 10) aligned with the padded rail
                                         .child(
                                             h_flex()
                                                 .absolute()
@@ -731,7 +736,7 @@ impl AgentCockpitApp {
                                                 .bottom_0()
                                                 .left(px(14.))
                                                 .right(px(14.))
-                                                .children((20u8..=90u8).step_by(2).map(|pct| {
+                                                .children((20u8..=90u8).step_by(10).map(|pct| {
                                                     div()
                                                         .id(("theme-glass-seg", pct as usize))
                                                         .flex_1()
@@ -772,7 +777,7 @@ impl AgentCockpitApp {
                                                 })),
                                         ),
                                 )
-                                // Right button: Tinted (85%)
+                                // Right button: Tinted (90%)
                                 .child(
                                     h_flex()
                                         .id("theme-glass-tinted-btn")
@@ -782,7 +787,7 @@ impl AgentCockpitApp {
                                         .cursor_pointer()
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Tinted (85%)", "Tintado (85%)").into(),
+                                                crate::i18n::tr(lang, "Tinted (90%)", "Tintado (90%)").into(),
                                                 w,
                                                 cx,
                                             )
@@ -793,7 +798,7 @@ impl AgentCockpitApp {
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                85,
+                                                90,
                                                 window,
                                                 cx,
                                             );
@@ -801,7 +806,7 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
-                                                .text_color(if glass_pct >= 69 { fg } else { muted })
+                                                .text_color(if snapped_pct >= 70 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Tinted", "Tintado")),
                                         )
                                         .child(

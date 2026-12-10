@@ -50,25 +50,39 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn toggle_archive_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         let mut now_archived = None;
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             t.archived = !t.archived;
             now_archived = Some(t.archived);
             if t.archived {
+                t.archived_at = Some(now);
                 t.pinned = false;
                 t.needs_attention = None;
+            } else {
+                t.archived_at = None;
             }
         }
         let Some(archived) = now_archived else {
             return;
         };
+        let tid_str = thread_id.to_string();
+        for todo in &mut self.todos {
+            if todo.thread_id.as_deref() == Some(tid_str.as_str()) {
+                todo.completed = archived;
+                todo.completed_at = if archived { Some(now) } else { None };
+            }
+        }
         if archived {
             self.sync_tray_attention_badge();
             if self.active_thread == Some(thread_id) {
                 self.active_thread = self
                     .threads
                     .iter()
-                    .find(|t| t.id != thread_id && !t.archived && !t.is_assistant_bot)
+                    .find(|t| t.id != thread_id && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
                     .map(|t| t.id);
             }
         }
@@ -127,7 +141,72 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    /// Mueve un chat a la papelera (recuperable durante 15 días antes de purgarse).
     pub(in crate::app) fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        if self.renaming_thread.is_some_and(|(id, _)| id == thread_id) {
+            self.renaming_thread = None;
+        }
+        if self.split_thread == Some(thread_id) {
+            self.split_thread = None;
+        }
+        let Some(pos) = self.threads.iter().position(|t| t.id == thread_id) else {
+            return;
+        };
+        if let Some(run_id) = self.threads[pos].active_run_id.take() {
+            self.orchestrator.stop_agent(run_id);
+            self.run_to_thread.remove(&run_id);
+            self.last_event_at_by_run.remove(&run_id);
+            self.turn_started_at.remove(&run_id);
+            self.first_delta_at.remove(&run_id);
+            self.last_tool_at.remove(&run_id);
+            self.turn_model_ids.remove(&run_id);
+            self.watchdog_killed_runs.remove(&run_id);
+            self.pending_md_break.remove(&run_id);
+            self.delegation_logged.remove(&run_id);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let wd = self.threads[pos].working_dir.clone();
+        let _ = orchestrator_runtime::long_run::stop_run(&wd, &thread_id.to_string());
+        self.threads[pos].trashed_at = Some(now);
+        self.threads[pos].pinned = false;
+        self.threads[pos].needs_attention = None;
+        self.threads[pos].interrupting = false;
+        self.threads[pos].active_turn_ix = None;
+        self.sync_tray_attention_badge();
+        if self.active_thread == Some(thread_id) {
+            self.active_thread = self
+                .threads
+                .iter()
+                .find(|t| t.id != thread_id && !t.is_trashed() && !t.archived && !t.is_assistant_bot)
+                .or_else(|| self.threads.iter().find(|t| t.id != thread_id && !t.is_trashed() && !t.archived))
+                .map(|t| t.id);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Recupera un chat desde la papelera.
+    pub(in crate::app) fn restore_trashed_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        let mut restored_dir = None;
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            t.trashed_at = None;
+            restored_dir = Some(t.working_dir.clone());
+        }
+        if let Some(dir) = restored_dir
+            && !is_general_chat_dir(&dir)
+            && usable_working_dir(&dir)
+        {
+            self.ensure_project_open(&dir);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Elimina definitivamente un chat (borrado permanente desde la papelera).
+    pub(in crate::app) fn permanently_delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         self.dismissed_threads.insert(thread_id);
         if self.renaming_thread.is_some_and(|(id, _)| id == thread_id) {
             self.renaming_thread = None;
@@ -170,15 +249,252 @@ impl AgentCockpitApp {
                 copy_map.retain(|(tid, _), _| *tid != turn.id);
             }
         }
+        let tid_str = thread_id.to_string();
+        for todo in &mut self.todos {
+            if todo.thread_id.as_deref() == Some(tid_str.as_str()) {
+                todo.thread_id = None;
+            }
+        }
         if self.active_thread == Some(thread_id) {
             self.active_thread = self
                 .threads
-                .get(pos)
-                .filter(|t| !t.archived)
-                .or_else(|| self.threads.iter().find(|t| !t.archived && !t.is_assistant_bot))
-                .or_else(|| self.threads.iter().find(|t| !t.archived))
-                .or_else(|| self.threads.last())
+                .iter()
+                .find(|t| !t.is_trashed() && !t.archived && !t.is_assistant_bot)
+                .or_else(|| self.threads.iter().find(|t| !t.is_trashed() && !t.archived))
                 .map(|t| t.id);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Recupera un proyecto (y sus chats en papelera) desde la papelera.
+    pub(in crate::app) fn restore_trashed_project(&mut self, project_path: &str, cx: &mut Context<Self>) {
+        let Some(pos) = self.trashed_projects.iter().position(|p| p.path == project_path) else {
+            return;
+        };
+        let proj = self.trashed_projects.remove(pos);
+        let dir = PathBuf::from(&proj.path);
+        if usable_working_dir(&dir) {
+            self.ensure_project_open(&dir);
+            if let Some(sec_id) = proj.section_id
+                && let Some(sec) = self.project_sections.iter_mut().find(|s| s.id == sec_id)
+                && !sec.projects.iter().any(|p| p == &proj.path)
+            {
+                sec.projects.push(proj.path.clone());
+            }
+        }
+        for t in &mut self.threads {
+            if t.is_trashed() && t.working_dir == dir {
+                t.trashed_at = None;
+            }
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Elimina definitivamente un proyecto de la papelera (y sus chats en papelera).
+    pub(in crate::app) fn permanently_delete_trashed_project(
+        &mut self,
+        project_path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.trashed_projects.retain(|p| p.path != project_path);
+        let dir = PathBuf::from(project_path);
+        let doomed: Vec<ThreadId> = self
+            .threads
+            .iter()
+            .filter(|t| t.is_trashed() && t.working_dir == dir)
+            .map(|t| t.id)
+            .collect();
+        for tid in doomed {
+            self.permanently_delete_thread(tid, cx);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Vacía completamente la papelera (elimina definitivamente chats y proyectos en papelera).
+    pub(in crate::app) fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let doomed: Vec<ThreadId> = self
+            .threads
+            .iter()
+            .filter(|t| t.is_trashed())
+            .map(|t| t.id)
+            .collect();
+        self.trashed_projects.clear();
+        for tid in doomed {
+            self.permanently_delete_thread(tid, cx);
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Crea una tarea en la lista To-Do y opcionalmente crea y vincula un chat para ella.
+    pub(in crate::app) fn add_todo_item(
+        &mut self,
+        create_linked_chat: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.todo_title_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let title: String = raw.chars().take(120).collect();
+        let target_dir = self
+            .todo_selected_project
+            .clone()
+            .or_else(|| {
+                if !is_general_chat_dir(&self.working_dir) {
+                    Some(self.working_dir.clone())
+                } else {
+                    None
+                }
+            });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let linked_thread_id = if create_linked_chat {
+            let dir = target_dir.clone().unwrap_or_else(general_chat_dir);
+            let m = self.current_model();
+            let tid = ThreadId::new();
+            let mut th = ChatThread::blank(tid, title.clone(), dir.clone(), m.kind, m.label);
+            th.permission_profile = self.access;
+            self.threads.insert(0, th);
+            if !is_general_chat_dir(&dir) {
+                self.ensure_project_open(&dir);
+            }
+            Some(tid.to_string())
+        } else {
+            None
+        };
+        let item = orchestrator_runtime::workspace_state::TodoItem {
+            id: format!("todo-{}-{}", now, self.todos.len() + 1),
+            title,
+            project_dir: target_dir.map(|p| p.display().to_string()),
+            thread_id: linked_thread_id,
+            completed: false,
+            created_at: now,
+            completed_at: None,
+        };
+        self.todos.insert(0, item);
+        self.todo_title_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Marca una tarea como completada/pendiente y archiva o desarchiva su chat vinculado.
+    pub(in crate::app) fn toggle_todo_completed(&mut self, todo_id: &str, cx: &mut Context<Self>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let (next_completed, linked_tid_str) =
+            if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
+                item.completed = !item.completed;
+                item.completed_at = if item.completed { Some(now) } else { None };
+                (item.completed, item.thread_id.clone())
+            } else {
+                return;
+            };
+        if let Some(tid_s) = linked_tid_str
+            && let Some(tid) = self
+                .threads
+                .iter()
+                .find(|t| !t.is_trashed() && t.id.to_string() == tid_s)
+                .map(|t| t.id)
+        {
+            if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
+                t.archived = next_completed;
+                t.archived_at = if next_completed { Some(now) } else { None };
+                if next_completed {
+                    t.pinned = false;
+                    t.needs_attention = None;
+                }
+            }
+            if next_completed && self.active_thread == Some(tid) {
+                self.active_thread = self
+                    .threads
+                    .iter()
+                    .find(|x| x.id != tid && !x.archived && !x.is_trashed() && !x.is_assistant_bot)
+                    .map(|x| x.id);
+            }
+        }
+        self.sync_tray_attention_badge();
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Vincula un chat existente a una tarea de la lista To-Do.
+    pub(in crate::app) fn link_chat_to_todo(
+        &mut self,
+        todo_id: &str,
+        thread_id: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
+            item.thread_id = thread_id.map(|id| id.to_string());
+            if let Some(tid) = thread_id
+                && let Some(t) = self.threads.iter().find(|t| t.id == tid)
+                && item.project_dir.is_none()
+                && !is_general_chat_dir(&t.working_dir)
+            {
+                item.project_dir = Some(t.working_dir.display().to_string());
+            }
+        }
+        self.todo_link_picker_for = None;
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Crea un chat nuevo para una tarea To-Do existente, lo vincula y lo abre.
+    pub(in crate::app) fn create_chat_for_todo(
+        &mut self,
+        todo_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((title, proj_dir)) = self
+            .todos
+            .iter()
+            .find(|i| i.id == todo_id)
+            .map(|i| (i.title.clone(), i.project_dir.clone()))
+        else {
+            return;
+        };
+        let dir = proj_dir
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| usable_working_dir(p))
+            .unwrap_or_else(general_chat_dir);
+        let m = self.current_model();
+        let tid = ThreadId::new();
+        let mut th = ChatThread::blank(tid, title, dir.clone(), m.kind, m.label);
+        th.permission_profile = self.access;
+        self.threads.insert(0, th);
+        if !is_general_chat_dir(&dir) {
+            self.ensure_project_open(&dir);
+        }
+        if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
+            item.thread_id = Some(tid.to_string());
+            item.completed = false;
+            item.completed_at = None;
+        }
+        self.todo_link_picker_for = None;
+        self.active_modal = None;
+        self.switch_to_thread(tid, window, cx);
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
+    /// Elimina una tarea de la lista To-Do.
+    pub(in crate::app) fn delete_todo_item(&mut self, todo_id: &str, cx: &mut Context<Self>) {
+        self.todos.retain(|i| i.id != todo_id);
+        if self.todo_link_picker_for.as_deref() == Some(todo_id) {
+            self.todo_link_picker_for = None;
         }
         self.save_workspace_snapshot();
         cx.notify();
@@ -1042,6 +1358,8 @@ impl AgentCockpitApp {
                 quota: None,
                 pinned: false,
                 archived: false,
+                archived_at: None,
+                trashed_at: None,
                 is_assistant_bot: false,
                 pinned_rules: Vec::new(),
                 worktree: None,

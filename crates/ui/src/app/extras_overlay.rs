@@ -167,6 +167,18 @@ impl AgentCockpitApp {
                 px(760.),
                 true,
             ),
+            ActiveModal::TodoList => (
+                LucideIconName::Check,
+                crate::i18n::tr(lang, "To-Do List", "Lista de Tareas"),
+                px(720.),
+                true,
+            ),
+            ActiveModal::Trash => (
+                LucideIconName::Close,
+                crate::i18n::tr(lang, "Trash", "Papelera"),
+                px(680.),
+                true,
+            ),
         };
 
         let modal_seq = self.modal_anim_seq;
@@ -247,6 +259,18 @@ impl AgentCockpitApp {
                                                     .data(sidebar_rows::STAR_FILLED_ICON_SVG)
                                                     .size(px(13.))
                                                     .text_color(star_gold)
+                                                    .into_any_element()
+                                            } else if modal == ActiveModal::TodoList {
+                                                Icon::empty()
+                                                    .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                    .size(px(13.))
+                                                    .text_color(cx.theme().primary)
+                                                    .into_any_element()
+                                            } else if modal == ActiveModal::Trash {
+                                                Icon::empty()
+                                                    .data(todo_trash_modals::TRASH_ICON_SVG)
+                                                    .size(px(13.))
+                                                    .text_color(muted)
                                                     .into_any_element()
                                             } else {
                                                 Icon::new(icon)
@@ -376,6 +400,12 @@ impl AgentCockpitApp {
                                 ActiveModal::StarredOutputs => {
                                     self.render_starred_outputs_modal(cx).into_any_element()
                                 }
+                                ActiveModal::TodoList => {
+                                    self.render_todo_list_modal(cx).into_any_element()
+                                }
+                                ActiveModal::Trash => {
+                                    self.render_trash_modal(cx).into_any_element()
+                                }
                             })
                             .into_any_element()
                     })
@@ -422,6 +452,9 @@ impl AgentCockpitApp {
 
         let mut items: Vec<StarredItem> = Vec::new();
         for th in &self.threads {
+            if th.is_trashed() {
+                continue;
+            }
             let clean_title = sidebar_rows::clean_sidebar_thread_title(&th.title, &th.working_dir);
             for (turn_ix, tu) in th.turns.iter().enumerate() {
                 if !tu.is_user && tu.starred {

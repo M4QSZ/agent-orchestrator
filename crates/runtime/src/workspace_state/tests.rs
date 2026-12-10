@@ -85,6 +85,8 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         theme_glass: true,
         theme_glass_opacity_pct: 78,
         ui_language: "en".into(),
+        todos: Vec::new(),
+        trashed_projects: Vec::new(),
         threads: vec![SavedThread {
             id: "00000000-0000-0000-0000-000000000001".into(),
             title: "Refactor UI".into(),
@@ -121,6 +123,8 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             usage: SavedUsageTotals::default(),
             pinned: true,
             archived: false,
+            archived_at: None,
+            trashed_at: None,
             is_assistant_bot: false,
             pinned_rules: vec!["Usar materiales realistas, nunca low poly".into()],
             worktree: None,
@@ -250,6 +254,8 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             usage: SavedUsageTotals::default(),
             pinned: false,
             archived: false,
+            archived_at: None,
+            trashed_at: None,
             is_assistant_bot: false,
             pinned_rules: Vec::new(),
             worktree: None,
@@ -326,4 +332,64 @@ fn project_sections_and_assistant_bot_roundtrip() {
     assert_eq!(decoded.project_sections[0].name, "Clientes");
     assert_eq!(decoded.project_sections[0].projects.len(), 2);
     assert!(decoded.project_sections[0].collapsed);
+}
+
+#[test]
+fn purge_expired_archived_60d_and_trash_15d() {
+    let now = 1_800_000_000_i64;
+    let day = 86_400_i64;
+    let mk = |id: &str, archived: bool, archived_at: Option<i64>, trashed_at: Option<i64>| -> SavedThread {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "title": id,
+            "working_dir": "/repo",
+            "last_kind": "ClaudeCode",
+            "last_model_label": "Claude",
+            "archived": archived,
+            "archived_at": archived_at,
+            "trashed_at": trashed_at,
+        }))
+        .unwrap()
+    };
+    let mut st = SavedWorkspaceState {
+        threads: vec![
+            mk("active", false, None, None),
+            mk("arch-keep", true, Some(now - 59 * day), None),
+            mk("arch-old", true, Some(now - 61 * day), None),
+            mk("trash-keep", false, None, Some(now - 14 * day)),
+            mk("trash-old", false, None, Some(now - 16 * day)),
+        ],
+        trashed_projects: vec![
+            TrashedProject {
+                path: "/p/keep".into(),
+                name: "keep".into(),
+                section_id: None,
+                trashed_at: now - 10 * day,
+            },
+            TrashedProject {
+                path: "/p/old".into(),
+                name: "old".into(),
+                section_id: None,
+                trashed_at: now - 16 * day,
+            },
+        ],
+        todos: vec![TodoItem {
+            id: "todo-1".into(),
+            title: "Buy materials".into(),
+            project_dir: Some("/house".into()),
+            thread_id: Some("active".into()),
+            completed: false,
+            created_at: now,
+            completed_at: None,
+        }],
+        ..Default::default()
+    };
+    let (pa, pt, pp) = purge_expired_workspace_items(&mut st, now);
+    assert_eq!((pa, pt, pp), (1, 1, 1));
+    let ids: Vec<&str> = st.threads.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, vec!["active", "arch-keep", "trash-keep"]);
+    assert_eq!(st.trashed_projects.len(), 1);
+    assert_eq!(st.trashed_projects[0].name, "keep");
+    assert_eq!(retention_days_remaining(now - 10 * day, TRASH_RETENTION_DAYS, now), 5);
+    assert_eq!(retention_days_remaining(now - 59 * day, ARCHIVE_RETENTION_DAYS, now), 1);
 }

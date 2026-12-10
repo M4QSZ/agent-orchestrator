@@ -167,6 +167,8 @@ impl AgentCockpitApp {
                         quota: None,
                         pinned: false,
                         archived: st.archived,
+                        archived_at: st.archived_at,
+                        trashed_at: st.trashed_at,
                         is_assistant_bot: st.is_assistant_bot,
                         pinned_rules: st.pinned_rules,
                         worktree: None,

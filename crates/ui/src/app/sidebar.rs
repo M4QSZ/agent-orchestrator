@@ -16,7 +16,7 @@ impl AgentCockpitApp {
         let pinned_threads: Vec<&ChatThread> = self
             .threads
             .iter()
-            .filter(|t| t.pinned && !t.archived && !t.is_assistant_bot)
+            .filter(|t| t.pinned && !t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
         let cur_folder_expanded = !self.simple_mode
             && !is_general_chat_dir(&self.working_dir)
@@ -29,6 +29,7 @@ impl AgentCockpitApp {
             .filter(|t| {
                 !t.is_assistant_bot
                     && !t.archived
+                    && !t.is_trashed()
                     && !t.pinned
                     && !(cur_folder_expanded && t.working_dir == self.working_dir)
             })
@@ -36,15 +37,19 @@ impl AgentCockpitApp {
         let archived_threads: Vec<&ChatThread> = self
             .threads
             .iter()
-            .filter(|t| t.archived && !t.is_assistant_bot)
+            .filter(|t| t.archived && !t.is_trashed() && !t.is_assistant_bot)
             .collect();
         let archived_count = archived_threads.len();
         let starred_count: usize = self
             .threads
             .iter()
+            .filter(|t| !t.is_trashed())
             .flat_map(|t| t.turns.iter())
             .filter(|tu| !tu.is_user && tu.starred)
             .count();
+        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
+        let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
+            + self.trashed_projects.len();
 
         let mut project_folders: Vec<PathBuf> = Vec::new();
         for p in &self.open_projects {
@@ -58,6 +63,7 @@ impl AgentCockpitApp {
         for t in &self.threads {
             if !t.is_assistant_bot
                 && !t.archived
+                && !t.is_trashed()
                 && !is_general_chat_dir(&t.working_dir)
                 && !project_folders.contains(&t.working_dir)
             {
@@ -121,8 +127,8 @@ impl AgentCockpitApp {
                     .w_full()
                     .h(px(36.))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(74.) } else { px(12.) })
-                    .pr_3()
+                    .pl(if left_traffic_inset { px(74.) } else { px(22.) })
+                    .pr(px(18.))
                     .gap_1p5()
                     .items_center()
                     .justify_between()
@@ -131,12 +137,12 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap_2()
+                                .gap(px(2.))
                                 .window_control_area(gpui::WindowControlArea::Drag)
                                 .child(
                                     Icon::empty()
                                         .data(COCKPIT_LOGO_SVG)
-                                        .size(px(19.))
+                                        .size(px(20.))
                                         .flex_shrink_0()
                                         .text_color(cx.theme().foreground),
                                 )
@@ -273,16 +279,16 @@ impl AgentCockpitApp {
             .when(!self.sidebar_menu_open, |sb| {
                 sb.when(left_traffic_inset, |sb| {
                     sb.child(
-                        // Brand row below traffic lights (Gemini-style ✦ Cockpit header inside the floating card).
+                        // Brand row below traffic lights (aligned to the 22px icon grid with Personal Assistant).
                         h_flex()
                             .id("sidebar-brand-row")
                             .w_full()
                             .flex_shrink_0()
-                            .px_3()
+                            .px(px(22.))
                             .pt_1()
                             .pb_3()
                             .items_center()
-                            .gap_2p5()
+                            .gap(px(2.))
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .child(
                                 Icon::empty()
@@ -330,7 +336,8 @@ impl AgentCockpitApp {
                                     .relative()
                                     .flex_1()
                                     .h(px(36.))
-                                    .px_3()
+                                    .pl_3()
+                                    .pr_2()
                                     .rounded_full()
                                     .items_center()
                                     .justify_between()
@@ -378,26 +385,14 @@ impl AgentCockpitApp {
                                                     .child(bot_emoji),
                                             )
                                             .child(
-                                                v_flex()
+                                                div()
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .child(
-                                                        div()
-                                                            .truncate()
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_color(cx.theme().foreground)
-                                                            .child(bot_name),
-                                                    )
-                                                    .when(!bot_tagline.is_empty(), |col| {
-                                                        col.child(
-                                                            div()
-                                                                .truncate()
-                                                                .text_size(px(9.5))
-                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
-                                                                .child(bot_tagline),
-                                                        )
-                                                    }),
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(bot_name),
                                             ),
                                     )
                                     .child(
@@ -497,7 +492,7 @@ impl AgentCockpitApp {
                         // Nunca muestra chats "En curso" ni "en cola" para evitar ruido arriba.
                         let mut attention_items: Vec<(u8, ThreadId, String, String, gpui::Hsla)> = Vec::new();
                         for th in &self.threads {
-                            if th.archived {
+                            if th.archived || th.is_trashed() {
                                 continue;
                             }
                             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
@@ -738,7 +733,8 @@ impl AgentCockpitApp {
                                                 .child(
                                                     h_flex()
                                                         .id("projects-section-header-drop")
-                                                        .px_3()
+                                                        .pl_3()
+                                                        .pr_2()
                                                         .pb(px(1.))
                                                         .rounded_full()
                                                         .items_center()
@@ -852,7 +848,7 @@ impl AgentCockpitApp {
                                         )
                                     })
                                     // Section 3: Recientes (también sirve como zona para soltar chats fuera de un proyecto)
-                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot && !t.archived), |col| {
+                                    .when(!recent_threads.is_empty() || self.threads.iter().any(|t| !t.is_assistant_bot && !t.archived && !t.is_trashed()), |col| {
                                         const RECENT_VISIBLE_LIMIT: usize = 8;
                                         let total_recents = recent_threads.len();
                                         let recents_collapsed = self.recents_collapsed;
@@ -969,7 +965,62 @@ impl AgentCockpitApp {
                                                 }),
                                         )
                                     })
-                                    // Section 4: Más / More (Archivados + Favoritos)
+                                    // Section 3.5: To-Do List (tasks linked to projects & chats)
+                                    .child({
+                                        let row_fg = gpui::Hsla { alpha: 0.86, ..fg_col };
+                                        let count_col = gpui::Hsla { alpha: 0.62, ..muted };
+                                        h_flex()
+                                            .id("sidebar-todo-list-row")
+                                            .h(px(28.))
+                                            .px_3()
+                                            .rounded_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(row_hover_bg))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.todo_link_picker_for = None;
+                                                this.active_modal = Some(ActiveModal::TodoList);
+                                                this.todo_title_input.update(cx, |s, cx| {
+                                                    s.focus(window, cx);
+                                                });
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                h_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        Icon::empty()
+                                                            .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
+                                                            .size(px(13.))
+                                                            .flex_shrink_0()
+                                                            .text_color(gpui::Hsla { alpha: 0.80, ..muted }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_size(px(12.))
+                                                            .text_color(row_fg)
+                                                            .child(crate::i18n::tr(lang, "To-Do", "Tareas")),
+                                                    ),
+                                            )
+                                            .when(todo_pending_count > 0, |row| {
+                                                row.child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_size(px(10.))
+                                                        .text_color(count_col)
+                                                        .child(format!("{todo_pending_count}")),
+                                                )
+                                            })
+                                    })
+                                    // Section 4: Más / More (Archivados + Favoritos + Papelera)
                                     .child({
                                         let more_open = self.sidebar_more_open;
                                         let archived_open = self.sidebar_archived_open;
@@ -1162,6 +1213,54 @@ impl AgentCockpitApp {
                                                                             .text_size(px(10.))
                                                                             .text_color(count_col)
                                                                             .child(format!("{starred_count}")),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            h_flex()
+                                                                .id("sidebar-more-trash-row")
+                                                                .h(px(28.))
+                                                                .px_3()
+                                                                .rounded_full()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap_2()
+                                                                .cursor_pointer()
+                                                                .hover(move |s| s.bg(row_hover_bg))
+                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                    this.active_modal = Some(ActiveModal::Trash);
+                                                                    cx.notify();
+                                                                }))
+                                                                .child(
+                                                                    h_flex()
+                                                                        .flex_1()
+                                                                        .min_w_0()
+                                                                        .items_center()
+                                                                        .gap_2()
+                                                                        .child(
+                                                                            Icon::empty()
+                                                                                .data(todo_trash_modals::TRASH_ICON_SVG)
+                                                                                .size(px(13.))
+                                                                                .flex_shrink_0()
+                                                                                .text_color(gpui::Hsla { alpha: 0.78, ..muted }),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .flex_1()
+                                                                                .min_w_0()
+                                                                                .truncate()
+                                                                                .text_size(px(12.))
+                                                                                .text_color(row_fg)
+                                                                                .child(crate::i18n::tr(lang, "Trash", "Papelera")),
+                                                                        ),
+                                                                )
+                                                                .when(trash_count > 0, |row| {
+                                                                    row.child(
+                                                                        div()
+                                                                            .flex_shrink_0()
+                                                                            .text_size(px(10.))
+                                                                            .text_color(count_col)
+                                                                            .child(format!("{trash_count}")),
                                                                     )
                                                                 }),
                                                         )

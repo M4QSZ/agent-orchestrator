@@ -414,6 +414,8 @@ impl AgentCockpitApp {
                 quota: None,
                 pinned: false,
                 archived: false,
+                archived_at: None,
+                trashed_at: None,
                 is_assistant_bot: false,
                 pinned_rules: pinned_rules.clone(),
                 worktree: None,
