@@ -365,10 +365,9 @@ impl AgentCockpitApp {
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
-                    let short = short_file_label(&path);
+                    let _ = short_file_label(&path);
                     if modified {
-                        turn.show_diffs = true;
-                        turn.status_reason = Some(format!("Editando {short}"));
+                        turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
                         if let Some(existing) = turn
                             .modified_files
                             .iter_mut()
@@ -381,7 +380,7 @@ impl AgentCockpitApp {
                             turn.modified_files.push(ModifiedFileEntry { path, snippet });
                         }
                     } else {
-                        turn.status_reason = Some(format!("Analizando {short}"));
+                        turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
                         if !turn.analyzed_files.contains(&path) {
                             turn.analyzed_files.push(path);
                         }

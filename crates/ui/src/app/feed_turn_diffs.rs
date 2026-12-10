@@ -5,9 +5,12 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn render_feed_turn_diffs(
         &self,
+        thread_id: ThreadId,
+        turn_ix: usize,
         thread: &ChatThread,
         turn: &ChatTurn,
         modified_count: usize,
+        show_diffs: bool,
         is_dark: bool,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -54,7 +57,7 @@ impl AgentCockpitApp {
                                         .trim_start_matches("//?/")
                                         .trim_end_matches('/')
                                         .to_string();
-                                    if modified_count == 1 && turn.modified_files[0].snippet.is_none() {
+                                    if modified_count == 1 && turn.modified_files[0].snippet.is_none() && show_diffs {
                                         let mf = &turn.modified_files[0];
                                         let review_path = mf.path.clone();
                                         let review_path_btn = mf.path.clone();
@@ -198,14 +201,39 @@ impl AgentCockpitApp {
                                                     .py_1p5()
                                                     .rounded_tl(px(11.))
                                                     .rounded_tr(px(11.))
+                                                    .when(!show_diffs, |h| h.rounded_bl(px(11.)).rounded_br(px(11.)))
                                                     .bg(hdr_bg)
                                                     .justify_between()
                                                     .items_center()
                                                     .gap_2()
                                                     .child(
                                                         h_flex()
+                                                            .id(("toggle-mod-files-dd", turn.id))
+                                                            .flex_1()
+                                                            .min_w_0()
                                                             .items_center()
                                                             .gap_1p5()
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                if let Some(th) = this
+                                                                    .threads
+                                                                    .iter_mut()
+                                                                    .find(|t| t.id == thread_id)
+                                                                    && let Some(tu) = th.turns.get_mut(turn_ix)
+                                                                {
+                                                                    tu.show_diffs = !tu.show_diffs;
+                                                                }
+                                                                cx.notify();
+                                                            }))
+                                                            .child(
+                                                                Icon::new(if show_diffs {
+                                                                    LucideIconName::ChevronDown
+                                                                } else {
+                                                                    LucideIconName::ChevronRight
+                                                                })
+                                                                .size(px(12.))
+                                                                .text_color(muted),
+                                                            )
                                                             .child(
                                                                 Icon::new(LucideIconName::FileText)
                                                                     .size(px(12.5))
@@ -278,7 +306,8 @@ impl AgentCockpitApp {
                                                             ),
                                                     ),
                                             )
-                                            .child(
+                                            .when(show_diffs, |card| {
+                                                card.child(
                                                 div()
                                                     .id(("mod-files-list", turn.id))
                                                     .w_full()
@@ -456,7 +485,8 @@ impl AgentCockpitApp {
                                                             })
                                                     }))
                                                     ),
-                                            ),
+                                                )
+                                            }),
                                     )
     }
 }

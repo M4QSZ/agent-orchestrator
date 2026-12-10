@@ -866,7 +866,7 @@ impl AgentCockpitApp {
                                 snippet: m.snippet.clone(),
                             })
                             .collect(),
-                        show_diffs: true,
+                        show_diffs: false,
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,
@@ -980,7 +980,7 @@ impl AgentCockpitApp {
                                 snippet: m.snippet,
                             })
                             .collect(),
-                        show_diffs: true,
+                        show_diffs: false,
                         frozen_markdown: (!cleaned_md.is_empty())
                             .then(|| gpui::SharedString::from(cleaned_md.clone())),
                         markdown_text: cleaned_md,

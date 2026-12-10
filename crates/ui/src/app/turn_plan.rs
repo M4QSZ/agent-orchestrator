@@ -796,25 +796,7 @@ impl AgentCockpitApp {
             h += 42.0 + (thread.queued_prompts.len().min(3) as f32) * 34.0;
         }
         let tid_str = thread.id.to_string();
-        let active_is_general = is_general_chat_dir(&thread.working_dir);
-        let live_procs = self
-            .active_processes
-            .iter()
-            .filter(|p| {
-                if let Some(ref ptid) = p.thread_id {
-                    ptid == &tid_str
-                } else if active_is_general {
-                    false
-                } else {
-                    p.cwd.as_deref().is_some_and(|c| {
-                        orchestrator_runtime::resource_guard::path_within_workspace(
-                            c,
-                            &thread.working_dir,
-                        )
-                    })
-                }
-            })
-            .count();
+        let live_procs = 0usize;
         let live_timers = self
             .agent_timers
             .iter()

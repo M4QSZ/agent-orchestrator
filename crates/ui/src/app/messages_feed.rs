@@ -288,11 +288,14 @@ impl AgentCockpitApp {
                                 .when(!show_raw && !is_active && !turn.markdown_text.trim().is_empty(), |col| {
                                     col.child(self.render_copy_bar(turn, cx))
                                 })
-                                .when(!show_raw && show_diffs && modified_count > 0, |col| {
+                                .when(!show_raw && modified_count > 0, |col| {
                                     col.child(self.render_feed_turn_diffs(
+                                        thread_id,
+                                        turn_ix,
                                         thread,
                                         turn,
                                         modified_count,
+                                        show_diffs,
                                         is_dark,
                                         muted,
                                         cx,

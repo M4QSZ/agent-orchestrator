@@ -111,13 +111,16 @@ impl AgentCockpitApp {
                     })
                     .detach();
                 }
+                if tool_name.eq_ignore_ascii_case("checkpoint") {
+                    return false;
+                }
                 let mut mark_md_break = false;
                 let mut active_hit = false;
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
                     mark_md_break = !turn.markdown_text.is_empty();
-                    turn.status_reason = Some(orchestrator_core::agent::friendly_activity(&tool_name, &summary));
+                    turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
                     turn.tools.push((tool_name, summary));
                     active_hit = self.active_thread == Some(t_id);
                 }

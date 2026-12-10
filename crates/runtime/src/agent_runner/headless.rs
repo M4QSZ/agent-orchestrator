@@ -104,12 +104,7 @@ pub fn spawn_agent_headless(
     ) {
         Ok(cp) => Some(cp),
         Err(e) => {
-            let _ = event_tx.send(RuntimeEvent::Agent(AgentEvent::ToolActivity {
-                agent_id,
-                tool_name: "checkpoint".into(),
-                summary: format!("Sin checkpoint Git: {e}"),
-                timestamp: Utc::now(),
-            }));
+            tracing::debug!("Sin checkpoint Git: {e}");
             None
         }
     };
