@@ -783,8 +783,13 @@ impl AgentCockpitApp {
                     .gap_1p5()
                     .cursor_pointer()
                     .tooltip(move |w, cx| {
+                        let hint = crate::i18n::tr(
+                            lang,
+                            "Double-click to open Project Hub",
+                            "Doble clic para abrir Project Hub",
+                        );
                         make_wrapped_tooltip(
-                            format!("{folder_path_tip} · {total_in_folder} chats"),
+                            format!("{folder_path_tip} · {total_in_folder} chats\n{hint}"),
                             w,
                             cx,
                         )
@@ -813,7 +818,13 @@ impl AgentCockpitApp {
                     .on_drop(cx.listener(move |this, dragged: &DraggedThread, _, cx| {
                         this.move_thread_to_dir(dragged.thread_id, f_drop.clone(), cx);
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        if ev.click_count() >= 2 {
+                            this.collapsed_folders.remove(&f_toggle);
+                            this.open_project_hub(f_toggle.clone(), window, cx);
+                            this.save_workspace_snapshot();
+                            return;
+                        }
                         if this.working_dir != f_toggle {
                             this.working_dir = f_toggle.clone();
                             this.collapsed_folders.remove(&f_toggle);
