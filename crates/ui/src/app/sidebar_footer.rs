@@ -40,9 +40,9 @@ impl AgentCockpitApp {
                     .cursor_pointer()
                     .hover(move |s| s.bg(row_hover_bg))
                     .tooltip(move |w, cx| make_wrapped_tooltip(tip_text.clone(), w, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar_menu_open = true;
-                        cx.notify();
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.sidebar_menu_open = false;
+                        this.open_profile_modal(window, cx);
                     }))
                     .child(
                         h_flex()
@@ -107,7 +107,7 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child(
-                        Icon::new(LucideIconName::ChevronUp)
+                        Icon::new(LucideIconName::ChevronRight)
                             .size(px(12.))
                             .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
                     ),

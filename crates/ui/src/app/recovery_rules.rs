@@ -213,7 +213,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn active_project_learned_rules(&self) -> Vec<String> {
-        let dir = if self.active_modal == Some(ActiveModal::Projects)
+        let dir = if matches!(
+            self.active_modal,
+            Some(ActiveModal::Projects | ActiveModal::ProjectSettings)
+        )
             && let Some(sel) = self.project_modal_selected.clone()
         {
             sel
@@ -297,7 +300,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn promote_pinned_rule_to_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let dir = if self.active_modal == Some(ActiveModal::Projects)
+        let dir = if matches!(
+            self.active_modal,
+            Some(ActiveModal::Projects | ActiveModal::ProjectSettings)
+        )
             && let Some(sel) = self.project_modal_selected.clone()
         {
             sel
@@ -329,7 +335,10 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn remove_project_learned_rule_at(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let dir = if self.active_modal == Some(ActiveModal::Projects)
+        let dir = if matches!(
+            self.active_modal,
+            Some(ActiveModal::Projects | ActiveModal::ProjectSettings)
+        )
             && let Some(sel) = self.project_modal_selected.clone()
         {
             sel
@@ -349,7 +358,10 @@ impl AgentCockpitApp {
         if clean.is_empty() {
             return;
         }
-        let dir = if self.active_modal == Some(ActiveModal::Projects)
+        let dir = if matches!(
+            self.active_modal,
+            Some(ActiveModal::Projects | ActiveModal::ProjectSettings)
+        )
             && let Some(sel) = self.project_modal_selected.clone()
         {
             sel
@@ -467,7 +479,10 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn save_learned_rule(&mut self, rule: &str, cx: &mut Context<Self>) {
         let clean = rule.trim();
-        let dir = if self.active_modal == Some(ActiveModal::Projects)
+        let dir = if matches!(
+            self.active_modal,
+            Some(ActiveModal::Projects | ActiveModal::ProjectSettings)
+        )
             && let Some(sel) = self.project_modal_selected.clone()
         {
             sel

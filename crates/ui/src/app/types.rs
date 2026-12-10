@@ -27,6 +27,7 @@ pub(in crate::app) enum ActiveModal {
     BlindCompare,
     LiveVoice,
     Projects,
+    ProjectSettings,
     AssistantBot,
     WhatsNew,
     StarredOutputs,

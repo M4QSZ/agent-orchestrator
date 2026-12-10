@@ -55,6 +55,20 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    /// Opens a focused, single-project settings modal (no all-projects list, no general settings sidebar)
+    /// when invoked from inside a specific Project Hub.
+    pub(in crate::app) fn open_project_settings_modal(
+        &mut self,
+        target: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pin_rule_scope_project = !is_general_chat_dir(&target);
+        self.select_project_in_modal(target, window, cx);
+        self.active_modal = Some(ActiveModal::ProjectSettings);
+        cx.notify();
+    }
+
     pub(in crate::app) fn select_project_in_modal(
         &mut self,
         dir: PathBuf,
@@ -157,7 +171,11 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn render_projects_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_projects_modal(
+        &self,
+        show_project_list: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
@@ -168,20 +186,25 @@ impl AgentCockpitApp {
         let danger = gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) });
         let ok_col = gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) });
 
-        // Lista deduplicada de proyectos reales abiertos (+ proyecto activo si aplica).
-        let mut projects: Vec<PathBuf> = self
-            .open_projects
-            .iter()
-            .filter(|p| !is_general_chat_dir(p))
-            .cloned()
-            .collect();
-        if !is_general_chat_dir(&self.working_dir) && !projects.contains(&self.working_dir) {
-            projects.insert(0, self.working_dir.clone());
-        }
         let selected_dir = self.current_modal_project_dir();
-        if !is_general_chat_dir(&selected_dir) && !projects.contains(&selected_dir) {
-            projects.insert(0, selected_dir.clone());
-        }
+        // Lista deduplicada de proyectos reales abiertos (solo cuando se muestra el selector global).
+        let projects: Vec<PathBuf> = if show_project_list {
+            let mut list: Vec<PathBuf> = self
+                .open_projects
+                .iter()
+                .filter(|p| !is_general_chat_dir(p))
+                .cloned()
+                .collect();
+            if !is_general_chat_dir(&self.working_dir) && !list.contains(&self.working_dir) {
+                list.insert(0, self.working_dir.clone());
+            }
+            if !is_general_chat_dir(&selected_dir) && !list.contains(&selected_dir) {
+                list.insert(0, selected_dir.clone());
+            }
+            list
+        } else {
+            Vec::new()
+        };
 
         let is_real_project = !is_general_chat_dir(&selected_dir);
         let is_active_project = selected_dir == self.working_dir
@@ -287,8 +310,9 @@ impl AgentCockpitApp {
             .min_w_0()
             .items_start()
             .gap_4()
-            // ── COLUMNA IZQUIERDA: LISTA DE PROYECTOS ────────────────────────────
-            .child(
+            // ── COLUMNA IZQUIERDA: LISTA DE PROYECTOS (solo en vista global Proyectos) ──
+            .when(show_project_list, |row| {
+                row.child(
                 v_flex()
                     .w(px(232.))
                     .flex_shrink_0()
@@ -455,7 +479,8 @@ impl AgentCockpitApp {
                                 "La IA también puede añadir, editar o quitar reglas y ajustes del proyecto directamente desde el chat.",
                             )),
                     ),
-            )
+                )
+            })
             // ── COLUMNA DERECHA: DETALLE DEL PROYECTO SELECCIONADO ───────────────
             .child(
                 v_flex()

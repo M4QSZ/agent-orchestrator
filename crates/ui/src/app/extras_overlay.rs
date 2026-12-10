@@ -5,9 +5,13 @@ use super::*;
 /// Returns `true` for all submenu/settings/workspace windows that display the persistent
 /// left profile menu sidebar so users can jump between any menu option in one click
 /// without closing the window and re-opening the profile dropdown.
-/// Only ephemeral spotlight overlays (`QuickSearch`, `CommandPalette`) stay compact.
+/// Only ephemeral spotlight overlays (`QuickSearch`, `CommandPalette`) and dedicated
+/// single-project settings (`ProjectSettings`) omit the general settings sidebar.
 pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
-    !matches!(modal, ActiveModal::QuickSearch | ActiveModal::CommandPalette)
+    !matches!(
+        modal,
+        ActiveModal::QuickSearch | ActiveModal::CommandPalette | ActiveModal::ProjectSettings
+    )
 }
 
 /// Maps a modal belonging to a collapsible dropdown section in the profile menu so that
@@ -85,114 +89,129 @@ impl AgentCockpitApp {
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
         let row_hover = pal.row_hover;
 
-        let (icon, title) = match modal {
+        let (icon, title): (LucideIconName, String) = match modal {
             ActiveModal::Bridges => (
                 LucideIconName::Plug,
-                crate::i18n::tr(lang, "Providers, MCP & Skills", "Proveedores, MCP y Skills"),
+                crate::i18n::tr(lang, "Providers, MCP & Skills", "Proveedores, MCP y Skills").into(),
             ),
             ActiveModal::Skills => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Skills (/commands)", "Skills (/comandos)"),
+                crate::i18n::tr(lang, "Skills (/commands)", "Skills (/comandos)").into(),
             ),
             ActiveModal::Models => (
                 LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Custom Models", "Modelos personalizados"),
+                crate::i18n::tr(lang, "Custom Models", "Modelos personalizados").into(),
             ),
             ActiveModal::Changes => (
                 LucideIconName::FileText,
-                crate::i18n::tr(lang, "Code Changes (Diff)", "Cambios en el Código (Diff)"),
+                crate::i18n::tr(lang, "Code Changes (Diff)", "Cambios en el Código (Diff)").into(),
             ),
             ActiveModal::Accounts => (
                 LucideIconName::LogIn,
-                crate::i18n::tr(lang, "Accounts & Sign-In", "Cuentas e Inicio de Sesión"),
+                crate::i18n::tr(lang, "Accounts & Sign-In", "Cuentas e Inicio de Sesión").into(),
             ),
             ActiveModal::Usage => (
                 LucideIconName::Zap,
-                crate::i18n::tr(lang, "Usage & Live Quotas", "Usos y Límites Reales"),
+                crate::i18n::tr(lang, "Usage & Live Quotas", "Usos y Límites Reales").into(),
             ),
             ActiveModal::Benchmarks => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Benchmarks & Comparison", "Benchmarks y Comparativa Real"),
+                crate::i18n::tr(lang, "Benchmarks & Comparison", "Benchmarks y Comparativa Real").into(),
             ),
             ActiveModal::Commands => (
                 LucideIconName::SquareTerminal,
-                crate::i18n::tr(lang, "Command Queue", "Cola de comandos"),
+                crate::i18n::tr(lang, "Command Queue", "Cola de comandos").into(),
             ),
             ActiveModal::RemotePairing => (
                 LucideIconName::Monitor,
-                crate::i18n::tr(lang, "Devices & Phone QR", "Equipos y QR para teléfono"),
+                crate::i18n::tr(lang, "Devices & Phone QR", "Equipos y QR para teléfono").into(),
             ),
             ActiveModal::ImportHistory => (
                 LucideIconName::Clock,
-                crate::i18n::tr(lang, "Import Existing Chats", "Traer conversaciones existentes"),
+                crate::i18n::tr(lang, "Import Existing Chats", "Traer conversaciones existentes").into(),
             ),
             ActiveModal::BugReport => (
                 LucideIconName::Bug,
-                crate::i18n::tr(lang, "Bug Detector (0 tokens)", "Detector de bugs (sin tokens)"),
+                crate::i18n::tr(lang, "Bug Detector (0 tokens)", "Detector de bugs (sin tokens)").into(),
             ),
             ActiveModal::QuickSearch => (
                 LucideIconName::Search,
-                crate::i18n::tr(lang, "Global Chat Search", "Búsqueda global en chats"),
+                crate::i18n::tr(lang, "Global Chat Search", "Búsqueda global en chats").into(),
             ),
             ActiveModal::CommandPalette => (
                 LucideIconName::Search,
-                crate::i18n::tr(lang, "Command Palette", "Paleta de comandos"),
+                crate::i18n::tr(lang, "Command Palette", "Paleta de comandos").into(),
             ),
             ActiveModal::Onboarding => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Getting Started", "Asistente inicial"),
+                crate::i18n::tr(lang, "Getting Started", "Asistente inicial").into(),
             ),
             ActiveModal::Appearance => (
                 LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Appearance & Themes (18 presets)", "Apariencia y paletas (18 temas)"),
+                crate::i18n::tr(lang, "Appearance & Themes (18 presets)", "Apariencia y paletas (18 temas)").into(),
             ),
             ActiveModal::Profile => (
                 LucideIconName::User,
-                crate::i18n::tr(lang, "Your Profile & Account", "Tu perfil y cuenta"),
+                crate::i18n::tr(lang, "Your Profile & Account", "Tu perfil y cuenta").into(),
             ),
             ActiveModal::GitPublish => (
                 LucideIconName::FileText,
-                crate::i18n::tr(lang, "Git Publish · Commit, Push & PR", "Git Publish · Commit, Push y PR"),
+                crate::i18n::tr(lang, "Git Publish · Commit, Push & PR", "Git Publish · Commit, Push y PR").into(),
             ),
             ActiveModal::TriageInbox => (
                 LucideIconName::List,
-                crate::i18n::tr(lang, "Triage Inbox (Active Chats)", "Bandeja Triage (Chats activos)"),
+                crate::i18n::tr(lang, "Triage Inbox (Active Chats)", "Bandeja Triage (Chats activos)").into(),
             ),
             ActiveModal::Presets => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "1-Click Presets (Pro & Simple)", "Presets 1-clic (Pro y Modo Simple)"),
+                crate::i18n::tr(lang, "1-Click Presets (Pro & Simple)", "Presets 1-clic (Pro y Modo Simple)").into(),
             ),
             ActiveModal::BlindCompare => (
                 LucideIconName::Zap,
-                crate::i18n::tr(lang, "Blind A/B Compare + Synthesis", "Comparativa A/B ciega + Síntesis"),
+                crate::i18n::tr(lang, "Blind A/B Compare + Synthesis", "Comparativa A/B ciega + Síntesis").into(),
             ),
             ActiveModal::LiveVoice => (
                 LucideIconName::Mic,
-                crate::i18n::tr(lang, "Live Voice (Gemini Live · BYOK)", "Voz en Vivo (Gemini Live · BYOK)"),
+                crate::i18n::tr(lang, "Live Voice (Gemini Live · BYOK)", "Voz en Vivo (Gemini Live · BYOK)").into(),
             ),
             ActiveModal::Projects => (
                 LucideIconName::FolderOpen,
-                crate::i18n::tr(lang, "Projects & Rules", "Proyectos y reglas"),
+                crate::i18n::tr(lang, "Projects & Rules", "Proyectos y reglas").into(),
             ),
+            ActiveModal::ProjectSettings => {
+                let dir = self.current_modal_project_dir();
+                let pname = dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| dir.display().to_string());
+                (
+                    LucideIconName::SlidersHorizontal,
+                    format!(
+                        "{pname} · {}",
+                        crate::i18n::tr(lang, "Project Settings", "Ajustes del proyecto")
+                    ),
+                )
+            }
             ActiveModal::AssistantBot => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Personal Assistant Bot", "Asistente Personal (Bot)"),
+                crate::i18n::tr(lang, "Personal Assistant Bot", "Asistente Personal (Bot)").into(),
             ),
             ActiveModal::WhatsNew => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit"),
+                crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit").into(),
             ),
             ActiveModal::StarredOutputs => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Starred outputs", "Outputs favoritos"),
+                crate::i18n::tr(lang, "Starred outputs", "Outputs favoritos").into(),
             ),
             ActiveModal::TodoList => (
                 LucideIconName::Check,
-                crate::i18n::tr(lang, "To-Do List", "Lista de Tareas"),
+                crate::i18n::tr(lang, "To-Do List", "Lista de Tareas").into(),
             ),
             ActiveModal::Trash => (
                 LucideIconName::Close,
-                crate::i18n::tr(lang, "Trash", "Papelera"),
+                crate::i18n::tr(lang, "Trash", "Papelera").into(),
             ),
         };
 
@@ -420,7 +439,10 @@ impl AgentCockpitApp {
                                             self.render_live_voice_settings_body(cx).into_any_element()
                                         }
                                         ActiveModal::Projects => {
-                                            self.render_projects_modal(cx).into_any_element()
+                                            self.render_projects_modal(true, cx).into_any_element()
+                                        }
+                                        ActiveModal::ProjectSettings => {
+                                            self.render_projects_modal(false, cx).into_any_element()
                                         }
                                         ActiveModal::AssistantBot => {
                                             self.render_assistant_bot_modal(cx).into_any_element()
@@ -715,7 +737,9 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::GitPublish));
         assert!(is_menu_hub_modal(ActiveModal::BlindCompare));
         assert!(is_menu_hub_modal(ActiveModal::Presets));
+        assert!(is_menu_hub_modal(ActiveModal::Projects));
         assert!(is_menu_hub_modal(ActiveModal::TriageInbox));
+        assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
         assert_eq!(menu_group_for_modal(ActiveModal::Skills), Some("tools"));

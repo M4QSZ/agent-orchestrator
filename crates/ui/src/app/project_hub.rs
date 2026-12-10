@@ -600,8 +600,8 @@ impl AgentCockpitApp {
                                                 "Ajustes avanzados del proyecto (modelo, puentes, hooks)",
                                             ))
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_projects_modal(
-                                                    Some(dir_for_modal.clone()),
+                                                this.open_project_settings_modal(
+                                                    dir_for_modal.clone(),
                                                     window,
                                                     cx,
                                                 );
