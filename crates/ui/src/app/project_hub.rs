@@ -477,8 +477,6 @@ impl AgentCockpitApp {
             .is_empty()
             || !self.attachments.is_empty();
         let hub_composer_bg = pal.glass_composer_bg();
-        let hub_show_sheen = pal.glass && !pal.high_contrast;
-        let hub_glass_sheen = pal.glass_specular_sheen();
         let hub_composer_border: gpui::Hsla = if recording {
             cx.theme().danger
         } else {
@@ -719,17 +717,6 @@ impl AgentCockpitApp {
                     .bg(hub_composer_bg)
                     .border_1()
                     .border_color(hub_composer_border)
-                    .when(hub_show_sheen, |card| {
-                        card.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(18.))
-                                .right(px(18.))
-                                .h(px(1.))
-                                .bg(hub_glass_sheen),
-                        )
-                    })
                     .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                         this.drop_external_paths(paths, cx);

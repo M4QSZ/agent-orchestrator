@@ -506,8 +506,6 @@ impl AgentCockpitApp {
             )
         };
         let btn_border = active_palette.glass_border();
-        let show_sheen = active_palette.glass && !active_palette.high_contrast;
-        let glass_sheen = active_palette.glass_specular_sheen();
         let btn_hover_border = if is_dark {
             rgba(0xffffff54)
         } else {
@@ -534,17 +532,6 @@ impl AgentCockpitApp {
                     .border_1()
                     .border_color(btn_border)
                     .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
-                    .when(show_sheen, |orb| {
-                        orb.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(7.))
-                                .right(px(7.))
-                                .h(px(1.))
-                                .bg(glass_sheen),
-                        )
-                    })
                     .tooltip(|window, cx| {
                         make_wrapped_tooltip(
                             crate::i18n::t(

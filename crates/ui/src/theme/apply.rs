@@ -179,23 +179,6 @@ impl ActivePalette {
         }
     }
 
-    /// Reflejo especular direccional de 1px en el borde superior interno de paneles Liquid Glass.
-    pub(crate) fn glass_specular_sheen(&self) -> Background {
-        if self.is_dark {
-            linear_gradient(
-                95.,
-                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.34), 0.0),
-                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.08), 1.0),
-            )
-        } else {
-            linear_gradient(
-                95.,
-                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.88), 0.0),
-                linear_color_stop(hsla(0.0, 0.0, 1.0, 0.28), 1.0),
-            )
-        }
-    }
-
     /// Material de panel flotante Liquid Glass (sidebar y panel derecho): gradiente refractivo
     /// con brillo superior sutil y cuerpo cristalino para evitar opacidad doble sobre el vidrio.
     pub(crate) fn glass_panel_bg(&self) -> Background {

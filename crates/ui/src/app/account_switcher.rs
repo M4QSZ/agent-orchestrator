@@ -573,8 +573,6 @@ impl AgentCockpitApp {
         let theme_pal = crate::theme::current_palette();
         let card_bg = theme_pal.glass_panel_bg();
         let card_border = theme_pal.glass_border();
-        let show_glass_sheen = theme_pal.glass && !theme_pal.high_contrast;
-        let glass_sheen = theme_pal.glass_specular_sheen();
         let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {
@@ -633,17 +631,6 @@ impl AgentCockpitApp {
                     .border_color(card_border)
                     .when(!theme_pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
                     .overflow_hidden()
-                    .when(show_glass_sheen, |panel| {
-                        panel.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(14.))
-                                .right(px(14.))
-                                .h(px(1.))
-                                .bg(glass_sheen),
-                        )
-                    })
                     .child(inner_el),
             )
             .into_any_element()

@@ -50,8 +50,6 @@ impl AgentCockpitApp {
         let row_hover_bg = pal.row_hover;
         let sidebar_card_bg = pal.glass_panel_bg();
         let sidebar_card_border = pal.glass_border();
-        let show_glass_sheen = pal.glass && !pal.high_contrast;
-        let glass_sheen = pal.glass_specular_sheen();
         let new_chat_pill_bg = pal.pill_bg;
         let new_chat_pill_hover = pal.pill_active_bg;
 
@@ -69,17 +67,6 @@ impl AgentCockpitApp {
             .border_color(sidebar_card_border)
             .when(!pal.glass, |d| d.shadow(floating_card_shadow(is_dark, false)))
             .overflow_hidden()
-            .when(show_glass_sheen, |panel| {
-                panel.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(14.))
-                        .right(px(14.))
-                        .h(px(1.))
-                        .bg(glass_sheen),
-                )
-            })
             .child(
                 // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)
                 // sit dead-center inside this 36px row, aligned with search + new chat + collapse on the right.
