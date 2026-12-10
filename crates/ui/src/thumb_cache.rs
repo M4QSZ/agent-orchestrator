@@ -11,8 +11,8 @@ use std::time::UNIX_EPOCH;
 
 use gpui::{ImageCacheError, Img, RenderImage};
 
-const MAX_CACHE_ENTRIES: usize = 32;
-const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024; // 8 MB hard pixel budget
+const MAX_CACHE_ENTRIES: usize = 24;
+const MAX_CACHE_BYTES: usize = 6 * 1024 * 1024; // 6 MB hard pixel budget
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ThumbKey {
@@ -112,6 +112,27 @@ fn decode_downscaled_bgra(path: &Path, max_dim: u32) -> Result<(Arc<RenderImage>
     let bytes = rgba.len();
     let frame = image::Frame::new(rgba);
     Ok((Arc::new(RenderImage::new(vec![frame])), bytes))
+}
+
+/// Queues any standalone `RenderImage` (e.g. replaced CDP screencast frame) to be evicted
+/// from GPUI's Metal/GPU atlas on the next paint via `drain_gpu_drops`.
+pub(crate) fn queue_gpu_drop(img: Arc<RenderImage>) {
+    let mut st = THUMB_STORE.lock().unwrap_or_else(|e| e.into_inner());
+    st.pending_gpu_drops.push(img);
+}
+
+/// Decodes in-memory JPEG/PNG bytes into a downscaled BGRA `RenderImage` so streaming
+/// previews (such as CDP screencast) never leak raw full-size textures into GPUI's atlas.
+pub(crate) fn decode_bytes_downscaled_bgra(bytes: &[u8], max_dim: u32) -> Option<Arc<RenderImage>> {
+    let mut img = image::load_from_memory(bytes).ok()?;
+    if img.width() > max_dim || img.height() > max_dim {
+        img = img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle);
+    }
+    let mut rgba = img.into_rgba8();
+    for px in rgba.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
 
 /// Drops any evicted thumbnail textures from GPUI's Metal/GPU atlas.

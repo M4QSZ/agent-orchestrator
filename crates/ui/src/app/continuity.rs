@@ -3,7 +3,11 @@
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn render_continuity(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(in crate::app) fn render_continuity(
+        &self,
+        has_content_behind: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
         let active_th = self.active_thread_ref();
@@ -54,7 +58,9 @@ impl AgentCockpitApp {
         }
 
         let pal = crate::theme::current_palette();
-        let tray_bg = pal.glass_composer_bg();
+        let tray_bg_normal = pal.glass_composer_bg();
+        let tray_bg_scrolled = pal.glass_composer_scrolled_bg();
+        let scroll_backdrop_target = if has_content_behind { 1.0_f32 } else { 0.0_f32 };
         let tray_border = pal.glass_composer_border();
         let hairline = pal.hairline;
         let live_strip_bg = pal.row_hover;
@@ -73,8 +79,7 @@ impl AgentCockpitApp {
             .border_t_1()
             .border_l_1()
             .border_r_1()
-            .border_color(tray_border)
-            .bg(tray_bg);
+            .border_color(tray_border);
 
         let mut section_count = 0usize;
 
@@ -224,7 +229,23 @@ impl AgentCockpitApp {
             );
         }
 
-        Some(tray.into_any_element())
+        Some(
+            tray.with_spring(
+                "continuity-scroll-backdrop",
+                gpui::SpringAnimation::new(snappy_ui_spring()).to(scroll_backdrop_target),
+                move |el, t| {
+                    let k = t.clamp(0.0, 1.0);
+                    let bg = gpui::Rgba::new(
+                        tray_bg_normal.red + (tray_bg_scrolled.red - tray_bg_normal.red) * k,
+                        tray_bg_normal.green + (tray_bg_scrolled.green - tray_bg_normal.green) * k,
+                        tray_bg_normal.blue + (tray_bg_scrolled.blue - tray_bg_normal.blue) * k,
+                        tray_bg_normal.alpha + (tray_bg_scrolled.alpha - tray_bg_normal.alpha) * k,
+                    );
+                    el.bg(bg)
+                },
+            )
+            .into_any_element(),
+        )
     }
 
 }

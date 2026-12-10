@@ -332,7 +332,64 @@ pub(super) fn run_next() -> Result<bool, String> {
     Ok(true)
 }
 
-/// Termina un PID y todo su árbol de procesos descendientes (Windows/Linux/macOS).
+#[cfg(not(windows))]
+fn collect_unix_descendants(root_pid: u32) -> Vec<u32> {
+    let mut visited = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let mut out = Vec::new();
+    visited.insert(root_pid);
+    queue.push_back(root_pid);
+    while let Some(parent) = queue.pop_front() {
+        let Ok(res) = Command::new("pgrep")
+            .args(["-P", &parent.to_string()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !res.status.success() {
+            continue;
+        }
+        let txt = String::from_utf8_lossy(&res.stdout);
+        for tok in txt.split_whitespace() {
+            if let Ok(child_pid) = tok.parse::<u32>()
+                && child_pid > 1
+                && child_pid != std::process::id()
+                && visited.insert(child_pid)
+            {
+                out.push(child_pid);
+                queue.push_back(child_pid);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn unix_pid_or_pgid_alive(target: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(not(windows))]
+fn unix_signal(sig: &str, target: &str) -> bool {
+    Command::new("kill")
+        .args([sig, target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Termina un PID y todo su árbol de procesos descendientes (Windows/Linux/macOS),
+/// incluyendo nietos (p.ej. `npm exec` -> `node`, `uvx` -> `python`) y el grupo `-PGID`.
 pub fn kill_pid_tree(pid: u32) -> Result<(), String> {
     if pid == 0 || pid == std::process::id() {
         return Err("PID inválido o protegido.".into());
@@ -357,45 +414,42 @@ pub fn kill_pid_tree(pid: u32) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let pid_s = pid.to_string();
-        let _ = Command::new("pkill")
-            .args(["-TERM", "-P", &pid_s])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let status = Command::new("kill")
-            .args(["-TERM", &pid_s])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| e.to_string())?;
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let still_alive = Command::new("kill")
-            .args(["-0", &pid_s])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if still_alive {
-            let _ = Command::new("pkill")
-                .args(["-KILL", "-P", &pid_s])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("kill")
-                .args(["-KILL", &pid_s])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        let pgid_s = format!("-{pid}");
+        let descendants = collect_unix_descendants(pid);
+        for d in descendants.iter().rev() {
+            let _ = unix_signal("-TERM", &d.to_string());
         }
-        if status.success() || !still_alive {
+        let _ = unix_signal("-TERM", &pgid_s);
+        let root_ok = unix_signal("-TERM", &pid_s);
+
+        let mut any_alive = false;
+        for _ in 0..4 {
+            let root_alive = unix_pid_or_pgid_alive(&pid_s);
+            let pgid_alive = unix_pid_or_pgid_alive(&pgid_s);
+            let desc_alive = descendants
+                .iter()
+                .any(|d| unix_pid_or_pgid_alive(&d.to_string()));
+            any_alive = root_alive || pgid_alive || desc_alive;
+            if !any_alive {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(35));
+        }
+
+        if any_alive {
+            // Re-scan once more in case a dying parent spawned a last-second child.
+            let extra = collect_unix_descendants(pid);
+            for d in extra.iter().chain(descendants.iter()).rev() {
+                let _ = unix_signal("-KILL", &d.to_string());
+            }
+            let _ = unix_signal("-KILL", &pgid_s);
+            let _ = unix_signal("-KILL", &pid_s);
+        }
+
+        if root_ok || !unix_pid_or_pgid_alive(&pid_s) {
             Ok(())
         } else {
-            Err(format!("kill terminó con código {:?}", status.code()))
+            Err(format!("kill no pudo terminar PID {pid}"))
         }
     }
 }
@@ -405,4 +459,145 @@ pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     let _ = kill_pid_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+static ACTIVE_AGENT_PGIDS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<u32>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TrackedAgentPgid {
+    cockpit_pid: u32,
+    agent_pgid: u32,
+}
+
+fn active_pgids_file_path() -> PathBuf {
+    crate::skills::app_data_dir().join("active_agent_pgids.json")
+}
+
+fn persist_tracked_pgids_for_self(pgids: &std::collections::HashSet<u32>) {
+    let path = active_pgids_file_path();
+    let my_pid = std::process::id();
+    let mut entries: Vec<TrackedAgentPgid> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    entries.retain(|e| e.cockpit_pid != my_pid);
+    for &pgid in pgids {
+        entries.push(TrackedAgentPgid {
+            cockpit_pid: my_pid,
+            agent_pgid: pgid,
+        });
+    }
+    if entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Ok(json) = serde_json::to_string(&entries) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Registra un PGID de agente hijo lanzado por Cockpit para garantizar su limpieza al salir.
+pub fn register_active_agent_pgid(pgid: u32) {
+    if pgid == 0 || pgid == std::process::id() {
+        return;
+    }
+    let mut guard = ACTIVE_AGENT_PGIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if guard.insert(pgid) {
+        persist_tracked_pgids_for_self(&guard);
+    }
+}
+
+/// Elimina y termina por completo (árbol + `-PGID`) un grupo de procesos de agente activo.
+pub fn reap_agent_pgid(pgid: u32) {
+    if pgid == 0 || pgid == std::process::id() {
+        return;
+    }
+    let _ = kill_pid_tree(pgid);
+    let mut guard = ACTIVE_AGENT_PGIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if guard.remove(&pgid) {
+        persist_tracked_pgids_for_self(&guard);
+    }
+}
+
+/// Termina todos los grupos de procesos de agentes lanzados por esta instancia de Cockpit
+/// (usado en `on_app_quit` / `on_window_should_close` para evitar MCPs huérfanos en RAM).
+pub fn reap_all_active_agent_groups() {
+    let pgids: Vec<u32> = {
+        let mut guard = ACTIVE_AGENT_PGIDS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let drained: Vec<u32> = guard.drain().collect();
+        persist_tracked_pgids_for_self(&guard);
+        drained
+    };
+    for pgid in pgids {
+        let _ = kill_pid_tree(pgid);
+    }
+}
+
+/// Al arrancar Cockpit, limpia únicamente los PGIDs de agentes que quedaron huérfanos de
+/// instancias anteriores de Cockpit que ya no están vivas (crash / `SIGKILL`).
+pub fn reap_orphaned_agent_groups_from_dead_cockpit() {
+    let path = active_pgids_file_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<TrackedAgentPgid>>(&raw) else {
+        let _ = std::fs::remove_file(&path);
+        return;
+    };
+    let my_pid = std::process::id();
+    let mut survivors = Vec::new();
+    for entry in entries {
+        if entry.cockpit_pid == my_pid {
+            survivors.push(entry);
+            continue;
+        }
+        #[cfg(not(windows))]
+        let owner_alive = unix_pid_or_pgid_alive(&entry.cockpit_pid.to_string());
+        #[cfg(windows)]
+        let owner_alive = false;
+        if owner_alive {
+            survivors.push(entry);
+        } else if entry.agent_pgid > 1 && entry.agent_pgid != my_pid {
+            let _ = kill_pid_tree(entry.agent_pgid);
+        }
+    }
+    if survivors.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else if let Ok(json) = serde_json::to_string(&survivors) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Guarda RAII que registra el PGID al lanzar un agente y garantiza su reapado completo al caer.
+pub struct ActiveAgentPgidGuard {
+    pgid: u32,
+}
+
+impl ActiveAgentPgidGuard {
+    pub fn new(pgid: u32) -> Self {
+        register_active_agent_pgid(pgid);
+        Self { pgid }
+    }
+}
+
+impl Drop for ActiveAgentPgidGuard {
+    fn drop(&mut self) {
+        if self.pgid != 0 {
+            reap_agent_pgid(self.pgid);
+        }
+    }
 }

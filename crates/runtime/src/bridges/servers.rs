@@ -5,6 +5,8 @@ use super::storage::{load_custom_bridges, load_state};
 #[cfg(windows)]
 use super::sync::resolve_windows_npx_command;
 #[cfg(not(windows))]
+use super::sync::resolve_unix_npx_command;
+#[cfg(not(windows))]
 use super::tools::find_npx_exe;
 use super::tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, browser_work_profile_dir, cockpit_exe_path,
@@ -212,7 +214,10 @@ pub fn build_all_servers(
         #[cfg(not(windows))]
         {
             unwrap_unix_cmd_wrapper(&mut command, &mut args);
-            if command == "npx"
+            if let Some((node_cmd, node_args)) = resolve_unix_npx_command(&command, &args) {
+                command = node_cmd;
+                args = node_args;
+            } else if command == "npx"
                 && let Some(npx_exe) = find_npx_exe()
             {
                 command = npx_exe.to_string_lossy().to_string();
@@ -243,7 +248,13 @@ pub fn build_all_servers(
                 args = node_args;
             }
             #[cfg(not(windows))]
-            unwrap_unix_cmd_wrapper(&mut command, &mut args);
+            {
+                unwrap_unix_cmd_wrapper(&mut command, &mut args);
+                if let Some((node_cmd, node_args)) = resolve_unix_npx_command(&command, &args) {
+                    command = node_cmd;
+                    args = node_args;
+                }
+            }
 
             ServerTransport::Stdio {
                 command,

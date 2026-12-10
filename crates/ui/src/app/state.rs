@@ -52,7 +52,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _browser_type_sub: gpui::Subscription,
     pub(in crate::app) cdp_pages: Vec<orchestrator_runtime::cdp_browser::CdpPageInfo>,
     pub(in crate::app) cdp_session: Option<std::sync::Arc<orchestrator_runtime::cdp_browser::CdpScreencastSession>>,
-    pub(in crate::app) cdp_frame_image: Option<std::sync::Arc<gpui::Image>>,
+    pub(in crate::app) cdp_frame_image: Option<std::sync::Arc<gpui::RenderImage>>,
     pub(in crate::app) cdp_last_seq: u64,
     pub(in crate::app) cdp_canvas_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
     pub(in crate::app) cdp_poll_task: Option<Task<()>>,

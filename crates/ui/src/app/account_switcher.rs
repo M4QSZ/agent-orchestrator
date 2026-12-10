@@ -568,10 +568,23 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Right Panel (Floating Monochrome Cards: Accounts, Diff, Media, Subagents)
     // =========================================================================
-    pub(in crate::app) fn render_right_panel(&self, top_pad: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(in crate::app) fn render_right_panel(
+        &self,
+        top_pad: f32,
+        is_fullscreen: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
-        let card_bg = theme_pal.glass_panel_bg();
-        let card_border = theme_pal.glass_panel_border();
+        let card_bg: gpui::Background = if is_fullscreen {
+            theme_pal.card.into()
+        } else {
+            theme_pal.glass_panel_bg()
+        };
+        let card_border = if is_fullscreen {
+            theme_pal.glass_border()
+        } else {
+            theme_pal.glass_panel_border()
+        };
         let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {
@@ -601,7 +614,7 @@ impl AgentCockpitApp {
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                     |el, t| {
                         let k = t.clamp(0.0, 1.0);
-                        el.opacity(0.35 + 0.65 * k).mt(px(6.0 * (1.0 - k)))
+                        el.opacity(0.35 + 0.65 * k).mt(px(10.0 * (1.0 - k)))
                     },
                 )
                 .into_any_element()
@@ -609,8 +622,10 @@ impl AgentCockpitApp {
             inner
         };
 
-        let native_glass =
-            theme_pal.glass && !theme_pal.high_contrast && crate::macos_glass::has_native_liquid_glass();
+        let native_glass = !is_fullscreen
+            && theme_pal.glass
+            && !theme_pal.high_contrast
+            && crate::macos_glass::has_native_liquid_glass();
         div()
             .size_full()
             .min_w_0()

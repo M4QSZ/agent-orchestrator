@@ -384,11 +384,17 @@ impl AgentCockpitApp {
                                 existing.snippet = Some(sn);
                             }
                         } else {
+                            if turn.modified_files.len() >= 200 {
+                                turn.modified_files.drain(..40);
+                            }
                             turn.modified_files.push(ModifiedFileEntry { path, snippet });
                         }
                     } else {
                         turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
                         if !turn.analyzed_files.contains(&path) {
+                            if turn.analyzed_files.len() >= 200 {
+                                turn.analyzed_files.drain(..40);
+                            }
                             turn.analyzed_files.push(path);
                         }
                     }

@@ -142,6 +142,7 @@ pub fn spawn_agent_headless(
             .ok()
     });
     let child_pid = child.id().unwrap_or(0);
+    let pgid_guard = (child_pid != 0).then(|| crate::resource_guard::ActiveAgentPgidGuard::new(child_pid));
     crate::coordination::begin_with_pid(
         &spec,
         if child_pid != 0 {
@@ -229,6 +230,9 @@ pub fn spawn_agent_headless(
 
     let wait_tx = event_tx;
     tokio::spawn(async move {
+        // Keep the RAII PGID guard alive for the entire lifecycle task so even task abort/app quit
+        // deterministically reaps the agent and all MCP children (-PGID).
+        let _pgid_guard = pgid_guard;
         let mut hb_tick = tokio::time::interval(std::time::Duration::from_secs(2));
         let mut hide_tick = tokio::time::interval(std::time::Duration::from_millis(40));
         let hide_child_consoles = cfg!(target_os = "windows") && child_pid != 0;
@@ -237,23 +241,16 @@ pub fn spawn_agent_headless(
             // Tokio releases its process handle on wait. A duplicate keeps the Windows
             // PID reserved while taskkill looks up any remaining descendants.
             if (root_handle_live || child_handle.is_some()) && child_pid != 0 {
-                let _ = crate::resource_guard::kill_pid_tree(child_pid);
+                crate::resource_guard::reap_agent_pgid(child_pid);
             }
             drop(job_guard);
         };
         #[cfg(not(windows))]
-        let reap_child_tree = |root_handle_live: bool| {
+        let reap_child_tree = |_root_handle_live: bool| {
             if child_pid != 0 {
-                if root_handle_live {
-                    let _ = crate::resource_guard::kill_pid_tree(child_pid);
-                }
-                // Reap entire process group (-PGID) so lingering MCP children die even after child.wait().
-                let _ = std::process::Command::new("kill")
-                    .args(["-TERM", &format!("-{child_pid}")])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+                // Reap entire descendant tree + process group (-PGID) with TERM -> KILL fallback
+                // so lingering MCP servers (node/python/scarlet-engine) can never orphan in RAM.
+                crate::resource_guard::reap_agent_pgid(child_pid);
             }
         };
         let mut terminal_rx_done = stdout_task.is_none();

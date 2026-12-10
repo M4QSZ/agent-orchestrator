@@ -413,7 +413,7 @@ impl AgentCockpitApp {
         let tick_inset = 6.0_f32;
         let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
         let capsule_bg = if self.timeline_hovered {
-            pal.glass_card_bg()
+            pal.glass_composer_scrolled_bg()
         } else {
             rgba(0x00000000)
         };

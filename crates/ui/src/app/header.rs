@@ -72,6 +72,9 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let is_compact = chat_area_w < 540.0;
         let is_tight = chat_area_w < 420.0;
+        let glass_capsules = pal.glass && !pal.high_contrast && !is_fullscreen;
+        let capsule_bg = pal.glass_composer_scrolled_bg();
+        let capsule_border = pal.glass_border();
         let left_inset = if !docked_sidebar_open && left_traffic_inset {
             if pal.glass && !pal.high_contrast {
                 px(74.)
@@ -80,10 +83,10 @@ impl AgentCockpitApp {
             }
         } else if docked_sidebar_open {
             if is_compact { px(10.) } else { px(16.) }
-        } else if is_fullscreen && !suppress_titlebar_controls {
-            px(2.)
+        } else if is_fullscreen {
+            px(14.)
         } else {
-            px(10.)
+            px(12.)
         };
         let closed_sep_color = pal.hairline;
         let new_chat_tip = if cfg!(target_os = "macos") {
@@ -115,7 +118,15 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_1()
-                                .when(left_traffic_inset, |r| {
+                                .when(glass_capsules, |pill| {
+                                    pill.h(px(28.))
+                                        .px_2()
+                                        .rounded_full()
+                                        .bg(capsule_bg)
+                                        .border_1()
+                                        .border_color(capsule_border)
+                                })
+                                .when(!glass_capsules && left_traffic_inset, |r| {
                                     r.pl_2().border_l_1().border_color(closed_sep_color)
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -163,38 +174,41 @@ impl AgentCockpitApp {
                         )
                     })
                     .when(!is_tight, |row| {
-                        // Keep breadcrumb strictly inside the left margin outside the centered
-                        // 780px chat column so long titles never collide with chat messages or right controls.
-                        let left_gutter = ((chat_area_w - 780.0) * 0.5).max(0.0);
-                        let nav_reserved = if !docked_sidebar_open {
-                            if left_traffic_inset { 164.0 } else { 96.0 }
-                        } else {
-                            24.0
-                        };
+                        // Top header has a full-width safe scrim + feathered fade, so the
+                        // breadcrumb can use available left header width cleanly without ever
+                        // colliding with scrolled chat prose or right controls.
                         let breadcrumb_cap = if is_compact {
-                            (chat_area_w * 0.24).clamp(64.0, 115.0)
-                        } else if left_gutter >= 170.0 {
-                            (left_gutter - nav_reserved).clamp(110.0, 260.0)
+                            (chat_area_w * 0.44).clamp(110.0, 200.0)
                         } else {
-                            (chat_area_w * 0.34).clamp(96.0, 220.0)
+                            (chat_area_w * 0.56).clamp(180.0, 420.0)
                         };
+                        let show_breadcrumb_capsule = glass_capsules
+                            && (!self.simple_mode
+                                || (!hub_active && !is_compact && active_chat_title.is_some()));
                         row.child(
                             h_flex()
-                                .flex_1()
                                 .min_w_0()
                                 .max_w(px(breadcrumb_cap))
                                 .overflow_hidden()
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(11.5))
+                                .when(show_breadcrumb_capsule, |pill| {
+                                    pill.h(px(26.))
+                                        .px_2()
+                                        .rounded_full()
+                                        .bg(capsule_bg)
+                                        .border_1()
+                                        .border_color(capsule_border)
+                                })
                                 .when(!self.simple_mode, |row| {
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;
                                     row.child(
                                         div()
                                             .id("header-project-hub-btn")
-                                            .min_w_0()
-                                            .max_w(px(if is_compact { 110. } else { 130. }))
+                                            .flex_shrink_0()
+                                            .max_w(px(if is_compact { 120. } else { 150. }))
                                             .px_2()
                                             .py(px(2.))
                                             .rounded_full()
@@ -259,6 +273,14 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_end()
                     .gap(if is_compact { px(4.) } else { px(6.) })
+                    .when(glass_capsules, |pill| {
+                        pill.h(px(28.))
+                            .px_1p5()
+                            .rounded_full()
+                            .bg(capsule_bg)
+                            .border_1()
+                            .border_color(capsule_border)
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when_some(self.render_update_banner(0, cx), |row, banner| {
                         row.child(banner)
@@ -441,7 +463,7 @@ impl AgentCockpitApp {
                         }),
                 );
 
-        if suppress_titlebar_controls {
+        if suppress_titlebar_controls || (cfg!(target_os = "macos") && is_fullscreen) {
             // Custom 36px transparent floating drag titlebar aligned with the 36px sidebar header.
             h_flex()
                 .id("custom-macos-titlebar")

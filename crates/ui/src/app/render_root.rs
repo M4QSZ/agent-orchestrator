@@ -181,24 +181,26 @@ impl Render for AgentCockpitApp {
         }
         let sidebar_animating = self
             .sidebar_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
         let sidebar_closing = !self.sidebar_open
             && self
                 .sidebar_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_sidebar_inner = self.sidebar_open || sidebar_closing;
         let right_panel_animating = self
             .right_panel_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
         let right_panel_closing = !self.right_panel_open
             && self
                 .right_panel_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(480));
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
-        if eff_glass && self.applied_glass_fullscreen != Some(is_fullscreen) {
+        if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
-            crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
+            if eff_glass {
+                crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
+            }
         }
         let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
@@ -229,31 +231,64 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
+        let chat_translucent = glass_panels_floating && !is_fullscreen;
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
+        // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
+        // so scope the floating header strictly to the chat pane and keep the header aligned
+        // with the floating 8px-inset sidebar & right panel in BOTH windowed and fullscreen.
+        let right_panel_full_height = left_traffic_inset || is_fullscreen;
+        let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
+        let header_top_inset = if right_panel_full_height { px(8.) } else { px(0.) };
+        let header_scrim_solid_h: f32 = if right_panel_full_height { 44.0 } else { 36.0 };
         let top_fade = gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(bg_opaque, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
         );
+        // Two-stage eased top scrim (shoulder + feathered tail) so scrolled chat text
+        // dissolves softly beneath the floating project/chat breadcrumb without a hard seam.
+        let top_fade_mid = gpui::Hsla { alpha: 0.36, ..bg_opaque };
+        let top_fade_upper = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(bg_opaque, 0.0),
+            gpui::linear_color_stop(top_fade_mid, 1.0),
+        );
+        let top_fade_lower = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(top_fade_mid, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
+        );
+        // When the main chat canvas is translucent (Liquid Glass / Blur windowed), avoid a
+        // solid opaque slab across y=0..44px; use a soft atmospheric gradient while the header
+        // breadcrumb & action controls float inside matching frosted Tahoe capsules.
+        let glass_top_hi = gpui::Hsla { alpha: 0.54, ..bg_opaque };
+        let glass_top_mid = gpui::Hsla { alpha: 0.22, ..bg_opaque };
+        let glass_top_fade_upper = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(glass_top_hi, 0.0),
+            gpui::linear_color_stop(glass_top_mid, 1.0),
+        );
+        let glass_top_fade_lower = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(glass_top_mid, 0.0),
+            gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 1.0),
+        );
+        let split_active = self
+            .split_thread
+            .is_some_and(|sid| Some(sid) != self.active_thread);
         let has_chat_bottom_fade = self.project_hub_dir.is_none()
             && self
                 .active_thread_ref()
                 .is_some_and(|t| !t.turns.is_empty());
         let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
-        let bottom_fade_max = if glass_panels_floating { 0.92 } else { 0.94 };
+        let bottom_fade_max = if chat_translucent { 0.66 } else { 0.94 };
         let bottom_fade = gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_opaque }, 1.0),
         );
         let chat_area_w = layout.chat_area_w;
-        // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
-        // so scope the floating header strictly to the chat pane and let the right floating card
-        // rise to the same 8px top margin as the left sidebar card.
-        let right_panel_full_height = left_traffic_inset || is_fullscreen;
-        let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
-        let header_top_inset = if left_traffic_inset { px(9.) } else { px(0.) };
         if eff_glass {
             let next_layout = crate::macos_glass::GlassPanelLayout {
                 viewport_w: f64::from(vp_w),
@@ -283,7 +318,7 @@ impl Render for AgentCockpitApp {
         let view_animating = self.view_anim_seq > 0
             && self
                 .view_anim_at
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(620));
         let main_chat_el = if view_animating {
             div()
                 .size_full()
@@ -295,7 +330,7 @@ impl Render for AgentCockpitApp {
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                     |el, t| {
                         let k = t.clamp(0.0, 1.0);
-                        el.opacity(0.45 + 0.55 * k).pt(px(6.0 * (1.0 - k)))
+                        el.opacity(0.35 + 0.65 * k).pt(px(10.0 * (1.0 - k)))
                     },
                 )
                 .into_any_element()
@@ -308,33 +343,70 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // Native macOS Tahoe glass uses a single unified `bg_view` behind the whole window
-            // (chat + panel gutters) with holes punched ONLY behind floating panels, so `chat_pane`
-            // stays transparent to avoid any two-tone seam.
-            .when(glass_panels_floating && !native_glass, |pane| pane.bg(bg_opaque))
+            // Both native macOS Tahoe glass (`bg_view` behind GPUI) and fallback blur (`body.bg(...)`)
+            // already paint the single unified window backdrop, so `chat_pane` stays transparent
+            // (zero double alpha compositing and zero two-tone seam).
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
-                    // Solid titlebar safe band + smooth lower fade so scrolled chat prose never
-                    // collides with traffic lights, breadcrumb, or header buttons.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(42.))
-                            .bg(bg_opaque),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(42.))
-                            .left_0()
-                            .right_0()
-                            .h(px(22.))
-                            .bg(top_fade),
-                    )
+                    .when(!chat_translucent, |p| {
+                        // Opaque / Fullscreen: solid titlebar safe band + 2-stage eased fade so
+                        // scrolled chat prose dissolves seamlessly beneath the header.
+                        p.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(header_scrim_solid_h))
+                                .bg(bg_opaque),
+                        )
+                        .when(!split_active, |p| {
+                            p.child(
+                                div()
+                                    .absolute()
+                                    .top(px(header_scrim_solid_h))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(8.))
+                                    .bg(top_fade_upper),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(header_scrim_solid_h + 8.))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(12.))
+                                    .bg(top_fade_lower),
+                            )
+                        })
+                    })
+                    .when(chat_translucent, |p| {
+                        // Translucent Glass/Blur (windowed): unbroken soft atmospheric gradient
+                        // paired with frosted Tahoe header capsules so chat transparency flows
+                        // cleanly from top to bottom with zero opaque seam.
+                        p.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(38.))
+                                .bg(glass_top_fade_upper),
+                        )
+                        .when(!split_active, |p| {
+                            p.child(
+                                div()
+                                    .absolute()
+                                    .top(px(38.))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(24.))
+                                    .bg(glass_top_fade_lower),
+                            )
+                        })
+                    })
                     // Floating transparent titlebar overlay scoped to the chat column.
                     .child(
                         div()
@@ -402,7 +474,7 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.render_right_panel(right_panel_top_pad, cx)),
+                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx)),
                         ),
                 )
             });
@@ -479,24 +551,59 @@ impl Render for AgentCockpitApp {
                     .child(right_panel_slot),
             )
             .when(!right_panel_full_height, |ws| {
-                ws.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(40.))
-                        .bg(bg_opaque),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(40.))
-                        .left_0()
-                        .right_0()
-                        .h(px(22.))
-                        .bg(top_fade),
-                )
+                ws.when(!chat_translucent, |w| {
+                    w.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(header_scrim_solid_h))
+                            .bg(bg_opaque),
+                    )
+                    .when(!split_active, |w| {
+                        w.child(
+                            div()
+                                .absolute()
+                                .top(px(header_scrim_solid_h))
+                                .left_0()
+                                .right_0()
+                                .h(px(8.))
+                                .bg(top_fade_upper),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(header_scrim_solid_h + 8.))
+                                .left_0()
+                                .right_0()
+                                .h(px(12.))
+                                .bg(top_fade_lower),
+                        )
+                    })
+                })
+                .when(chat_translucent, |w| {
+                    w.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(34.))
+                            .bg(glass_top_fade_upper),
+                    )
+                    .when(!split_active, |w| {
+                        w.child(
+                            div()
+                                .absolute()
+                                .top(px(34.))
+                                .left_0()
+                                .right_0()
+                                .h(px(22.))
+                                .bg(glass_top_fade_lower),
+                        )
+                    })
+                })
                 .child(
                     div()
                         .absolute()
@@ -603,7 +710,9 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(!native_glass, |d| d.bg(if glass_panels_floating { bg_opaque } else { bg_solid }))
+            .when(!native_glass, |d| {
+                d.bg(if chat_translucent { bg_solid } else { bg_opaque })
+            })
             .child(
                 h_flex()
                     .size_full()

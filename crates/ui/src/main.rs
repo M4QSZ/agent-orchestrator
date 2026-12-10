@@ -158,6 +158,11 @@ fn main() {
         return;
     }
 
+    // Reap any agent/MCP process groups left orphaned by a prior crashed/SIGKILLed Cockpit PID.
+    std::thread::spawn(|| {
+        orchestrator_runtime::resource_guard::reap_orphaned_agent_groups_from_dead_cockpit();
+    });
+
     #[cfg(target_os = "windows")]
     {
         windows_shell::set_windows_app_user_model_id();
@@ -222,6 +227,17 @@ fn main() {
                     });
                 }
                 let app_entity = cx.new(|cx| AgentCockpitApp::new(handle, window, cx));
+                let app_for_quit = app_entity.clone();
+                cx.on_app_quit(move |cx| {
+                    app_for_quit.update(cx, |this, cx| {
+                        this.save_workspace_on_close(cx);
+                        this.release_runtime_resources_on_exit();
+                    });
+                    orchestrator_runtime::system_audio::stop();
+                    orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
+                    async {}
+                })
+                .detach();
                 let app_for_close = app_entity.clone();
                 window.on_window_should_close(cx, move |window, cx| {
                     app_for_close.read(cx).save_workspace_on_close(cx);
@@ -230,6 +246,10 @@ fn main() {
                     #[cfg(target_os = "windows")]
                     {
                         if tray::allow_close_now() {
+                            app_for_close.update(cx, |this, _| {
+                                this.release_runtime_resources_on_exit();
+                            });
+                            orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
                             tray::remove_tray_icon();
                             true
                         } else {
@@ -241,6 +261,10 @@ fn main() {
                     }
                     #[cfg(not(target_os = "windows"))]
                     {
+                        app_for_close.update(cx, |this, _| {
+                            this.release_runtime_resources_on_exit();
+                        });
+                        orchestrator_runtime::resource_guard::reap_all_active_agent_groups();
                         #[cfg(target_os = "linux")]
                         orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
                         true

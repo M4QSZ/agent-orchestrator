@@ -174,19 +174,27 @@ mod imp {
     const PANEL_CORNER_RADIUS: f64 = 18.0;
 
     struct WindowGlassStack {
-        /// Solid theme-colored `NSView` (0 extra IOSurface) with even-odd `CAShapeLayer` cutouts
+        /// Container `NSView` carrying corner radius + even-odd `CAShapeLayer` cutouts
         /// punched strictly behind the floating sidebar & right panel.
         bg_view: usize,
+        /// Native behind-window `NSVisualEffectView` inside `bg_view` giving the main chat
+        /// canvas genuine frosted translucency when windowed (hidden in fullscreen).
+        bg_blur_view: usize,
+        /// Translucent theme-colored `NSView` over `bg_blur_view` modulated by the Clear→Tinted slider.
+        bg_tint_view: usize,
         /// Retained `CAShapeLayer` mask attached to `bg_view.layer`.
         bg_mask_layer: usize,
         /// `NSGlassEffectContainerView` coordinating sibling Liquid Glass panels.
         container_view: usize,
         /// Plain `NSView` assigned as `container_view.contentView` hosting sidebar & right glass.
         container_host: usize,
-        /// Floating left sidebar `NSGlassEffectView` (Clear style, vibrant wallpaper reflection).
+        /// Floating left sidebar `NSGlassEffectView`.
         sidebar_glass: usize,
-        /// Floating right side panel `NSGlassEffectView` (Clear style, vibrant wallpaper reflection).
+        /// Floating right side panel `NSGlassEffectView`.
         right_glass: usize,
+        /// Last applied opacity percentage (20..=90) and theme background hex.
+        last_opacity_pct: u8,
+        last_bg_hex: u32,
         /// Cached last applied window outer corner radius.
         last_window_radius: Option<f64>,
         /// Cached last applied panel layout.
@@ -261,7 +269,7 @@ mod imp {
         }
     }
 
-    unsafe fn set_bg_view_color(view: *mut c_void, bg_hex: u32) {
+    unsafe fn set_bg_view_color(view: *mut c_void, bg_hex: u32, alpha: f64) {
         unsafe {
             let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
                 std::mem::transmute(objc_msgSend as *const ());
@@ -278,10 +286,159 @@ mod imp {
             let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
             let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
             let b = f64::from(bg_hex & 0xff) / 255.0;
-            let cg = CGColorCreateSRGB(r, g, b, 1.0);
+            let cg = CGColorCreateSRGB(r, g, b, alpha.clamp(0.0, 1.0));
             if !cg.is_null() {
                 send_set_ptr(layer, sel_registerName(c"setBackgroundColor:".as_ptr()), cg);
                 CGColorRelease(cg);
+            }
+        }
+    }
+
+    unsafe fn set_bg_mask_attached(bg_view: *mut c_void, mask_layer: *mut c_void, attached: bool) {
+        unsafe {
+            let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let layer = send_0(bg_view, sel_registerName(c"layer".as_ptr()));
+            if !layer.is_null() {
+                send_set_ptr(
+                    layer,
+                    sel_registerName(c"setMask:".as_ptr()),
+                    if attached { mask_layer } else { std::ptr::null_mut() },
+                );
+            }
+        }
+    }
+
+    unsafe fn collapse_and_hide_view(view: *mut c_void) {
+        unsafe {
+            if view.is_null() {
+                return;
+            }
+            let send_set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+            send_set_frame(
+                view,
+                sel_registerName(c"setFrame:".as_ptr()),
+                NSRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                },
+            );
+            send_set_bool(view, sel_registerName(c"setHidden:".as_ptr()), 1);
+        }
+    }
+
+    unsafe fn apply_glass_appearance_params(
+        bg_view: *mut c_void,
+        bg_blur_view: *mut c_void,
+        bg_tint_view: *mut c_void,
+        bg_mask_layer: *mut c_void,
+        container_host: *mut c_void,
+        sidebar_glass: *mut c_void,
+        right_glass: *mut c_void,
+        color_cls: *mut c_void,
+        glass_opacity_pct: u8,
+        bg_hex: u32,
+        is_fullscreen: bool,
+        last_layout: Option<GlassPanelLayout>,
+    ) {
+        unsafe {
+            let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let t = ((f64::from(glass_opacity_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
+            let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
+            let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
+            let b = f64::from(bg_hex & 0xff) / 255.0;
+            let is_light = (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5;
+
+            if is_fullscreen {
+                // macOS fullscreen Spaces sit over a pitch-black backdrop (no desktop wallpaper).
+                // Collapse behind-window blur & native NSGlassEffectView panels to 0x0 + hidden
+                // (preventing muddy black-Space refraction AND freeing ~70 MB of Retina IOSurfaces)
+                // and paint an unbroken solid theme canvas while GPUI renders elevated floating cards.
+                collapse_and_hide_view(bg_blur_view);
+                collapse_and_hide_view(sidebar_glass);
+                collapse_and_hide_view(right_glass);
+                set_bg_mask_attached(bg_view, bg_mask_layer, false);
+                set_bg_view_color(bg_tint_view, bg_hex, 1.0);
+            } else {
+                // Windowed Liquid Glass: main chat canvas uses behind-window frosted blur with
+                // translucent theme tint tracking Clear (20%) -> Tinted (90%), while floating
+                // sidebars use native Tahoe NSGlassEffectView over cutout holes with specular rims.
+                set_bg_mask_attached(bg_view, bg_mask_layer, true);
+                if !bg_blur_view.is_null() {
+                    if let Some(layout) = last_layout {
+                        let full = NSRect {
+                            x: 0.0,
+                            y: 0.0,
+                            w: layout.viewport_w.max(1.0),
+                            h: layout.viewport_h.max(1.0),
+                        };
+                        send_set_frame(bg_blur_view, sel_registerName(c"setFrame:".as_ptr()), full);
+                    }
+                    send_set_bool(bg_blur_view, sel_registerName(c"setHidden:".as_ptr()), 0);
+                }
+                let chat_alpha = if is_light {
+                    (0.64 + 0.24 * t).clamp(0.64, 0.88)
+                } else {
+                    (0.58 + 0.28 * t).clamp(0.58, 0.86)
+                };
+                set_bg_view_color(bg_tint_view, bg_hex, chat_alpha);
+
+                let sb_style: isize = if t <= 0.28 { 1 } else { 0 };
+                let sb_tint_a = if t <= 0.58 {
+                    0.0
+                } else {
+                    ((t - 0.58) / 0.42) * 0.26
+                };
+                configure_glass_panel(
+                    sidebar_glass,
+                    color_cls,
+                    sb_style,
+                    PANEL_CORNER_RADIUS,
+                    r,
+                    g,
+                    b,
+                    sb_tint_a,
+                );
+
+                let rp_style: isize = if t <= 0.24 { 1 } else { 0 };
+                let rp_tint_a = if t <= 0.54 {
+                    0.0
+                } else {
+                    ((t - 0.54) / 0.46) * 0.28
+                };
+                configure_glass_panel(
+                    right_glass,
+                    color_cls,
+                    rp_style,
+                    PANEL_CORNER_RADIUS,
+                    r,
+                    g,
+                    b,
+                    rp_tint_a,
+                );
+
+                if let Some(layout) = last_layout {
+                    let bg_flipped =
+                        send_is_flipped(bg_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
+                    update_bg_cutout_mask(bg_mask_layer, layout, bg_flipped);
+                    let host_flipped =
+                        send_is_flipped(container_host, sel_registerName(c"isFlipped".as_ptr())) != 0;
+                    set_panel_rect(sidebar_glass, layout.sidebar, layout.viewport_h, host_flipped);
+                    set_panel_rect(right_glass, layout.right_panel, layout.viewport_h, host_flipped);
+                }
             }
         }
     }
@@ -426,6 +583,18 @@ mod imp {
                     send_set_bool(view, sel_registerName(c"setHidden:".as_ptr()), 0);
                 }
                 _ => {
+                    // Collapse hidden panel frame to 0x0 so CoreAnimation/Metal releases its
+                    // Retina backing IOSurface (~20-30 MB) immediately when the panel is closed.
+                    send_set_frame(
+                        view,
+                        sel_registerName(c"setFrame:".as_ptr()),
+                        NSRect {
+                            x: 0.0,
+                            y: 0.0,
+                            w: 0.0,
+                            h: 0.0,
+                        },
+                    );
                     send_set_bool(view, sel_registerName(c"setHidden:".as_ptr()), 1);
                 }
             }
@@ -521,13 +690,29 @@ mod imp {
                 std::mem::transmute(objc_msgSend as *const ());
 
             let win_key = ns_window as usize;
-            let (bg_view, sidebar_glass, right_glass) = {
+            let (
+                bg_view,
+                bg_blur_view,
+                bg_tint_view,
+                bg_mask_layer,
+                container_host,
+                sidebar_glass,
+                right_glass,
+                last_layout,
+            ) = {
                 let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(existing) = map.get(&win_key) {
+                if let Some(existing) = map.get_mut(&win_key) {
+                    existing.last_opacity_pct = glass_opacity_pct;
+                    existing.last_bg_hex = bg_hex;
                     (
                         existing.bg_view as *mut c_void,
+                        existing.bg_blur_view as *mut c_void,
+                        existing.bg_tint_view as *mut c_void,
+                        existing.bg_mask_layer as *mut c_void,
+                        existing.container_host as *mut c_void,
                         existing.sidebar_glass as *mut c_void,
                         existing.right_glass as *mut c_void,
+                        existing.last_layout,
                     )
                 } else {
                     let content_view = send_0(ns_window, sel_registerName(c"contentView".as_ptr()));
@@ -548,8 +733,8 @@ mod imp {
                         h: 0.0,
                     };
 
-                    // 1. Unified solid theme background view with even-odd `CAShapeLayer` mask
-                    //    punching transparent holes ONLY behind floating panels.
+                    // 1. Unified translucent theme background container with even-odd `CAShapeLayer`
+                    //    mask punching transparent holes ONLY behind floating panels.
                     let bg_alloc = send_0(ns_view_cls, sel_registerName(c"alloc".as_ptr()));
                     let bg_v = send_init_frame(
                         bg_alloc,
@@ -561,6 +746,53 @@ mod imp {
                     }
                     send_set_usize(bg_v, sel_registerName(c"setAutoresizingMask:".as_ptr()), 18);
                     send_set_bool(bg_v, sel_registerName(c"setWantsLayer:".as_ptr()), 1);
+
+                    // 1a. Native behind-window blur (`NSVisualEffectView`) so the main chat canvas
+                    //     gets genuine frosted glass translucency over the desktop wallpaper.
+                    let send_set_isize: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
+                        std::mem::transmute(objc_msgSend as *const ());
+                    let vev_cls = objc_getClass(c"NSVisualEffectView".as_ptr());
+                    let bg_blur = if !vev_cls.is_null() {
+                        let b_alloc = send_0(vev_cls, sel_registerName(c"alloc".as_ptr()));
+                        let b_v = send_init_frame(
+                            b_alloc,
+                            sel_registerName(c"initWithFrame:".as_ptr()),
+                            full_frame,
+                        );
+                        if !b_v.is_null() {
+                            send_set_usize(b_v, sel_registerName(c"setAutoresizingMask:".as_ptr()), 18);
+                            // UnderWindowBackground (21), BehindWindow (0), Active (1).
+                            send_set_isize(b_v, sel_registerName(c"setMaterial:".as_ptr()), 21);
+                            send_set_isize(b_v, sel_registerName(c"setBlendingMode:".as_ptr()), 0);
+                            send_set_isize(b_v, sel_registerName(c"setState:".as_ptr()), 1);
+                            send_add_subview_simple(
+                                bg_v,
+                                sel_registerName(c"addSubview:".as_ptr()),
+                                b_v,
+                            );
+                        }
+                        b_v
+                    } else {
+                        std::ptr::null_mut()
+                    };
+
+                    // 1b. Translucent theme tint view layered over `bg_blur` inside `bg_v`.
+                    let tint_alloc = send_0(ns_view_cls, sel_registerName(c"alloc".as_ptr()));
+                    let bg_tint = send_init_frame(
+                        tint_alloc,
+                        sel_registerName(c"initWithFrame:".as_ptr()),
+                        full_frame,
+                    );
+                    if bg_tint.is_null() {
+                        return;
+                    }
+                    send_set_usize(bg_tint, sel_registerName(c"setAutoresizingMask:".as_ptr()), 18);
+                    send_set_bool(bg_tint, sel_registerName(c"setWantsLayer:".as_ptr()), 1);
+                    send_add_subview_simple(
+                        bg_v,
+                        sel_registerName(c"addSubview:".as_ptr()),
+                        bg_tint,
+                    );
 
                     let mask_alloc = send_0(shape_layer_cls, sel_registerName(c"alloc".as_ptr()));
                     let mask_layer = send_0(mask_alloc, sel_registerName(c"init".as_ptr()));
@@ -667,70 +899,45 @@ mod imp {
                         win_key,
                         WindowGlassStack {
                             bg_view: bg_v as usize,
+                            bg_blur_view: bg_blur as usize,
+                            bg_tint_view: bg_tint as usize,
                             bg_mask_layer: mask_layer as usize,
                             container_view: container as usize,
                             container_host: host as usize,
                             sidebar_glass: sb as usize,
                             right_glass: rp as usize,
+                            last_opacity_pct: glass_opacity_pct,
+                            last_bg_hex: bg_hex,
                             last_window_radius: None,
                             last_layout: None,
                         },
                     );
-                    (bg_v, sb, rp)
+                    (bg_v, bg_blur, bg_tint, mask_layer, host, sb, rp, None)
                 }
             };
 
-            let radius: f64 = if window.is_fullscreen() { 0.0 } else { 26.0 };
+            let is_fullscreen = window.is_fullscreen();
+            let radius: f64 = if is_fullscreen { 0.0 } else { 26.0 };
             apply_layer_corner_radius(bg_view, radius);
-            set_bg_view_color(bg_view, bg_hex);
             if let Ok(mut map) = GLASS_VIEWS.lock()
                 && let Some(st) = map.get_mut(&win_key)
             {
                 st.last_window_radius = Some(radius);
             }
 
-            let t = ((f64::from(glass_opacity_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
-            let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
-            let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
-            let b = f64::from(bg_hex & 0xff) / 255.0;
-
-            // Sidebar & Right panel: macOS 26 Tahoe adaptive Liquid Glass (`Regular` = 0, matching
-            // System Settings & Gemini Tahoe) across Balanced/Tinted, and `Clear` (= 1) at the
-            // clearest end of the slider. Keep `tintColor = nil` through Clear/Balanced so Apple's
-            // compositor pulls full live desktop wallpaper colors (peach/pink/blue/teal) into both
-            // the glass interior and the 1px optical specular rim, ramping theme tint only in Tinted.
-            let sb_style: isize = if t <= 0.28 { 1 } else { 0 };
-            let sb_tint_a = if t <= 0.58 {
-                0.0
-            } else {
-                ((t - 0.58) / 0.42) * 0.26
-            };
-            configure_glass_panel(
+            apply_glass_appearance_params(
+                bg_view,
+                bg_blur_view,
+                bg_tint_view,
+                bg_mask_layer,
+                container_host,
                 sidebar_glass,
-                color_cls,
-                sb_style,
-                PANEL_CORNER_RADIUS,
-                r,
-                g,
-                b,
-                sb_tint_a,
-            );
-
-            let rp_style: isize = if t <= 0.24 { 1 } else { 0 };
-            let rp_tint_a = if t <= 0.54 {
-                0.0
-            } else {
-                ((t - 0.54) / 0.46) * 0.28
-            };
-            configure_glass_panel(
                 right_glass,
                 color_cls,
-                rp_style,
-                PANEL_CORNER_RADIUS,
-                r,
-                g,
-                b,
-                rp_tint_a,
+                glass_opacity_pct,
+                bg_hex,
+                is_fullscreen,
+                last_layout,
             );
         }
     }
@@ -751,17 +958,29 @@ mod imp {
             st.last_layout = Some(layout);
             (
                 st.bg_view as *mut c_void,
+                st.bg_blur_view as *mut c_void,
+                st.bg_tint_view as *mut c_void,
                 st.bg_mask_layer as *mut c_void,
                 st.container_view as *mut c_void,
                 st.container_host as *mut c_void,
                 st.sidebar_glass as *mut c_void,
                 st.right_glass as *mut c_void,
+                st.last_window_radius.is_some_and(|r| r <= 0.1),
             )
         };
 
         unsafe {
-            let (bg_view, bg_mask_layer, container_view, container_host, sidebar_glass, right_glass) =
-                targets;
+            let (
+                bg_view,
+                bg_blur_view,
+                bg_tint_view,
+                bg_mask_layer,
+                container_view,
+                container_host,
+                sidebar_glass,
+                right_glass,
+                is_fullscreen,
+            ) = targets;
             let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
                 std::mem::transmute(objc_msgSend as *const ());
             let send_set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect) =
@@ -785,17 +1004,29 @@ mod imp {
             };
             let set_frame_sel = sel_registerName(c"setFrame:".as_ptr());
             send_set_frame(bg_view, set_frame_sel, full);
+            if !bg_tint_view.is_null() {
+                send_set_frame(bg_tint_view, set_frame_sel, full);
+            }
             send_set_frame(container_view, set_frame_sel, full);
             send_set_frame(container_host, set_frame_sel, full);
 
-            let bg_flipped =
-                send_is_flipped(bg_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
-            update_bg_cutout_mask(bg_mask_layer, layout, bg_flipped);
+            if is_fullscreen {
+                collapse_and_hide_view(bg_blur_view);
+                collapse_and_hide_view(sidebar_glass);
+                collapse_and_hide_view(right_glass);
+            } else {
+                if !bg_blur_view.is_null() {
+                    send_set_frame(bg_blur_view, set_frame_sel, full);
+                }
+                let bg_flipped =
+                    send_is_flipped(bg_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
+                update_bg_cutout_mask(bg_mask_layer, layout, bg_flipped);
 
-            let host_flipped =
-                send_is_flipped(container_host, sel_registerName(c"isFlipped".as_ptr())) != 0;
-            set_panel_rect(sidebar_glass, layout.sidebar, layout.viewport_h, host_flipped);
-            set_panel_rect(right_glass, layout.right_panel, layout.viewport_h, host_flipped);
+                let host_flipped =
+                    send_is_flipped(container_host, sel_registerName(c"isFlipped".as_ptr())) != 0;
+                set_panel_rect(sidebar_glass, layout.sidebar, layout.viewport_h, host_flipped);
+                set_panel_rect(right_glass, layout.right_panel, layout.viewport_h, host_flipped);
+            }
 
             if !ca_tx_cls.is_null() {
                 send_void(ca_tx_cls, sel_registerName(c"commit".as_ptr()));
@@ -808,7 +1039,7 @@ mod imp {
             return;
         };
         let win_key = ns_window as usize;
-        let bg_view = {
+        let targets = {
             let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(st) = map.get_mut(&win_key) else {
                 return;
@@ -817,10 +1048,51 @@ mod imp {
                 return;
             }
             st.last_window_radius = Some(radius);
-            st.bg_view as *mut c_void
+            (
+                st.bg_view as *mut c_void,
+                st.bg_blur_view as *mut c_void,
+                st.bg_tint_view as *mut c_void,
+                st.bg_mask_layer as *mut c_void,
+                st.container_host as *mut c_void,
+                st.sidebar_glass as *mut c_void,
+                st.right_glass as *mut c_void,
+                st.last_opacity_pct,
+                st.last_bg_hex,
+                st.last_layout,
+            )
         };
         unsafe {
+            let (
+                bg_view,
+                bg_blur,
+                bg_tint,
+                bg_mask,
+                container_host,
+                sb,
+                rp,
+                opacity_pct,
+                bg_hex,
+                last_layout,
+            ) = targets;
             apply_layer_corner_radius(bg_view, radius);
+            let color_cls = objc_getClass(c"NSColor".as_ptr());
+            if !color_cls.is_null() {
+                let is_fullscreen = radius <= 0.1;
+                apply_glass_appearance_params(
+                    bg_view,
+                    bg_blur,
+                    bg_tint,
+                    bg_mask,
+                    container_host,
+                    sb,
+                    rp,
+                    color_cls,
+                    opacity_pct,
+                    bg_hex,
+                    is_fullscreen,
+                    last_layout,
+                );
+            }
         }
     }
 
@@ -846,6 +1118,8 @@ mod imp {
             let sb = st.sidebar_glass as *mut c_void;
             let rp = st.right_glass as *mut c_void;
             let bg = st.bg_view as *mut c_void;
+            let bg_blur = st.bg_blur_view as *mut c_void;
+            let bg_tint = st.bg_tint_view as *mut c_void;
             let mask = st.bg_mask_layer as *mut c_void;
 
             send_void(container, remove_sel);
@@ -856,6 +1130,12 @@ mod imp {
             send_void(host, release_sel);
             send_void(container, release_sel);
             send_void(mask, release_sel);
+            if !bg_tint.is_null() {
+                send_void(bg_tint, release_sel);
+            }
+            if !bg_blur.is_null() {
+                send_void(bg_blur, release_sel);
+            }
             send_void(bg, release_sel);
         }
     }

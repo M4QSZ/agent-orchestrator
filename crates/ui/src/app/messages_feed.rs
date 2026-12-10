@@ -59,9 +59,9 @@ impl AgentCockpitApp {
             .iter()
             .filter(|t| t.markdown_state.is_some())
             .count();
-        if hydrated_count > 20 {
+        if hydrated_count > 12 {
             for (ix, t) in self.threads[t_ix].turns.iter_mut().enumerate() {
-                if ix.abs_diff(turn_ix) > 10 {
+                if ix.abs_diff(turn_ix) > 6 {
                     t.evict_heavy_ui_state();
                 }
             }

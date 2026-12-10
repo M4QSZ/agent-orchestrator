@@ -121,6 +121,9 @@ impl AgentCockpitApp {
                     let turn = &mut thread.turns[turn_ix];
                     mark_md_break = !turn.markdown_text.is_empty();
                     turn.status_reason = Some(crate::i18n::t("Thinking…", "Pensando…").to_string());
+                    if turn.tools.len() >= 160 {
+                        turn.tools.drain(..32);
+                    }
                     turn.tools.push((tool_name, summary));
                     active_hit = self.active_thread == Some(t_id);
                 }

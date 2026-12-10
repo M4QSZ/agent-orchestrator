@@ -332,6 +332,10 @@ impl AgentCockpitApp {
                         )
                     })
                     .child({
+                        let pal = crate::theme::current_palette();
+                        let chat_translucent = pal.glass
+                            && !pal.high_contrast
+                            && !self.applied_glass_fullscreen.unwrap_or(false);
                         let bg_opaque = gpui::Hsla { alpha: 1.0, ..cx.theme().background };
                         let has_turns = active.is_some_and(|thread| !thread.turns.is_empty());
                         let scrolled_up = has_turns && self.chat_is_scrolled_up();
@@ -339,7 +343,14 @@ impl AgentCockpitApp {
                             180.,
                             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_opaque }, 0.0),
                             gpui::linear_color_stop(
-                                gpui::Hsla { alpha: 0.98, ..bg_opaque },
+                                gpui::Hsla {
+                                    alpha: if chat_translucent {
+                                        if scrolled_up { 0.78 } else { 0.58 }
+                                    } else {
+                                        0.98
+                                    },
+                                    ..bg_opaque
+                                },
                                 1.0,
                             ),
                         );
@@ -347,7 +358,7 @@ impl AgentCockpitApp {
                             && active.is_some_and(|thread| thread.turns.len() <= 2)
                             && self
                                 .composer_dock_anim_at
-                                .is_some_and(|t| t.elapsed() < Duration::from_millis(650));
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(850));
                         let anim_seq = self.composer_dock_anim_seq;
 
                         div()
@@ -497,11 +508,11 @@ impl AgentCockpitApp {
             return false;
         }
         let max_y = self.chat_list_state.max_offset_for_scrollbar().y;
-        if max_y <= px(24.) {
+        if max_y <= px(8.) {
             return false;
         }
         let dist_from_bottom = max_y + self.chat_list_state.scroll_px_offset_for_scrollbar().y;
-        dist_from_bottom > px(24.)
+        dist_from_bottom > px(8.)
     }
 
     fn render_scroll_to_bottom_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -573,7 +584,7 @@ impl AgentCockpitApp {
                             .from(0.0_f32),
                         |el, t| {
                             let k = t.clamp(0.0, 1.0);
-                            el.opacity(k).mt(px(6.0 * (1.0 - k)))
+                            el.opacity(k).mt(px(10.0 * (1.0 - k)))
                         },
                     ),
             )
@@ -599,10 +610,10 @@ impl AgentCockpitApp {
                     d.child(div().w_full().pb_2().occlude().child(popup))
                 })
             })
-            .when_some(self.render_pending_approvals_banner(cx), |dock, card| {
+            .when_some(self.render_pending_approvals_banner(scrolled_up, cx), |dock, card| {
                 dock.child(card)
             })
-            .when_some(self.render_continuity(cx), |dock, tray| {
+            .when_some(self.render_continuity(scrolled_up, cx), |dock, tray| {
                 dock.child(tray)
             })
             .child(self.render_composer_card(scrolled_up, chat_area_w, cx))
@@ -614,7 +625,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn bottom_dock_clearance_px(&self, cx: &Context<Self>) -> f32 {
-        let mut h = 128.0f32;
+        let mut h = 144.0f32;
         if !self.draft_was_empty {
             let draft = self.prompt_input.read(cx).value();
             let extra_lines = draft.lines().count().saturating_sub(1).max(draft.len() / 96).min(5);
@@ -645,7 +656,7 @@ impl AgentCockpitApp {
         h += ((live_procs + live_timers).min(4) as f32) * 34.0;
         if let Some(th) = active_th {
             if !th.queued_prompts.is_empty() {
-                h += 34.0 + (th.queued_prompts.len().min(3) as f32) * 34.0;
+                h += 48.0 + (th.queued_prompts.len().min(3) as f32) * 40.0;
             }
             if th.compact_pending
                 || th.turns.last().is_some_and(|tu| tu.status_reason.as_deref() == Some("Interrumpido al apagarse"))

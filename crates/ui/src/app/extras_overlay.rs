@@ -359,13 +359,13 @@ impl AgentCockpitApp {
                         gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                         |card, t| {
                             let k = t.clamp(0.0, 1.0);
-                            card.opacity(k).mt(px(14.0 * (1.0 - k)))
+                            card.opacity(k).mt(px(18.0 * (1.0 - k)))
                         },
                     ),
             )
             .with_animation(
                 ("floating-modal-backdrop-in", modal_seq),
-                Animation::new(Duration::from_millis(160)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                Animation::new(Duration::from_millis(240)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
                 |bg, delta| bg.opacity(delta),
             )
     }

@@ -1953,7 +1953,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .max_w(px(1160.))
                     .mx_auto()
-                    .pt(px(58.))
+                    .pt(px(62.))
                     .pb(px(56.))
                     .px(px(if chat_area_width < 640.0 { 20. } else { 24. }))
                     .gap_5()

@@ -39,6 +39,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_pending_approvals_banner(
         &self,
+        has_content_behind: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let req = self.pending_approvals.first()?.clone();
@@ -64,6 +65,10 @@ impl AgentCockpitApp {
             )
         };
 
+        let card_bg_normal = pal.glass_composer_bg();
+        let card_bg_scrolled = pal.glass_composer_scrolled_bg();
+        let scroll_backdrop_target = if has_content_behind { 1.0_f32 } else { 0.0_f32 };
+
         Some(
             v_flex()
                 .w_full()
@@ -71,7 +76,6 @@ impl AgentCockpitApp {
                 .p_3()
                 .gap_2()
                 .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
-                .bg(pal.glass_composer_bg())
                 .border_1()
                 .border_color(accent)
                 .occlude()
@@ -210,6 +214,20 @@ impl AgentCockpitApp {
                                         })),
                                 ),
                         ),
+                )
+                .with_spring(
+                    "approvals-scroll-backdrop",
+                    gpui::SpringAnimation::new(snappy_ui_spring()).to(scroll_backdrop_target),
+                    move |card, t| {
+                        let k = t.clamp(0.0, 1.0);
+                        let bg = gpui::Rgba::new(
+                            card_bg_normal.red + (card_bg_scrolled.red - card_bg_normal.red) * k,
+                            card_bg_normal.green + (card_bg_scrolled.green - card_bg_normal.green) * k,
+                            card_bg_normal.blue + (card_bg_scrolled.blue - card_bg_normal.blue) * k,
+                            card_bg_normal.alpha + (card_bg_scrolled.alpha - card_bg_normal.alpha) * k,
+                        );
+                        card.bg(bg)
+                    },
                 )
                 .into_any_element(),
         )

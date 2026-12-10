@@ -141,7 +141,7 @@ pub(in crate::app) fn restore_saved_workspace(
                             })
                             .collect(),
                         show_diffs: false,
-                        frozen_markdown: (!cleaned_md.is_empty()).then(|| gpui::SharedString::from(cleaned_md.clone())),
+                        frozen_markdown: None,
                         markdown_text: cleaned_md,
                         markdown_state: None,
                         ansi_parser: None,

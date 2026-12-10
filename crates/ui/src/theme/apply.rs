@@ -298,17 +298,12 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.76–0.94).
+    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.88–0.97).
     pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let native = crate::macos_glass::has_native_liquid_glass();
-            let floor_a = if native {
-                (min_alpha - 0.14).max(0.74)
-            } else {
-                (min_alpha - 0.08).max(0.78)
-            };
-            let ceil_a = (min_alpha + 0.04).min(0.95);
+            let floor_a = (min_alpha - 0.04).max(0.88);
+            let ceil_a = (min_alpha + 0.06).min(0.97);
             let lifted = Self::lift_rgba(color, self.is_dark, if self.is_dark { 0.05 } else { 0.20 });
             Rgba {
                 alpha: (floor_a + (ceil_a - floor_a).max(0.0) * t).clamp(0.0, 1.0),
@@ -346,12 +341,11 @@ impl ActivePalette {
     }
 
     /// Superficie principal de modales/hubs flotantes (Apariencia, Proyectos, Bridges, etc.):
-    /// baja transparencia con sutil refracción para máxima legibilidad.
+    /// baja transparencia con sutil refracción para máxima legibilidad sobre texto del chat.
     pub(crate) fn glass_hub_modal_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
-            let native = crate::macos_glass::has_native_liquid_glass();
-            let alpha = if native { 0.86 + 0.10 * t } else { 0.90 + 0.08 * t };
+            let alpha = (0.93 + 0.05 * t).clamp(0.93, 0.98);
             Rgba { alpha, ..self.card }
         } else {
             self.card
@@ -376,16 +370,16 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 2b: Composer flotante cuando el usuario sube en el chat y hay contenido detrás.
-    /// Se oscurece y sube la opacidad para evitar que el texto detrás opaque la barra.
+    /// Capa 2b: Composer, barra de cola, aprobaciones y cápsulas cuando flotan sobre contenido.
+    /// Se oscurece y sube la opacidad (0.93–0.98) para que el texto detrás nunca opaque la barra.
     pub(crate) fn glass_composer_scrolled_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let darkened = if self.is_dark {
-                Self::darken_rgba(self.card, 0.26)
+                Self::darken_rgba(self.card, 0.28)
             } else {
-                Self::darken_rgba(self.card, 0.05)
+                Self::darken_rgba(self.card, 0.06)
             };
-            let alpha = (0.82 + 0.12 * self.glass_t()).clamp(0.82, 0.94);
+            let alpha = (0.93 + 0.05 * self.glass_t()).clamp(0.93, 0.98);
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card

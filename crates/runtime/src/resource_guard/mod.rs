@@ -27,8 +27,9 @@ pub use processes::{
     active_threads_with_child_work, stop_terminal_process,
 };
 pub use queue::{
-    HeavyPermit, QueuedCommand, cancel, jobs, kill_pid_tree, prune_old_jobs, submit,
-    terminal_status, try_permit,
+    ActiveAgentPgidGuard, HeavyPermit, QueuedCommand, cancel, jobs, kill_pid_tree, prune_old_jobs,
+    reap_agent_pgid, reap_all_active_agent_groups, reap_orphaned_agent_groups_from_dead_cockpit,
+    register_active_agent_pgid, submit, terminal_status, try_permit,
 };
 pub(crate) use queue::kill_process_tree;
 pub use subagent::{

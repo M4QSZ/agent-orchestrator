@@ -62,6 +62,7 @@ impl ChatTurn {
             return;
         }
         self.markdown_state = None;
+        self.frozen_markdown = None;
         self.ansi_parser = None;
         if !self.show_raw && !self.ansi_lines.is_empty() {
             self.ansi_lines.clear();
@@ -108,9 +109,9 @@ impl ChatTurn {
         if !matches!(self.status, AgentStatus::Completed | AgentStatus::Error | AgentStatus::Idle) {
             return;
         }
-        if self.frozen_markdown.is_none() && !self.markdown_text.is_empty() {
-            self.frozen_markdown = Some(gpui::SharedString::from(self.markdown_text.clone()));
-        }
+        // Keep a single copy of the markdown in `markdown_text` (avoid duplicating it in
+        // `frozen_markdown` across dozens of historical threads).
+        self.frozen_markdown = None;
         self.markdown_text.shrink_to_fit();
         self.thinking_text.shrink_to_fit();
         self.user_text.shrink_to_fit();

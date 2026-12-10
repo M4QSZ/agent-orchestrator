@@ -331,13 +331,20 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn stop_cdp_session(&mut self) {
+    pub(crate) fn stop_cdp_session(&mut self) {
         if let Some(sess) = self.cdp_session.take() {
             sess.stop();
         }
         self.cdp_poll_task = None;
-        self.cdp_frame_image = None;
+        if let Some(prev) = self.cdp_frame_image.take() {
+            crate::thumb_cache::queue_gpu_drop(prev);
+        }
         self.cdp_last_seq = 0;
+    }
+
+    pub(crate) fn release_runtime_resources_on_exit(&mut self) {
+        self.stop_cdp_session();
+        self.embedded_terminal = None;
     }
 
     pub(in crate::app) fn refresh_cdp_pages(&mut self, auto_launch: bool, cx: &mut Context<Self>) {
@@ -538,11 +545,15 @@ impl AgentCockpitApp {
                         let seq = sess.frame_seq();
                         if seq != this.cdp_last_seq {
                             let snap = sess.snapshot();
-                            if !snap.jpeg_bytes.is_empty() {
-                                this.cdp_frame_image = Some(Arc::new(gpui::Image::from_bytes(
-                                    gpui::ImageFormat::Jpeg,
-                                    snap.jpeg_bytes,
-                                )));
+                            if !snap.jpeg_bytes.is_empty()
+                                && let Some(decoded) = crate::thumb_cache::decode_bytes_downscaled_bgra(
+                                    &snap.jpeg_bytes,
+                                    1024,
+                                )
+                            {
+                                if let Some(prev) = this.cdp_frame_image.replace(decoded) {
+                                    crate::thumb_cache::queue_gpu_drop(prev);
+                                }
                                 this.cdp_last_seq = snap.frame_seq;
                             }
                             if let Some(err) = snap.error {

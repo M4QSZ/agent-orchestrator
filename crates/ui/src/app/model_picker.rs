@@ -258,7 +258,7 @@ impl AgentCockpitApp {
                         gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
                         |el, t| {
                             let k = t.clamp(0.0, 1.0);
-                            el.opacity(k).mt(px(5.0 * (1.0 - k)))
+                            el.opacity(k).mt(px(9.0 * (1.0 - k)))
                         },
                     )
                     .into_any_element()

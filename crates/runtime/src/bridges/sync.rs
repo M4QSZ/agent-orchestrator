@@ -398,6 +398,18 @@ pub fn sanitize_antigravity_mcp_config() {
                 .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                 .unwrap_or_default();
 
+            #[cfg(not(windows))]
+            {
+                if let Some((node_cmd, new_args)) = resolve_unix_npx_command(&cmd, &args)
+                    && (node_cmd != cmd || new_args != args)
+                {
+                    obj.insert("command".into(), serde_json::json!(node_cmd));
+                    args = new_args;
+                    obj.insert("args".into(), serde_json::json!(&args));
+                    changed = true;
+                }
+            }
+
             #[cfg(windows)]
             {
                 // Si ya estaba envuelto con `cockpit-mcp.exe --exec-hidden <inner_cmd> <inner_args...>`,
@@ -1134,6 +1146,115 @@ fn resolve_cached_npx_mcp_js(npx_args: &[String]) -> Option<(PathBuf, Vec<String
         }
     }
 
+    None
+}
+
+/// En macOS/Linux, resuelve `npx [-y] <paquete-mcp> ...` directamente al entrypoint JS
+/// ya cacheado en `~/.npm/_npx` ejecutado con `node`, eliminando los procesos padre `npm exec`
+/// (~100 MB de RAM desperdiciada por cada servidor MCP y arranque 1-2s más rápido).
+#[cfg(not(windows))]
+pub(super) fn resolve_unix_npx_command(
+    command: &str,
+    args: &[String],
+) -> Option<(String, Vec<String>)> {
+    let trimmed = command.trim();
+    let is_npx = trimmed == "npx"
+        || std::path::Path::new(trimmed)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "npx");
+    if !is_npx {
+        return None;
+    }
+    let node_exe = find_unix_node_exe()?;
+    let (direct_js, extra_flags) = resolve_cached_unix_npx_mcp_js(args)?;
+    let mut new_args = Vec::with_capacity(extra_flags.len() + 1);
+    new_args.push(direct_js.to_string_lossy().to_string());
+    new_args.extend(extra_flags);
+    Some((node_exe.to_string_lossy().to_string(), new_args))
+}
+
+#[cfg(not(windows))]
+fn find_unix_node_exe() -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("node");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    for fallback in [
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/usr/bin/node",
+    ] {
+        let p = PathBuf::from(fallback);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn resolve_cached_unix_npx_mcp_js(npx_args: &[String]) -> Option<(PathBuf, Vec<String>)> {
+    let home = std::env::var_os("HOME")?;
+    let npx_root = PathBuf::from(home).join(".npm").join("_npx");
+    let rd_entries: Vec<PathBuf> = std::fs::read_dir(&npx_root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+
+    const KNOWN_PKGS: &[(&str, &[&str])] = &[
+        (
+            "chrome-devtools-mcp",
+            &[
+                "node_modules",
+                "chrome-devtools-mcp",
+                "out",
+                "Default",
+                "gen",
+                "src",
+                "bin",
+                "chrome-devtools-mcp.js",
+            ],
+        ),
+        (
+            "@playwright/mcp",
+            &["node_modules", "@playwright", "mcp", "cli.js"],
+        ),
+        (
+            "@googleworkspace/cli",
+            &["node_modules", "@googleworkspace", "cli", "run.js"],
+        ),
+        (
+            "@gongrzhe/server-gmail-autoauth-mcp",
+            &[
+                "node_modules",
+                "@gongrzhe",
+                "server-gmail-autoauth-mcp",
+                "dist",
+                "index.js",
+            ],
+        ),
+    ];
+
+    for (pkg_prefix, rel_parts) in KNOWN_PKGS {
+        if let Some(pkg_ix) = npx_args.iter().position(|a| a.starts_with(pkg_prefix)) {
+            let extra_flags = npx_args[pkg_ix + 1..].to_vec();
+            for dir in &rd_entries {
+                let mut candidate = dir.clone();
+                for part in *rel_parts {
+                    candidate.push(part);
+                }
+                if candidate.is_file() {
+                    return Some((candidate, extra_flags));
+                }
+            }
+        }
+    }
     None
 }
 

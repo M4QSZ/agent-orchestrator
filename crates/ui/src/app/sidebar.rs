@@ -64,15 +64,18 @@ impl AgentCockpitApp {
         let search_shortcut = if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" };
 
         let native_glass = !is_overlay
+            && !is_fullscreen
             && pal.glass
             && !pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();
         let effective_bg: gpui::Background = if is_overlay {
             pal.glass_surface(pal.popover, 0.94).into()
+        } else if is_fullscreen {
+            pal.card.into()
         } else {
             sidebar_card_bg
         };
-        let effective_border = if is_overlay {
+        let effective_border = if is_overlay || is_fullscreen {
             pal.glass_border()
         } else {
             sidebar_card_border
@@ -94,8 +97,10 @@ impl AgentCockpitApp {
             })
             .overflow_hidden()
             .child(
-                // Top utility row inside the floating card: macOS traffic lights (at x=20..72, y=21..33)
-                // sit dead-center inside this 36px row, aligned with search + new chat + collapse on the right.
+                // Top utility row inside the floating card: in windowed macOS, traffic lights
+                // sit at x=20..72 inside this 36px row; in fullscreen / no-left-lights, place
+                // the Cockpit brand right here so it aligns dead-even with search, collapse,
+                // and the chat header (eliminating the empty top strip).
                 h_flex()
                     .id("sidebar-window-header")
                     .w_full()
@@ -103,9 +108,32 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .pl(if left_traffic_inset { px(74.) } else { px(12.) })
                     .pr_3()
-                    .gap_1()
+                    .gap_1p5()
                     .items_center()
                     .justify_between()
+                    .when(!left_traffic_inset && !self.sidebar_menu_open, |row| {
+                        row.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .window_control_area(gpui::WindowControlArea::Drag)
+                                .child(
+                                    Icon::empty()
+                                        .data(COCKPIT_LOGO_SVG)
+                                        .size(px(19.))
+                                        .flex_shrink_0()
+                                        .text_color(cx.theme().foreground),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(15.5))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(cx.theme().foreground)
+                                        .child("Cockpit"),
+                                ),
+                        )
+                    })
                     .child(
                         // Draggable strip inside top row so window movement and double-click zoom work cleanly.
                         div()
@@ -228,36 +256,41 @@ impl AgentCockpitApp {
                 )
             })
             .when(!self.sidebar_menu_open, |sb| {
-                sb.child(
-                // Brand row below top controls (Gemini-style ✦ Cockpit header inside the floating card).
-                h_flex()
-                    .id("sidebar-brand-row")
-                    .w_full()
-                    .flex_shrink_0()
-                    .px_3()
-                    .pt_1()
-                    .pb_3()
-                    .items_center()
-                    .gap_2p5()
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .child(
-                        Icon::empty()
-                            .data(COCKPIT_LOGO_SVG)
-                            .size(px(22.))
+                sb.when(left_traffic_inset, |sb| {
+                    sb.child(
+                        // Brand row below traffic lights (Gemini-style ✦ Cockpit header inside the floating card).
+                        h_flex()
+                            .id("sidebar-brand-row")
+                            .w_full()
                             .flex_shrink_0()
-                            .text_color(cx.theme().foreground),
+                            .px_3()
+                            .pt_1()
+                            .pb_3()
+                            .items_center()
+                            .gap_2p5()
+                            .window_control_area(gpui::WindowControlArea::Drag)
+                            .child(
+                                Icon::empty()
+                                    .data(COCKPIT_LOGO_SVG)
+                                    .size(px(22.))
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().foreground),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(18.5))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(cx.theme().foreground)
+                                    .child("Cockpit"),
+                            ),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(18.5))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(cx.theme().foreground)
-                            .child("Cockpit"),
-                    ),
-            )
-            .child(
+                })
+                .when(!left_traffic_inset, |sb| {
+                    sb.child(div().h(px(6.)).flex_shrink_0())
+                })
+                .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()

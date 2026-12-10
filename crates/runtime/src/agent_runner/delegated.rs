@@ -314,11 +314,17 @@ pub fn run_delegated_subagent(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let _sleep_guard = crate::watchdog::SleepGuard::acquire("Cockpit delegated agent");
     let mut child = cmd
         .spawn()
         .with_context(|| format!("Failed spawning delegated agent `{display_cmd}`"))?;
+    let _pgid_guard = crate::resource_guard::ActiveAgentPgidGuard::new(child.id());
     #[cfg(windows)]
     let job_guard = crate::bridges::run_exec_hidden::attach_kill_on_close_job(&child);
     crate::coordination::begin_with_pid(&spec, child.id());
@@ -359,9 +365,9 @@ pub fn run_delegated_subagent(
 
     let _ = out_done_rx.recv_timeout(std::time::Duration::from_secs(2));
     let _ = err_done_rx.recv_timeout(std::time::Duration::from_millis(1200));
+    crate::resource_guard::reap_agent_pgid(child.id());
     #[cfg(windows)]
     {
-        let _ = crate::resource_guard::kill_pid_tree(child.id());
         drop(job_guard);
     }
     let cap = out_shared.lock().map(|g| g.clone()).unwrap_or_default();
