@@ -268,12 +268,14 @@ impl AgentCockpitApp {
             .value()
             .trim()
             .to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() {
             return;
         }
+        let pending_attachments = std::mem::take(&mut self.attachments);
         self.project_hub_prompt_input
             .update(cx, |i, cx| i.set_value(String::new(), window, cx));
         self.new_chat_in_folder(dir, window, cx);
+        self.attachments = pending_attachments;
         self.prompt_input
             .update(cx, |i, cx| i.set_value(text, window, cx));
         self.draft_was_empty = false;
@@ -461,12 +463,27 @@ impl AgentCockpitApp {
 
         let is_wide = chat_area_width >= 840.0;
         let current_model = self.current_model();
-        let current_model_label = compact_model_label(current_model.kind, &current_model.label);
+        let dot = kind_accent(current_model.kind, is_dark);
+        let floating_pal = floating_palette(is_dark);
+        let recording = self.voice_recorder.is_some();
+        let preparing_attachments = self.pending_attachments != 0;
+        let hub_prompt_has_draft = !self
+            .project_hub_prompt_input
+            .read(cx)
+            .value()
+            .trim()
+            .is_empty()
+            || !self.attachments.is_empty();
+        let hub_composer_bg = pal.glass_composer_bg();
+        let hub_composer_border: gpui::Hsla = if recording {
+            cx.theme().danger
+        } else {
+            gpui::rgb_to_hsla(floating_pal.border)
+        };
         let has_active_chat = self.active_thread.is_some();
 
         let dir_for_modal = dir.clone();
         let dir_for_pin = dir.clone();
-        let dir_for_new_chat = dir.clone();
         let dir_for_open_folder = dir.clone();
         let dir_for_refresh = dir.clone();
         let dir_for_projects_crumb = dir.clone();
@@ -684,82 +701,231 @@ impl AgentCockpitApp {
                             .into_any_element()
                     }),
             )
-            // 2. Quick-start Composer card (starts a new chat in this project)
+            // 2. Quick-start Composer card (visual parity with main chat composer)
             .child(
                 v_flex()
-                    .p_3()
+                    .id("hub-composer-drop-zone")
+                    .px(px(18.))
+                    .pt_3p5()
+                    .pb_2p5()
                     .gap_2p5()
-                    .rounded(px(14.))
-                    .bg(card_bg)
+                    .rounded(px(26.))
+                    .bg(hub_composer_bg)
                     .border_1()
-                    .border_color(card_border)
+                    .border_color(hub_composer_border)
+                    .drag_over::<ExternalPaths>(|style, _, _, cx| style.border_color(cx.theme().primary))
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                        this.drop_external_paths(paths, cx);
+                    }))
+                    .when(!self.attachments.is_empty(), |col| {
+                        let chip_bg = floating_pal.pill_bg;
+                        col.child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .children(self.attachments.iter().enumerate().map(|(ix, att)| {
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py(px(3.))
+                                        .rounded_full()
+                                        .bg(chip_bg)
+                                        .text_size(px(11.))
+                                        .text_color(fg)
+                                        .child(
+                                            Icon::new(LucideIconName::Paperclip)
+                                                .size(px(11.))
+                                                .text_color(muted),
+                                        )
+                                        .child(att.name.clone())
+                                        .child(
+                                            div()
+                                                .id(("hub-rm-att", ix))
+                                                .cursor_pointer()
+                                                .text_color(muted)
+                                                .hover(move |s| s.text_color(fg))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if ix < this.attachments.len() {
+                                                        this.attachments.remove(ix);
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child("×"),
+                                        )
+                                })),
+                        )
+                    })
                     .child(
                         Input::new(&self.project_hub_prompt_input)
                             .appearance(false),
                     )
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .pt_1()
                             .items_center()
                             .justify_between()
-                            .gap_2()
-                            .child(
+                            .gap_x_2()
+                            .gap_y_1p5()
+                            .child(if self.simple_mode {
                                 h_flex()
+                                    .min_w_0()
                                     .items_center()
                                     .gap_1p5()
-                                    .child(
-                                        Button::new("hub-quick-new-chat")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::Plus)
-                                            .tooltip(crate::i18n::tr(
-                                                lang,
-                                                "Open full composer in this project",
-                                                "Abrir compositor completo en este proyecto",
-                                            ))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.new_chat_in_folder(
-                                                    dir_for_new_chat.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py(px(2.5))
-                                            .rounded(px(7.))
-                                            .bg(pill_bg)
-                                            .text_size(px(11.))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child("Chat"),
-                                    ),
-                            )
+                                    .child(self.render_simple_model_popover(&current_model, dot, cx))
+                                    .child(self.render_skills_popover(cx))
+                                    .into_any_element()
+                            } else {
+                                h_flex()
+                                    .min_w_0()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(self.render_model_popover(&current_model, dot, cx))
+                                    .child(self.render_permissions_popover(cx))
+                                    .child(self.render_skills_popover(cx))
+                                    .into_any_element()
+                            })
                             .child(
                                 h_flex()
+                                    .flex_shrink_0()
+                                    .ml_auto()
                                     .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(muted)
-                                            .child(current_model_label),
-                                    )
-                                    .child(
-                                        Button::new("hub-send-prompt")
-                                            .xsmall()
-                                            .primary()
-                                            .icon(LucideIconName::ArrowUp)
-                                            .tooltip(crate::i18n::tr(
+                                    .gap_1p5()
+                                    .child({
+                                        let hover_bg = floating_pal.row_hover;
+                                        let attach_tip: String = if cfg!(target_os = "macos") {
+                                            crate::i18n::tr(
                                                 lang,
-                                                "Start chat in this project",
-                                                "Iniciar chat en este proyecto",
-                                            ))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_project_hub_prompt(window, cx);
-                                            })),
-                                    ),
+                                                "Attach files or screenshots\nPhotos, PDFs, or text (also ⌘V or drag & drop)",
+                                                "Adjuntar archivos o capturas\nFotos, PDFs o texto (también ⌘V o arrastrar)",
+                                            )
+                                            .into()
+                                        } else {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Attach files or screenshots\nPhotos, PDFs, or text (also Ctrl+V or drag & drop)",
+                                                "Adjuntar archivos o capturas\nFotos, PDFs o texto (también Ctrl+V o arrastrar)",
+                                            )
+                                            .into()
+                                        };
+                                        div()
+                                            .id("hub-comp-attach-btn")
+                                            .flex_shrink_0()
+                                            .size(px(26.))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_color(muted)
+                                            .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                            .tooltip(move |w, cx| make_wrapped_tooltip(attach_tip.clone(), w, cx))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.attach_files_dialog(cx);
+                                            }))
+                                            .child(Icon::new(LucideIconName::Paperclip).size(px(14.)))
+                                    })
+                                    .child({
+                                        let hover_bg = floating_pal.row_hover;
+                                        let voice_tip: String = if recording {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Stop dictation\nClick to transcribe your voice note with Whisper",
+                                                "Detener dictado\nClic para transcribir tu nota de voz con Whisper",
+                                            )
+                                            .into()
+                                        } else {
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Dictate voice note\nClick to record and transcribe into the text box",
+                                                "Dictar nota de voz\nClic para grabar y transcribir al campo de texto",
+                                            )
+                                            .into()
+                                        };
+                                        if recording || self.voice_busy {
+                                            Button::new("hub-comp-voice-btn")
+                                                .xsmall()
+                                                .rounded_full()
+                                                .when(recording, |b| b.danger())
+                                                .when(!recording, |b| b.ghost())
+                                                .icon(if recording {
+                                                    LucideIconName::MicOff
+                                                } else {
+                                                    LucideIconName::Mic
+                                                })
+                                                .label(if self.voice_busy {
+                                                    "…"
+                                                } else {
+                                                    crate::i18n::tr(lang, "Stop", "Parar")
+                                                })
+                                                .tooltip(voice_tip)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_voice_recording(window, cx);
+                                                }))
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .id("hub-comp-voice-btn")
+                                                .flex_shrink_0()
+                                                .size(px(26.))
+                                                .rounded_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .text_color(muted)
+                                                .hover(move |s| s.bg(hover_bg).text_color(fg))
+                                                .tooltip(move |w, cx| make_wrapped_tooltip(voice_tip.clone(), w, cx))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_voice_recording(window, cx);
+                                                }))
+                                                .child(Icon::new(LucideIconName::Mic).size(px(14.)))
+                                                .into_any_element()
+                                        }
+                                    })
+                                    .child({
+                                        if hub_prompt_has_draft {
+                                            let primary_bg = cx.theme().button_primary;
+                                            let primary_hover = cx.theme().button_primary_hover;
+                                            let primary_fg = cx.theme().button_primary_foreground;
+                                            let send_tip: String = crate::i18n::tr(
+                                                lang,
+                                                "Start chat in this project (Enter)",
+                                                "Iniciar chat en este proyecto (Enter)",
+                                            )
+                                            .into();
+                                            div()
+                                                .id("hub-send-prompt")
+                                                .flex_shrink_0()
+                                                .size(px(26.))
+                                                .rounded_full()
+                                                .bg(primary_bg)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when(preparing_attachments, |d| d.opacity(0.45))
+                                                .when(!preparing_attachments, |d| {
+                                                    d.cursor_pointer()
+                                                        .hover(move |s| s.bg(primary_hover))
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            this.submit_project_hub_prompt(window, cx);
+                                                        }))
+                                                })
+                                                .tooltip(move |w, cx| make_wrapped_tooltip(send_tip.clone(), w, cx))
+                                                .child(
+                                                    Icon::new(LucideIconName::ArrowUp)
+                                                        .size(px(14.))
+                                                        .text_color(primary_fg),
+                                                )
+                                                .into_any_element()
+                                        } else {
+                                            self.render_unified_voice_action_button(cx).into_any_element()
+                                        }
+                                    }),
                             ),
                     ),
             )

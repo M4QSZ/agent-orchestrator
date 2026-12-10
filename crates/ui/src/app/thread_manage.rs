@@ -745,6 +745,25 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.project_hub_dir.is_some() {
+            let current = self.project_hub_prompt_input.read(cx).value().to_string();
+            let sep = if current.is_empty() || current.ends_with(char::is_whitespace) {
+                ""
+            } else {
+                " "
+            };
+            let next = format!("{current}{sep}{replacement} ");
+            if let Some(cmd) = replacement.strip_prefix('/') {
+                self.autocomplete_usage.record_slash(cmd);
+                self.autocomplete_usage.save();
+            }
+            self.project_hub_prompt_input.update(cx, |i, cx| {
+                i.set_value(next, window, cx);
+                i.focus(window, cx);
+            });
+            cx.notify();
+            return;
+        }
         let current = self.prompt_input.read(cx).value().to_string();
         let bounds = match &self.autocomplete {
             Some(AutocompleteKind::AtFiles { start, end, .. })
