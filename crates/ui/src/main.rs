@@ -165,6 +165,7 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     {
+        windows_shell::ensure_windows_dev_tools_in_path();
         windows_shell::set_windows_app_user_model_id();
         orchestrator_runtime::pc_control::start_windows_console_suppressor();
     }

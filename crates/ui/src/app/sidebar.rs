@@ -599,9 +599,11 @@ impl AgentCockpitApp {
                                 continue;
                             }
                             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
-                            let is_err = last_ai.is_some_and(|t| {
-                                t.status == AgentStatus::Error || t.error_text.is_some()
-                            });
+                            let dismissed_cur = th.attention_dismissed_turns == Some(th.turns.len());
+                            let is_err = !dismissed_cur
+                                && last_ai.is_some_and(|t| {
+                                    t.status == AgentStatus::Error || t.error_text.is_some()
+                                });
                             let running = th.is_running();
                             let title = sidebar_rows::clean_sidebar_thread_title(&th.title, &th.working_dir);
                             if !running && is_err {
@@ -665,19 +667,38 @@ impl AgentCockpitApp {
                                                                 )),
                                                         )
                                                         .child(
-                                                            Button::new("sidebar-open-triage")
-                                                                .xsmall()
-                                                                .ghost()
-                                                                .label(crate::i18n::tr(lang, "All", "Ver"))
-                                                                .tooltip(crate::i18n::tr(
-                                                                    lang,
-                                                                    "Open Triage Inbox",
-                                                                    "Abrir Bandeja Triage",
-                                                                ))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.active_modal = Some(ActiveModal::TriageInbox);
-                                                                    cx.notify();
-                                                                })),
+                                                            h_flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .child(
+                                                                    Button::new("sidebar-dismiss-all-attn")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .label(crate::i18n::tr(lang, "Clear", "Limpiar"))
+                                                                        .tooltip(crate::i18n::tr(
+                                                                            lang,
+                                                                            "Dismiss all attention items",
+                                                                            "Descartar todos los avisos de atención",
+                                                                        ))
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            this.dismiss_all_attention(cx);
+                                                                        })),
+                                                                )
+                                                                .child(
+                                                                    Button::new("sidebar-open-triage")
+                                                                        .xsmall()
+                                                                        .ghost()
+                                                                        .label(crate::i18n::tr(lang, "All", "Ver"))
+                                                                        .tooltip(crate::i18n::tr(
+                                                                            lang,
+                                                                            "Open Triage Inbox",
+                                                                            "Abrir Bandeja Triage",
+                                                                        ))
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            this.active_modal = Some(ActiveModal::TriageInbox);
+                                                                            cx.notify();
+                                                                        })),
+                                                                ),
                                                         ),
                                                 )
                                                 .when(has_pending_approval, |box_v| {
@@ -769,16 +790,41 @@ impl AgentCockpitApp {
                                                                     ),
                                                             )
                                                             .child(
-                                                                div()
+                                                                h_flex()
                                                                     .flex_shrink_0()
-                                                                    .px(px(6.))
-                                                                    .py(px(1.))
-                                                                    .rounded_full()
-                                                                    .bg(soft_pill(dot_col))
-                                                                    .text_size(px(9.5))
-                                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                                    .text_color(dot_col)
-                                                                    .child(tag),
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_shrink_0()
+                                                                            .px(px(6.))
+                                                                            .py(px(1.))
+                                                                            .rounded_full()
+                                                                            .bg(soft_pill(dot_col))
+                                                                            .text_size(px(9.5))
+                                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                                            .text_color(dot_col)
+                                                                            .child(tag),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id(("attn-dismiss-btn", a_ix))
+                                                                            .size(px(18.))
+                                                                            .rounded_full()
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .text_size(px(11.))
+                                                                            .text_color(section_label_col)
+                                                                            .hover(move |s| s.bg(row_hover_bg).text_color(fg_col))
+                                                                            .cursor_pointer()
+                                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                                cx.stop_propagation();
+                                                                                this.dismiss_attention_thread(tid, cx);
+                                                                            }))
+                                                                            .child("×"),
+                                                                    ),
                                                             )
                                                     },
                                                 )),

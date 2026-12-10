@@ -539,15 +539,7 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx))
-                                // Solid outer margin frame around floating right panel in Win/Linux glass
-                                // so no transparent outer rim appears around the window edges.
-                                .when(fallback_glass_cutout, |wrap| {
-                                    wrap.child(div().absolute().top_0().left_0().right_0().h(px(right_panel_top_pad)).bg(bg_opaque))
-                                        .child(div().absolute().bottom_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
-                                        .child(div().absolute().top_0().bottom_0().right_0().w(px(8.)).bg(bg_opaque))
-                                        .child(div().absolute().top_0().bottom_0().left_0().w(px(4.)).bg(bg_opaque))
-                                }),
+                                .child(self.render_right_panel(right_panel_top_pad, is_fullscreen, cx)),
                         ),
                 )
             });
@@ -767,15 +759,7 @@ impl Render for AgentCockpitApp {
                                 .pb(px(8.))
                                 .pl(px(8.))
                                 .pr(px(4.))
-                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx))
-                                // Solid outer margin frame around floating sidebar in Win/Linux glass
-                                // so no transparent outer rim appears around the window edges.
-                                .when(fallback_glass_cutout, |wrap| {
-                                    wrap.child(div().absolute().top_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
-                                        .child(div().absolute().bottom_0().left_0().right_0().h(px(8.)).bg(bg_opaque))
-                                        .child(div().absolute().top_0().bottom_0().left_0().w(px(8.)).bg(bg_opaque))
-                                        .child(div().absolute().top_0().bottom_0().right_0().w(px(4.)).bg(bg_opaque))
-                                }),
+                                .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
                         ),
                 )
             });
@@ -1093,7 +1077,7 @@ impl Render for AgentCockpitApp {
             .id("cockpit-root-drop")
             .relative()
             .size_full()
-            .when(is_csd && !is_fullscreen, |root| {
+            .when(is_csd && !is_fullscreen && !cfg!(target_os = "windows"), |root| {
                 root.rounded(crate::theme::radius::window())
                     .rounded_smoothing_ios()
                     .overflow_hidden()

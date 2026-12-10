@@ -1039,8 +1039,11 @@ impl AgentCockpitApp {
                         .children(local_buttons),
                 )
             })
-            .child(
-                // Contenedor nativo del WebView embebido (WebView2 en Windows / WKWebView en macOS)
+            .child({
+                // Contenedor nativo del WebView embebido (WebView2 en Windows / WKWebView en macOS).
+                // Cuando el WebView ya está creado y visible, el viewport debe ser 100% transparente
+                // y sin overlay de carga para que DirectComposition (Windows) no lo tape ni oscurezca.
+                let browser_ready = is_visible_now && self.native_browser.has_tabs();
                 div()
                     .id("native-browser-viewport")
                     .relative()
@@ -1052,42 +1055,48 @@ impl AgentCockpitApp {
                     .overflow_hidden()
                     .border_1()
                     .border_color(border)
-                    .bg(cx.theme().background)
-                    .child(
-                        v_flex()
-                            .size_full()
-                            .items_center()
-                            .justify_center()
-                            .p_4()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(fg)
-                                    .child(if is_visible_now {
-                                        crate::i18n::t("Loading built-in browser…", "Cargando navegador interno…")
-                                    } else {
-                                        crate::i18n::t("Built-in browser paused", "Navegador interno en pausa")
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(muted)
-                                    .child(if is_visible_now {
-                                        crate::i18n::t(
-                                            "Native WebView with persistent profile inside Cockpit.",
-                                            "WebView nativo con perfil persistente dentro de Cockpit.",
-                                        )
-                                    } else {
-                                        crate::i18n::t(
-                                            "Shown again when you close the menu or modal.",
-                                            "Se muestra de nuevo al cerrar el menú o modal.",
-                                        )
-                                    }),
-                            ),
-                    )
+                    .bg(if browser_ready {
+                        gpui::transparent_black()
+                    } else {
+                        cx.theme().background
+                    })
+                    .when(!browser_ready, |vp| {
+                        vp.child(
+                            v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .p_4()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(if is_visible_now {
+                                            crate::i18n::t("Loading built-in browser…", "Cargando navegador interno…")
+                                        } else {
+                                            crate::i18n::t("Built-in browser paused", "Navegador interno en pausa")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(muted)
+                                        .child(if is_visible_now {
+                                            crate::i18n::t(
+                                                "Native WebView with persistent profile inside Cockpit.",
+                                                "WebView nativo con perfil persistente dentro de Cockpit.",
+                                            )
+                                        } else {
+                                            crate::i18n::t(
+                                                "Shown again when you close the menu or modal.",
+                                                "Se muestra de nuevo al cerrar el menú o modal.",
+                                            )
+                                        }),
+                                ),
+                        )
+                    })
                     .child(
                         gpui::canvas(
                             move |bounds, window, _cx| {
@@ -1122,8 +1131,8 @@ impl AgentCockpitApp {
                         )
                         .absolute()
                         .inset_0(),
-                    ),
-            )
+                    )
+            })
     }
 
     fn render_cdp_browser_body(

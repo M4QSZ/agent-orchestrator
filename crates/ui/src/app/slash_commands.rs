@@ -930,6 +930,7 @@ impl AgentCockpitApp {
                     pinned_rules: st.pinned_rules.clone(),
                     worktree: None,
                     needs_attention: None,
+                    attention_dismissed_turns: None,
                     action_plan: st.action_plan.clone(),
                     action_plan_collapsed: st.action_plan_collapsed,
                     marathon: st.marathon.clone(),

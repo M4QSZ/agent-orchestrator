@@ -89,6 +89,7 @@ impl AgentCockpitApp {
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
             needs_attention: None,
+            attention_dismissed_turns: None,
             action_plan: None,
             action_plan_collapsed: false,
             marathon: None,

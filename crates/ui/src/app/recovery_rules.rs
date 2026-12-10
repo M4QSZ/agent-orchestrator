@@ -173,6 +173,7 @@ impl AgentCockpitApp {
                         pinned_rules: st.pinned_rules,
                         worktree: None,
                         needs_attention: None,
+                        attention_dismissed_turns: None,
                         action_plan: None,
                         action_plan_collapsed: false,
                         marathon: None,

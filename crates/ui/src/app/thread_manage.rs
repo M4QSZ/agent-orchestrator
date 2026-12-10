@@ -1645,6 +1645,7 @@ impl AgentCockpitApp {
                 pinned_rules: Vec::new(),
                 worktree: None,
                 needs_attention: None,
+                attention_dismissed_turns: None,
                 action_plan: None,
                 action_plan_collapsed: false,
                 marathon: None,

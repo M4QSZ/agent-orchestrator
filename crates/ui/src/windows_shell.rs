@@ -225,42 +225,45 @@ pub(crate) fn apply_windows_liquid_glass(
             (&border_bgr as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        let _ = DwmSetWindowAttribute(
+        let backdrop_hr = DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
             (&backdrop as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
 
-        // Windows 10 + Windows 11 Acrylic blur behind via SetWindowCompositionAttribute.
-        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
-        let h_user32 = GetModuleHandleW(user32.as_ptr());
-        if h_user32 != 0 {
-            let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
-            if !proc.is_null() {
-                type SetWcaFn =
-                    unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
-                let set_wca: SetWcaFn = std::mem::transmute(proc);
-                let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
-                // Subtle translucent tint alpha (0x24..=0x78) so wallpaper refraction matches macOS.
-                let alpha = (36.0 + 84.0 * t).round().clamp(1.0, 220.0) as u32;
-                let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
-                let mut policy = AccentPolicy {
-                    accent_state: if eff_glass {
-                        ACCENT_ENABLE_ACRYLICBLURBEHIND
-                    } else {
-                        ACCENT_DISABLED
-                    },
-                    accent_flags: 2,
-                    gradient_color: if eff_glass { abgr } else { 0 },
-                    animation_id: 0,
-                };
-                let mut data = WindowCompositionAttribData {
-                    attrib: WCA_ACCENT_POLICY,
-                    pv_data: (&mut policy as *mut AccentPolicy).cast(),
-                    cb_data: std::mem::size_of::<AccentPolicy>(),
-                };
-                let _ = set_wca(hwnd, &mut data);
+        // Windows 10 fallback (when DWMWA_SYSTEMBACKDROP_TYPE is unsupported, hr != 0):
+        // avoid stacking SetWindowCompositionAttribute on top of Windows 11's DWM Acrylic,
+        // which creates an extra translucent outer square around the window.
+        if backdrop_hr != 0 {
+            let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+            let h_user32 = GetModuleHandleW(user32.as_ptr());
+            if h_user32 != 0 {
+                let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
+                if !proc.is_null() {
+                    type SetWcaFn =
+                        unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+                    let set_wca: SetWcaFn = std::mem::transmute(proc);
+                    let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
+                    let alpha = (36.0 + 84.0 * t).round().clamp(1.0, 220.0) as u32;
+                    let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
+                    let mut policy = AccentPolicy {
+                        accent_state: if eff_glass {
+                            ACCENT_ENABLE_ACRYLICBLURBEHIND
+                        } else {
+                            ACCENT_DISABLED
+                        },
+                        accent_flags: 2,
+                        gradient_color: if eff_glass { abgr } else { 0 },
+                        animation_id: 0,
+                    };
+                    let mut data = WindowCompositionAttribData {
+                        attrib: WCA_ACCENT_POLICY,
+                        pv_data: (&mut policy as *mut AccentPolicy).cast(),
+                        cb_data: std::mem::size_of::<AccentPolicy>(),
+                    };
+                    let _ = set_wca(hwnd, &mut data);
+                }
             }
         }
     }
@@ -272,5 +275,56 @@ pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
     {
         drop(guard);
         apply_windows_liquid_glass(glass, pct, is_dark, bg_hex, is_active);
+    }
+}
+
+/// Ensures standard Windows Git & developer tool directories are present on `PATH`
+/// for GUI-launched Cockpit processes and all child agents/git commands.
+pub(crate) fn ensure_windows_dev_tools_in_path() {
+    let mut candidates: Vec<std::path::PathBuf> = vec![
+        std::path::PathBuf::from(r"C:\Program Files\Git\cmd"),
+        std::path::PathBuf::from(r"C:\Program Files\Git\bin"),
+        std::path::PathBuf::from(r"C:\Program Files\Git\usr\bin"),
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Git\cmd"),
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Git\bin"),
+        std::path::PathBuf::from(r"C:\Program Files\GitHub CLI"),
+        std::path::PathBuf::from(r"C:\Program Files\nodejs"),
+    ];
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let base = std::path::PathBuf::from(local_app_data);
+        candidates.push(base.join("Programs").join("Git").join("cmd"));
+        candidates.push(base.join("Programs").join("Git").join("bin"));
+        candidates.push(base.join("GitHubDesktop").join("bin"));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let base = std::path::PathBuf::from(profile);
+        candidates.push(base.join("scoop").join("shims"));
+        candidates.push(base.join(".cargo").join("bin"));
+    }
+
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut entries: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
+    let mut changed = false;
+    for dir in candidates {
+        if dir.is_dir()
+            && !entries
+                .iter()
+                .any(|e| e.to_string_lossy().eq_ignore_ascii_case(&dir.to_string_lossy()))
+        {
+            entries.push(dir);
+            changed = true;
+        }
+    }
+    if changed && let Ok(joined) = std::env::join_paths(entries) {
+        // SAFETY: Called once at process startup before spawning worker threads/runtime.
+        unsafe {
+            std::env::set_var("PATH", joined);
+        }
+    }
+    if std::env::var_os("GIT_TERMINAL_PROMPT").is_none() {
+        // SAFETY: Called once at process startup before spawning worker threads/runtime.
+        unsafe {
+            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        }
     }
 }

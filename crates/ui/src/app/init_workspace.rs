@@ -280,6 +280,7 @@ pub(in crate::app) fn restore_saved_workspace(
                     pinned_rules: st.pinned_rules,
                     worktree: st.worktree,
                     needs_attention: restored_attention,
+                    attention_dismissed_turns: None,
                     action_plan: restored_action_plan,
                     action_plan_collapsed: st.action_plan_collapsed,
                     marathon: st.marathon,

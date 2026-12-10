@@ -3,16 +3,48 @@
 use super::*;
 
 impl AgentCockpitApp {
+    /// Descarta el aviso de atención / error actual de un chat (hasta que ocurra un nuevo turno).
+    pub(in crate::app) fn dismiss_attention_thread(&mut self, tid: ThreadId, cx: &mut Context<Self>) {
+        if let Some(th) = self.threads.iter_mut().find(|t| t.id == tid) {
+            th.needs_attention = None;
+            th.attention_dismissed_turns = Some(th.turns.len());
+            self.save_workspace_on_close(cx);
+            cx.notify();
+        }
+    }
+
+    /// Descarta todos los avisos de atención activos en el sidebar / Triage Inbox.
+    pub(in crate::app) fn dismiss_all_attention(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for th in &mut self.threads {
+            let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
+            let is_err = last_ai.is_some_and(|t| {
+                t.status == AgentStatus::Error || t.error_text.is_some()
+            });
+            if th.needs_attention.is_some() || is_err {
+                th.needs_attention = None;
+                th.attention_dismissed_turns = Some(th.turns.len());
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_workspace_on_close(cx);
+            cx.notify();
+        }
+    }
+
     /// Cuenta chats que requieren atención inmediata (error, aviso de atención o diff listo).
     #[allow(dead_code)]
     pub(in crate::app) fn triage_attention_count(&self) -> usize {
         self.threads
             .iter()
             .filter(|t| {
+                let dismissed_cur = t.attention_dismissed_turns == Some(t.turns.len());
                 t.needs_attention.is_some()
-                    || t.turns
-                        .last()
-                        .is_some_and(|tu| !tu.is_user && (tu.error_text.is_some() || tu.status == AgentStatus::Error))
+                    || (!dismissed_cur
+                        && t.turns
+                            .last()
+                            .is_some_and(|tu| !tu.is_user && (tu.error_text.is_some() || tu.status == AgentStatus::Error)))
             })
             .count()
     }
@@ -47,7 +79,9 @@ impl AgentCockpitApp {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| th.working_dir.display().to_string());
             let last_ai = th.turns.iter().rev().find(|t| !t.is_user);
-            let is_err = last_ai.is_some_and(|t| t.status == AgentStatus::Error || t.error_text.is_some());
+            let dismissed_cur = th.attention_dismissed_turns == Some(th.turns.len());
+            let is_err = !dismissed_cur
+                && last_ai.is_some_and(|t| t.status == AgentStatus::Error || t.error_text.is_some());
             let mod_count: usize = th.turns.iter().map(|t| t.modified_files.len()).sum();
             let running = th.is_running();
             let queued = th.queued_prompts.len();
