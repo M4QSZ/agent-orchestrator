@@ -9,6 +9,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_floating_modal_overlay(&self, modal: ActiveModal, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
+        let modal_bg = crate::theme::current_palette().glass_hub_modal_bg();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
@@ -92,7 +93,7 @@ impl AgentCockpitApp {
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
                     .rounded_smoothing_ios()
-                    .bg(pal.card_bg)
+                    .bg(modal_bg)
                     .border_1()
                     .border_color(pal.border)
                     .shadow(floating_card_shadow(is_dark, true))

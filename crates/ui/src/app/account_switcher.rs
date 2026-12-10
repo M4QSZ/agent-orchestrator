@@ -571,7 +571,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_right_panel(&self, top_pad: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
         let card_bg = theme_pal.glass_panel_bg();
-        let card_border = theme_pal.glass_border();
+        let card_border = theme_pal.glass_panel_border();
         let inner = if let Some(session) = self.subagent_view.as_ref().and_then(|id| self.subagent_cache.get(id)) {
             self.render_subagent_panel(session, cx).into_any_element()
         } else if self.right_panel_terminal_open {

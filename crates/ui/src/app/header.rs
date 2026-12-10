@@ -68,8 +68,13 @@ impl AgentCockpitApp {
             .map(|t| strip_recovered_project_prefix(&t.title, &t.working_dir))
             .filter(|t| !t.trim().is_empty() && t != "Nuevo chat" && t != "New chat");
 
+        let pal = crate::theme::current_palette();
         let left_inset = if !self.sidebar_open && left_traffic_inset {
-            px(82.)
+            if pal.glass && !pal.high_contrast {
+                px(74.)
+            } else {
+                px(82.)
+            }
         } else if self.sidebar_open {
             px(16.)
         } else if is_fullscreen && !suppress_titlebar_controls {

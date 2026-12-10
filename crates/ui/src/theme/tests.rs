@@ -196,14 +196,18 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
     let (fallback_bg, fallback_sb) = glass_surface_alphas_for(true, 50, false);
     assert!(native_sb < native_bg && native_bg < fallback_bg);
     assert!(fallback_sb < fallback_bg);
-    let (clear_bg, _) = glass_surface_alphas_for(true, MIN_GLASS_OPACITY_PCT, true);
-    let (tinted_bg, _) = glass_surface_alphas_for(true, MAX_GLASS_OPACITY_PCT, true);
-    assert!(clear_bg <= 0.10 && tinted_bg >= 0.60 && clear_bg < tinted_bg);
+    // Sidebar stays highly transparent while chat/hubs stay less transparent and crisp.
+    assert!(native_sb <= 0.22 && native_bg >= 0.65);
+    let (clear_bg, clear_sb) = glass_surface_alphas_for(true, MIN_GLASS_OPACITY_PCT, true);
+    let (tinted_bg, tinted_sb) = glass_surface_alphas_for(true, MAX_GLASS_OPACITY_PCT, true);
+    assert!(clear_sb <= 0.12 && clear_bg >= 0.55 && tinted_bg >= 0.85 && clear_bg < tinted_bg && clear_sb < tinted_sb);
 
     let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 50);
     assert!(active.glass);
     assert_eq!(active.glass_opacity_pct, 50);
     let card_a = active.glass_card_bg().alpha;
+    let hub_card_a = active.glass_hub_card_bg().alpha;
+    let hub_modal_a = active.glass_hub_modal_bg().alpha;
     let comp_a = active.glass_composer_bg().alpha;
     let comp_scrolled = active.glass_composer_scrolled_bg();
     let pop_a = active.glass_surface(active.popover, 0.90).alpha;
@@ -212,18 +216,26 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
         "expected card({card_a}) < composer({comp_a}) < popover({pop_a})"
     );
     assert!(
+        hub_card_a > card_a && hub_modal_a > hub_card_a,
+        "expected hub modal({hub_modal_a}) > hub card({hub_card_a}) > feed card({card_a})"
+    );
+    assert!(
         comp_scrolled.alpha > comp_a && comp_scrolled.red < active.glass_composer_bg().red,
         "expected scrolled composer to be darker and more opaque than resting glass composer"
     );
     assert!(
-        active.glass_border().alpha > active.border.alpha,
-        "expected Liquid Glass border rim to be more luminous than opaque border"
+        active.glass_border().alpha > active.border.alpha
+            && active.glass_panel_border().alpha > active.border.alpha,
+        "expected Liquid Glass border rims to be sharper/more luminous than opaque border"
     );
 
     let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 50);
     assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);
+    assert!((opaque.glass_hub_card_bg().alpha - 1.0).abs() < 0.001);
+    assert!((opaque.glass_hub_modal_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_composer_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_composer_scrolled_bg().alpha - 1.0).abs() < 0.001);
     assert!(opaque.glass_composer_scrolled_bg().red < opaque.glass_composer_bg().red);
     assert_eq!(opaque.glass_border(), opaque.border);
+    assert_eq!(opaque.glass_panel_border(), opaque.border);
 }

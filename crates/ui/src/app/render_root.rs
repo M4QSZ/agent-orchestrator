@@ -104,9 +104,12 @@ impl Render for AgentCockpitApp {
         let left_traffic_inset = has_native_macos_lights || draw_custom_traffic_lights;
         let custom_traffic_lights = draw_custom_traffic_lights
             .then(|| self.render_custom_traffic_lights(window, cx));
-        let vp_w = window.viewport_size().width.as_f32().max(480.0);
+        let vp = window.viewport_size();
+        let vp_w = vp.width.as_f32().max(480.0);
+        let vp_h = vp.height.as_f32().max(320.0);
         let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
+        let glass_panels_floating = pal.glass && !pal.high_contrast;
         let splitter_hairline = if is_dark { rgba(0xffffff10) } else { rgba(0x00000010) };
         let splitter_pill_hover = if is_dark { rgba(0xffffff38) } else { rgba(0x0000002c) };
         const SIDEBAR_MIN_W: f32 = 300.0;
@@ -122,8 +125,8 @@ impl Render for AgentCockpitApp {
         let right_panel_w = self.right_panel_width.clamp(min_right_panel_w, max_right_panel_w);
 
         let bg_solid = cx.theme().background;
-        let top_fade_max = if pal.glass && !pal.high_contrast {
-            0.38 * bg_solid.alpha
+        let top_fade_max = if glass_panels_floating {
+            0.52 * bg_solid.alpha
         } else {
             0.90 * bg_solid.alpha
         };
@@ -137,8 +140,8 @@ impl Render for AgentCockpitApp {
                 .active_thread_ref()
                 .is_some_and(|t| !t.turns.is_empty());
         let bottom_fade_h = (self.bottom_dock_clearance_px(cx) * 0.72).clamp(96., 190.);
-        let bottom_fade_max = if pal.glass && !pal.high_contrast {
-            0.38 * bg_solid.alpha
+        let bottom_fade_max = if glass_panels_floating {
+            0.52 * bg_solid.alpha
         } else {
             0.94 * bg_solid.alpha
         };
@@ -147,13 +150,59 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: 0.0, ..bg_solid }, 0.0),
             gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_solid }, 1.0),
         );
-        let header_top_inset = if left_traffic_inset { px(9.) } else { px(0.) };
         let chat_area_w = workspace_w - if self.right_panel_open { right_panel_w } else { 0. };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
         // so scope the floating header strictly to the chat pane and let the right floating card
         // rise to the same 8px top margin as the left sidebar card.
         let right_panel_full_height = left_traffic_inset || is_fullscreen;
         let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
+        let header_top_inset = if left_traffic_inset {
+            if glass_panels_floating && right_panel_full_height {
+                px(0.)
+            } else {
+                px(9.)
+            }
+        } else {
+            px(0.)
+        };
+        if eff_glass {
+            let chat_left_x = if self.sidebar_open {
+                f64::from(sidebar_w) + 4.0
+            } else {
+                8.0
+            };
+            let chat_right_x = if self.right_panel_open {
+                f64::from(vp_w - right_panel_w) - 4.0
+            } else {
+                f64::from(vp_w) - 8.0
+            };
+            let chat_top_y = f64::from(right_panel_top_pad);
+            crate::macos_glass::sync_window_glass_panels(
+                window,
+                crate::macos_glass::GlassPanelLayout {
+                    viewport_w: f64::from(vp_w),
+                    viewport_h: f64::from(vp_h),
+                    sidebar: self.sidebar_open.then(|| crate::macos_glass::GlassPanelRect {
+                        x: 8.0,
+                        y_top: 8.0,
+                        w: (f64::from(sidebar_w) - 12.0).max(0.0),
+                        h: (f64::from(vp_h) - 16.0).max(0.0),
+                    }),
+                    chat: Some(crate::macos_glass::GlassPanelRect {
+                        x: chat_left_x,
+                        y_top: chat_top_y,
+                        w: (chat_right_x - chat_left_x).max(0.0),
+                        h: (f64::from(vp_h) - chat_top_y - 8.0).max(0.0),
+                    }),
+                    right_panel: self.right_panel_open.then(|| crate::macos_glass::GlassPanelRect {
+                        x: f64::from(vp_w - right_panel_w) + 4.0,
+                        y_top: f64::from(right_panel_top_pad),
+                        w: (f64::from(right_panel_w) - 12.0).max(0.0),
+                        h: (f64::from(vp_h) - f64::from(right_panel_top_pad) - 8.0).max(0.0),
+                    }),
+                },
+            );
+        }
 
         let main_chat_el = if self.view_anim_seq > 0 {
             div()
@@ -174,11 +223,19 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, cx).into_any_element()
         };
 
-        let chat_pane = v_flex()
+        let chat_pane_inner = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .when(glass_panels_floating, |card| {
+                card.rounded(crate::theme::radius::panel())
+                    .rounded_smoothing_ios()
+                    .bg(bg_solid)
+                    .border_1()
+                    .border_color(pal.glass_panel_border())
+                    .overflow_hidden()
+            })
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
@@ -210,6 +267,21 @@ impl Render for AgentCockpitApp {
                             )),
                     )
             });
+
+        let chat_pane = if glass_panels_floating {
+            div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .pt(px(right_panel_top_pad))
+                .pb(px(8.))
+                .pl(if self.sidebar_open { px(4.) } else { px(8.) })
+                .pr(if self.right_panel_open { px(4.) } else { px(8.) })
+                .child(chat_pane_inner)
+                .into_any_element()
+        } else {
+            chat_pane_inner.into_any_element()
+        };
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
         let right_panel_slot = div()
@@ -420,11 +492,13 @@ impl Render for AgentCockpitApp {
 
         // Smooth physics-spring floating sidebar layout over unified window background:
         // glides open/closed from the left edge while seamlessly displacing the chat area.
+        // In Liquid Glass mode, keep `body` transparent so the native macOS vibrancy shines
+        // cleanly into the 8px Tahoe outer margin and sidebars without double-compositing.
         let body = h_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(bg_solid)
+            .when(!glass_panels_floating, |row| row.bg(bg_solid))
             .child(sidebar_slot)
             .when(self.sidebar_open, |row| {
                 row.child(

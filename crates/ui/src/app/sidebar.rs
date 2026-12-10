@@ -48,8 +48,8 @@ impl AgentCockpitApp {
 
         let pal = crate::theme::current_palette();
         let row_hover_bg = pal.row_hover;
-        let sidebar_card_bg = pal.glass_panel_bg();
-        let sidebar_card_border = pal.glass_border();
+        let sidebar_card_bg = pal.glass_sidebar_bg();
+        let sidebar_card_border = pal.glass_panel_border();
         let new_chat_pill_bg = pal.pill_bg;
         let new_chat_pill_hover = pal.pill_active_bg;
 

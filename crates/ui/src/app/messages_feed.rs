@@ -135,7 +135,6 @@ impl AgentCockpitApp {
                                 String::new()
                             };
                             let fg = cx.theme().foreground;
-                            let palette = crate::theme::current_palette();
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
                             let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
                             let has_exec_card = resolved_plan.is_some() || has_activity_entries;
@@ -319,11 +318,7 @@ impl AgentCockpitApp {
                                                 .items_center()
                                                 .gap_x_2()
                                                 .gap_y_1()
-                                                .px_2()
-                                                .py_1p5()
-                                                .rounded(crate::theme::radius::compact())
-                                                .border_1()
-                                                .border_color(palette.hairline)
+                                                .py_0p5()
                                                 .when(has_thought, |row| {
                                                     row.cursor_pointer().on_click(cx.listener(
                                                         move |this, _, _, cx| {

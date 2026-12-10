@@ -21,11 +21,13 @@ pub(crate) fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     }
 }
 
-/// Calcula los alphas `(fondo_principal, sidebar)` para modo opaco o Liquid Glass.
+/// Calcula los alphas `(fondo_chat_y_hubs, sidebar)` para modo opaco o Liquid Glass.
 ///
-/// Cuando `native_glass` es `true` (macOS 26 Tahoe `NSGlassEffectView`), el vidrio nativo
-/// aporta refracción óptica y contraste adaptativo, por lo que GPUI pinta un velo mucho más
-/// limpio (`0.08..=0.64`) para dejar brillar el vidrio real.
+/// Jerarquía estilo macOS Tahoe:
+/// - **Sidebar / paneles laterales**: mucha mayor transparencia para reflejar los colores
+///   reales de la pantalla y el escritorio detrás de la ventana.
+/// - **Chat y Hubs**: menor transparencia (más opaco y legible) para mantener contraste nítido
+///   de lectura y tarjetas sin perder el matiz ambiental del fondo.
 pub(crate) fn glass_surface_alphas_for(
     glass: bool,
     opacity_pct: u8,
@@ -39,12 +41,12 @@ pub(crate) fn glass_surface_alphas_for(
         / f32::from(MAX_GLASS_OPACITY_PCT - MIN_GLASS_OPACITY_PCT))
     .clamp(0.0, 1.0);
     if native_glass {
-        let bg_a = (0.08 + 0.56 * t).clamp(0.08, 0.64);
-        let sidebar_a = (0.06 + 0.42 * t).clamp(0.06, 0.48);
+        let bg_a = (0.58 + 0.30 * t).clamp(0.58, 0.88);
+        let sidebar_a = (0.08 + 0.20 * t).clamp(0.08, 0.28);
         (bg_a, sidebar_a)
     } else {
-        let bg_a = (0.40 + 0.46 * t).clamp(0.40, 0.86);
-        let sidebar_a = (0.28 + 0.44 * t).clamp(0.28, 0.72);
+        let bg_a = (0.68 + 0.24 * t).clamp(0.68, 0.92);
+        let sidebar_a = (0.24 + 0.30 * t).clamp(0.24, 0.54);
         (bg_a, sidebar_a)
     }
 }
@@ -166,35 +168,83 @@ impl ActivePalette {
         )
     }
 
-    /// Borde especular luminoso de Liquid Glass (atrapa luz en el bisel de paneles y cápsulas).
+    /// Borde especular luminoso y nítido de Liquid Glass para tarjetas, popovers, hubs y cápsulas.
     pub(crate) fn glass_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             if self.is_dark {
-                rgba(0xffffff36)
+                rgba(0xffffff4a)
             } else {
-                rgba(0xffffffb8)
+                rgba(0xffffffd2)
             }
         } else {
             self.border
         }
     }
 
-    /// Material de panel flotante Liquid Glass (sidebar y panel derecho): gradiente refractivo
-    /// con brillo superior sutil y cuerpo cristalino para evitar opacidad doble sobre el vidrio.
+    /// Marco fino y afilado para paneles flotantes principales (sidebar, chat/hub, panel derecho).
+    /// En macOS 26 Tahoe deja atravesar el bisel óptico reactivo al color de `NSGlassEffectView`
+    /// mientras define un contorno nítido de 1px.
+    pub(crate) fn glass_panel_border(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let native = crate::macos_glass::has_native_liquid_glass();
+            match (self.is_dark, native) {
+                (true, true) => rgba(0xffffff3a),
+                (true, false) => rgba(0xffffff52),
+                (false, true) => rgba(0xffffffaa),
+                (false, false) => rgba(0xffffffd6),
+            }
+        } else {
+            self.border
+        }
+    }
+
+    /// Material ultra-translúcido para la barra lateral izquierda en Liquid Glass:
+    /// deja reflejar intensamente los colores del escritorio/pantalla detrás de la ventana.
+    pub(crate) fn glass_sidebar_bg(&self) -> Background {
+        if self.glass && !self.high_contrast {
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let (top, bot) = if self.is_dark {
+                let top_a = if native { 0.08 + 0.18 * t } else { 0.26 + 0.26 * t };
+                let bot_a = if native { 0.03 + 0.15 * t } else { 0.16 + 0.24 * t };
+                (
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
+                    Rgba { alpha: bot_a, ..self.card },
+                )
+            } else {
+                let top_a = if native { 0.22 + 0.24 * t } else { 0.38 + 0.26 * t };
+                let bot_a = if native { 0.10 + 0.22 * t } else { 0.24 + 0.24 * t };
+                (
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.80) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                )
+            };
+            linear_gradient(
+                168.,
+                linear_color_stop(top, 0.0),
+                linear_color_stop(bot, 1.0),
+            )
+        } else {
+            self.card.into()
+        }
+    }
+
+    /// Material translúcido para el panel lateral derecho en Liquid Glass:
+    /// más transparente que el chat/hubs para reflejar el color ambiental del escritorio.
     pub(crate) fn glass_panel_bg(&self) -> Background {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
             let (top, bot) = if self.is_dark {
-                let top_a = if native { 0.22 + 0.28 * t } else { 0.38 + 0.28 * t };
-                let bot_a = if native { 0.12 + 0.26 * t } else { 0.28 + 0.26 * t };
+                let top_a = if native { 0.14 + 0.22 * t } else { 0.32 + 0.26 * t };
+                let bot_a = if native { 0.08 + 0.20 * t } else { 0.22 + 0.24 * t };
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                     Rgba { alpha: bot_a, ..self.card },
                 )
             } else {
-                let top_a = if native { 0.38 + 0.30 * t } else { 0.52 + 0.28 * t };
-                let bot_a = if native { 0.22 + 0.30 * t } else { 0.38 + 0.28 * t };
+                let top_a = if native { 0.28 + 0.26 * t } else { 0.44 + 0.26 * t };
+                let bot_a = if native { 0.16 + 0.24 * t } else { 0.30 + 0.24 * t };
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
@@ -210,17 +260,17 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.72–0.92).
+    /// Capa 3: Popovers y menús flotantes sobre texto (vidrio esmerilado legible, 0.76–0.94).
     pub(crate) fn glass_surface(&self, color: Rgba, min_alpha: f32) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
             let floor_a = if native {
-                (min_alpha - 0.16).max(0.68)
+                (min_alpha - 0.14).max(0.74)
             } else {
-                (min_alpha - 0.08).max(0.76)
+                (min_alpha - 0.08).max(0.78)
             };
-            let ceil_a = (min_alpha + 0.02).min(0.94);
+            let ceil_a = (min_alpha + 0.04).min(0.95);
             let lifted = Self::lift_rgba(color, self.is_dark, if self.is_dark { 0.05 } else { 0.20 });
             Rgba {
                 alpha: (floor_a + (ceil_a - floor_a).max(0.0) * t).clamp(0.0, 1.0),
@@ -231,15 +281,40 @@ impl ActivePalette {
         }
     }
 
-    /// Capa 1: Tarjetas integradas en el feed (Lista de tareas, pasos, pensamiento).
-    /// Tono luminoso y translúcido para flotar limpiamente sobre el vidrio.
+    /// Capa 1: Tarjetas integradas en el feed (Lista de tareas, pasos, timeline).
     pub(crate) fn glass_card_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.11 } else { 0.35 });
-            let alpha = if native { 0.16 + 0.24 * t } else { 0.26 + 0.24 * t };
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.09 } else { 0.32 });
+            let alpha = if native { 0.24 + 0.26 * t } else { 0.34 + 0.26 * t };
             Rgba { alpha, ..lifted }
+        } else {
+            self.card
+        }
+    }
+
+    /// Tarjetas de Project Hub y vistas de hub: menos transparentes para lectura y gestión clara.
+    pub(crate) fn glass_hub_card_bg(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.06 } else { 0.24 });
+            let alpha = if native { 0.52 + 0.28 * t } else { 0.62 + 0.24 * t };
+            Rgba { alpha, ..lifted }
+        } else {
+            self.card
+        }
+    }
+
+    /// Superficie principal de modales/hubs flotantes (Apariencia, Proyectos, Bridges, etc.):
+    /// baja transparencia con sutil refracción para máxima legibilidad.
+    pub(crate) fn glass_hub_modal_bg(&self) -> Rgba {
+        if self.glass && !self.high_contrast {
+            let t = self.glass_t();
+            let native = crate::macos_glass::has_native_liquid_glass();
+            let alpha = if native { 0.86 + 0.10 * t } else { 0.90 + 0.08 * t };
+            Rgba { alpha, ..self.card }
         } else {
             self.card
         }
@@ -251,13 +326,13 @@ impl ActivePalette {
         Rgba::new(color.red * k, color.green * k, color.blue * k, color.alpha)
     }
 
-    /// Capa 2: Composer flotante en reposo (cápsula Liquid Glass luminosa y cristalina).
+    /// Capa 2: Composer flotante en reposo (cápsula Liquid Glass nítida sobre el chat).
     pub(crate) fn glass_composer_bg(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
             let native = crate::macos_glass::has_native_liquid_glass();
-            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.10 } else { 0.38 });
-            let alpha = if native { 0.26 + 0.30 * t } else { 0.40 + 0.26 * t };
+            let lifted = Self::lift_rgba(self.card, self.is_dark, if self.is_dark { 0.08 } else { 0.34 });
+            let alpha = if native { 0.36 + 0.30 * t } else { 0.48 + 0.26 * t };
             Rgba { alpha, ..lifted }
         } else {
             self.card
@@ -273,7 +348,7 @@ impl ActivePalette {
             } else {
                 Self::darken_rgba(self.card, 0.05)
             };
-            let alpha = (0.78 + 0.14 * self.glass_t()).clamp(0.78, 0.92);
+            let alpha = (0.82 + 0.12 * self.glass_t()).clamp(0.82, 0.94);
             Rgba { alpha, ..darkened }
         } else if self.high_contrast {
             self.card

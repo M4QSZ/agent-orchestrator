@@ -371,7 +371,7 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
         let card_bg = if pal.glass && !pal.high_contrast {
-            gpui::rgb_to_hsla(pal.glass_card_bg())
+            gpui::rgb_to_hsla(pal.glass_hub_card_bg())
         } else if is_dark {
             gpui::Hsla { alpha: 0.52, ..cx.theme().sidebar }
         } else {
