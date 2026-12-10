@@ -210,6 +210,8 @@ fn main() {
 
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title(window_title());
+                #[cfg(target_os = "macos")]
+                apply_macos_rounded_window_chrome(window);
                 if initial_glass {
                     window.set_background_appearance(WindowBackgroundAppearance::Blurred);
                 }
@@ -279,4 +281,111 @@ fn main() {
 
     #[cfg(target_os = "linux")]
     orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
+}
+
+/// Attaches a minimal unified `NSToolbar` to the native `NSWindow` so macOS 26 Tahoe
+/// renders its 26pt continuous rounded window corners (concentric with our 8px-inset
+/// 18px floating panels) without drawing any separator line or intercepting clicks.
+#[cfg(target_os = "macos")]
+fn apply_macos_rounded_window_chrome(window: &gpui::Window) {
+    use std::ffi::{c_char, c_void};
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    let ns_view = appkit.ns_view.as_ptr();
+    if ns_view.is_null() {
+        return;
+    }
+
+    unsafe {
+        let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_ptr_ret: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_cstr: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_responds: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_isize: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_usize: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            std::mem::transmute(objc_msgSend as *const ());
+
+        let ns_window = send_0(ns_view, sel_registerName(c"window".as_ptr()));
+        if ns_window.is_null() {
+            return;
+        }
+
+        let ns_string_cls = objc_getClass(c"NSString".as_ptr());
+        let ns_toolbar_cls = objc_getClass(c"NSToolbar".as_ptr());
+        if ns_string_cls.is_null() || ns_toolbar_cls.is_null() {
+            return;
+        }
+
+        let ident = send_cstr(
+            ns_string_cls,
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            c"cockpit.unified.chrome".as_ptr(),
+        );
+        let toolbar_alloc = send_0(ns_toolbar_cls, sel_registerName(c"alloc".as_ptr()));
+        let toolbar = send_ptr_ret(
+            toolbar_alloc,
+            sel_registerName(c"initWithIdentifier:".as_ptr()),
+            ident,
+        );
+        if toolbar.is_null() {
+            return;
+        }
+
+        send_set_bool(
+            toolbar,
+            sel_registerName(c"setAllowsUserCustomization:".as_ptr()),
+            0,
+        );
+        // NSToolbarDisplayModeIconOnly = 2
+        send_set_usize(
+            toolbar,
+            sel_registerName(c"setDisplayMode:".as_ptr()),
+            2,
+        );
+
+        send_set_ptr(
+            ns_window,
+            sel_registerName(c"setToolbar:".as_ptr()),
+            toolbar,
+        );
+        send_void(toolbar, sel_registerName(c"release".as_ptr()));
+
+        let responds_sel = sel_registerName(c"respondsToSelector:".as_ptr());
+        let set_toolbar_style = sel_registerName(c"setToolbarStyle:".as_ptr());
+        if send_responds(ns_window, responds_sel, set_toolbar_style) != 0 {
+            // NSWindowToolbarStyleUnified = 3 -> 26pt Tahoe rounded window corners
+            send_set_isize(ns_window, set_toolbar_style, 3);
+        }
+
+        let set_sep_style = sel_registerName(c"setTitlebarSeparatorStyle:".as_ptr());
+        if send_responds(ns_window, responds_sel, set_sep_style) != 0 {
+            // NSTitlebarSeparatorStyleNone = 1 -> no hairline under titlebar
+            send_set_isize(ns_window, set_sep_style, 1);
+        }
+
+        send_void(ns_window, sel_registerName(c"layoutIfNeeded".as_ptr()));
+    }
 }

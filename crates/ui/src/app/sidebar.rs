@@ -62,7 +62,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .size_full()
-            .rounded(px(26.))
+            .rounded(px(18.))
             .bg(sidebar_card_bg)
             .border_1()
             .border_color(pal.border)
