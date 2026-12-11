@@ -90,4 +90,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
+if [ -x "$SCRIPT_DIR/sign-macos-app.sh" ]; then
+  "$SCRIPT_DIR/sign-macos-app.sh" "$APP_BUNDLE"
+fi
+
 echo "=== Listo! Abre ~/Applications/Cockpit.app o ejecuta: open \"$APP_BUNDLE\" ==="

@@ -152,13 +152,15 @@ pub(crate) fn exe_within_repo(exe: &Path, repo_root: &Path) -> bool {
     !r.is_empty() && (e == r || e.starts_with(&format!("{r}\\")))
 }
 
-fn stop_repo_orchestrator_ui(repo_root: &Path, log_path: &Path) {
+fn stop_repo_orchestrator_ui(repo_root: &Path, mac_app_bundle: Option<&Path>, log_path: &Path) {
     let self_pid = std::process::id();
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_cmd(UpdateKind::OnlyIfNotSet),
     );
     for (pid_obj, proc_) in sys.processes() {
         let pid = pid_obj.as_u32();
@@ -167,17 +169,49 @@ fn stop_repo_orchestrator_ui(repo_root: &Path, log_path: &Path) {
         }
         let name = proc_.name().to_string_lossy().to_ascii_lowercase();
         let is_gui_name = name.starts_with("orchestrator-ui") || name.starts_with("cockpit");
-        let is_mcp_shim = name.contains("cockpit-mcp");
+        let is_mcp_shim = name.contains("cockpit-mcp")
+            || proc_
+                .cmd()
+                .iter()
+                .any(|a| a.to_string_lossy().contains("--mcp-bridge"));
         if !is_gui_name || is_mcp_shim {
             continue;
         }
         if let Some(exe) = proc_.exe()
-            && exe_within_repo(exe, repo_root)
+            && (exe_within_repo(exe, repo_root)
+                || mac_app_bundle.is_some_and(|bundle| exe_within_repo(exe, bundle)))
         {
             append_log(log_path, &format!("Stopping PID {pid} ({})", exe.display()));
             let _ = proc_.kill();
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn locate_macos_cockpit_bundle() -> Option<PathBuf> {
+    let system_app = PathBuf::from("/Applications/Cockpit.app");
+    if system_app.join("Contents/MacOS").is_dir() {
+        return Some(system_app);
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|h| h.join("Applications/Cockpit.app"))
+        .filter(|p| p.join("Contents/MacOS").is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn sync_macos_app_bundle(exe_path: &Path, log_path: &Path) -> Option<PathBuf> {
+    let app_bundle = locate_macos_cockpit_bundle()?;
+    let target_bin = app_bundle.join("Contents/MacOS/Cockpit");
+    if let Err(e) = atomic_swap_binary(exe_path, &target_bin, "Cockpit", log_path) {
+        append_log(
+            log_path,
+            &format!("Could not update macOS bundle {}: {e}", app_bundle.display()),
+        );
+        return None;
+    }
+    super::ota::resign_mac_app_with_local_identity(&app_bundle, log_path);
+    Some(app_bundle)
 }
 
 fn run_cargo_step(repo_root: &Path, args: &[String], log_path: &Path) -> i32 {
@@ -445,7 +479,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
                         &log_path,
                         &format!("Could not rename running exe ({e}); stopping GUI before build."),
                     );
-                    stop_repo_orchestrator_ui(&opts.repo_root, &log_path);
+                    stop_repo_orchestrator_ui(&opts.repo_root, None, &log_path);
                     std::thread::sleep(Duration::from_millis(600));
                 }
             }
@@ -474,8 +508,10 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         return build_rc;
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cockpit_alias_synced = false;
+    #[cfg(not(target_os = "macos"))]
     let cockpit_alias = release_dir.join("Cockpit.exe");
     #[cfg(windows)]
     if cockpit_alias.exists() {
@@ -485,20 +521,27 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         }
     }
 
-    let stable_mcp_target = crate::bridges::stable_cockpit_mcp_target();
-    let stable_mcp_exe = match atomic_swap_binary(
-        &exe_path,
-        &stable_mcp_target,
-        "cockpit-mcp",
-        &log_path,
-    ) {
-        Ok(()) => stable_mcp_target,
-        Err(e) => {
-            append_log(
-                &log_path,
-                &format!("Stable MCP deploy fallback to release exe ({e})"),
-            );
-            exe_path.clone()
+    #[cfg(target_os = "macos")]
+    let mac_app_bundle = sync_macos_app_bundle(&exe_path, &log_path);
+    #[cfg(not(target_os = "macos"))]
+    let mac_app_bundle: Option<PathBuf> = None;
+
+    let stable_mcp_exe = if let Some(ref bundle) = mac_app_bundle {
+        // On macOS keep MCP inside the signed `.app` bundle so TCC inherits `com.cockpit.desktop`.
+        bundle.join("Contents/MacOS/Cockpit")
+    } else if cfg!(target_os = "macos") {
+        exe_path.clone()
+    } else {
+        let stable_mcp_target = crate::bridges::stable_cockpit_mcp_target();
+        match atomic_swap_binary(&exe_path, &stable_mcp_target, "cockpit-mcp", &log_path) {
+            Ok(()) => stable_mcp_target,
+            Err(e) => {
+                append_log(
+                    &log_path,
+                    &format!("Stable MCP deploy fallback to release exe ({e})"),
+                );
+                exe_path.clone()
+            }
         }
     };
 
@@ -506,11 +549,11 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         append_log(
             &log_path,
             &format!(
-                "Stopping old orchestrator-ui*/Cockpit* scoped to {} (keeping cockpit-mcp alive)...",
+                "Stopping old orchestrator-ui*/Cockpit* scoped to {} (keeping --mcp-bridge alive)...",
                 opts.repo_root.display()
             ),
         );
-        stop_repo_orchestrator_ui(&opts.repo_root, &log_path);
+        stop_repo_orchestrator_ui(&opts.repo_root, mac_app_bundle.as_deref(), &log_path);
         std::thread::sleep(Duration::from_millis(800));
         cleanup_old_release_binaries(&release_dir);
     } else {
@@ -528,28 +571,62 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
     refresh_shell_icon_cache();
 
     if opts.launch_after_build {
-        let launch_target = if cockpit_alias_synced && cockpit_alias.exists() {
-            &cockpit_alias
+        #[cfg(target_os = "macos")]
+        if let Some(ref bundle) = mac_app_bundle {
+            append_log(
+                &log_path,
+                &format!("Launching updated macOS Cockpit bundle ({})...", bundle.display()),
+            );
+            if let Err(e) = Command::new("open")
+                .arg("-n")
+                .arg(bundle)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                append_log(&log_path, &format!("Failed launching macOS bundle: {e}"));
+            }
         } else {
-            &exe_path
-        };
-        append_log(
-            &log_path,
-            &format!("Launching updated Cockpit GUI ({})...", launch_target.display()),
-        );
-        let mut launch = Command::new(launch_target);
-        launch
-            .current_dir(&opts.repo_root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            launch.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
+            append_log(
+                &log_path,
+                &format!("Launching updated Cockpit GUI ({})...", exe_path.display()),
+            );
+            if let Err(e) = Command::new(&exe_path)
+                .current_dir(&opts.repo_root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                append_log(&log_path, &format!("Failed launching updated GUI: {e}"));
+            }
         }
-        if let Err(e) = launch.spawn() {
-            append_log(&log_path, &format!("Failed launching updated GUI: {e}"));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let launch_target = if cockpit_alias_synced && cockpit_alias.exists() {
+                &cockpit_alias
+            } else {
+                &exe_path
+            };
+            append_log(
+                &log_path,
+                &format!("Launching updated Cockpit GUI ({})...", launch_target.display()),
+            );
+            let mut launch = Command::new(launch_target);
+            launch
+                .current_dir(&opts.repo_root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                launch.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
+            }
+            if let Err(e) = launch.spawn() {
+                append_log(&log_path, &format!("Failed launching updated GUI: {e}"));
+            }
         }
     }
 

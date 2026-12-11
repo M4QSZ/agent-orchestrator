@@ -510,9 +510,19 @@ fn parse_keychain_cert_sha1(output: &str) -> Option<String> {
 
 /// Re-firma el `.app` con el certificado local estable (`Cockpit Local Signer`) si existe en el
 /// Keychain del usuario, evitando que macOS TCC invalide permisos (Accesibilidad, Pantalla,
-/// Archivos, Micrófono) tras cada actualización OTA al cambiar el `cdhash` de firmas ad-hoc.
+/// Archivos, Micrófono) tras cada actualización OTA o auto-rebuild al cambiar el `cdhash` ad-hoc.
 #[cfg(target_os = "macos")]
-fn resign_mac_app_with_local_identity(app_path: &Path, log_path: &Path) {
+pub(crate) fn resign_mac_app_with_local_identity(app_path: &Path, log_path: &Path) {
+    let macos_dir = app_path.join("Contents/MacOS");
+    let primary_bin = macos_dir.join("Cockpit");
+    let stray_bin = macos_dir.join("orchestrator-ui");
+    if primary_bin.is_file() && stray_bin.is_file() {
+        let _ = fs::remove_file(&stray_bin);
+    }
+    let mut clear_q = Command::new("xattr");
+    clear_q.args(["-dr", "com.apple.quarantine"]).arg(app_path);
+    let _ = run_hidden(&mut clear_q);
+
     let cert_name = std::env::var("COCKPIT_SIGN_IDENTITY")
         .ok()
         .map(|s| s.trim().to_string())
@@ -552,6 +562,16 @@ fn resign_mac_app_with_local_identity(app_path: &Path, log_path: &Path) {
                     log_path,
                     &format!("Re-signed macOS bundle with local identity {cert_name} ({sha1}) to preserve TCC permissions."),
                 );
+                let mut anchor = Command::new("codesign");
+                anchor
+                    .args(["-v", "-R=anchor trusted"])
+                    .arg(app_path);
+                if run_hidden(&mut anchor).is_ok_and(|o| !o.status.success()) {
+                    append_log(
+                        log_path,
+                        &format!("WARNING: '{cert_name}' is not trusted in System.keychain; run `scripts/sign-macos-app.sh --trust {}` once so macOS TCC persists permissions.", app_path.display()),
+                    );
+                }
             }
         }
         Ok(res) => {

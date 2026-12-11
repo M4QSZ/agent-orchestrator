@@ -26,6 +26,29 @@ struct UnixPrevFrame {
 
 static PREV_UNIX_FRAME: OnceLock<Mutex<Option<UnixPrevFrame>>> = OnceLock::new();
 
+#[cfg(target_os = "macos")]
+static MACOS_SCREEN_PERM_REQUESTED: OnceLock<()> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn macos_preflight_screen_capture() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_request_screen_capture_once() {
+    MACOS_SCREEN_PERM_REQUESTED.get_or_init(|| {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGRequestScreenCaptureAccess() -> bool;
+        }
+        let _ = unsafe { CGRequestScreenCaptureAccess() };
+    });
+}
+
 fn temp_png_path() -> PathBuf {
     std::env::temp_dir().join(format!(
         "cockpit-shot-{}-{}.png",
@@ -43,6 +66,7 @@ fn capture_raw_unix(
     let png = temp_png_path();
     let png_str = png.to_string_lossy().to_string();
 
+    let mut macos_stderr = String::new();
     let captured = if cfg!(target_os = "macos") {
         let mut cmd = Command::new("screencapture");
         cmd.arg("-x").arg("-t").arg("png");
@@ -52,12 +76,22 @@ fn capture_raw_unix(
         {
             cmd.arg(format!("-R{rx},{ry},{rw},{rh}"));
         }
-        cmd.arg(&png_str)
+        match cmd
+            .arg(&png_str)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success() && png.is_file())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(out) => {
+                macos_stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                out.status.success() && png.is_file()
+            }
+            Err(e) => {
+                macos_stderr = e.to_string();
+                false
+            }
+        }
     } else {
         let region_geom = region
             .filter(|(_, _, w, h)| *w > 16 && *h > 16)
@@ -84,11 +118,30 @@ fn capture_raw_unix(
 
     if !captured {
         let _ = std::fs::remove_file(&png);
-        return Err(if cfg!(target_os = "macos") {
-            "No se pudo capturar pantalla en macOS. Activa el permiso en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema → Cockpit, y reinicia Cockpit.".into()
-        } else {
-            "No se encontró herramienta de captura en Linux (`grim`, `scrot`, `gnome-screenshot` o `import`).".into()
-        });
+        #[cfg(target_os = "macos")]
+        {
+            let detail = if macos_stderr.is_empty() {
+                String::new()
+            } else {
+                format!(" ({macos_stderr})")
+            };
+            if !macos_preflight_screen_capture() {
+                macos_request_screen_capture_once();
+                return Err(format!(
+                    "No se pudo capturar pantalla en macOS{detail}. Activa el permiso en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema → Cockpit y reinicia Cockpit (si se resetea tras actualizar, corre 1 vez `scripts/sign-macos-app.sh --trust /Applications/Cockpit.app`)."
+                ));
+            }
+            return Err(format!(
+                "No se pudo capturar pantalla en macOS{detail}. Verifica que la región solicitada esté dentro de una pantalla activa o reinicia Cockpit si acabas de recompilarlo."
+            ));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = macos_stderr;
+            return Err(
+                "No se encontró herramienta de captura en Linux (`grim`, `scrot`, `gnome-screenshot` o `import`).".into(),
+            );
+        }
     }
 
     let opened = image::open(&png)
