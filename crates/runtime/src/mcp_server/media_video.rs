@@ -12,8 +12,18 @@ pub(super) fn handle_media_studio(args: &Value) -> Value {
         std::path::PathBuf::from(custom).join("scripts")
     } else if let Some(repo_root) = bridges::detect_cockpit_repo_root() {
         repo_root.join("media-studio").join("scripts")
+    } else if let Some(bundled) = std::env::current_exe().ok().and_then(|exe| {
+        let dir = exe.parent()?;
+        let direct = dir.join("media-studio").join("scripts");
+        if direct.is_dir() {
+            return Some(direct);
+        }
+        let mac_res = dir.parent()?.join("Resources").join("media-studio").join("scripts");
+        mac_res.is_dir().then_some(mac_res)
+    }) {
+        bundled
     } else {
-        return err_text("Cannot locate Cockpit repo root for `media-studio/scripts` (or set `COCKPIT_MEDIA_STUDIO_DIR`).".into());
+        return err_text("Cannot locate Cockpit repo root for `media-studio/scripts` (or set `COCKPIT_MEDIA_STUDIO_DIR` / `COCKPIT_REPO_DIR`).".into());
     };
     if !scripts_dir.is_dir() {
         return err_text(format!("`{}` not found.", scripts_dir.display()));

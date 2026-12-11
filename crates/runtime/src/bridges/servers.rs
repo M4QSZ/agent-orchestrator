@@ -144,8 +144,26 @@ pub fn build_all_servers(
                     args.push("--userDataDir".to_string());
                     args.push(work_dir.to_string_lossy().to_string());
                     args.push("--ignore-default-chrome-arg=--enable-automation".to_string());
-                    args.push("--chrome-arg=--disable-blink-features=AutomationControlled".to_string());
                 }
+            }
+            if !args.iter().any(|a| {
+                a == "--no-page-id-routing"
+                    || a == "--page-id-routing"
+                    || a.starts_with("--pageIdRouting")
+            }) {
+                args.push("--no-page-id-routing".to_string());
+            }
+            if !args.iter().any(|a| {
+                a == "--allow-unrestricted-paths"
+                    || a == "--allowUnrestrictedPaths"
+                    || a == "--workspace"
+                    || a.starts_with("--workspace=")
+                    || a == "--filesystemRoot"
+                    || a.starts_with("--filesystemRoot=")
+                    || a == "--filesystem-root"
+                    || a.starts_with("--filesystem-root=")
+            }) {
+                args.push("--allow-unrestricted-paths".to_string());
             }
         } else if b.id == "playwright" {
             match chrome_mode {

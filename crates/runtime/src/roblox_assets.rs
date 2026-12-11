@@ -277,7 +277,9 @@ pub fn generate_sfx_variants(
         let f = factors[i % factors.len()];
         let out_file = out_dir.join(format!("{stem}_var{:02}.wav", i + 1));
         let filter = format!("asetrate=44100*{f:.3},aresample=44100,loudnorm=I=-16:TP=-1.5:LRA=11");
-        let mut cmd = Command::new("ffmpeg");
+        let ffmpeg_bin = crate::bridges::find_ffmpeg_exe()
+            .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
+        let mut cmd = Command::new(ffmpeg_bin);
         cmd.args(["-hide_banner", "-y", "-i"])
             .arg(input_audio)
             .args(["-af", &filter])
@@ -288,7 +290,10 @@ pub fn generate_sfx_variants(
             cmd.creation_flags(0x0800_0000);
         }
         let out = cmd.output().map_err(|e| {
-            format!("ffmpeg no disponible ({e}). Instala FFmpeg (`winget install Gyan.FFmpeg` o `sudo apt install ffmpeg`).")
+            format!(
+                "ffmpeg no disponible ({e}). Instala FFmpeg con `{}`.",
+                crate::bridges::ffmpeg_install_hint()
+            )
         })?;
         if !out.status.success() {
             return Err(format!(

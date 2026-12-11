@@ -38,7 +38,16 @@ pub struct SubtitleCue {
 }
 
 fn hidden_command(bin: &str) -> Command {
-    let mut cmd = Command::new(bin);
+    let resolved = match bin {
+        "ffmpeg" => crate::bridges::find_ffmpeg_exe(),
+        "ffprobe" => crate::bridges::find_ffprobe_exe(),
+        _ => None,
+    };
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = match resolved {
+        Some(path) => Command::new(path),
+        None => Command::new(bin),
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -192,7 +201,8 @@ fn probe_video(video_path: &Path) -> Result<(f64, String), String> {
         .output()
         .map_err(|e| {
             format!(
-                "ffprobe no disponible ({e}). Instala FFmpeg con `winget install Gyan.FFmpeg` y reinicia la sesión."
+                "ffprobe no disponible ({e}). Instala FFmpeg con `{}` y reinicia la sesión.",
+                crate::bridges::ffmpeg_install_hint()
             )
         })?;
     if !out.status.success() {
@@ -284,7 +294,8 @@ pub fn extract_keyframes(
         .output()
         .map_err(|e| {
             format!(
-                "ffmpeg no disponible ({e}). Instala FFmpeg con `winget install Gyan.FFmpeg`."
+                "ffmpeg no disponible ({e}). Instala FFmpeg con `{}`.",
+                crate::bridges::ffmpeg_install_hint()
             )
         })?;
 

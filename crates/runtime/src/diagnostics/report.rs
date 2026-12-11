@@ -231,6 +231,44 @@ fn humanize_other_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             hint: "Activa los scopes requeridos en Roblox Studio -> Assistant MCP Permissions (o usa herramientas locales Edit/execute_luau).",
         };
     }
+    if (msg_low.contains("no page found")
+        || msg_low.contains("no page selected")
+        || (msg_low.contains("pageid") && msg_low.contains("expected number")))
+        && entry
+            .tool
+            .as_deref()
+            .is_none_or(|t| t.contains("chrome-devtools") || t.contains("browser"))
+    {
+        return HumanSummary {
+            tag: "Navegador · Pestaña",
+            title: "Chrome DevTools no encontró la pestaña indicada (`pageId`)".into(),
+            hint: "Usa `new_page(url)` o llama `list_pages` primero; Cockpit desactiva `pageIdRouting` para evitar este fallo.",
+        };
+    }
+    if msg_low.contains("access denied: path")
+        && entry
+            .tool
+            .as_deref()
+            .is_none_or(|t| t.contains("chrome-devtools") || t.contains("browser"))
+    {
+        return HumanSummary {
+            tag: "Navegador · Rutas",
+            title: "Chrome DevTools bloqueó el acceso a un archivo local".into(),
+            hint: "Sincroniza el puente `chrome-devtools` con `--allow-unrestricted-paths` para permitir adjuntos y capturas.",
+        };
+    }
+    if (msg_low.contains("ffprobe no disponible") || msg_low.contains("ffmpeg no disponible"))
+        && entry
+            .tool
+            .as_deref()
+            .is_none_or(|t| t.contains("video") || t.contains("roblox") || t.contains("media"))
+    {
+        return HumanSummary {
+            tag: "FFmpeg",
+            title: "FFmpeg / ffprobe no está instalado o no está en PATH".into(),
+            hint: "Instala FFmpeg (`brew install ffmpeg` en macOS, `winget install Gyan.FFmpeg` en Windows, `sudo apt install ffmpeg` en Linux).",
+        };
+    }
     const NET_MARKERS: &[&str] = &[
         "timeout",
         "timed out",

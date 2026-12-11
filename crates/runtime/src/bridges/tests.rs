@@ -298,13 +298,14 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
     let work_dir = std::path::Path::new(r"C:\Users\Test\AppData\Local\agent-orchestrator\browser-work-profile");
     let pw_dir = std::path::Path::new(r"C:\Users\Test\AppData\Local\agent-orchestrator\playwright-work-profile");
 
-    // 1. Stale `:9222` on chrome-devtools heals back to `--userDataDir` when neither Chrome is active.
+    // 1. Stale `:9222` + unsupported `--disable-blink-features=AutomationControlled` heal cleanly.
     let mut cd_args = vec![
         "--exec-hidden".into(),
         "node.exe".into(),
         "chrome-devtools-mcp.js".into(),
         "--autoConnect".into(),
         "--browserUrl=http://127.0.0.1:9222".into(),
+        "--chrome-arg=--disable-blink-features=AutomationControlled".into(),
     ];
     assert!(reconcile_chrome_devtools_args(
         &mut cd_args,
@@ -314,8 +315,10 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
     assert!(!cd_args.iter().any(|a| a.contains("9222") || a.contains("autoConnect")));
     assert!(cd_args.iter().any(|a| a == "--userDataDir"));
     assert!(cd_args.iter().any(|a| a == "--ignore-default-chrome-arg=--enable-automation"));
-    assert!(cd_args.iter().any(|a| a == "--chrome-arg=--disable-blink-features=AutomationControlled"));
+    assert!(!cd_args.iter().any(|a| a.contains("AutomationControlled")));
     assert!(cd_args.iter().any(|a| a == "--no-usage-statistics"));
+    assert!(cd_args.iter().any(|a| a == "--no-page-id-routing"));
+    assert!(cd_args.iter().any(|a| a == "--allow-unrestricted-paths"));
 
     // 2. Switches to `--autoConnect` when user's open Chrome has `chrome://inspect/#remote-debugging` ON.
     assert!(reconcile_chrome_devtools_args(
@@ -324,11 +327,13 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
         work_dir
     ));
     assert!(cd_args.iter().any(|a| a == "--autoConnect"));
+    assert!(cd_args.iter().any(|a| a == "--no-page-id-routing"));
+    assert!(cd_args.iter().any(|a| a == "--allow-unrestricted-paths"));
     assert!(!cd_args.iter().any(|a| {
         a == "--userDataDir"
             || a.starts_with("--browserUrl")
             || a == "--ignore-default-chrome-arg=--enable-automation"
-            || a == "--chrome-arg=--disable-blink-features=AutomationControlled"
+            || a.contains("AutomationControlled")
     }));
 
     // 3. Switches cleanly to live `:9223` when Work Chrome is live.
@@ -338,12 +343,16 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
         work_dir
     ));
     assert!(cd_args.iter().any(|a| a == &format!("--browserUrl=http://127.0.0.1:{CHROME_WORK_CDP_PORT}")));
+    assert!(cd_args.iter().any(|a| a == "--no-page-id-routing"));
+    assert!(cd_args.iter().any(|a| a == "--allow-unrestricted-paths"));
     assert!(!cd_args.iter().any(|a| a == "--userDataDir" || a == "--autoConnect"));
 
-    // 4. Custom remote CDP URL configured by the user is preserved untouched.
+    // 4. Custom remote CDP URL and explicit routing/workspace flags configured by the user are preserved untouched.
     let mut custom_cd = vec![
         "chrome-devtools-mcp.js".into(),
         "--no-usage-statistics".into(),
+        "--no-page-id-routing".into(),
+        "--allow-unrestricted-paths".into(),
         "--browserUrl=http://192.168.1.50:9222".into(),
     ];
     assert!(!reconcile_chrome_devtools_args(
@@ -351,6 +360,19 @@ fn reconcile_browser_mcp_args_handles_isolated_personal_and_work_modes() {
         ChromeAttachMode::IsolatedProfile,
         work_dir
     ));
+    let mut explicit_routing_cd = vec![
+        "chrome-devtools-mcp.js".into(),
+        "--no-usage-statistics".into(),
+        "--page-id-routing".into(),
+        "--workspace=/tmp".into(),
+        "--browserUrl=http://192.168.1.50:9222".into(),
+    ];
+    assert!(!reconcile_chrome_devtools_args(
+        &mut explicit_routing_cd,
+        ChromeAttachMode::IsolatedProfile,
+        work_dir
+    ));
+    assert!(!ffmpeg_install_hint().is_empty());
 
     // 5. Playwright: stale `:9222` heals to `--browser chrome --user-data-dir`.
     let mut pw_args = vec![

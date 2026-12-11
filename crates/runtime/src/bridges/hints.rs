@@ -152,7 +152,7 @@ pub fn active_bridge_guardrail_hint(
     }
     if browser_active {
         lines.push(format!(
-            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`; call `list_pages` first to get `pageId` before `evaluate_script`."
+            "- Browser: attaches to Work Chrome (`127.0.0.1:{CHROME_WORK_CDP_PORT}`, 0-popup/4G), user's open Chrome (`chrome://inspect/#remote-debugging` -> `--autoConnect`), or `browser-work-profile`; use `new_page(url)` to open a URL directly or call `list_pages` before `select_page`/`navigate_page` (never guess `pageId: 1`)."
         ));
     }
     if lines.is_empty() {

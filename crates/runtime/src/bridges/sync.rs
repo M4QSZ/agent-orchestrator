@@ -283,12 +283,16 @@ pub(super) fn reconcile_chrome_devtools_args(
             ChromeAttachMode::IsolatedProfile => {
                 args.push("--userDataDir".into());
                 args.push(work_dir.to_string_lossy().to_string());
-                // Remove Puppeteer's `--enable-automation` banner & `navigator.webdriver` flag so
-                // Google Sign-In and privacy-gated OAuth flows work without "browser may not be secure".
+                // Remove Puppeteer's `--enable-automation` banner & `navigator.webdriver` flag
+                // without passing `--disable-blink-features=AutomationControlled` (which triggers
+                // Chrome 144+'s unsupported command-line flag warning bar).
                 args.push("--ignore-default-chrome-arg=--enable-automation".into());
-                args.push("--chrome-arg=--disable-blink-features=AutomationControlled".into());
             }
         }
+    } else {
+        // Even with a custom CDP URL or profile dir, strip the stale flag that triggers Chrome's
+        // unsupported command-line flag warning infobar.
+        args.retain(|a| a != "--chrome-arg=--disable-blink-features=AutomationControlled");
     }
 
     let has_opt_out = args
@@ -296,6 +300,27 @@ pub(super) fn reconcile_chrome_devtools_args(
         .any(|a| a == "--no-usage-statistics" || a == "--usageStatistics=false");
     if !has_opt_out {
         args.push("--no-usage-statistics".into());
+    }
+    let has_routing_opt = args.iter().any(|a| {
+        a == "--no-page-id-routing"
+            || a == "--page-id-routing"
+            || a.starts_with("--pageIdRouting")
+    });
+    if !has_routing_opt {
+        args.push("--no-page-id-routing".into());
+    }
+    let has_fs_opt = args.iter().any(|a| {
+        a == "--allow-unrestricted-paths"
+            || a == "--allowUnrestrictedPaths"
+            || a == "--workspace"
+            || a.starts_with("--workspace=")
+            || a == "--filesystemRoot"
+            || a.starts_with("--filesystemRoot=")
+            || a == "--filesystem-root"
+            || a.starts_with("--filesystem-root=")
+    });
+    if !has_fs_opt {
+        args.push("--allow-unrestricted-paths".into());
     }
     *args != orig
 }

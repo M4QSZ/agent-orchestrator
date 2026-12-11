@@ -164,7 +164,9 @@ pub fn render_cut_list(list: &VideoCutList, output_path: &Path) -> Result<String
     {
         let _ = std::fs::create_dir_all(parent);
     }
-    let mut cmd = Command::new("ffmpeg");
+    let ffmpeg_bin = crate::bridges::find_ffmpeg_exe()
+        .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
+    let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(["-hide_banner", "-y", "-i", &list.source_video])
         .args([
             "-filter_complex",
@@ -193,7 +195,10 @@ pub fn render_cut_list(list: &VideoCutList, output_path: &Path) -> Result<String
         cmd.creation_flags(0x0800_0000);
     }
     let out = cmd.output().map_err(|e| {
-        format!("ffmpeg no disponible ({e}). Instala FFmpeg (`winget install Gyan.FFmpeg` o `sudo apt install ffmpeg`).")
+        format!(
+            "ffmpeg no disponible ({e}). Instala FFmpeg con `{}`.",
+            crate::bridges::ffmpeg_install_hint()
+        )
     })?;
     if out.status.success() {
         Ok(format!(

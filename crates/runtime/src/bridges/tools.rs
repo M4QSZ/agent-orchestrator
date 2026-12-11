@@ -398,7 +398,6 @@ pub fn launch_chrome_work_profile() -> Result<String, String> {
         format!("--remote-debugging-port={CHROME_WORK_CDP_PORT}"),
         "--remote-debugging-address=127.0.0.1".to_string(),
         format!("--user-data-dir={}", profile_dir.display()),
-        "--disable-blink-features=AutomationControlled".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
     ])
@@ -1010,12 +1009,114 @@ pub(super) fn cockpit_exe_path() -> Option<PathBuf> {
 }
 
 /// Localiza la raíz del repositorio `agent-orchestrator` para auto-edición e inspección.
+/// Localiza `ffmpeg` o `ffprobe` en Windows, macOS o Linux, incluyendo rutas de Homebrew/WinGet/Scoop
+/// cuando la app GUI hereda un `PATH` mínimo.
+fn find_media_cli_exe(name: &str) -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for ext in exts {
+                let p = dir.join(format!("{name}{ext}"));
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let exe_name = format!("{name}.exe");
+        let mut preferred = Vec::new();
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let l = PathBuf::from(&local);
+            preferred.push(l.join("Microsoft").join("WinGet").join("Links").join(&exe_name));
+        }
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            let h = PathBuf::from(&home);
+            preferred.push(h.join("scoop").join("shims").join(&exe_name));
+            preferred.push(h.join(".local").join("bin").join(&exe_name));
+        }
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(pf) = std::env::var(var) {
+                let base = PathBuf::from(pf);
+                preferred.push(base.join("ffmpeg").join("bin").join(&exe_name));
+                preferred.push(base.join("FFmpeg").join("bin").join(&exe_name));
+            }
+        }
+        if let Ok(pd) = std::env::var("ProgramData") {
+            preferred.push(PathBuf::from(pd).join("chocolatey").join("bin").join(&exe_name));
+        }
+        for p in preferred {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut preferred = vec![
+            PathBuf::from("/opt/homebrew/bin").join(name),
+            PathBuf::from("/usr/local/bin").join(name),
+            PathBuf::from("/usr/bin").join(name),
+        ];
+        if let Ok(home) = std::env::var("HOME") {
+            let h = PathBuf::from(home);
+            preferred.push(h.join(".local").join("bin").join(name));
+            preferred.push(h.join(".homebrew").join("bin").join(name));
+        }
+        for p in preferred {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Localiza el binario `ffmpeg` en Windows, macOS o Linux.
+pub fn find_ffmpeg_exe() -> Option<PathBuf> {
+    find_media_cli_exe("ffmpeg")
+}
+
+/// Localiza el binario `ffprobe` en Windows, macOS o Linux.
+pub fn find_ffprobe_exe() -> Option<PathBuf> {
+    find_media_cli_exe("ffprobe")
+}
+
+/// Instrucción de instalación de FFmpeg adaptada al sistema operativo actual.
+pub fn ffmpeg_install_hint() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "brew install ffmpeg"
+    }
+    #[cfg(windows)]
+    {
+        "winget install Gyan.FFmpeg"
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        "sudo apt install ffmpeg"
+    }
+}
+
 pub fn detect_cockpit_repo_root() -> Option<PathBuf> {
     let is_cockpit_repo = |dir: &Path| {
         let ui_src = dir.join("crates").join("ui").join("src");
         dir.join("Cargo.toml").is_file()
             && (ui_src.join("app.rs").is_file() || ui_src.join("app").join("mod.rs").is_file())
     };
+    if let Ok(custom) = std::env::var("COCKPIT_REPO_DIR")
+        && !custom.trim().is_empty()
+    {
+        let p = PathBuf::from(custom.trim());
+        if is_cockpit_repo(&p) {
+            return Some(p);
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         for anc in exe.ancestors() {
             if is_cockpit_repo(anc) {
@@ -1036,6 +1137,22 @@ pub fn detect_cockpit_repo_root() -> Option<PathBuf> {
         .map(Path::to_path_buf);
     if let Some(root) = manifest_root.filter(|p| is_cockpit_repo(p)) {
         return Some(root);
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = PathBuf::from(home);
+        for rel in [
+            "Documents/Codes/agent-orchestrator",
+            "Documents/Code/agent-orchestrator",
+            "Projects/agent-orchestrator",
+            "Code/agent-orchestrator",
+            "dev/agent-orchestrator",
+            "agent-orchestrator",
+        ] {
+            let cand = h.join(rel);
+            if is_cockpit_repo(&cand) {
+                return Some(cand);
+            }
+        }
     }
     None
 }

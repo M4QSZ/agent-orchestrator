@@ -380,6 +380,7 @@ Usa este flujo siempre que debas abrir, leer, llenar formularios, auditar o auto
 3. **Páginas estáticas (docs/artículos sin login):** usa primero **`cockpit_web_read`** (`$0` tokens, sin abrir navegador).
 
 ## 2. Flujo de bajo consumo (~80% menos tokens)
+- **Abrir / cambiar pestañas sin `No page found`:** usa `new_page(url)` para abrir una URL directa, o llama `list_pages` primero para ver los IDs reales antes de `select_page` / `navigate_page` (nunca adivines `pageId: 1`).
 - **Snapshot antes que screenshot:** llama `take_snapshot` / `browser_snapshot` (árbol de accesibilidad compacto con refs) para localizar botones, inputs y texto; usa `take_screenshot` solo cuando necesites verificar diseño visual o canvas.
 - **Revisa consola y red:** tras interactuar con una web app, verifica `list_console_messages` y `list_network_requests` (0 errores JS/HTTP silenciosos).
 - **Recuperación rápida de timeout:** si `list_pages` falla por timeout (`60000ms`) o `playwright` reporta `Could not connect to chrome`, **NO reintentes en bucle** — indica al usuario aceptar el popup `Allow remote debugging` en Chrome o abrir **Chrome Trabajo** (`127.0.0.1:9223`, 0 popups) desde Puentes MCP (o usa `cockpit_web_read` si la página es estática).
