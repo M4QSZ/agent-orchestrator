@@ -155,6 +155,7 @@ pub(crate) fn register_main_hwnd(hwnd: isize) {
     let prev = CACHED_MAIN_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed);
     if prev != hwnd {
         WIN11_CORNERS_STATE.store(0, std::sync::atomic::Ordering::Relaxed);
+        NATIVE_DWM_BACKDROP_STATE.store(0, std::sync::atomic::Ordering::Relaxed);
         LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
         WCA_CLEARED_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut guard) = LAST_WIN_DWM_POLARITY.lock() {
@@ -192,10 +193,14 @@ static LAST_WIN_FULLSCREEN: std::sync::atomic::AtomicBool =
 /// `0` = unknown, `1` = Windows 10 (no DWM rounded corners -> needs `legacy_frame`),
 /// `2` = Windows 11 (native DWM `DWMWCP_ROUND` -> MUST NOT call `SetWindowRgn`).
 static WIN11_CORNERS_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// `0` = unknown, `1` = legacy WCA backdrop (`< 22621`, needs `WM_NCCALCSIZE = 0` + `SetWindowRgn`),
+/// `2` = native Win11 22H2+ `DWMWA_SYSTEMBACKDROP_TYPE` (`DefWindowProcW` resize frame + true `DWMWCP_ROUND`).
+static NATIVE_DWM_BACKDROP_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// `0` = unset, `1` = `DWMWCP_DONOTROUND`, `2` = `DWMWCP_ROUND`.
 static LAST_WIN11_CORNER_PREF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Exact DIP corner radius of Windows 11's native hardware-antialiased `DWMWCP_ROUND` frame.
+#[allow(dead_code)]
 pub(crate) const WIN11_CORNER_RADIUS: f32 = 8.0;
 /// Clean circular DIP corner radius used by `legacy_frame` on Windows 10 (`build < 22000`).
 pub(crate) const WIN10_CORNER_RADIUS: f32 = 10.0;
@@ -398,16 +403,7 @@ fn apply_windows_backdrop_inner(
 
     let is_fullscreen = LAST_WIN_FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed);
     let is_flat = is_fullscreen || unsafe { IsZoomed(hwnd) != 0 };
-    // Ensure our zero-halo `WM_NCCALCSIZE` subclass and `(WS_CAPTION & !WS_SYSMENU)` frame style
-    // are latched BEFORE asking DWM for `DWMWCP_ROUND`, border color, and `DWMSBT_TRANSIENTWINDOW`
-    // so Windows 11 hardware-rounds the entire window (including the Acrylic backdrop) from frame 1.
     let win11_corners = set_win11_corner_pref(hwnd, is_flat);
-    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
-    if win11_corners {
-        // Re-assert corner preference after SWP_FRAMECHANGED in case WS_CAPTION was just latched.
-        LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
-        let _ = set_win11_corner_pref(hwnd, is_flat);
-    }
 
     let prev_polarity = LAST_WIN_DWM_POLARITY.lock().ok().and_then(|g| *g);
     let polarity_changed = prev_polarity != Some((glass, is_dark));
@@ -466,7 +462,8 @@ fn apply_windows_backdrop_inner(
             } else {
                 // Already latched with matching `(glass, is_dark)` (e.g. slider drag): keep DWM
                 // untouched so the Acrylic blur never flickers while GPUI updates frosted alpha.
-                native_dwm_backdrop_ok = true;
+                native_dwm_backdrop_ok =
+                    NATIVE_DWM_BACKDROP_STATE.load(std::sync::atomic::Ordering::Relaxed) == 2;
             }
         } else {
             let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
@@ -476,6 +473,30 @@ fn apply_windows_backdrop_inner(
                 (&dark_val as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+        }
+
+        let use_native_dwm_frame = win11_corners && native_dwm_backdrop_ok;
+        NATIVE_DWM_BACKDROP_STATE.store(
+            if use_native_dwm_frame { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        // Install/sync frame subclass AFTER probing `DWMWA_SYSTEMBACKDROP_TYPE` so:
+        // - Windows 11 22H2+ (`use_native_dwm_frame = true`) delegates `WM_NCCALCSIZE` to
+        //   `DefWindowProcW` (preserving the standard left/right/bottom resize frame while
+        //   restoring `rgrc[0].top`), which lets DWM render true hardware-antialiased 8px
+        //   `DWMWCP_ROUND` corners, 1px border, and native drop shadow with ZERO translucent
+        //   corner wedges and ZERO 7px halo.
+        // - Windows 10 & Win11 21H2 (`use_native_dwm_frame = false`) use `WM_NCCALCSIZE = 0` +
+        //   GDI `SetWindowRgn` clipping so WCA Acrylic has rounded corners and zero halo.
+        let _ = legacy_frame::install_and_sync(
+            hwnd,
+            Some(is_fullscreen),
+            use_native_dwm_frame,
+        );
+        if use_native_dwm_frame {
+            // Re-assert corner preference after SWP_FRAMECHANGED so DWM latches `DWMWCP_ROUND`.
+            LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
+            let _ = set_win11_corner_pref(hwnd, is_flat);
         }
 
         if !native_dwm_backdrop_ok {
@@ -515,17 +536,20 @@ pub(crate) fn sync_windows_glass_fullscreen(is_fullscreen: bool) {
     }
     LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
     let win11_corners = set_win11_corner_pref(hwnd, is_fullscreen);
-    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
+    let use_native_dwm_frame = win11_corners
+        && NATIVE_DWM_BACKDROP_STATE.load(std::sync::atomic::Ordering::Relaxed) != 1;
+    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), use_native_dwm_frame);
     reapply_windows_backdrop_for_hwnd(hwnd);
     // GPUI's `toggle_fullscreen` applies `SetWindowLongW` + `SetWindowPos` asynchronously;
     // schedule a deferred reapply so Desktop Acrylic blur and Win11 rounded corners survive.
     legacy_frame::schedule_reapply_backdrop(hwnd);
 }
 
-/// Synchronizes Windows 10/11 outer corner geometry with DWM and returns the exact DIP outer
-/// corner radius GPUI should clip to (`8.0` on Win11 `DWMWCP_ROUND`, `10.0` on Win10
-/// `legacy_frame`, `0.0` when maximized or fullscreen) along with `use_ios_smoothing = false`
-/// so GPUI's GPU curve matches DWM/GDI pixel-for-pixel with zero corner wedges or notches.
+/// Synchronizes Windows 10/11 outer corner geometry with DWM / `SetWindowRgn` and returns
+/// `(0.0, false)` so GPUI paints its frosted/opaque surface edge-to-edge across `ClientRect`
+/// while the OS compositor (`DWMWCP_ROUND` on Win11 22H2+, `CreateRoundRectRgn` on Win10 /
+/// Win11 21H2) clips BOTH the Acrylic backdrop and GPUI's swapchain with ONE unified rounded
+/// mask — guaranteeing zero translucent corner wedges at any DPI or window size.
 pub(crate) fn sync_windows_rounded_region(
     _logical_w: f32,
     _logical_h: f32,
@@ -537,21 +561,19 @@ pub(crate) fn sync_windows_rounded_region(
     }
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
-        return (if is_fullscreen { 0.0 } else { WIN11_CORNER_RADIUS }, false);
+        return (0.0, false);
     }
     let flat = is_fullscreen || unsafe { IsZoomed(hwnd) != 0 };
     let prev_pref = LAST_WIN11_CORNER_PREF.load(std::sync::atomic::Ordering::Relaxed);
     let win11_corners = set_win11_corner_pref(hwnd, flat);
     let next_pref = LAST_WIN11_CORNER_PREF.load(std::sync::atomic::Ordering::Relaxed);
-    let clipped = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
+    let use_native_dwm_frame = win11_corners
+        && NATIVE_DWM_BACKDROP_STATE.load(std::sync::atomic::Ordering::Relaxed) != 1;
+    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), use_native_dwm_frame);
     if win11_corners && prev_pref != 0 && prev_pref != next_pref {
         reapply_windows_backdrop_for_hwnd(hwnd);
     }
-    if win11_corners {
-        (if flat { 0.0 } else { WIN11_CORNER_RADIUS }, false)
-    } else {
-        (if clipped { WIN10_CORNER_RADIUS } else { 0.0 }, false)
-    }
+    (0.0, false)
 }
 
 /// Ensures standard Windows Git & developer tool directories are present on `PATH`

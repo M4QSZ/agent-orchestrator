@@ -170,14 +170,14 @@ pub(super) fn install_and_sync(
             freshly_installed = true;
         }
         let state = &*(data as *const FrameState);
-        state.win11_corners.set(win11_corners);
+        let frame_mode_changed = state.win11_corners.replace(win11_corners) != win11_corners;
         if let Some(fs) = is_fullscreen {
             state.fullscreen.set(fs);
         }
         // GPUI creates normal windows with `WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`
         // WITHOUT `WS_CAPTION`.
         // - Adding `WS_CAPTION` gives authentic factory Windows 11 hardware-antialiased
-        //   `DWMWCP_ROUND` corners, 1px border, and native drop shadow even with `WM_NCCALCSIZE = 0`.
+        //   `DWMWCP_ROUND` corners, 1px border, and native drop shadow.
         // - Clearing `WS_SYSMENU` prevents Windows DWM from compositing native `— ❐ ✕` caption
         //   buttons behind our translucent DirectComposition swapchain (which otherwise appear as
         //   a duplicate ghost row above Cockpit's custom `— □ ×` controls), while keeping GPUI's
@@ -191,10 +191,9 @@ pub(super) fn install_and_sync(
                 style_changed = true;
             }
         }
-        if freshly_installed || style_changed {
-            // Trigger an immediate WM_NCCALCSIZE pass so GPUI's client rect expands to
-            // fill 100% of WindowRect from frame 1 (zero 7px non-client Acrylic halo)
-            // and DWM latches the updated WS_CAPTION frame for native Win11 rounded corners.
+        if freshly_installed || style_changed || frame_mode_changed {
+            // Trigger an immediate WM_NCCALCSIZE pass so DWM latches the updated WS_CAPTION
+            // frame and native Win11 rounded corners from frame 1.
             let _ = SetWindowPos(
                 hwnd,
                 0,
@@ -209,6 +208,9 @@ pub(super) fn install_and_sync(
             update_win10_region(hwnd, state);
             state.applied.get().is_some()
         } else {
+            if state.applied.replace(None).is_some() {
+                let _ = SetWindowRgn(hwnd, 0, 1);
+            }
             false
         }
     }
@@ -257,9 +259,17 @@ unsafe extern "system" fn frame_proc(
             return 0;
         }
 
-        // Remove the invisible 7–8px Win32 WS_THICKFRAME non-client margin on left/right/bottom
-        // so GPUI's DirectComposition swapchain fills 100% of WindowRect with ZERO translucent
-        // outer halo on launch, drag, maximize, minimize, or restore.
+        // Custom borderless client area calculation:
+        // - Maximized: snap cleanly to `rcWork` (with 1px bottom inset when taskbar auto-hides so
+        //   DWM never promotes the window into exclusive fullscreen MPO and strips Acrylic blur).
+        // - Windowed on Windows 11 22H2+ (`win11_corners = true`, native `DWMWA_SYSTEMBACKDROP_TYPE`):
+        //   let `DefWindowProcW` compute the standard invisible left/right/bottom resize border and
+        //   restore ONLY `rgrc[0].top = saved_top`. Keeping the standard left/right/bottom frame
+        //   metrics is what tells Windows 11 DWM to clip BOTH Acrylic and GPUI's DirectComposition
+        //   swapchain to authentic 8px hardware-antialiased rounded corners (`DWMWCP_ROUND`) with
+        //   native 1px border & drop shadow (and zero 7px halo because WCA is disabled!).
+        // - Windowed on Windows 10 / Win11 21H2 (`win11_corners = false`, WCA Acrylic):
+        //   keep `rgrc[0] == WindowRect` (0px non-client margin) and clip via `SetWindowRgn`.
         if msg == WM_NCCALCSIZE && wparam != 0 && lparam != 0 && !(*state).fullscreen.get() {
             if IsZoomed(hwnd) != 0 {
                 let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -272,10 +282,6 @@ unsafe extern "system" fn frame_proc(
                     };
                     if GetMonitorInfoW(hmon, &mut mi) != 0 {
                         let mut rect = mi.rc_work;
-                        // When the Windows taskbar is set to auto-hide, `rc_work == rc_monitor`.
-                        // Inset bottom by 1px so DWM never promotes a maximized window into
-                        // exclusive fullscreen optimization (which disables Acrylic backdrop blur
-                        // and blocks the auto-hide taskbar from sliding up).
                         if rect == mi.rc_monitor && rect.bottom > rect.top + 1 {
                             rect.bottom -= 1;
                         }
@@ -285,7 +291,13 @@ unsafe extern "system" fn frame_proc(
                     }
                 }
             }
-            // Windowed: keep rgrc[0] identical to WindowRect (0px non-client margin).
+            if (*state).win11_corners.get() {
+                let params = &mut *(lparam as *mut NcCalcSizeParams);
+                let saved_top = params.rgrc[0].top;
+                let res = DefWindowProcW(hwnd, msg, wparam, lparam);
+                params.rgrc[0].top = saved_top;
+                return res;
+            }
             return 0;
         }
 
@@ -491,6 +503,9 @@ fn update_win10_region(hwnd: isize, state: &FrameState) {
 }
 
 fn resize_hit(hwnd: isize, lparam: isize, dpi: u32, native: isize) -> isize {
+    if (10..=17).contains(&native) {
+        return native;
+    }
     let mut cursor = Point {
         x: lparam as i16 as i32,
         y: (lparam >> 16) as i16 as i32,
