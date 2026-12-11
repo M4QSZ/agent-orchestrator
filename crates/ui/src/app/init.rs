@@ -877,6 +877,8 @@ impl AgentCockpitApp {
             theme_high_contrast,
             theme_glass,
             theme_glass_opacity_pct,
+            glass_slider_track_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            glass_slider_dragging: false,
             applied_window_glass: Some((initial_eff_glass, theme_glass_opacity_pct)),
             applied_glass_fullscreen: None,
             applied_glass_active: None,

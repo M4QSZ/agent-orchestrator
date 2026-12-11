@@ -528,10 +528,16 @@ mod imp {
             false
         }
 
+        pub fn has_visible_tab(&self) -> bool {
+            self.tabs.iter().any(|t| t.visible)
+        }
+
         pub fn focus_parent(&self) {
             if let Some(tab) = self.tabs.get(self.active_tab).or_else(|| self.tabs.first()) {
                 let _ = tab.webview.focus_parent();
             }
+            #[cfg(target_os = "windows")]
+            crate::windows_shell::focus_main_hwnd();
         }
 
         pub fn hide_all(&mut self) {
@@ -592,6 +598,12 @@ mod imp {
                     if want_vis {
                         tab.corner_sync_pending = 3;
                         apply_webview_rounded_corners(&tab.webview, key.2, key.3);
+                        // Do not steal keyboard focus away from GPUI's chat composer merely
+                        // because the side-panel browser appeared; the user will focus WebView
+                        // explicitly when clicking inside the page.
+                        let _ = tab.webview.focus_parent();
+                        #[cfg(target_os = "windows")]
+                        crate::windows_shell::focus_main_hwnd();
                     }
                 }
             }
@@ -813,6 +825,9 @@ mod imp {
         pub fn reload(&self) {}
         pub fn toggle_devtools(&self) {}
         pub fn has_pending_updates(&self) -> bool {
+            false
+        }
+        pub fn has_visible_tab(&self) -> bool {
             false
         }
         pub fn focus_parent(&self) {}

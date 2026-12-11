@@ -446,6 +446,14 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .px_0p5()
                     .pb_0p5()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        if this.native_browser.has_visible_tab() {
+                            this.native_browser.focus_parent();
+                        }
+                        if !this.prompt_input.read(cx).focus_handle(cx).is_focused(window) {
+                            this.prompt_input.update(cx, |inp, cx| inp.focus(window, cx));
+                        }
+                    }))
                     .child(
                         Textarea::new(&self.prompt_input).appearance(false).on_paste({
                             let view = cx.weak_entity();

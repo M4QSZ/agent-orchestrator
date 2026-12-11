@@ -156,12 +156,39 @@ pub(crate) fn register_main_hwnd(hwnd: isize) {
     if prev != hwnd {
         WIN11_CORNERS_STATE.store(0, std::sync::atomic::Ordering::Relaxed);
         LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
+        WCA_CLEARED_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut guard) = LAST_WIN_DWM_POLARITY.lock() {
+            *guard = None;
+        }
+    }
+}
+
+/// Restores Win32 keyboard focus to GPUI's main top-level `HWND` (preventing child WebView2
+/// controls from holding keyboard input after clicking back into the Cockpit chat composer).
+pub(crate) fn focus_main_hwnd() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetFocus(hwnd: isize) -> isize;
+    }
+    let hwnd = current_main_hwnd();
+    if hwnd != 0 {
+        unsafe {
+            let _ = SetFocus(hwnd);
+        }
     }
 }
 
 static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static WCA_CLEARED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static LAST_WIN_GLASS_CFG: std::sync::Mutex<Option<(bool, u8, bool, u32, bool)>> =
     std::sync::Mutex::new(None);
+/// Last `(glass, is_dark)` applied to DWM on Windows 11 so theme polarity switches force a
+/// clean `DWMSBT_NONE -> DWMSBT_TRANSIENTWINDOW` brush refresh while slider drags stay flicker-free.
+static LAST_WIN_DWM_POLARITY: std::sync::Mutex<Option<(bool, bool)>> =
+    std::sync::Mutex::new(None);
+/// Tracks whether GPUI currently considers the main window fullscreen.
+static LAST_WIN_FULLSCREEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// `0` = unknown, `1` = Windows 10 (no DWM rounded corners -> needs `legacy_frame`),
 /// `2` = Windows 11 (native DWM `DWMWCP_ROUND` -> MUST NOT call `SetWindowRgn`).
 static WIN11_CORNERS_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -249,7 +276,7 @@ pub(crate) fn apply_windows_glass(
     if hwnd == 0 {
         return;
     }
-    apply_windows_backdrop_inner(hwnd, glass, clamped, is_dark, bg_hex);
+    apply_windows_backdrop_inner(hwnd, glass, clamped, is_dark, bg_hex, false);
 }
 
 pub(super) fn reapply_windows_backdrop_for_hwnd(hwnd: isize) {
@@ -258,7 +285,7 @@ pub(super) fn reapply_windows_backdrop_for_hwnd(hwnd: isize) {
     }
     let cfg = LAST_WIN_GLASS_CFG.lock().ok().and_then(|g| *g);
     if let Some((glass, glass_opacity_pct, is_dark, bg_hex, _)) = cfg {
-        apply_windows_backdrop_inner(hwnd, glass, glass_opacity_pct, is_dark, bg_hex);
+        apply_windows_backdrop_inner(hwnd, glass, glass_opacity_pct, is_dark, bg_hex, true);
     }
 }
 
@@ -268,6 +295,7 @@ fn apply_windows_backdrop_inner(
     glass_opacity_pct: u8,
     is_dark: bool,
     bg_hex: u32,
+    force_reapply: bool,
 ) {
     #[repr(C)]
     struct Margins {
@@ -368,60 +396,99 @@ fn apply_windows_backdrop_inner(
         let _ = set_wca(hwnd, &mut data);
     };
 
-    let is_zoomed = unsafe { IsZoomed(hwnd) != 0 };
-    // Ensure our zero-halo `WM_NCCALCSIZE` subclass and `WS_CAPTION` frame style are latched
-    // BEFORE asking DWM for `DWMWCP_ROUND`, border color, and `DWMSBT_TRANSIENTWINDOW` so
-    // Windows 11 hardware-rounds the entire window (including the Acrylic backdrop) from frame 1.
-    let win11_corners = set_win11_corner_pref(hwnd, is_zoomed);
-    let _ = legacy_frame::install_and_sync(hwnd, None, win11_corners);
+    let is_fullscreen = LAST_WIN_FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed);
+    let is_flat = is_fullscreen || unsafe { IsZoomed(hwnd) != 0 };
+    // Ensure our zero-halo `WM_NCCALCSIZE` subclass and `(WS_CAPTION & !WS_SYSMENU)` frame style
+    // are latched BEFORE asking DWM for `DWMWCP_ROUND`, border color, and `DWMSBT_TRANSIENTWINDOW`
+    // so Windows 11 hardware-rounds the entire window (including the Acrylic backdrop) from frame 1.
+    let win11_corners = set_win11_corner_pref(hwnd, is_flat);
+    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
     if win11_corners {
-        // Re-assert corner preference after SWP_FRAMECHANGED in case WS_CAPTION was just added.
+        // Re-assert corner preference after SWP_FRAMECHANGED in case WS_CAPTION was just latched.
         LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
-        let _ = set_win11_corner_pref(hwnd, is_zoomed);
+        let _ = set_win11_corner_pref(hwnd, is_flat);
     }
 
+    let prev_polarity = LAST_WIN_DWM_POLARITY.lock().ok().and_then(|g| *g);
+    let polarity_changed = prev_polarity != Some((glass, is_dark));
+    let dark_flipped = prev_polarity.is_some_and(|(prev_glass, prev_dark)| prev_glass && glass && prev_dark != is_dark);
+
     unsafe {
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&dark_val as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
         let mut native_dwm_backdrop_ok = false;
         if win11_corners {
-            // Preserve Windows 11's native factory rounded window border & shadow.
+            // CRITICAL: Clear legacy WCA (`ACCENT_DISABLED`) strictly *BEFORE* calling
+            // `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE, ...)` — never after!
+            // Calling `SetWindowCompositionAttribute` after `DWMWA_SYSTEMBACKDROP_TYPE` resets
+            // Windows 11's DWM Acrylic compositor and drops the blur into raw clear transparency.
+            if WCA_CLEARED_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed) != hwnd {
+                apply_wca(ACCENT_DISABLED, 0, 0);
+            }
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_BORDER_COLOR,
                 (&border_default as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
-            // On Windows 11 22621+, official DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW)
-            // stays hardware-composited across windowed, maximized, and restore transitions —
-            // whereas legacy WCA ACCENT_ENABLE_ACRYLICBLURBEHIND drops blur when maximized!
-            let hr = DwmSetWindowAttribute(
+            if force_reapply || polarity_changed {
+                if dark_flipped {
+                    // Pulse DWMSBT_NONE -> DWMSBT_TRANSIENTWINDOW so DWM immediately rebuilds its
+                    // dark/light Desktop Acrylic brush when switching themes instead of dropping blur.
+                    let none_val = DWMSBT_NONE;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        (&none_val as *const u32).cast(),
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
+                let hr = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    (&backdrop_type as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+                native_dwm_backdrop_ok = hr == 0;
+                if native_dwm_backdrop_ok {
+                    if let Ok(mut guard) = LAST_WIN_DWM_POLARITY.lock() {
+                        *guard = Some((glass, is_dark));
+                    }
+                    if dark_flipped {
+                        legacy_frame::schedule_reapply_backdrop(hwnd);
+                    }
+                }
+            } else {
+                // Already latched with matching `(glass, is_dark)` (e.g. slider drag): keep DWM
+                // untouched so the Acrylic blur never flickers while GPUI updates frosted alpha.
+                native_dwm_backdrop_ok = true;
+            }
+        } else {
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
+            let _ = DwmSetWindowAttribute(
                 hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                (&backdrop_type as *const u32).cast(),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
-            native_dwm_backdrop_ok = hr == 0;
         }
 
-        if native_dwm_backdrop_ok {
-            // Clear GPUI's ACCENT_ENABLE_TRANSPARENTGRADIENT (set by WindowBackgroundAppearance::Transparent)
-            // so legacy WCA never conflicts with Win11's native DWMWA_SYSTEMBACKDROP_TYPE compositor.
-            apply_wca(ACCENT_DISABLED, 0, 0);
-        } else if glass {
-            // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with a balanced
-            // theme-tinted frost alpha modulated by the 55%..=95% slider for guaranteed legibility.
-            let t = crate::theme::glass_opacity_t(glass_opacity_pct);
-            let wca_alpha = ((38.0 + 66.0 * t).round() as u32).clamp(0x26, 0x68);
-            let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
-            apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
-        } else {
-            apply_wca(ACCENT_DISABLED, 0, 0);
+        if !native_dwm_backdrop_ok {
+            if glass {
+                // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with a
+                // legible theme-tinted frost floor (never 100% clear) modulated smoothly by slider.
+                let t = crate::theme::glass_opacity_t(glass_opacity_pct);
+                let wca_alpha = ((84.0 + 72.0 * t).round() as u32).clamp(0x54, 0x9c);
+                let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
+                apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
+            } else {
+                apply_wca(ACCENT_DISABLED, 0, 0);
+            }
         }
     }
 }
@@ -441,12 +508,18 @@ pub(crate) fn sync_windows_glass_active(is_active: bool) {
 }
 
 pub(crate) fn sync_windows_glass_fullscreen(is_fullscreen: bool) {
+    LAST_WIN_FULLSCREEN.store(is_fullscreen, std::sync::atomic::Ordering::Relaxed);
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
         return;
     }
-    let _ = set_win11_corner_pref(hwnd, is_fullscreen);
+    LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
+    let win11_corners = set_win11_corner_pref(hwnd, is_fullscreen);
+    let _ = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
     reapply_windows_backdrop_for_hwnd(hwnd);
+    // GPUI's `toggle_fullscreen` applies `SetWindowLongW` + `SetWindowPos` asynchronously;
+    // schedule a deferred reapply so Desktop Acrylic blur and Win11 rounded corners survive.
+    legacy_frame::schedule_reapply_backdrop(hwnd);
 }
 
 /// Synchronizes Windows 10/11 outer corner geometry with DWM and returns the exact DIP outer

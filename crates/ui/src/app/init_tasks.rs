@@ -140,8 +140,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                 if probe_roblox {
                     last_roblox_probe = std::time::Instant::now();
                 }
-                let proc_interval = if has_running_threads || terminal_open {
-                    std::time::Duration::from_secs(8)
+                let proc_interval = if terminal_open {
+                    std::time::Duration::from_secs(3)
+                } else if has_running_threads {
+                    std::time::Duration::from_secs(6)
                 } else {
                     std::time::Duration::from_secs(45)
                 };
@@ -201,9 +203,10 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let delegated =
                             orchestrator_runtime::coordination::recent_delegated_sessions(900);
                         let procs = if poll_procs {
-                            Some(orchestrator_runtime::resource_guard::active_terminal_processes(
+                            Some(orchestrator_runtime::resource_guard::active_terminal_processes_scoped(
                                 active_ws.as_deref(),
                                 active_tid.as_deref(),
+                                terminal_open,
                             ))
                         } else {
                             None

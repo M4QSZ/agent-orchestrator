@@ -542,11 +542,11 @@ impl AgentCockpitApp {
                 const STOPS: [u8; 9] = [55, 60, 65, 70, 75, 80, 85, 90, 95];
                 let min_pct = crate::theme::MIN_GLASS_OPACITY_PCT;
                 let max_pct = crate::theme::MAX_GLASS_OPACITY_PCT;
-                let snapped_pct = (((glass_pct as u16 + 2) / 5) * 5).clamp(min_pct as u16, max_pct as u16) as u8;
-                let frac = crate::theme::glass_opacity_t(snapped_pct);
-                let stage_label = if snapped_pct <= 65 {
+                let current_pct = glass_pct.clamp(min_pct, max_pct);
+                let frac = crate::theme::glass_opacity_t(current_pct);
+                let stage_label = if current_pct <= 65 {
                     crate::i18n::tr(lang, "Soft", "Suave")
-                } else if snapped_pct >= 85 {
+                } else if current_pct >= 85 {
                     crate::i18n::tr(lang, "Frosted", "Esmerilado")
                 } else {
                     crate::i18n::tr(lang, "Balanced", "Equilibrado")
@@ -668,7 +668,7 @@ impl AgentCockpitApp {
                                                 .text_size(px(10.5))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(fg)
-                                                .child(format!("{stage_label} · {snapped_pct}%")),
+                                                .child(format!("{stage_label} · {current_pct}%")),
                                         ),
                                 ),
                         )
@@ -694,7 +694,7 @@ impl AgentCockpitApp {
                                         .px_2()
                                         .py_1()
                                         .rounded_full()
-                                        .bg(if snapped_pct <= 65 {
+                                        .bg(if current_pct <= 65 {
                                             pal.pill_active_bg
                                         } else {
                                             gpui::rgba(0x00000000)
@@ -730,12 +730,12 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(11.))
-                                                .font_weight(if snapped_pct <= 65 {
+                                                .font_weight(if current_pct <= 65 {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
                                                     gpui::FontWeight::MEDIUM
                                                 })
-                                                .text_color(if snapped_pct <= 65 { fg } else { muted })
+                                                .text_color(if current_pct <= 65 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Soft", "Suave")),
                                         ),
                                 )
@@ -779,7 +779,7 @@ impl AgentCockpitApp {
                                                 .items_center()
                                                 .children(STOPS.into_iter().map(|pct| {
                                                     let is_mid = pct == crate::theme::DEFAULT_GLASS_OPACITY_PCT;
-                                                    let is_active = pct <= snapped_pct;
+                                                    let is_active = pct <= current_pct;
                                                     div()
                                                         .size(if is_mid { px(4.) } else { px(2.5) })
                                                         .rounded_full()
@@ -821,57 +821,83 @@ impl AgentCockpitApp {
                                                         ),
                                                 ),
                                         )
-                                        // 9 aligned hit-zones (55..=95 step 5): edge zones align to 0% / 100%
-                                        .child(
-                                            h_flex()
+                                        // Smooth continuous 1%-granular pointer capture across 55%..=95%
+                                        // (zero abrupt 5% jumps on click or drag).
+                                        .child({
+                                            let track_bounds_measure =
+                                                std::sync::Arc::clone(&self.glass_slider_track_bounds);
+                                            let track_bounds_down =
+                                                std::sync::Arc::clone(&self.glass_slider_track_bounds);
+                                            let track_bounds_move =
+                                                std::sync::Arc::clone(&self.glass_slider_track_bounds);
+                                            let track_bounds_up =
+                                                std::sync::Arc::clone(&self.glass_slider_track_bounds);
+                                            let pct_from_x = move |x: f32, bounds: &std::sync::Arc<std::sync::Mutex<Option<(f32, f32)>>>| -> Option<u8> {
+                                                let (left, width) = (*bounds.lock().ok()?)?;
+                                                let rail_left = left + 12.0;
+                                                let rail_w = (width - 24.0).max(1.0);
+                                                let norm = ((x - rail_left) / rail_w).clamp(0.0, 1.0);
+                                                let span = f32::from(max_pct - min_pct);
+                                                Some((f32::from(min_pct) + norm * span).round().clamp(f32::from(min_pct), f32::from(max_pct)) as u8)
+                                            };
+                                            div()
+                                                .id("theme-glass-slider-hit")
                                                 .absolute()
                                                 .inset_0()
-                                                .children(STOPS.into_iter().map(|pct| {
-                                                    div()
-                                                        .id(("theme-glass-seg", pct as usize))
-                                                        .flex_1()
-                                                        .h_full()
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, _, window, cx| {
-                                                                if this.theme_glass_opacity_pct != pct {
-                                                                    this.set_theme_full(
-                                                                        this.theme_preset,
-                                                                        this.theme_monochrome_accent,
-                                                                        this.theme_high_contrast,
-                                                                        true,
-                                                                        pct,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                }
-                                                            }),
-                                                        )
-                                                        .on_mouse_move(cx.listener(
-                                                            move |this, ev: &gpui::MouseMoveEvent, window, cx| {
-                                                                if ev.pressed_button == Some(MouseButton::Left)
-                                                                    && this.theme_glass_opacity_pct != pct
-                                                                {
-                                                                    this.preview_glass_opacity(pct, window, cx);
-                                                                }
-                                                            },
-                                                        ))
-                                                        .on_mouse_up(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, _, window, cx| {
-                                                                this.set_theme_full(
-                                                                    this.theme_preset,
-                                                                    this.theme_monochrome_accent,
-                                                                    this.theme_high_contrast,
-                                                                    true,
-                                                                    pct,
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            }),
-                                                        )
-                                                })),
-                                        ),
+                                                .child(
+                                                    gpui::canvas(
+                                                        move |bounds, _, _| {
+                                                            if let Ok(mut g) = track_bounds_measure.lock() {
+                                                                *g = Some((
+                                                                    bounds.origin.x.as_f32(),
+                                                                    bounds.size.width.as_f32(),
+                                                                ));
+                                                            }
+                                                        },
+                                                        |_, _, _, _| {},
+                                                    )
+                                                    .size_full(),
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                                                        this.glass_slider_dragging = true;
+                                                        if let Some(pct) = pct_from_x(ev.position.x.as_f32(), &track_bounds_down)
+                                                            && this.theme_glass_opacity_pct != pct
+                                                        {
+                                                            this.preview_glass_opacity(pct, window, cx);
+                                                        }
+                                                    }),
+                                                )
+                                                .on_mouse_move(cx.listener(
+                                                    move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                                                        if ev.pressed_button == Some(MouseButton::Left)
+                                                            && let Some(pct) = pct_from_x(ev.position.x.as_f32(), &track_bounds_move)
+                                                            && this.theme_glass_opacity_pct != pct
+                                                        {
+                                                            this.glass_slider_dragging = true;
+                                                            this.preview_glass_opacity(pct, window, cx);
+                                                        }
+                                                    },
+                                                ))
+                                                .on_mouse_up(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, ev: &gpui::MouseUpEvent, window, cx| {
+                                                        this.glass_slider_dragging = false;
+                                                        let pct = pct_from_x(ev.position.x.as_f32(), &track_bounds_up)
+                                                            .unwrap_or(this.theme_glass_opacity_pct);
+                                                        this.set_theme_full(
+                                                            this.theme_preset,
+                                                            this.theme_monochrome_accent,
+                                                            this.theme_high_contrast,
+                                                            true,
+                                                            pct,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                )
+                                        })
                                 )
                                 // Right preset button: Frosted (95%)
                                 .child(
@@ -883,7 +909,7 @@ impl AgentCockpitApp {
                                         .px_2()
                                         .py_1()
                                         .rounded_full()
-                                        .bg(if snapped_pct >= 85 {
+                                        .bg(if current_pct >= 85 {
                                             pal.pill_active_bg
                                         } else {
                                             gpui::rgba(0x00000000)
@@ -911,12 +937,12 @@ impl AgentCockpitApp {
                                         .child(
                                             div()
                                                 .text_size(px(11.))
-                                                .font_weight(if snapped_pct >= 85 {
+                                                .font_weight(if current_pct >= 85 {
                                                     gpui::FontWeight::SEMIBOLD
                                                 } else {
                                                     gpui::FontWeight::MEDIUM
                                                 })
-                                                .text_color(if snapped_pct >= 85 { fg } else { muted })
+                                                .text_color(if current_pct >= 85 { fg } else { muted })
                                                 .child(crate::i18n::tr(lang, "Frosted", "Esmerilado")),
                                         )
                                         .child(

@@ -7,10 +7,12 @@ use std::cell::Cell;
 
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
+const WM_WINDOWPOSCHANGING: u32 = 0x0046;
 const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCPAINT: u32 = 0x0085;
 const WM_NCACTIVATE: u32 = 0x0086;
 const WM_NCLBUTTONDOWN: u32 = 0x00a1;
 const WM_DPICHANGED: u32 = 0x02e0;
@@ -21,6 +23,7 @@ const SIZE_MINIMIZED: usize = 1;
 const SIZE_MAXIMIZED: usize = 2;
 const GWL_STYLE: i32 = -16;
 const WS_THICKFRAME: i32 = 0x0004_0000;
+const WS_SYSMENU: i32 = 0x0008_0000;
 const WS_CAPTION: i32 = 0x00C0_0000;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
@@ -56,6 +59,18 @@ struct Point {
 struct NcCalcSizeParams {
     rgrc: [Rect; 3],
     lppos: *mut std::ffi::c_void,
+}
+
+#[allow(dead_code)]
+#[repr(C)]
+struct WindowPos {
+    hwnd: isize,
+    hwnd_insert_after: isize,
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    flags: u32,
 }
 
 #[allow(dead_code)]
@@ -160,15 +175,19 @@ pub(super) fn install_and_sync(
             state.fullscreen.set(fs);
         }
         // GPUI creates normal windows with `WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`
-        // WITHOUT `WS_CAPTION`. When `WM_NCCALCSIZE` returns `0` to eliminate the 7px non-client halo,
-        // Windows 11 DWM refuses to round corners or render native shadows unless `WS_CAPTION` is set.
-        // Adding `WS_CAPTION` while our `WM_NCCALCSIZE = 0` keeps client area 100% full-bleed restores
-        // authentic factory Win11 hardware-antialiased `DWMWCP_ROUND` corners, border, and shadow.
+        // WITHOUT `WS_CAPTION`.
+        // - Adding `WS_CAPTION` gives authentic factory Windows 11 hardware-antialiased
+        //   `DWMWCP_ROUND` corners, 1px border, and native drop shadow even with `WM_NCCALCSIZE = 0`.
+        // - Clearing `WS_SYSMENU` prevents Windows DWM from compositing native `— ❐ ✕` caption
+        //   buttons behind our translucent DirectComposition swapchain (which otherwise appear as
+        //   a duplicate ghost row above Cockpit's custom `— □ ×` controls), while keeping GPUI's
+        //   `HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE` handling and Aero Snap 100% functional.
         let mut style_changed = false;
         if !state.fullscreen.get() {
             let style = GetWindowLongW(hwnd, GWL_STYLE);
-            if (style & WS_THICKFRAME) != 0 && (style & WS_CAPTION) == 0 {
-                SetWindowLongW(hwnd, GWL_STYLE, style | WS_CAPTION);
+            let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
+            if (style & WS_THICKFRAME) != 0 && desired_style != style {
+                SetWindowLongW(hwnd, GWL_STYLE, desired_style);
                 style_changed = true;
             }
         }
@@ -191,6 +210,24 @@ pub(super) fn install_and_sync(
             state.applied.get().is_some()
         } else {
             false
+        }
+    }
+}
+
+/// Schedules a coalesced post-layout backdrop & corner refresh on the window's UI thread.
+pub(super) fn schedule_reapply_backdrop(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let mut data = 0;
+        if GetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, &mut data) != 0 && data != 0 {
+            let st = &*(data as *const FrameState);
+            if !st.reapply_pending.replace(true) {
+                let _ = PostMessageW(hwnd, WM_APP_REAPPLY_BACKDROP, 0, 0);
+            }
+        } else {
+            let _ = PostMessageW(hwnd, WM_APP_REAPPLY_BACKDROP, 0, 0);
         }
     }
 }
@@ -252,6 +289,44 @@ unsafe extern "system" fn frame_proc(
             return 0;
         }
 
+        let looks_borderless_fs =
+            (*state).fullscreen.get() || (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0;
+        if msg == WM_WINDOWPOSCHANGING && lparam != 0 && looks_borderless_fs {
+            let pos = &mut *(lparam as *mut WindowPos);
+            if (pos.flags & SWP_NOSIZE) == 0 && (pos.flags & SWP_NOMOVE) == 0 {
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if hmon != 0 {
+                    let mut mi = MonitorInfo {
+                        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                        rc_monitor: Rect::default(),
+                        rc_work: Rect::default(),
+                        dw_flags: 0,
+                    };
+                    if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                        let mon_w = mi.rc_monitor.right - mi.rc_monitor.left;
+                        let mon_h = mi.rc_monitor.bottom - mi.rc_monitor.top;
+                        // Keep borderless fullscreen 1px shy of full monitor height so Windows 11
+                        // DWM never promotes the window into exclusive MPO fullscreen bypass
+                        // (which strips Desktop Acrylic blur and turns the glass backdrop opaque).
+                        if pos.x == mi.rc_monitor.left
+                            && pos.y == mi.rc_monitor.top
+                            && pos.cx == mon_w
+                            && pos.cy == mon_h
+                            && mon_h > 1
+                        {
+                            pos.cy -= 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if msg == WM_NCPAINT && !(*state).fullscreen.get() {
+            // Suppress legacy GDI non-client frame painting completely so classic borders
+            // or caption glyphs never flash over our custom DirectComposition titlebar.
+            return 0;
+        }
+
         if msg == WM_NCACTIVATE && !(*state).fullscreen.get() {
             // Passing lparam = -1 updates DWM active border/shadow state without letting
             // legacy GDI ever paint a classic Win32 caption bar over our custom titlebar.
@@ -286,6 +361,29 @@ unsafe extern "system" fn frame_proc(
                 if iconic {
                     st.was_minimized.set(true);
                 } else {
+                    if !st.fullscreen.get() {
+                        // GPUI's `toggle_fullscreen` restores its saved style (which re-adds
+                        // `WS_SYSMENU` and drops `WS_CAPTION`). Re-enforce our clean rounded
+                        // no-double-button style whenever we return to windowed/maximized mode.
+                        let style = GetWindowLongW(hwnd, GWL_STYLE);
+                        let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
+                        if (style & WS_THICKFRAME) != 0 && desired_style != style {
+                            SetWindowLongW(hwnd, GWL_STYLE, desired_style);
+                            let _ = SetWindowPos(
+                                hwnd,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE
+                                    | SWP_NOSIZE
+                                    | SWP_NOZORDER
+                                    | SWP_NOACTIVATE
+                                    | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
                     let zoomed = IsZoomed(hwnd) != 0;
                     let zoomed_changed = st.last_zoomed.replace(zoomed) != zoomed;
                     let restored_from_min = st.was_minimized.replace(false);

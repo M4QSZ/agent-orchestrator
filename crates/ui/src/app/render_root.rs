@@ -276,12 +276,13 @@ impl Render for AgentCockpitApp {
         //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if cfg!(target_os = "windows") {
-            // Windows 11 DWM Acrylic already applies a frosted base tint under the swapchain;
-            // calibrate the center chat canvas so perceived translucency matches macOS 1:1.
+            // Smooth S-curve frost floor on Windows so glass is always legible Liquid Glass
+            // (never 100% transparent) with zero abrupt jumps across 55%..=95%.
+            let smooth_t = full_glass_t * full_glass_t * (3.0 - 2.0 * full_glass_t);
             if is_dark {
-                (0.68 + 0.24 * full_glass_t).clamp(0.68, 0.92)
+                (0.74 + 0.19 * smooth_t).clamp(0.74, 0.93)
             } else {
-                (0.72 + 0.20 * full_glass_t).clamp(0.72, 0.92)
+                (0.78 + 0.16 * smooth_t).clamp(0.78, 0.94)
             }
         } else if is_dark {
             (0.78 + 0.17 * full_glass_t).clamp(0.78, 0.95)
@@ -811,6 +812,14 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
+            // Native child WebView2 (Windows) / WKWebView (macOS) owns clicks inside its own OS
+            // rect; any mouse-down reaching GPUI's root is outside the browser, so return native
+            // OS keyboard focus to Cockpit immediately so the chat composer never loses input.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                if this.native_browser.has_visible_tab() {
+                    this.native_browser.focus_parent();
+                }
+            }))
             .when(!native_glass, |d| {
                 if chat_translucent {
                     // Punch GPU-antialiased rounded holes in the frosted center-chat backdrop

@@ -24,7 +24,7 @@ pub use metrics::{
 pub use process_helpers::path_within_workspace;
 pub use processes::{
     ActiveTerminalProcess, TerminalProcessSource, active_terminal_processes,
-    active_threads_with_child_work, stop_terminal_process,
+    active_terminal_processes_scoped, active_threads_with_child_work, stop_terminal_process,
 };
 pub use queue::{
     ActiveAgentPgidGuard, HeavyPermit, PermitDenied, QueuedCommand, cancel, jobs, kill_pid_tree,

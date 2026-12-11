@@ -160,6 +160,17 @@ pub fn active_terminal_processes(
     workspace: Option<&Path>,
     active_thread_id: Option<&str>,
 ) -> Vec<ActiveTerminalProcess> {
+    active_terminal_processes_scoped(workspace, active_thread_id, false)
+}
+
+/// Devuelve trabajos activos en cola más procesos del SO; cuando `include_all_cockpit` es `true`
+/// (pestaña Terminal en modo desarrollador), incluye TODOS los procesos vivos de sesiones de
+/// agentes, subagentes, cola de comandos e hijos directos de Cockpit sin recortar a 4/8.
+pub fn active_terminal_processes_scoped(
+    workspace: Option<&Path>,
+    active_thread_id: Option<&str>,
+    include_all_cockpit: bool,
+) -> Vec<ActiveTerminalProcess> {
     let sys_guard = lock_and_refresh_proc_sys();
     let sys = &sys_guard.0;
 
@@ -213,7 +224,8 @@ pub fn active_terminal_processes(
                 job_root_pids.insert(pid);
             }
         }
-        if let Some(ws) = workspace
+        if !include_all_cockpit
+            && let Some(ws) = workspace
             && !path_within_workspace(&job.cwd, ws)
         {
             continue;
@@ -283,6 +295,15 @@ pub fn active_terminal_processes(
         started_at: i64,
     }
 
+    let mut self_roots: HashSet<u32> = HashSet::new();
+    self_roots.insert(self_pid);
+    let ws_norm_lower = workspace.map(|ws| {
+        ws.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase()
+    });
+
     let mut candidates: Vec<OsCandidate> = Vec::new();
     for (pid_obj, proc_) in sys.processes() {
         let pid = pid_obj.as_u32();
@@ -316,21 +337,35 @@ pub fn active_terminal_processes(
             proc_cwd
                 .as_deref()
                 .is_some_and(|c| path_within_workspace(c, ws))
-        });
+        }) || ws_norm_lower
+            .as_deref()
+            .is_some_and(|ws_l| !ws_l.is_empty() && cmd_lower.contains(ws_l));
+
+        let is_runner = is_workspace_script_runner(&exe_stem);
+        let is_shell = is_shell_wrapper(&exe_stem);
+        let shell_has_command = is_shell
+            && cmd_args.len() > 1
+            && !matches!(
+                cmd_args.last().map(String::as_str),
+                Some("-l" | "-i" | "--login" | "-NoLogo" | "-NoExit")
+            );
 
         let (include, owner_tid) = if let Some((sess_tid, sess_dir)) = find_ancestor_session(pid) {
-            let matches_owner = if !sess_tid.is_empty() {
-                active_tid.is_some_and(|tid| tid == sess_tid)
-            } else {
-                workspace.is_some_and(|ws| path_within_workspace(sess_dir, ws))
-            };
-            let is_run = is_workspace_script_runner(&exe_stem) || is_shell_wrapper(&exe_stem);
+            let matches_owner = include_all_cockpit
+                || if !sess_tid.is_empty() {
+                    active_tid.is_some_and(|tid| tid == sess_tid)
+                } else {
+                    workspace.is_some_and(|ws| path_within_workspace(sess_dir, ws))
+                };
+            let is_run = is_runner || shell_has_command || (is_shell && !include_all_cockpit);
             (
                 matches_owner && is_run,
                 (!sess_tid.is_empty()).then(|| sess_tid.clone()),
             )
+        } else if include_all_cockpit && is_descendant_of(pid, &self_roots) {
+            (is_runner || shell_has_command, None)
         } else {
-            (in_workspace && is_workspace_script_runner(&exe_stem), None)
+            (in_workspace && is_runner, None)
         };
         if !include {
             continue;
@@ -387,7 +422,7 @@ pub fn active_terminal_processes(
         };
         (rank, p.started_at, p.key.clone())
     });
-    result.truncate(8);
+    result.truncate(if include_all_cockpit { 32 } else { 16 });
     result
 }
 

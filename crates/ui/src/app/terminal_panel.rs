@@ -20,7 +20,36 @@ impl AgentCockpitApp {
         self.right_panel_open = true;
         self.ensure_embedded_terminal_started();
         self.start_terminal_poll(cx);
+        self.refresh_terminal_processes_now(cx);
         cx.notify();
+    }
+
+    pub(in crate::app) fn refresh_terminal_processes_now(&self, cx: &mut Context<Self>) {
+        let ws = self
+            .active_thread_ref()
+            .map(|t| t.working_dir.clone())
+            .unwrap_or_else(|| self.working_dir.clone());
+        let scoped_ws = (!is_general_chat_dir(&ws)).then_some(ws);
+        let tid = self.active_thread.map(|id| id.to_string());
+        cx.spawn(async move |weak_self, cx| {
+            let procs = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::resource_guard::active_terminal_processes_scoped(
+                        scoped_ws.as_deref(),
+                        tid.as_deref(),
+                        true,
+                    )
+                })
+                .await;
+            let _ = weak_self.update(cx, |this, cx| {
+                if this.active_processes != procs {
+                    this.active_processes = procs;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Abre (o mantiene abierto) el panel derecho en la pestaña Terminal, opcionalmente
@@ -58,6 +87,7 @@ impl AgentCockpitApp {
             self.ensure_embedded_terminal_started();
         }
         self.start_terminal_poll(cx);
+        self.refresh_terminal_processes_now(cx);
         cx.notify();
     }
 
@@ -419,8 +449,23 @@ impl AgentCockpitApp {
                     ),
             )
             .when(!self.active_processes.is_empty(), |col| {
-                let procs: Vec<_> = self.active_processes.iter().take(4).cloned().collect();
+                let procs: Vec<_> = self.active_processes.clone();
+                let proc_count = procs.len();
+                let now_ts = chrono::Utc::now().timestamp();
                 let err_col = gpui::rgb_to_hsla(pal.err);
+                let fmt_dur = |secs: i64| -> String {
+                    let s = secs.max(0);
+                    let h = s / 3600;
+                    let m = (s % 3600) / 60;
+                    let rem_s = s % 60;
+                    if h > 0 {
+                        format!("{h}h {m:02}m")
+                    } else if m > 0 {
+                        format!("{m}m {rem_s:02}s")
+                    } else {
+                        format!("{rem_s}s")
+                    }
+                };
                 col.child(
                     v_flex()
                         .w_full()
@@ -430,69 +475,140 @@ impl AgentCockpitApp {
                         .border_b_1()
                         .border_color(pal.hairline)
                         .bg(pal.pill_bg)
-                        .children(procs.into_iter().enumerate().map(|(ix, p)| {
-                            let key = p.key.clone();
-                            let src = p.source.clone();
-                            let pid_lbl = p.pid.map(|id| format!("PID {id}")).unwrap_or_default();
+                        .child(
                             h_flex()
-                                .id(("term-active-proc-row", ix))
                                 .w_full()
                                 .items_center()
                                 .justify_between()
-                                .gap_2()
                                 .child(
-                                    h_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .size(px(5.5))
-                                                .rounded_full()
-                                                .flex_shrink_0()
-                                                .bg(cx.theme().primary),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .font_family(crate::theme::MONO_FONT)
-                                                .text_size(px(10.5))
-                                                .text_color(fg)
-                                                .child(p.label),
-                                        )
-                                        .when(!pid_lbl.is_empty(), |r| {
-                                            r.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .font_family(crate::theme::MONO_FONT)
-                                                    .text_size(px(9.5))
-                                                    .text_color(muted)
-                                                    .child(pid_lbl),
-                                            )
-                                        }),
+                                    div()
+                                        .text_size(px(10.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(muted)
+                                        .child(format!(
+                                            "{} ({proc_count})",
+                                            crate::i18n::t("Active processes", "Procesos activos")
+                                        )),
                                 )
                                 .child(
-                                    Button::new(("term-stop-proc", ix))
+                                    Button::new("term-refresh-procs")
                                         .xsmall()
                                         .ghost()
-                                        .label(crate::i18n::t("Stop", "Detener"))
-                                        .text_color(err_col)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let src_c = src.clone();
-                                            let key_c = key.clone();
-                                            this.active_processes.retain(|x| x.key != key_c);
-                                            cx.background_executor()
-                                                .spawn(async move {
-                                                    let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c);
-                                                })
-                                                .detach();
-                                            cx.notify();
+                                        .label(crate::i18n::t("Refresh", "Actualizar"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.refresh_terminal_processes_now(cx);
                                         })),
-                                )
-                        })),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .id("term-active-procs-list")
+                                .w_full()
+                                .max_h(px(180.))
+                                .overflow_y_scroll()
+                                .gap_1()
+                                .children(procs.into_iter().enumerate().map(|(ix, p)| {
+                                    let key = p.key.clone();
+                                    let src = p.source.clone();
+                                    let is_queued = matches!(
+                                        p.source,
+                                        orchestrator_runtime::resource_guard::TerminalProcessSource::QueuedJob {
+                                            queued: true,
+                                            ..
+                                        }
+                                    );
+                                    let dur_lbl = if is_queued {
+                                        crate::i18n::t("Queued", "En cola").to_string()
+                                    } else {
+                                        fmt_dur(now_ts.saturating_sub(p.started_at))
+                                    };
+                                    let pid_lbl = p.pid.map(|id| format!("PID {id}")).unwrap_or_default();
+                                    let tip_text = {
+                                        let mut parts = vec![p.command.clone()];
+                                        if !pid_lbl.is_empty() {
+                                            parts.push(pid_lbl.clone());
+                                        }
+                                        if let Some(cwd) = &p.cwd {
+                                            parts.push(cwd.to_string_lossy().to_string());
+                                        }
+                                        parts.join("\n")
+                                    };
+                                    h_flex()
+                                        .id(("term-active-proc-row", ix))
+                                        .w_full()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .tooltip(move |window, cx| {
+                                            make_wrapped_tooltip(tip_text.clone().into(), window, cx)
+                                        })
+                                        .child(
+                                            h_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .size(px(5.5))
+                                                        .rounded_full()
+                                                        .flex_shrink_0()
+                                                        .bg(cx.theme().primary),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px(px(4.))
+                                                        .py(px(0.5))
+                                                        .rounded(crate::theme::radius::compact())
+                                                        .border_1()
+                                                        .border_color(pal.hairline)
+                                                        .font_family(crate::theme::MONO_FONT)
+                                                        .text_size(px(9.5))
+                                                        .text_color(muted)
+                                                        .child(dur_lbl),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .font_family(crate::theme::MONO_FONT)
+                                                        .text_size(px(10.5))
+                                                        .text_color(fg)
+                                                        .child(p.label),
+                                                )
+                                                .when(!pid_lbl.is_empty(), |r| {
+                                                    r.child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .font_family(crate::theme::MONO_FONT)
+                                                            .text_size(px(9.5))
+                                                            .text_color(muted)
+                                                            .child(pid_lbl),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(("term-stop-proc", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .label(crate::i18n::t("Stop", "Detener"))
+                                                .text_color(err_col)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let src_c = src.clone();
+                                                    let key_c = key.clone();
+                                                    this.active_processes.retain(|x| x.key != key_c);
+                                                    cx.background_executor()
+                                                        .spawn(async move {
+                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c);
+                                                        })
+                                                        .detach();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                })),
+                        ),
                 )
             })
             .when(!snap.detected_urls.is_empty(), |col| {

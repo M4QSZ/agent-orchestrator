@@ -90,13 +90,20 @@ pub(crate) fn apply_window_glass(
     }
     #[cfg(target_os = "windows")]
     {
-        // Always use Transparent on Windows so DirectComposition keeps an alpha-capable
-        // swapchain for both WebView2 and full-window glass, and let `windows_shell`
-        // configure DWM Acrylic (Win11) or WCA Acrylic (Win10) without GPUI stacking
-        // a second conflicting WCA policy on top of Windows 11 DWM.
-        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-        if let Some(hwnd) = resolve_win32_hwnd(window) {
+        // Configure GPUI's alpha-capable DirectComposition swapchain ONLY ONCE per HWND.
+        // Calling `window.set_background_appearance(Transparent)` repeatedly invokes GPUI's
+        // legacy `SetWindowCompositionAttribute(ACCENT_ENABLE_TRANSPARENTGRADIENT)` which
+        // overwrites Windows 11's `DWMWA_SYSTEMBACKDROP_TYPE` Acrylic blur on theme switches.
+        static WIN_BG_INIT_HWND: std::sync::atomic::AtomicIsize =
+            std::sync::atomic::AtomicIsize::new(0);
+        let hwnd = resolve_win32_hwnd(window).unwrap_or(0);
+        if hwnd != 0 {
             crate::windows_shell::register_main_hwnd(hwnd);
+            if WIN_BG_INIT_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed) != hwnd {
+                window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+            }
+        } else if WIN_BG_INIT_HWND.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         }
         crate::windows_shell::apply_windows_glass(
             glass,

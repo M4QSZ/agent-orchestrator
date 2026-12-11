@@ -233,20 +233,20 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if cfg!(target_os = "windows") {
-                // Windows 11 DWM Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) already composites
-                // ~55-65% frosted luminance behind the swapchain; using lighter GPUI frost alphas
-                // avoids double-stacking opacity and produces a 1:1 visual match with macOS's
-                // luminous `NSGlassEffectView` across the entire 55%..=95% slider range.
+                // Windows Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) blurs behind the swapchain;
+                // use a smooth, legible Liquid Glass tint floor (never 100% clear even at 55%)
+                // so sidebar labels stay crisp over bright wallpapers and across theme switches.
+                let smooth_t = t * t * (3.0 - 2.0 * t);
                 if self.is_dark {
-                    let top_a = (0.28 + 0.34 * t).clamp(0.28, 0.62);
-                    let bot_a = (0.20 + 0.34 * t).clamp(0.20, 0.54);
+                    let top_a = (0.40 + 0.28 * smooth_t).clamp(0.40, 0.68);
+                    let bot_a = (0.32 + 0.28 * smooth_t).clamp(0.32, 0.60);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.38 + 0.32 * t).clamp(0.38, 0.70);
-                    let bot_a = (0.30 + 0.32 * t).clamp(0.30, 0.62);
+                    let top_a = (0.48 + 0.28 * smooth_t).clamp(0.48, 0.76);
+                    let bot_a = (0.40 + 0.28 * smooth_t).clamp(0.40, 0.68);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.64) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.34) },
@@ -292,16 +292,17 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if cfg!(target_os = "windows") {
+                let smooth_t = t * t * (3.0 - 2.0 * t);
                 if self.is_dark {
-                    let top_a = (0.32 + 0.32 * t).clamp(0.32, 0.64);
-                    let bot_a = (0.24 + 0.34 * t).clamp(0.24, 0.58);
+                    let top_a = (0.44 + 0.28 * smooth_t).clamp(0.44, 0.72);
+                    let bot_a = (0.36 + 0.28 * smooth_t).clamp(0.36, 0.64);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.42 + 0.30 * t).clamp(0.42, 0.72);
-                    let bot_a = (0.34 + 0.30 * t).clamp(0.34, 0.64);
+                    let top_a = (0.52 + 0.26 * smooth_t).clamp(0.52, 0.78);
+                    let bot_a = (0.44 + 0.26 * smooth_t).clamp(0.44, 0.70);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
