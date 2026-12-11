@@ -553,10 +553,18 @@ impl AgentCockpitApp {
                                                     .justify_center()
                                                     .child(
                                                         Icon::empty()
-                                                            .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                                            .size(px(14.))
+                                                            .data(if self.active_modal == Some(ActiveModal::TodoList) || todo_pending_count > 0 {
+                                                                todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG
+                                                            } else {
+                                                                todo_trash_modals::TODO_CHECK_ICON_SVG
+                                                            })
+                                                            .size(px(14.5))
                                                             .flex_shrink_0()
-                                                            .text_color(gpui::Hsla { alpha: 0.85, ..muted }),
+                                                            .text_color(if self.theme_monochrome_accent {
+                                                                gpui::Hsla { alpha: 0.85, ..muted }
+                                                            } else {
+                                                                gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::EMERALD))
+                                                            }),
                                                     ),
                                             )
                                             .child(
@@ -1163,11 +1171,22 @@ impl AgentCockpitApp {
                                     .child({
                                         let more_open = self.sidebar_more_open;
                                         let archived_open = self.sidebar_archived_open;
-                                        let star_accent = gpui::rgb_to_hsla(if is_dark {
-                                            rgb(0xfbbf24)
+                                        let mono = self.theme_monochrome_accent;
+                                        let star_accent = if mono {
+                                            gpui::Hsla { alpha: 0.82, ..muted }
                                         } else {
-                                            rgb(0xd97706)
-                                        });
+                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::AMBER))
+                                        };
+                                        let inbox_accent = if mono {
+                                            gpui::Hsla { alpha: 0.78, ..muted }
+                                        } else {
+                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::BLUE))
+                                        };
+                                        let trash_accent = if mono {
+                                            gpui::Hsla { alpha: 0.78, ..muted }
+                                        } else {
+                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::CORAL))
+                                        };
                                         let row_fg = gpui::Hsla { alpha: 0.84, ..fg_col };
                                         let count_col = gpui::Hsla { alpha: 0.62, ..muted };
                                         v_flex()
@@ -1234,10 +1253,14 @@ impl AgentCockpitApp {
                                                                         .gap_2()
                                                                         .child(
                                                                             Icon::empty()
-                                                                                .data(sidebar_rows::ARCHIVE_ICON_SVG)
-                                                                                .size(px(13.))
+                                                                                .data(if archived_open {
+                                                                                    sidebar_rows::ARCHIVE_FILLED_ICON_SVG
+                                                                                } else {
+                                                                                    sidebar_rows::ARCHIVE_ICON_SVG
+                                                                                })
+                                                                                .size(px(14.))
                                                                                 .flex_shrink_0()
-                                                                                .text_color(gpui::Hsla { alpha: 0.78, ..muted }),
+                                                                                .text_color(inbox_accent),
                                                                         )
                                                                         .child(
                                                                             div()
@@ -1323,18 +1346,14 @@ impl AgentCockpitApp {
                                                                         .gap_2()
                                                                         .child(
                                                                             Icon::empty()
-                                                                                .data(if starred_count > 0 {
+                                                                                .data(if starred_count > 0 || self.active_modal == Some(ActiveModal::StarredOutputs) {
                                                                                     sidebar_rows::STAR_FILLED_ICON_SVG
                                                                                 } else {
                                                                                     sidebar_rows::STAR_OUTLINE_ICON_SVG
                                                                                 })
-                                                                                .size(px(13.))
+                                                                                .size(px(14.))
                                                                                 .flex_shrink_0()
-                                                                                .text_color(if starred_count > 0 {
-                                                                                    star_accent
-                                                                                } else {
-                                                                                    gpui::Hsla { alpha: 0.78, ..muted }
-                                                                                }),
+                                                                                .text_color(star_accent),
                                                                         )
                                                                         .child(
                                                                             div()
@@ -1380,10 +1399,14 @@ impl AgentCockpitApp {
                                                                         .gap_2()
                                                                         .child(
                                                                             Icon::empty()
-                                                                                .data(todo_trash_modals::TRASH_ICON_SVG)
-                                                                                .size(px(13.))
+                                                                                .data(if trash_count > 0 || self.active_modal == Some(ActiveModal::Trash) {
+                                                                                    todo_trash_modals::TRASH_FILLED_ICON_SVG
+                                                                                } else {
+                                                                                    todo_trash_modals::TRASH_ICON_SVG
+                                                                                })
+                                                                                .size(px(14.))
                                                                                 .flex_shrink_0()
-                                                                                .text_color(gpui::Hsla { alpha: 0.78, ..muted }),
+                                                                                .text_color(trash_accent),
                                                                         )
                                                                         .child(
                                                                             div()

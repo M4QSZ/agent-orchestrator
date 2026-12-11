@@ -190,6 +190,9 @@ impl AssetSource for CockpitAssets {
         if let Some(bytes) = embedded {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        if let Some(bytes) = crate::duotone_icons::load_duotone_icon(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Ok(Some(bytes)) = CockpitExtraAssets.load(path) {
             return Ok(Some(bytes));
         }

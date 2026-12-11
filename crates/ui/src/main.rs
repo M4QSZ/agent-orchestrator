@@ -19,6 +19,7 @@ mod app;
 mod assets;
 mod bridge_icons;
 mod catalog;
+mod duotone_icons;
 mod i18n;
 mod macos_glass;
 mod markdown_table;

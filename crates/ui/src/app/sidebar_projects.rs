@@ -947,17 +947,21 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 gpui::svg()
-                                    .data(if is_expanded {
+                                    .data(if is_expanded || is_cur_folder {
                                         SIDEBAR_FOLDER_OPEN_SVG
                                     } else {
                                         SIDEBAR_FOLDER_CLOSED_SVG
                                     })
-                                    .size(px(14.))
+                                    .size(px(14.5))
                                     .flex_shrink_0()
-                                    .text_color(if is_cur_folder {
-                                        cx.theme().foreground
+                                    .text_color(if self.theme_monochrome_accent {
+                                        if is_cur_folder {
+                                            cx.theme().foreground
+                                        } else {
+                                            gpui::Hsla { alpha: 0.72, ..muted }
+                                        }
                                     } else {
-                                        gpui::Hsla { alpha: 0.72, ..muted }
+                                        gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::VIOLET))
                                     }),
                             )
                             .child(

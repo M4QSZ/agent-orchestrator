@@ -262,10 +262,12 @@ struct SidebarDrawerView: View {
                     Button {
                         store.deleteLocalChat(lc.id)
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 13))
-                            .foregroundColor(CockpitTheme.dim)
-                            .frame(width: 28, height: 28)
+                        CockpitDuotoneIcon(
+                            glyph: .trash,
+                            size: 14,
+                            color: store.monochromeAccent ? CockpitTheme.dim : CockpitIconPalette.coral
+                        )
+                        .frame(width: 28, height: 28)
                     }
                 }
                 .padding(.leading, 10)
@@ -334,7 +336,12 @@ struct SidebarDrawerView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(CockpitTheme.dim)
                             .frame(width: 12)
-                        Image(systemName: "folder").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                        CockpitDuotoneIcon(
+                            glyph: .folder,
+                            size: 14.5,
+                            color: store.monochromeAccent ? CockpitTheme.muted : CockpitIconPalette.violet,
+                            filled: isExpanded
+                        )
                         Text(item.name)
                             .font(.system(size: 14, weight: isExpanded ? .bold : .regular))
                             .foregroundColor(CockpitTheme.ink)

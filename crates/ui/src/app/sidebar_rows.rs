@@ -2,10 +2,11 @@
 
 use super::*;
 
-pub(in crate::app) const ARCHIVE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.25" width="12.5" height="3.25" rx="1" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M2.75 5.5v7.25c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.25 8.75h3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
-pub(in crate::app) const ARCHIVE_RESTORE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.25" width="12.5" height="3.25" rx="1" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M2.75 5.5v7.25c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11.75V7.75M6.25 9.5L8 7.75 9.75 9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-pub(in crate::app) const STAR_OUTLINE_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M8 1.9l1.82 3.69 4.08.59-2.95 2.88.7 4.06L8 11.2l-3.65 1.92.7-4.06-2.95-2.88 4.08-.59L8 1.9z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
-pub(in crate::app) const STAR_FILLED_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M8 1.9l1.82 3.69 4.08.59-2.95 2.88.7 4.06L8 11.2l-3.65 1.92.7-4.06-2.95-2.88 4.08-.59L8 1.9z" fill="currentColor" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
+pub(in crate::app) const ARCHIVE_ICON_SVG: &[u8] = crate::duotone_icons::INBOX_DUOTONE_SVG;
+pub(in crate::app) const ARCHIVE_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::INBOX_SOLID_SVG;
+pub(in crate::app) const ARCHIVE_RESTORE_ICON_SVG: &[u8] = crate::duotone_icons::INBOX_RESTORE_DUOTONE_SVG;
+pub(in crate::app) const STAR_OUTLINE_ICON_SVG: &[u8] = crate::duotone_icons::STAR_DUOTONE_SVG;
+pub(in crate::app) const STAR_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::STAR_SOLID_SVG;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_vpn_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -211,7 +212,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                         lcRow.addView(text("$msgCount", 11, CockpitTheme.dim), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
                     }
                     val del = android.widget.ImageView(this).apply {
-                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.TRASH, dp(14), CockpitTheme.dim))
+                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.TRASH, dp(14), CockpitIcons.CORAL))
                         scaleType = android.widget.ImageView.ScaleType.CENTER
                         setOnClickListener {
                             deleteLocalChat(cid)
@@ -330,7 +331,12 @@ internal fun CockpitActivity.openChatsDrawer() {
                     iconView(if (isExpanded) CockpitIcon.CHEVRON_DOWN else CockpitIcon.CHEVRON_RIGHT, 12, CockpitTheme.dim),
                     LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) },
                 )
-                pRow.addView(iconView(CockpitIcon.FOLDER, 14, CockpitTheme.muted), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
+                pRow.addView(
+                    ImageView(this).apply {
+                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.FOLDER, dp(14), CockpitIcons.VIOLET, filled = isExpanded))
+                    },
+                    LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) },
+                )
                 pRow.addView(text(pName, 14, CockpitTheme.ink).apply {
                     if (isExpanded) typeface = Typeface.DEFAULT_BOLD
                     maxLines = 1

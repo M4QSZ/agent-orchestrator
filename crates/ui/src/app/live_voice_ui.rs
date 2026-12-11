@@ -6,13 +6,13 @@ use orchestrator_runtime::live_voice::{
     LiveVoiceMode, LiveVoiceState,
 };
 
-pub(in crate::app) const LIVE_VOICE_WAVE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2.5 6.5V9.5M5.25 4.2V11.8M8 2.5V13.5M10.75 4.8V11.2M13.5 6.8V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#;
+pub(in crate::app) const LIVE_VOICE_WAVE_SVG: &[u8] = crate::duotone_icons::LIVE_VOICE_WAVE_DUOTONE_SVG;
 
-pub(in crate::app) const COMPASS_STEER_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M10.6 5.4L8.95 8.95L5.4 10.6L7.05 7.05L10.6 5.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>"#;
+pub(in crate::app) const COMPASS_STEER_SVG: &[u8] = crate::duotone_icons::COMPASS_DUOTONE_SVG;
 
-pub(in crate::app) const SPEAKER_ON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M7.5 3.6L4.6 6H2.5V10H4.6L7.5 12.4V3.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M10.2 5.6C10.95 6.25 11.4 7.08 11.4 8C11.4 8.92 10.95 9.75 10.2 10.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M12.2 4C13.35 5.02 14 6.45 14 8C14 9.55 13.35 10.98 12.2 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
+pub(in crate::app) const SPEAKER_ON_SVG: &[u8] = crate::duotone_icons::SPEAKER_ON_DUOTONE_SVG;
 
-pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M7.5 3.6L4.6 6H2.5V10H4.6L7.5 12.4V3.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M10.5 6L14 9.5M14 6L10.5 9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>"#;
+pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = crate::duotone_icons::SPEAKER_OFF_DUOTONE_SVG;
 
 pub(in crate::app) struct LiveVoiceUiState {
     pub config: LiveVoiceConfig,

@@ -3,12 +3,12 @@
 use super::*;
 
 pub(in crate::app) const COCKPIT_LOGO_SVG: &[u8] = include_bytes!("../../assets/cockpit-mark.svg");
-pub(in crate::app) const SIDEBAR_FOLDER_CLOSED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.1c.38 0 .74.16.99.44l.72.82c.25.28.61.44.99.44H12.5c.83 0 1.5.67 1.5 1.5v5.3c0 .83-.67 1.5-1.5 1.5h-9C2.67 13 2 12.33 2 11.5v-7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
-pub(in crate::app) const SIDEBAR_FOLDER_OPEN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2 11.5V4.5C2 3.67 2.67 3 3.5 3H6c.38 0 .74.16.99.44l.66.76c.25.28.61.44.99.44H12c.83 0 1.5.67 1.5 1.5V7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.2 12.2 3.3 7.9c.16-.54.65-.9 1.22-.9h9.15c.78 0 1.35.72 1.17 1.48l-.84 3.55c-.14.57-.65.97-1.24.97H3.35c-.76 0-1.34-.72-1.15-1.45Z" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>"#;
-pub(in crate::app) const PANEL_LEFT_OPEN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M3.5 2.5H6V13.5H3.5C2.67 13.5 2 12.83 2 12V4C2 3.17 2.67 2.5 3.5 2.5Z" fill="currentColor" fill-opacity="0.26"/><rect x="2" y="2.5" width="12" height="11" rx="2.4" stroke="currentColor" stroke-width="1.35"/><path d="M6 2.5V13.5" stroke="currentColor" stroke-width="1.35"/></svg>"#;
-pub(in crate::app) const PANEL_LEFT_CLOSED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2.4" stroke="currentColor" stroke-width="1.35"/><path d="M6 2.5V13.5" stroke="currentColor" stroke-width="1.35"/></svg>"#;
-pub(in crate::app) const PANEL_RIGHT_OPEN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M10 2.5H12.5C13.33 2.5 14 3.17 14 4V12C14 12.83 13.33 13.5 12.5 13.5H10V2.5Z" fill="currentColor" fill-opacity="0.26"/><rect x="2" y="2.5" width="12" height="11" rx="2.4" stroke="currentColor" stroke-width="1.35"/><path d="M10 2.5V13.5" stroke="currentColor" stroke-width="1.35"/></svg>"#;
-pub(in crate::app) const PANEL_RIGHT_CLOSED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2.4" stroke="currentColor" stroke-width="1.35"/><path d="M10 2.5V13.5" stroke="currentColor" stroke-width="1.35"/></svg>"#;
+pub(in crate::app) const SIDEBAR_FOLDER_CLOSED_SVG: &[u8] = crate::duotone_icons::FOLDER_DUOTONE_SVG;
+pub(in crate::app) const SIDEBAR_FOLDER_OPEN_SVG: &[u8] = crate::duotone_icons::FOLDER_SOLID_SVG;
+pub(in crate::app) const PANEL_LEFT_OPEN_SVG: &[u8] = crate::duotone_icons::PANEL_LEFT_OPEN_DUOTONE_SVG;
+pub(in crate::app) const PANEL_LEFT_CLOSED_SVG: &[u8] = crate::duotone_icons::PANEL_LEFT_CLOSED_DUOTONE_SVG;
+pub(in crate::app) const PANEL_RIGHT_OPEN_SVG: &[u8] = crate::duotone_icons::PANEL_RIGHT_OPEN_DUOTONE_SVG;
+pub(in crate::app) const PANEL_RIGHT_CLOSED_SVG: &[u8] = crate::duotone_icons::PANEL_RIGHT_CLOSED_DUOTONE_SVG;
 pub(in crate::app) const STEER_TOOL_KEY: &str = "__steer__";
 
 /// Parses GTK / GNOME `button-layout` or `gtk-decoration-layout` strings

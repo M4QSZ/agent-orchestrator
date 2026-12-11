@@ -10,6 +10,7 @@ struct CockpitMobileApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .symbolRenderingMode(.hierarchical)
                 .preferredColorScheme(store.isDarkTheme ? .dark : .light)
                 .onOpenURL { url in
                     store.handleCloudCallbackUrl(url)

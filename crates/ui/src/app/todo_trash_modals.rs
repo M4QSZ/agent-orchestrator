@@ -5,8 +5,10 @@ use orchestrator_runtime::workspace_state::{
     ARCHIVE_RETENTION_DAYS, TRASH_RETENTION_DAYS, retention_days_remaining,
 };
 
-pub(in crate::app) const TODO_CHECK_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="12" height="12" rx="3" stroke="currentColor" stroke-width="1.35"/><path d="M5.25 8.15L7.1 10l3.7-4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-pub(in crate::app) const TRASH_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.25h11" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M6 4.25V3c0-.55.45-1 1-1h2c.55 0 1 .45 1 1v1.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M4 4.25l.65 8.35c.05.65.58 1.15 1.23 1.15h4.24c.65 0 1.18-.5 1.23-1.15L12 4.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+pub(in crate::app) const TODO_CHECK_ICON_SVG: &[u8] = crate::duotone_icons::TODO_CHECK_DUOTONE_SVG;
+pub(in crate::app) const TODO_CHECK_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::TODO_CHECK_SOLID_SVG;
+pub(in crate::app) const TRASH_ICON_SVG: &[u8] = crate::duotone_icons::TRASH_DUOTONE_SVG;
+pub(in crate::app) const TRASH_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::TRASH_SOLID_SVG;
 
 fn now_unix_secs() -> i64 {
     std::time::SystemTime::now()
