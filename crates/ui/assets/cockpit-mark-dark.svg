@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cockpit">
-  <rect x="0" y="0" width="64" height="64" rx="14" fill="#0B0B0B"/>
-  <g transform="translate(9.6 9.6) scale(0.7)" fill="#FFFFFF">
-    <path d="M8 8H44L56 20H20V36L8 24Z"/>
-    <path d="M56 56H20L8 44H44V28L56 40Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Cockpit">
+  <rect x="0" y="0" width="512" height="512" rx="112.26" ry="112.26" fill="#000000"/>
+  <g fill="#FFFFFF">
+    <polygon points="188.99 188.84 390.39 188.85 323.24 121.57 121.61 121.55 121.64 211.18 188.99 278.41 188.99 188.84"/>
+    <polygon points="188.96 390.45 390.39 390.4 390.35 300.79 323.07 233.6 323.07 323.11 121.61 323.12 188.96 390.45"/>
   </g>
 </svg>
