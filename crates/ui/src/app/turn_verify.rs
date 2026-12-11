@@ -3,8 +3,19 @@
 
 use super::*;
 
+fn path_is_within_root(path: &Path, root: &Path, canon_root: Option<&Path>) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    if let (Some(croot), Ok(cpath)) = (canon_root, std::fs::canonicalize(path)) {
+        return cpath.starts_with(croot);
+    }
+    false
+}
+
 fn detect_workspace_cargo_packages(cwd: &Path, files: &[String]) -> Vec<String> {
     let mut pkgs = std::collections::BTreeSet::new();
+    let canon_cwd = std::fs::canonicalize(cwd).ok();
     for f in files {
         let norm = f.replace('\\', "/");
         if !norm.ends_with(".rs") {
@@ -15,6 +26,9 @@ fn detect_workspace_cargo_packages(cwd: &Path, files: &[String]) -> Vec<String> 
         } else {
             cwd.join(f)
         };
+        if !path_is_within_root(&abs, cwd, canon_cwd.as_deref()) {
+            continue;
+        }
         let mut cur = abs.parent().map(Path::to_path_buf);
         for _ in 0..8 {
             let Some(dir) = cur.take() else { break };
@@ -602,6 +616,49 @@ mod tests {
             false,
         );
         assert_eq!(ts_root.as_deref(), Some(base.join("web").as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn detect_workspace_cargo_packages_ignores_crates_outside_workspace_root() {
+        let base = std::env::temp_dir().join(format!(
+            "cockpit-turn-verify-pkg-scope-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let ws = base.join("agent-orchestrator");
+        let ui_src = ws.join("crates").join("ui").join("src");
+        let foreign = base.join("Agenda-Equipo");
+        let foreign_src = foreign.join("src");
+        std::fs::create_dir_all(&ui_src).unwrap();
+        std::fs::create_dir_all(&foreign_src).unwrap();
+
+        std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"crates/ui\"]\n").unwrap();
+        std::fs::write(
+            ws.join("crates").join("ui").join("Cargo.toml"),
+            "[package]\nname = \"orchestrator-ui\"\n",
+        )
+        .unwrap();
+        let ui_rs = ui_src.join("lib.rs");
+        std::fs::write(&ui_rs, "pub fn ok() {}\n").unwrap();
+
+        std::fs::write(
+            foreign.join("Cargo.toml"),
+            "[package]\nname = \"agenda-equipo\"\n",
+        )
+        .unwrap();
+        let foreign_rs = foreign_src.join("main.rs");
+        std::fs::write(&foreign_rs, "fn main() {}\n").unwrap();
+
+        let pkgs = detect_workspace_cargo_packages(
+            &ws,
+            &[
+                ui_rs.to_string_lossy().into_owned(),
+                foreign_rs.to_string_lossy().into_owned(),
+            ],
+        );
+        assert_eq!(pkgs, vec!["orchestrator-ui".to_string()]);
 
         let _ = std::fs::remove_dir_all(&base);
     }

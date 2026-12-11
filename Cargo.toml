@@ -13,7 +13,6 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["M4QSZ", "Cockpit Contributors"]
 repository = "https://github.com/M4QSZ/agent-orchestrator"
-homepage = "https://github.com/M4QSZ/agent-orchestrator"
 description = "Native Rust + GPUI multi-engine AI orchestrator for desktop and mobile"
 
 [workspace.dependencies]
@@ -39,7 +38,6 @@ wgproxyrs = "0.3.0"
 gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 gpui_kit = { package = "gpui_ce_kit", version = "0.3.0", features = ["component", "assets"] }
-gpui_tokio = { package = "gpui_ce_tokio", version = "0.3.0" }
 
 # Keep debuginfo disabled in dev so huge crates (`windows`, `naga`, `gpui-ce`)
 # check/compile cleanly within typical 16 GB RAM setups across Windows, macOS, and Linux.
