@@ -914,15 +914,22 @@ mod tests {
         assert_eq!(urls, vec!["http://localhost:5173", "http://127.0.0.1:3000"]);
     }
 
+    // ConPTY and piped PowerShell compete for cold startup on small Windows
+    // runners. Serialize only these three integration tests, never user shells.
+    #[cfg(windows)]
+    static SHELL_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn interrupt_returns_control_to_the_same_pty() {
+        #[cfg(windows)]
+        let _shell = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let term = EmbeddedTerminal::spawn(&std::env::temp_dir()).unwrap();
         if term.master.lock().unwrap().is_none() {
             // Legacy PowerShell pipes have no terminal signal support.
             return;
         }
-        let wait_for = |marker: &str| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let wait_for = |marker: &str, seconds: u64| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
             loop {
                 let snap = term.snapshot(40);
                 if snap.lines.iter().any(|l| l.trim() == marker) {
@@ -941,16 +948,19 @@ mod tests {
             .unwrap();
         #[cfg(not(windows))]
         term.send_command("echo RUNNING; sleep 20").unwrap();
-        wait_for("RUNNING");
+        wait_for("RUNNING", if cfg!(windows) { 45 } else { 8 });
         std::thread::sleep(std::time::Duration::from_millis(150));
         term.send_ctrl_c().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(250));
         term.send_command("echo RESUMED").unwrap();
-        wait_for("RESUMED");
+        // Stay below the 20s sleep so a lost Ctrl+C can never pass by timeout.
+        wait_for("RESUMED", 8);
     }
 
     #[test]
     fn spawned_terminal_stays_alive_and_runs_persistent_commands() {
+        #[cfg(windows)]
+        let _shell = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let term = EmbeddedTerminal::spawn(&std::env::temp_dir()).expect("spawn terminal");
         check_persistent_commands(term);
     }
@@ -958,6 +968,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn piped_powershell_runs_persistent_commands() {
+        let _shell = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
         check_persistent_commands(EmbeddedTerminal::spawn_piped(&std::env::temp_dir()).unwrap());
     }
 
@@ -971,7 +982,7 @@ mod tests {
             .expect("write 1");
         term.send_command("echo COCKPIT_TERM_OK_2")
             .expect("write 2");
-        let timeout_secs = if cfg!(windows) { 15 } else { 6 };
+        let timeout_secs = if cfg!(windows) { 45 } else { 6 };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
         let mut saw_both = false;
         while std::time::Instant::now() < deadline {
