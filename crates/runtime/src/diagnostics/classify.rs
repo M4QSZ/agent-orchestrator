@@ -213,6 +213,58 @@ fn is_ordinary_roblox_tool_error(server: &str, tool: &str, message: &str) -> boo
         || contains(message, "inspectinstancetool:"))
 }
 
+/// Errores ordinarios de búsqueda o rango en conectores externos (Google Sheets/Drive/Workspace,
+/// `codex_apps`, Canva, Slack) cuando la IA consulta una pestaña o ruta inexistente antes de listar
+/// la estructura real (p. ej. `400 INVALID_ARGUMENT: Unable to parse range: 'Marketing Calendar'!A1:R2100`).
+/// Nunca oculta errores reales de autenticación (401/403), cuota (429), 5xx, red o permisos.
+fn is_ordinary_external_lookup_error(server: &str, tool: &str, message: &str) -> bool {
+    let is_external_connector = server.eq_ignore_ascii_case("codex_apps")
+        || contains(server, "google")
+        || contains(server, "gsheets")
+        || contains(server, "gdrive")
+        || contains(server, "gdocs")
+        || contains(server, "gmail")
+        || contains(server, "canva")
+        || contains(server, "slack")
+        || contains(tool, "google_drive.")
+        || contains(tool, "sheets");
+    if !is_external_connector {
+        return false;
+    }
+    if !matches!(classify_failure(message), FailureKind::Other)
+        || is_permission_block(message)
+        || contains(message, "timed out")
+        || contains(message, "timeout")
+        || contains(message, "connection refused")
+        || contains(message, "connection reset")
+        || contains(message, "500")
+        || contains(message, "502")
+        || contains(message, "503")
+        || contains(message, "504")
+    {
+        return false;
+    }
+    if contains(message, "unable to parse range")
+        || contains(message, "exceeds grid limits")
+        || (contains(message, "invalid_argument")
+            && (contains(message, "sheets.googleapis.com")
+                || contains(tool, "spreadsheet")
+                || contains(tool, "sheet")))
+    {
+        return true;
+    }
+    let is_read_lookup_tool = contains(tool, "search")
+        || contains(tool, "read")
+        || contains(tool, "get_")
+        || contains(tool, ".get_")
+        || contains(tool, "fetch")
+        || contains(tool, "find");
+    is_read_lookup_tool
+        && (contains(message, "requested entity was not found")
+            || contains(message, "file not found")
+            || contains(message, "not_found"))
+}
+
 /// Clasifica un fallo de herramienta. Devuelve `None` si no merece ser registrado.
 pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     let is_supabase_tool = contains(server, "supabase") || contains(tool, "supabase");
@@ -233,6 +285,7 @@ pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
         Some(Category::Permission)
     } else if (is_builtin_server(server) && !tool.is_empty())
         || is_ordinary_roblox_tool_error(server, tool, message)
+        || is_ordinary_external_lookup_error(server, tool, message)
     {
         None
     } else {

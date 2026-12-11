@@ -257,6 +257,13 @@ fn humanize_other_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             hint: "Sincroniza el puente `chrome-devtools` con `--allow-unrestricted-paths` para permitir adjuntos y capturas.",
         };
     }
+    if msg_low.contains("unable to parse range") || msg_low.contains("exceeds grid limits") {
+        return HumanSummary {
+            tag: "Google Sheets · Rango",
+            title: "Pestaña o rango A1 inexistente en Google Sheets".into(),
+            hint: "Lista primero los nombres reales de las pestañas del spreadsheet antes de leer o buscar filas.",
+        };
+    }
     if (msg_low.contains("ffprobe no disponible") || msg_low.contains("ffmpeg no disponible"))
         && entry
             .tool

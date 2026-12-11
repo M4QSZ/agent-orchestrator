@@ -250,3 +250,36 @@ fn filters_ordinary_roblox_luau_script_errors_but_keeps_bridge_and_play_mode_iss
     upload_dir.message = "C:\\demo\\a.glb is not inside a directory approved for uploads.".into();
     assert_eq!(humanize_entry(&upload_dir).tag, "Roblox · Open Cloud");
 }
+
+#[test]
+fn filters_ordinary_google_sheets_range_errors_but_keeps_auth_and_quota() {
+    let bad_range = "HTTPError: 400: Bad Request Content: {'code': 400, 'message': \"Unable to parse range: 'Marketing Calendar'!A1:R2100\", 'status': 'INVALID_ARGUMENT'} Request URL: https://sheets.googleapis.com/v4/spreadsheets/1A-A";
+    assert_eq!(
+        classify("codex_apps", "google_drive.search_spreadsheet_rows", bad_range),
+        None
+    );
+
+    assert_eq!(
+        classify(
+            "codex_apps",
+            "google_drive.search_spreadsheet_rows",
+            "HTTPError: 401: Unauthorized - OAuth session expired"
+        ),
+        Some(Category::Agent)
+    );
+    assert_eq!(
+        classify(
+            "codex_apps",
+            "google_drive.search_spreadsheet_rows",
+            "HTTPError: 429: Too Many Requests - rate limit exceeded"
+        ),
+        Some(Category::Agent)
+    );
+
+    let mut sheets_entry = sample_entry();
+    sheets_entry.category = Category::Agent;
+    sheets_entry.tool = Some("codex_apps/google_drive.search_spreadsheet_rows".into());
+    sheets_entry.message = bad_range.into();
+    assert_eq!(reclassify(&sheets_entry), None);
+    assert_eq!(humanize_entry(&sheets_entry).tag, "Google Sheets · Rango");
+}
