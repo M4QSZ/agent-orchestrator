@@ -53,16 +53,30 @@ impl Resources {
                 .is_none_or(|free| free < limits.disk_free_gb)
     }
 
+    /// Small machines need room for the OS even below the percentage limit.
+    pub fn heavy_blocked(&self, limits: &Thresholds) -> bool {
+        self.blocked(limits)
+            || !self.ram_free_gb.is_finite()
+            || self.ram_free_gb < 0.75
+            || !self.cpu_pct.is_finite()
+    }
+
+    pub fn build_slots(&self, cores: usize) -> usize {
+        let available = (cores as f32 * (1.0 - self.cpu_pct / 100.0)) as usize;
+        let memory = ((self.ram_free_gb - 0.75) / 1.25) as usize;
+        available.min(cores.saturating_sub(1)).min(memory).max(1)
+    }
+
     /// Etiqueta legible para mostrar en barra de estado o diagnósticos.
     pub fn label(&self) -> String {
         if self.sampled_at == 0 {
             return "Midiendo recursos…".into();
         }
         format!(
-            "CPU {:.0}% · RAM {:.0}% ({:.1} GB) · Disco {}",
+            "CPU {:.0}% · RAM {:.0}% ({:.1} GB libres) · Disco {}",
             self.cpu_pct,
             self.ram_used_pct,
-            self.ram_used_gb,
+            self.ram_free_gb,
             self.disk_free_gb
                 .map(|n| format!("{n:.1} GB libres"))
                 .unwrap_or_else(|| "sin dato".into())
@@ -96,7 +110,7 @@ pub fn persisted_snapshot() -> Resources {
     .unwrap_or_default()
 }
 
-pub(super) fn limits() -> Thresholds {
+pub(crate) fn limits() -> Thresholds {
     serde_json::from_slice(
         &std::fs::read(app_data_dir().join("resource_limits.json")).unwrap_or_default(),
     )
@@ -137,6 +151,9 @@ pub fn start() {
     START.call_once(|| {
         std::thread::spawn(|| {
             let mut system = System::new();
+            // The first CPU reading has no baseline. Never admit new work on that zero.
+            system.refresh_cpu_usage();
+            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
             let mut last_disk_at = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(60))
                 .unwrap_or_else(std::time::Instant::now);
@@ -173,7 +190,7 @@ pub fn start() {
                     disk_used_pct: cached_disk.1,
                 };
                 *SNAPSHOT.get_or_init(Default::default).lock().unwrap() = resources.clone();
-                let blocked_now = resources.blocked(&limits());
+                let blocked_now = resources.heavy_blocked(&limits());
                 let should_write = last_blocked != Some(blocked_now)
                     || last_write_at.elapsed() >= std::time::Duration::from_secs(10);
                 if should_write {

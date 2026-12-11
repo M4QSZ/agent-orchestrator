@@ -20,8 +20,6 @@ impl AgentCockpitApp {
         let row_hover = pal.row_hover;
 
         let mode = self.roblox_explorer.mode;
-        let show_roblox_tabs =
-            self.roblox_explorer.has_roblox_context() || mode == ExplorerMode::Roblox;
         let active_ws = self.explorer_active_workspace();
         let ws_folder_name = active_ws
             .file_name()
@@ -42,6 +40,18 @@ impl AgentCockpitApp {
             muted
         };
 
+        let panel_close = || {
+            Button::new("rbx-exp-close")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip("Cerrar panel derecho")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.right_panel_roblox_open = false;
+                    this.right_panel_open = false;
+                    cx.notify();
+                }))
+        };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
@@ -55,11 +65,13 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
                         h_flex()
+                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
@@ -225,95 +237,10 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
-                            .child(
-                                Button::new("rbx-exp-close")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Close)
-                                    .tooltip("Cerrar panel derecho")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.right_panel_roblox_open = false;
-                                        this.right_panel_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .map(Self::drawer_actions),
                     ),
             )
-            .when(show_roblox_tabs, |col| {
-                let seg_bg = if is_dark { rgba(0xffffff08) } else { rgba(0x00000006) };
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .p(px(2.))
-                        .gap_1()
-                        .rounded(crate::theme::radius::control())
-                        .bg(seg_bg)
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .child(
-                            div()
-                                .id("exp-tab-files")
-                                .flex_1()
-                                .py(px(3.5))
-                                .rounded(crate::theme::radius::compact())
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap_1()
-                                .bg(if mode == ExplorerMode::Files {
-                                    pal.row_active
-                                } else {
-                                    rgba(0x00000000)
-                                })
-                                .text_size(px(11.))
-                                .font_weight(if mode == ExplorerMode::Files {
-                                    gpui::FontWeight::SEMIBOLD
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
-                                .text_color(if mode == ExplorerMode::Files { fg } else { muted })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer_set_mode(ExplorerMode::Files, cx);
-                                }))
-                                .child("Archivos"),
-                        )
-                        .child(
-                            div()
-                                .id("exp-tab-roblox")
-                                .flex_1()
-                                .py(px(3.5))
-                                .rounded(crate::theme::radius::compact())
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap_1()
-                                .bg(if mode == ExplorerMode::Roblox {
-                                    pal.row_active
-                                } else {
-                                    rgba(0x00000000)
-                                })
-                                .text_size(px(11.))
-                                .font_weight(if mode == ExplorerMode::Roblox {
-                                    gpui::FontWeight::SEMIBOLD
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
-                                .text_color(if mode == ExplorerMode::Roblox { fg } else { muted })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer_set_mode(ExplorerMode::Roblox, cx);
-                                }))
-                                .child(
-                                    div()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(live_dot_col),
-                                )
-                                .child("Roblox Studio"),
-                        ),
-                )
-            })
             .when_some(
                 (mode == ExplorerMode::Roblox).then_some(active_studio).flatten(),
                 |col, studio| {

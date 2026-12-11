@@ -517,6 +517,15 @@ mod imp {
             Ok(url)
         }
 
+        pub fn inspect(&self, request: orchestrator_runtime::browser_snapshot::Request) {
+            if let Some(tab) = self.tabs.get(self.active_tab) {
+                let _ = tab.webview.evaluate_script_with_callback(
+                    orchestrator_runtime::browser_snapshot::READ_VISIBLE,
+                    move |raw| request.reply(&raw),
+                );
+            }
+        }
+
         pub fn go_back(&self) {
             if let Some(tab) = self.tabs.get(self.active_tab) {
                 let _ = tab.webview.evaluate_script("history.back()");

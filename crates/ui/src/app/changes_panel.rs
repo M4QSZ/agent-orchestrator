@@ -68,6 +68,18 @@ impl AgentCockpitApp {
         let status_note = self.diff_status_note.clone();
 
         let pal = floating_palette(is_dark);
+        let panel_close = || {
+            Button::new("changes-close-panel")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.right_panel_changes_open = false;
+                    this.right_panel_open = false;
+                    cx.notify();
+                }))
+        };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
@@ -81,6 +93,7 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .border_b_1()
                     .border_color(pal.hairline)
                     .items_center()
@@ -88,6 +101,7 @@ impl AgentCockpitApp {
                     .gap_1p5()
                     .child(
                         h_flex()
+                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .items_center()
                             .gap_1p5()
                             .child(Icon::new(LucideIconName::FileText).size(px(13.5)).text_color(muted))
@@ -152,18 +166,8 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                Button::new("changes-close-panel")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Close)
-                                    .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.right_panel_changes_open = false;
-                                        this.right_panel_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .map(Self::drawer_actions),
                     ),
             )
             .child(

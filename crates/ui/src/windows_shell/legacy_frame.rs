@@ -4,6 +4,8 @@
 
 use std::cell::Cell;
 
+const WM_PAINT: u32 = 0x000f;
+const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_WINDOWPOSCHANGING: u32 = 0x0046;
@@ -86,6 +88,8 @@ struct FrameState {
     last_zoomed: Cell<bool>,
     was_minimized: Cell<bool>,
     reapply_pending: Cell<bool>,
+    first_paint: Cell<bool>,
+    legacy_clip: Cell<Option<(i32, i32, i32)>>,
 }
 
 type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
@@ -122,6 +126,51 @@ unsafe extern "system" {
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
+// Only used when DWM has no native corner preference. Cache physical dimensions
+// before SetWindowRgn because it synchronously sends window-position messages.
+pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+    }
+    unsafe {
+        let mut data = 0;
+        if GetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, &mut data) == 0 || data == 0 {
+            return;
+        }
+        let cache = &(*(data as *const FrameState)).legacy_clip;
+        if fullscreen || IsZoomed(hwnd) != 0 {
+            if cache.take().is_some() {
+                SetWindowRgn(hwnd, 0, 1);
+            }
+            return;
+        }
+        let mut rect = Rect::default();
+        if IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+            return;
+        }
+        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        let diameter = ((GetDpiForWindow(hwnd).max(96) * 16 + 48) / 96) as i32;
+        if w <= 0 || h <= 0 || cache.get() == Some((w, h, diameter)) {
+            return;
+        }
+        let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
+        if region != 0 {
+            cache.set(Some((w, h, diameter)));
+            if SetWindowRgn(hwnd, region, 1) == 0 {
+                cache.set(None);
+                DeleteObject(region);
+            }
+        }
+    }
+}
+
 pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
     // The subclass and its state are owned by the GPUI window's UI thread.
     unsafe {
@@ -133,6 +182,8 @@ pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
                 last_zoomed: Cell::new(IsZoomed(hwnd) != 0),
                 was_minimized: Cell::new(IsIconic(hwnd) != 0),
                 reapply_pending: Cell::new(false),
+                first_paint: Cell::new(true),
+                legacy_clip: Cell::new(None),
             }));
             data = state as usize;
             if SetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, data) == 0 {
@@ -157,7 +208,7 @@ fn sync_frame_style(hwnd: isize, fullscreen: bool, freshly_installed: bool) {
             SetWindowLongW(hwnd, GWL_STYLE, desired_style);
         }
         if freshly_installed || style_changed {
-            super::set_square_corners(hwnd);
+            super::sync_frame_corners(hwnd, fullscreen);
             let _ = SetWindowPos(
                 hwnd,
                 0,
@@ -204,6 +255,15 @@ unsafe extern "system" fn frame_proc(
             RemoveWindowSubclass(hwnd, frame_proc, id);
             drop(Box::from_raw(state));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+
+        // GPUI may configure its transparent swapchain after our startup theme pass.
+        // Reassert the material once after first paint, also on tray restore.
+        if (msg == WM_SHOWWINDOW && wparam != 0)
+            || (msg == WM_PAINT && (*state).first_paint.replace(false))
+        {
+            super::WCA_CLEARED_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+            schedule_reapply_backdrop(hwnd);
         }
 
         if msg == WM_APP_REAPPLY_BACKDROP {
@@ -319,8 +379,10 @@ unsafe extern "system" fn frame_proc(
                     let restored_from_min = st.was_minimized.replace(false);
                     let size_state_transition =
                         msg == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED);
-                    if zoomed_changed || restored_from_min || size_state_transition {
-                        super::reapply_windows_backdrop_for_hwnd(hwnd);
+                    if zoomed_changed || restored_from_min || size_state_transition || msg == WM_DPICHANGED {
+                        if zoomed_changed || restored_from_min {
+                            super::reapply_windows_backdrop_for_hwnd(hwnd);
+                        }
                         // Also schedule a coalesced post-layout reapply so DWM backdrop stays
                         // active AFTER GPUI finishes resizing its DirectComposition swapchain.
                         if !st.reapply_pending.replace(true) {

@@ -258,6 +258,18 @@ impl AgentCockpitApp {
         let remaining_thumbs = filtered_count.saturating_sub(visible_thumbs.len());
 
         let pal = floating_palette(is_dark);
+        let panel_close = || {
+            Button::new("media-close-panel")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.right_panel_media_open = false;
+                    this.right_panel_open = false;
+                    cx.notify();
+                }))
+        };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
@@ -276,11 +288,13 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                             .items_center()
                             .justify_between()
                             .gap_2()
                             .child(
                                 h_flex()
+                                    .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                                     .items_center()
                                     .gap_1p5()
                                     .child(Icon::new(LucideIconName::Image).size(px(13.5)).text_color(muted))
@@ -325,18 +339,8 @@ impl AgentCockpitApp {
                                                 cx.notify();
                                             })),
                                     )
-                                    .child(
-                                        Button::new("media-close-panel")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::Close)
-                                            .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.right_panel_media_open = false;
-                                                this.right_panel_open = false;
-                                                cx.notify();
-                                            })),
-                                    ),
+                                    .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                                    .map(Self::drawer_actions),
                             ),
                     )
                     .child(

@@ -9,7 +9,6 @@ pub(in crate::app) fn spawn_app_background_tasks(
         let rx = orchestrator.event_rx.clone();
         let _event_bridge_task = cx.spawn(async move |weak_self, cx| {
             while let Ok(first) = rx.recv_async().await {
-                cx.background_executor().timer(std::time::Duration::from_millis(80)).await;
                 let mut batch = Vec::with_capacity(128);
                 batch.push(first);
                 while batch.len() < 512 {
@@ -109,8 +108,9 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         let tid = this.active_thread.map(|id| id.to_string());
                         let scoped_ws = (!is_general_chat_dir(&ws)).then_some(ws);
                         let term_vis = this.right_panel_open && this.right_panel_terminal_open;
-                        let rbx_focus = this.right_panel_roblox_open
-                            || this.roblox_explorer.is_roblox_workspace;
+                        let rbx_focus = (this.right_panel_open && this.right_panel_roblox_open
+                            && this.roblox_explorer.mode == roblox_explorer_view::ExplorerMode::Roblox)
+                            || this.roblox_explorer.has_roblox_context();
                         let wants_quota = this.quota_dirty
                             || matches!(
                                 this.active_modal,
@@ -356,6 +356,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         };
                         if this.right_panel_open
                             && this.right_panel_roblox_open
+                            && this.roblox_explorer.mode == roblox_explorer_view::ExplorerMode::Files
                             && !this.roblox_explorer.fs_loading
                             && this.roblox_explorer.fs_root != this.explorer_active_workspace()
                         {

@@ -30,6 +30,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _terminal_input_sub: gpui::Subscription,
     pub(in crate::app) terminal_scroll: ScrollHandle,
     pub(in crate::app) terminal_poll_task: Option<Task<()>>,
+    pub(in crate::app) process_log: Option<(String, String)>,
+    pub(in crate::app) process_log_task: Option<Task<()>>,
     pub(in crate::app) terminal_notice: Option<String>,
     pub(in crate::app) terminal_history: Vec<String>,
     pub(in crate::app) terminal_history_idx: Option<usize>,
@@ -42,6 +44,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) right_panel_menu_open: bool,
     pub(in crate::app) native_browser: native_browser::NativeBrowserHost,
     pub(in crate::app) native_browser_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
+    pub(in crate::app) browser_reader: Option<ThreadId>,
     pub(in crate::app) native_browser_poll_task: Option<Task<()>>,
     pub(in crate::app) native_browser_initial_url: String,
     #[cfg(target_os = "linux")]

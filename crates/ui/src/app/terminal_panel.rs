@@ -68,35 +68,86 @@ impl AgentCockpitApp {
         if self.terminal_poll_task.is_some() {
             return;
         }
-        let task = cx.spawn(async move |weak_self, cx| {
-            let mut last_rev = 0u64;
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(32))
-                    .await;
-                let keep_going = weak_self
-                    .update(cx, |this, cx| {
-                        if !this.right_panel_open || !this.right_panel_terminal_open {
-                            this.terminal_poll_task = None;
-                            return false;
-                        }
-                        if let Some(ref term) = this.embedded_terminal {
-                            let rev = term.revision();
-                            if rev != last_rev {
-                                last_rev = rev;
-                                this.terminal_scroll.scroll_to_bottom();
-                                cx.notify();
-                            }
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
+        let Some(term) = self.embedded_terminal.as_ref() else { return };
+        let changes = term.changes();
+        self.terminal_poll_task = Some(cx.spawn(async move |weak, cx| {
+            while changes.recv_async().await.is_ok() {
+                let keep = weak.update(cx, |this, cx| {
+                    if !this.right_panel_open || !this.right_panel_terminal_open {
+                        this.terminal_poll_task = None;
+                        return false;
+                    }
+                    this.terminal_scroll.scroll_to_bottom();
+                    cx.notify();
+                    true
+                }).unwrap_or(false);
+                if !keep { break; }
             }
-        });
-        self.terminal_poll_task = Some(task);
+        }));
+    }
+
+    pub(in crate::app) fn show_process_output(
+        &mut self,
+        process: orchestrator_runtime::resource_guard::ActiveTerminalProcess,
+        cx: &mut Context<Self>,
+    ) {
+        use orchestrator_runtime::resource_guard::{TerminalProcessSource, terminal_status};
+        if !self.right_panel_open || !self.right_panel_terminal_open {
+            // Selecting a job must not terminate another interactive shell.
+            self.focus_terminal_panel(Some(self.terminal_dir()), cx);
+        }
+        self.process_log_task = None;
+        let key = process.key.clone();
+        let cmd = process.command.clone();
+        self.process_log = Some((key.clone(), format!("$ {cmd}")));
+        self.process_log_task = Some(cx.spawn(async move |weak, cx| {
+            loop {
+                let sample = process.clone();
+                let job = cx.background_spawn(async move {
+                    if let TerminalProcessSource::QueuedJob { job_id, .. } = sample.source
+                        && let Some(dir) = sample.cwd
+                    {
+                        let data = terminal_status(&dir, Some(&job_id), 60);
+                        let item = &data["jobs"][0];
+                        let state = item["state"].as_str().unwrap_or("Unavailable");
+                        let tail = item["tail"].as_str().unwrap_or("");
+                        Some((format!("{state}\n{tail}"), matches!(state, "Ejecutando" | "En espera")))
+                    } else {
+                        None
+                    }
+                }).await;
+                let keep = weak.update(cx, |this, cx| {
+                    if !this.right_panel_open || !this.right_panel_terminal_open
+                        || this.process_log.as_ref().is_none_or(|(k, _)| k != &key)
+                    {
+                        return false;
+                    }
+                    let (body, running) = job.unwrap_or_else(|| {
+                        let active = this.active_processes.iter().any(|p| p.key == key && p.started_at == process.started_at);
+                        let logs = process.thread_id.as_ref()
+                            .and_then(|tid| this.threads.iter().find(|t| t.id.to_string() == *tid))
+                            .and_then(|t| t.turns.last())
+                            .map(|turn| turn.process_logs[turn.process_logs.len().saturating_sub(12)..].join("\n"))
+                            .unwrap_or_default();
+                        let where_from = crate::i18n::t(
+                            "External process. Only agent activity is available.",
+                            "Proceso externo. Solo está disponible la actividad del agente.",
+                        );
+                        let status = if active { "LIVE" } else { "OFF" };
+                        (format!("PID {} · {status}\n{where_from}\n{logs}", process.pid.unwrap_or_default()), active)
+                    });
+                    let output = format!("$ {cmd}\n{body}");
+                    if let Some((_, prev)) = &mut this.process_log && *prev != output {
+                        *prev = output;
+                        cx.notify();
+                    }
+                    running
+                }).unwrap_or(false);
+                if !keep { break; }
+                cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+            }
+        }));
+        cx.notify();
     }
 
     fn terminal_project_dir(&self) -> PathBuf {
@@ -117,6 +168,7 @@ impl AgentCockpitApp {
             .as_ref()
             .is_none_or(|t| !t.snapshot(5).running || t.working_dir() != target_dir.as_path());
         if needs_spawn {
+            self.terminal_poll_task = None;
             match orchestrator_runtime::embedded_terminal::EmbeddedTerminal::spawn(&target_dir) {
                 Ok(term) => {
                     self.embedded_terminal = Some(std::sync::Arc::new(term));
@@ -291,6 +343,22 @@ impl AgentCockpitApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "worktree".into());
 
+        let panel_close = || {
+            Button::new("term-close")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t("Close and release PTY", "Cerrar y liberar PTY"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.embedded_terminal = None;
+                    this.terminal_poll_task = None;
+                    this.process_log_task = None;
+                    this.process_log = None;
+                    this.right_panel_terminal_open = false;
+                    this.right_panel_open = false;
+                    cx.notify();
+                }))
+        };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
@@ -304,6 +372,7 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .border_b_1()
                     .border_color(pal.hairline)
                     .items_center()
@@ -311,6 +380,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .child(
                         h_flex()
+                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
@@ -419,20 +489,8 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                Button::new("term-close")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Close)
-                                    .tooltip(crate::i18n::t("Close and release PTY", "Cerrar y liberar PTY"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.embedded_terminal = None;
-                                        this.terminal_poll_task = None;
-                                        this.right_panel_terminal_open = false;
-                                        this.right_panel_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .map(Self::drawer_actions),
                     ),
             )
             .when(!self.active_processes.is_empty(), |col| {
@@ -495,6 +553,7 @@ impl AgentCockpitApp {
                                 .overflow_y_scroll()
                                 .gap_1()
                                 .children(procs.into_iter().enumerate().map(|(ix, p)| {
+                                    let selected = p.clone();
                                     let key = p.key.clone();
                                     let src = p.source.clone();
                                     let is_queued = matches!(
@@ -577,6 +636,16 @@ impl AgentCockpitApp {
                                                 }),
                                         )
                                         .child(
+                                            Button::new(("term-view-proc", ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .label(crate::i18n::t("Output", "Salida"))
+                                                .when(self.process_log.as_ref().is_some_and(|(k, _)| *k == p.key), |b| b.primary())
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.show_process_output(selected.clone(), cx);
+                                                })),
+                                        )
+                                        .child(
                                             Button::new(("term-stop-proc", ix))
                                                 .xsmall()
                                                 .ghost()
@@ -597,6 +666,23 @@ impl AgentCockpitApp {
                                 })),
                         ),
                 )
+            })
+            .when_some(self.process_log.as_ref(), |col, (key, output)| {
+                col.child(v_flex().w_full().min_h_0().px_3().py_1().gap_1()
+                    .border_b_1().border_color(pal.hairline)
+                    .child(h_flex().gap_2().items_center()
+                        .child(Button::new("process-log-close").xsmall().ghost()
+                            .icon(LucideIconName::Close)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.process_log = None;
+                                this.process_log_task = None;
+                                cx.notify();
+                            })))
+                        .child(div().text_xs().truncate().child(format!("{} · {key}",
+                            crate::i18n::t("Process output", "Salida del proceso")))))
+                    .child(div().id("process-log-scroll").max_h(px(210.)).overflow_y_scroll()
+                        .font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(fg)
+                        .child(output.clone())))
             })
             .when(!snap.detected_urls.is_empty(), |col| {
                 col.child(

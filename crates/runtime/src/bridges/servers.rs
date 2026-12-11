@@ -43,7 +43,9 @@ pub fn build_all_servers(
     allow_pc_control: bool,
 ) -> Vec<ServerSpec> {
     let mut out = Vec::new();
-    let chrome_mode = if cfg!(test) {
+    let needs_chrome = ["chrome-devtools", "playwright"].iter()
+        .any(|id| state.get(*id).is_some_and(|s| s.enabled));
+    let chrome_mode = if cfg!(test) || !needs_chrome {
         ChromeAttachMode::IsolatedProfile
     } else {
         detect_chrome_attach_mode()

@@ -263,3 +263,20 @@ fn wait_permit_retries_until_heavy_lock_is_released() {
     releaser.join().unwrap();
     assert!(acquired.is_ok());
 }
+
+#[test]
+fn heavy_work_reserves_memory_and_cpu() {
+    let mut r = Resources {
+        sampled_at: chrono::Utc::now().timestamp(), cpu_pct: 75.,
+        ram_free_gb: 8., disk_free_gb: Some(10.), ..Default::default()
+    };
+    assert_eq!(r.build_slots(8), 2);
+    assert_eq!(r.build_slots(1), 1);
+    assert!(!r.heavy_blocked(&Thresholds::default()));
+    r.ram_free_gb = 0.5;
+    assert!(r.heavy_blocked(&Thresholds::default()));
+    r.ram_free_gb = 2.;
+    assert_eq!(r.build_slots(16), 1);
+    r.sampled_at -= 26;
+    assert!(r.heavy_blocked(&Thresholds::default()));
+}

@@ -44,6 +44,9 @@ pub(super) fn codex_bridge_args(
     };
     let mut policy = Vec::new();
     if let Some(env) = cockpit_stdio {
+        if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
+            env.push(("COCKPIT_THREAD_ID".into(), thread.to_string()));
+        }
         env.push(("COCKPIT_PERMISSION_PROFILE".into(), perm_env.into()));
         env.push(("COCKPIT_INTERACTIVE_APPROVAL".into(), approval_env.into()));
         if nested {

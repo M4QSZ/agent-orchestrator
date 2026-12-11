@@ -12,14 +12,15 @@ impl AgentCockpitApp {
             .unwrap_or_else(|| self.working_dir.clone())
     }
 
-    /// Alterna la apertura del panel derecho de Explorador (Archivos + Roblox Studio).
-    pub(in crate::app) fn toggle_roblox_explorer_panel(&mut self, cx: &mut Context<Self>) {
-        if self.right_panel_open && self.right_panel_roblox_open {
+    /// Independent menu entries share the drawer but never switch each other off.
+    pub(in crate::app) fn toggle_explorer_panel(&mut self, mode: ExplorerMode, cx: &mut Context<Self>) {
+        if self.right_panel_open && self.right_panel_roblox_open && self.roblox_explorer.mode == mode {
             self.right_panel_roblox_open = false;
             self.right_panel_open = false;
             cx.notify();
             return;
         }
+        self.native_browser.hide_all();
         self.subagent_view = None;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
@@ -28,28 +29,6 @@ impl AgentCockpitApp {
         self.right_panel_roblox_open = true;
         self.right_panel_open = true;
 
-        let active_ws = self.explorer_active_workspace();
-        let needs_fs = self.roblox_explorer.fs_root != active_ws
-            || !self.roblox_explorer.fs_children.contains_key(&active_ws)
-            || self.roblox_explorer.fs_all_entries.is_empty();
-        if needs_fs {
-            self.explorer_refresh_fs(cx);
-        }
-        if self.roblox_explorer.mode == ExplorerMode::Roblox
-            && self.roblox_explorer.root_nodes.is_empty()
-            && !self.roblox_explorer.loading_paths.contains("")
-        {
-            self.roblox_explorer_refresh_all(cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// Cambia el modo del panel Explorer entre `Archivos` y `Roblox`.
-    pub(super) fn explorer_set_mode(&mut self, mode: ExplorerMode, cx: &mut Context<Self>) {
-        if self.roblox_explorer.mode == mode {
-            return;
-        }
         self.roblox_explorer.mode = mode;
         match mode {
             ExplorerMode::Files => {

@@ -38,7 +38,9 @@ impl AgentCockpitApp {
             || is_split;
         let changes_active = self.right_panel_open && self.right_panel_changes_open;
         let media_active = self.right_panel_open && self.right_panel_media_open;
-        let roblox_active = self.right_panel_open && self.right_panel_roblox_open;
+        let explorer_open = self.right_panel_open && self.right_panel_roblox_open;
+        let files_active = explorer_open && self.roblox_explorer.mode == roblox_explorer_view::ExplorerMode::Files;
+        let roblox_active = explorer_open && !files_active;
         let terminal_active = self.right_panel_open && self.right_panel_terminal_open;
         let preview_active = self.right_panel_open && self.right_panel_preview_open;
         let show_roblox_explorer = self.roblox_explorer.should_show_header_pill();
@@ -520,6 +522,7 @@ impl AgentCockpitApp {
                                         media_active,
                                         media_count,
                                         show_roblox_explorer,
+                                        files_active,
                                         roblox_active,
                                         roblox_studio_live,
                                         terminal_active,

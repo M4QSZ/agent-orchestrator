@@ -18,6 +18,7 @@ pub use host_limits::{
     CRITICAL_RAM_FREE_GB, EXCLUSIVE_BRIDGES, HostLimits, compute_host_limits, current_ram_gb,
     host_limits_cached,
 };
+pub(crate) use metrics::limits as configured_limits;
 pub use metrics::{
     Resources, Thresholds, for_path, is_low_disk_pressure, persisted_snapshot, snapshot, start,
 };

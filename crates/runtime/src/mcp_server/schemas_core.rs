@@ -378,6 +378,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
 
     if !is_remote_run_session() {
         tools.extend([
+            json!({"name":"cockpit_resources","description":"Host CPU, available RAM, project disk, build slots and queue admission. Recheck before heavy work.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{}}}),
             json!({"name":"cockpit_terminal_status","description":"Read bounded output from the current project's queued terminal jobs, including running jobs. Use one job ID plus a few lines instead of re-running commands.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"id":{"type":"string"},"lines":{"type":"integer","maximum":80}}}}),
             json!({"name":"cockpit_decide","description":"Classify a focused coding task with local rules or an explicitly configured provider. Send only the task, never a log or transcript.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"task":{"type":"string"},"provider":{"enum":["local","jev","openai","google"]}},"required":["task"]}}),
             json!({"name":"cockpit_timer","description":"Set, list, or cancel a countdown timer for this chat thread. User sees it above the composer and can stop it anytime.","inputSchema":{"type":"object","properties":{"action":{"enum":["set","list","cancel"]},"delay_secs":{"type":"integer","minimum":5,"maximum":86400},"label":{"type":"string"},"prompt":{"type":"string"},"id":{"type":"string"}},"required":["action"]}}),
@@ -448,6 +449,16 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
         }
     }
     if allow_pc_control {
+        tools.push(json!({
+            "name":"cockpit_browser",
+            "description":"Read visible labels and controls from the open built-in browser tab. No screenshots. Filter with query. Pass since with the same query to skip unchanged results.",
+            "annotations":{"readOnlyHint":true},
+            "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "query":{"type":"string","maxLength":120},
+                "limit":{"type":"integer","minimum":1,"maximum":60},
+                "since":{"type":"string","description":"Previous revision"}
+            }}
+        }));
         tools.push(json!({"name":"pc_run_command_queued", "description":"Manage the machine's FIFO for heavy local development commands. Use instead of launching builds or scripts directly. Returns a job ID immediately.",
             "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","status","cancel"]},"command":{"type":"string"},"working_dir":{"type":"string"},"id":{"type":"string"},"timeout_secs":{"type":"integer"}},"required":["action"]}}));
         tools.push(json!({"name":"cockpit_git_bisect", "description":"Run automated `git bisect` inside a temporary detached worktree (zero LLM tokens, leaves main repo clean) to find the exact commit causing a regression.",

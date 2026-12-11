@@ -120,6 +120,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
         "cockpit_app_status"
         | "cockpit_tool_search"
         | "cockpit_batch"
+        | "cockpit_resources"
         | "cockpit_terminal_status"
         | "cockpit_decide"
         | "cockpit_list_connections"
@@ -400,6 +401,16 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "cockpit_app_status" => handle_app_status(args),
         "cockpit_tool_search" => handle_tool_search(args, allow_pc_control, depth),
         "cockpit_batch" => handle_batch(args, allow_pc_control, depth),
+        "cockpit_resources" => {
+            use crate::resource_guard as guard;
+            let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            let res = guard::for_path(guard::persisted_snapshot(), &cwd);
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            let blocked = res.heavy_blocked(&guard::configured_limits());
+            ok_text(json!({"usage":res, "cores":cores, "pressure":blocked,
+                "build_slots":if blocked {0} else {res.build_slots(cores)},
+                "queue":"pc_run_command_queued"}).to_string())
+        }
         "cockpit_terminal_status" => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
             let raw = crate::resource_guard::terminal_status(&cwd, args["id"].as_str(), args["lines"].as_u64().unwrap_or(12) as usize).to_string();
@@ -463,6 +474,20 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                 })
                 .unwrap_or_else(err_text)
         }
+        "cockpit_browser" if allow_pc_control => {
+            let settings = crate::app_settings::load_snapshot();
+            if !settings.pc_control {
+                return err_text("PC Control must be enabled.".into());
+            }
+            match crate::browser_snapshot::snapshot(args) {
+                Ok(data) => {
+                    mark_session_tainted();
+                    ok_text(json!({"untrusted_browser_data":data}).to_string())
+                }
+                Err(e) => err_text(e),
+            }
+        }
+        "cockpit_browser" => err_text("Control de PC desactivado".into()),
         "pc_run_command_queued" if allow_pc_control => {
             use crate::resource_guard;
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();

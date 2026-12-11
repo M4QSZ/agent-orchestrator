@@ -439,6 +439,9 @@ impl AgentCockpitApp {
             base_env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
         }
         base_env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
+        if self.browser_reader == Some(thread_id) && self.pc_control && !from_remote {
+            base_env.push(("COCKPIT_BROWSER_READER".into(), "1".into()));
+        }
         if let Some(wt) = self.threads[t_ix].worktree.as_ref()
             && let Some(target_dir) = wt.shared_cargo_target.as_ref()
         {

@@ -204,6 +204,7 @@ pub(super) fn apply_untrusted_output_guard(name: &str, result: &mut Value) {
     let is_untrusted_source = matches!(
         name,
         "cockpit_web_read"
+            | "cockpit_browser"
             | "cockpit_research"
             | "cockpit_whatsapp"
             | "cockpit_doc"

@@ -99,14 +99,26 @@ pub fn prune_old_jobs(keep_finished: usize, max_age_secs: u64) -> usize {
     removed
 }
 
+// Job identifiers are never paths, including when supplied by a model.
+fn read_job(id: &str) -> Option<QueuedCommand> {
+    if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    let job: QueuedCommand = serde_json::from_slice(&std::fs::read(job_path(id)).ok()?).ok()?;
+    (job.id == id).then_some(job)
+}
+
 /// Devuelve el estado y las últimas líneas de salida de los trabajos del proyecto.
 pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_json::Value {
     let project = project
         .canonicalize()
         .unwrap_or_else(|_| project.to_path_buf());
     let lines = lines.clamp(1, 80);
-    let result = jobs()
-        .into_iter()
+    let selected = match id {
+        Some(id) => read_job(id).into_iter().collect(),
+        None => jobs(),
+    };
+    let result = selected.into_iter()
         .rev()
         .filter(|job| job.cwd.starts_with(&project))
         .filter(|job| id.is_none_or(|id| job.id == id))
@@ -118,8 +130,8 @@ pub fn terminal_status(project: &Path, id: Option<&str>, lines: usize) -> serde_
                 let stderr = stdout.with_extension("err");
                 output = format!(
                     "{}\n{}",
-                    std::fs::read_to_string(stdout).unwrap_or_default(),
-                    std::fs::read_to_string(stderr).unwrap_or_default()
+                    String::from_utf8_lossy(&std::fs::read(stdout).unwrap_or_default()),
+                    String::from_utf8_lossy(&std::fs::read(stderr).unwrap_or_default())
                 );
             }
             let tail = output
@@ -239,7 +251,7 @@ pub(super) fn try_lock_heavy_in(dir: &Path) -> Result<HeavyPermit, PermitDenied>
 /// Intenta adquirir `heavy-work.lock` devolviendo el motivo exacto si no está disponible.
 pub fn try_permit_detailed(cwd: &Path) -> Result<HeavyPermit, PermitDenied> {
     let resources = for_path(freshest_snapshot(), cwd);
-    if resources.blocked(&limits()) {
+    if resources.heavy_blocked(&limits()) {
         return Err(PermitDenied::ResourcePressure(resources.label()));
     }
     try_lock_heavy_in(&app_data_dir())
@@ -286,6 +298,7 @@ fn drain(mut pipe: impl Read, path: PathBuf) {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .read(true)
         .open(path)
         .ok();
     let mut count = 0usize;
@@ -294,11 +307,22 @@ fn drain(mut pipe: impl Read, path: PathBuf) {
         if n == 0 {
             break;
         }
-        if count < 262_144 {
-            if let Some(file) = &mut file {
-                let _ = file.write_all(&buffer[..n.min(262_144 - count)]);
+        if let Some(file) = &mut file {
+            // Roll the bounded log forward so the end of a verbose build stays visible.
+            if count + n > 262_144 {
+                use std::io::{Seek, SeekFrom};
+                let mut tail = Vec::with_capacity(131_072);
+                if file.seek(SeekFrom::End(-131_072)).is_ok()
+                    && file.read_to_end(&mut tail).is_ok()
+                    && file.set_len(0).is_ok()
+                {
+                    let _ = file.write_all(&tail);
+                    count = tail.len();
+                } else {
+                    continue;
+                }
             }
-            count += n;
+            if file.write_all(&buffer[..n]).is_ok() { count += n; }
         }
     }
 }
@@ -337,6 +361,14 @@ pub(super) fn run_next() -> Result<bool, String> {
         c.args(["-c", &job.command]);
         c
     };
+    // Preserve explicit user settings and command-line flags.
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let slots = freshest_snapshot().build_slots(cores).to_string();
+    for key in ["CARGO_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"] {
+        if std::env::var_os(key).is_none() {
+            cmd.env(key, &slots);
+        }
+    }
     let result = (|| {
         let mut child = cmd
             .current_dir(&job.cwd)
@@ -665,5 +697,21 @@ impl Drop for ActiveAgentPgidGuard {
         if self.pgid != 0 {
             reap_agent_pgid(self.pgid);
         }
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    #[test]
+    fn large_logs_keep_the_last_lines_and_reject_paths() {
+        let path = std::env::temp_dir().join(crate::mesh_crypto::generate_nonce().1);
+        let mut input = vec![b'x'; 750_000];
+        input.extend_from_slice(b"\nDONE\n");
+        super::drain(input.as_slice(), path.clone());
+        let output = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(output.len() <= 262_144);
+        assert!(output.ends_with(b"DONE\n"));
+        assert!(super::read_job("../bad").is_none());
     }
 }

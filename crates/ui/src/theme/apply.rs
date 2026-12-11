@@ -238,15 +238,15 @@ impl ActivePalette {
                 // so sidebar labels stay crisp over bright wallpapers and across theme switches.
                 let smooth_t = t * t * (3.0 - 2.0 * t);
                 if self.is_dark {
-                    let top_a = (0.40 + 0.28 * smooth_t).clamp(0.40, 0.68);
-                    let bot_a = (0.32 + 0.28 * smooth_t).clamp(0.32, 0.60);
+                    let top_a = (0.32 + 0.34 * smooth_t).clamp(0.32, 0.66);
+                    let bot_a = (0.26 + 0.32 * smooth_t).clamp(0.26, 0.58);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.48 + 0.28 * smooth_t).clamp(0.48, 0.76);
-                    let bot_a = (0.40 + 0.28 * smooth_t).clamp(0.40, 0.68);
+                    let top_a = (0.43 + 0.31 * smooth_t).clamp(0.43, 0.74);
+                    let bot_a = (0.32 + 0.34 * smooth_t).clamp(0.32, 0.66);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.64) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.34) },
@@ -294,15 +294,15 @@ impl ActivePalette {
             let (top, bot) = if cfg!(target_os = "windows") {
                 let smooth_t = t * t * (3.0 - 2.0 * t);
                 if self.is_dark {
-                    let top_a = (0.44 + 0.28 * smooth_t).clamp(0.44, 0.72);
-                    let bot_a = (0.36 + 0.28 * smooth_t).clamp(0.36, 0.64);
+                    let top_a = (0.35 + 0.35 * smooth_t).clamp(0.35, 0.70);
+                    let bot_a = (0.29 + 0.33 * smooth_t).clamp(0.29, 0.62);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
                     )
                 } else {
-                    let top_a = (0.52 + 0.26 * smooth_t).clamp(0.52, 0.78);
-                    let bot_a = (0.44 + 0.26 * smooth_t).clamp(0.44, 0.70);
+                    let top_a = (0.46 + 0.30 * smooth_t).clamp(0.46, 0.76);
+                    let bot_a = (0.37 + 0.31 * smooth_t).clamp(0.37, 0.68);
                     (
                         Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
                         Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },

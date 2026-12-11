@@ -69,13 +69,23 @@ pub(in crate::app) fn compute_responsive_layout(
 }
 
 impl AgentCockpitApp {
+    /// Keep the close button pinned and allow the tool strip to scroll on narrow drawers.
+    pub(in crate::app) fn drawer_actions(actions: gpui::Div) -> gpui::AnyElement {
+        if cfg!(target_os = "windows") {
+            div().id("drawer-actions").min_w_0().overflow_x_scroll()
+                .child(actions.flex_shrink_0()).into_any_element()
+        } else {
+            actions.into_any_element()
+        }
+    }
+
     /// Right padding reserved inside top-right panel headers for native Windows/Linux-CSD
     /// `— □ ×` window controls when the floating right panel is aligned full-height (`top: 8px`).
     pub(in crate::app) fn right_panel_win_ctrl_pad(&self) -> f32 {
         let is_fullscreen = self.applied_glass_fullscreen.unwrap_or(false);
         let has_right_ctrls =
             !cfg!(target_os = "macos") && !prefers_left_window_controls() && !is_fullscreen;
-        if has_right_ctrls { 96.0 } else { 0.0 }
+        if has_right_ctrls { 108.0 } else { 0.0 }
     }
 }
 
@@ -105,6 +115,19 @@ impl Render for AgentCockpitApp {
             self.scroll_chat_to_bottom();
         } else {
             self.sync_chat_list_state();
+        }
+        if !self.right_panel_open || !self.right_panel_terminal_open {
+            self.terminal_poll_task = None;
+            self.process_log_task = None;
+            self.process_log = None;
+        }
+        if !self.right_panel_open || !self.right_panel_preview_open || !self.pc_control
+            || self.active_thread != self.browser_reader
+        {
+            self.browser_reader = None;
+        }
+        if self.cdp_session.is_some() && (!self.right_panel_open || !self.right_panel_preview_open) {
+            self.stop_cdp_session();
         }
         self.sync_native_browser(window, cx);
         let right_panel_mode: u8 = if self.subagent_view.is_some() {

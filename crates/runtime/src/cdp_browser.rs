@@ -61,6 +61,7 @@ impl Default for CdpFrameSnapshot {
 /// Comandos interactivos enviados desde el panel GPUI hacia Chrome vía CDP.
 #[derive(Debug, Clone)]
 pub enum CdpCommand {
+    Inspect(crate::browser_snapshot::Request),
     Navigate(String),
     Back,
     Forward,
@@ -251,6 +252,7 @@ pub fn map_canvas_to_viewport(nx: f64, ny: f64, device_w: f64, device_h: f64) ->
 /// Sesión interactiva de screencast CDP corriendo en hilo dedicado (0 bloqueo en GPUI).
 pub struct CdpScreencastSession {
     cmd_tx: flume::Sender<CdpCommand>,
+    frames: flume::Receiver<()>,
     state: Arc<Mutex<CdpFrameSnapshot>>,
     alive: Arc<AtomicBool>,
     page: CdpPageInfo,
@@ -261,6 +263,7 @@ impl CdpScreencastSession {
         if !is_local_cdp_ws_url(&page.ws_url) {
             return Err("Solo se permiten conexiones WebSocket CDP locales (127.0.0.1 / localhost / [::1]).".into());
         }
+        let (notify, frames) = flume::bounded(1);
         let (cmd_tx, cmd_rx) = flume::unbounded::<CdpCommand>();
         let state = Arc::new(Mutex::new(CdpFrameSnapshot {
             current_url: page.url.clone(),
@@ -289,16 +292,21 @@ impl CdpScreencastSession {
                     alive_bg.store(false, Ordering::Relaxed);
                     return;
                 };
-                rt.block_on(run_cdp_loop(ws_url, port, cmd_rx, st_bg, alive_bg));
+                rt.block_on(run_cdp_loop(ws_url, port, cmd_rx, st_bg, alive_bg, notify));
             })
             .map_err(|e| format!("No se pudo lanzar hilo CDP: {e}"))?;
 
         Ok(Self {
             cmd_tx,
+            frames,
             state,
             alive,
             page,
         })
+    }
+
+    pub fn frames(&self) -> flume::Receiver<()> {
+        self.frames.clone()
     }
 
     pub fn page(&self) -> &CdpPageInfo {
@@ -310,6 +318,21 @@ impl CdpScreencastSession {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Mouse input and layout only need geometry, URLs and status.
+    pub fn metadata(&self) -> CdpFrameSnapshot {
+        self.state.lock().map(|g| CdpFrameSnapshot {
+            frame_seq: g.frame_seq,
+            device_width: g.device_width,
+            device_height: g.device_height,
+            current_url: g.current_url.clone(),
+            page_title: g.page_title.clone(),
+            connected: g.connected,
+            status: g.status.clone(),
+            error: g.error.clone(),
+            jpeg_bytes: Vec::new(),
+        }).unwrap_or_default()
     }
 
     pub fn frame_seq(&self) -> u64 {
@@ -367,6 +390,7 @@ async fn run_cdp_loop(
     cmd_rx: flume::Receiver<CdpCommand>,
     state: Arc<Mutex<CdpFrameSnapshot>>,
     alive: Arc<AtomicBool>,
+    notify: flume::Sender<()>,
 ) {
     let conn = tokio::time::timeout(
         Duration::from_secs(5),
@@ -433,6 +457,7 @@ async fn run_cdp_loop(
         g.error = None;
     }
 
+    let mut inspection = None;
     while alive.load(Ordering::Relaxed) {
         tokio::select! {
             cmd_res = cmd_rx.recv_async() => {
@@ -440,6 +465,14 @@ async fn run_cdp_loop(
                     Ok(CdpCommand::Stop) | Err(_) => {
                         let _ = send_cdp_method(&mut ws_tx, &mut next_id, "Page.stopScreencast", json!({})).await;
                         break;
+                    }
+                    Ok(CdpCommand::Inspect(request)) => {
+                        if send_cdp_method(&mut ws_tx, &mut next_id, "Runtime.evaluate", json!({
+                            "expression": crate::browser_snapshot::READ_VISIBLE,
+                            "returnByValue": true
+                        })).await.is_ok() {
+                            inspection = Some((next_id, request));
+                        }
                     }
                     Ok(CdpCommand::Navigate(raw)) => {
                         match normalize_navigation_url(&raw) {
@@ -515,6 +548,12 @@ async fn run_cdp_loop(
                         let Ok(val) = serde_json::from_str::<Value>(txt.as_str()) else {
                             continue;
                         };
+                        if inspection.as_ref().is_some_and(|(id, _)| val["id"].as_u64() == Some(*id))
+                            && let Some((_, request)) = inspection.take()
+                        {
+                            request.reply(&val["result"]["result"]["value"].to_string());
+                            continue;
+                        }
                         let method = val.get("method").and_then(Value::as_str).unwrap_or("");
                         if method == "Page.screencastFrame" {
                             let params = val.get("params").unwrap_or(&Value::Null);
@@ -544,6 +583,7 @@ async fn run_cdp_loop(
                                     g.jpeg_bytes = bytes;
                                     if let Some(w) = dw { g.device_width = w; }
                                     if let Some(h) = dh { g.device_height = h; }
+                                    let _ = notify.try_send(());
                                 }
                             }
                         } else if method == "Page.frameNavigated"

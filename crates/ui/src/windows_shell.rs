@@ -196,7 +196,7 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
-fn set_square_corners(hwnd: isize) {
+fn sync_frame_corners(hwnd: isize, fullscreen: bool) {
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -208,13 +208,20 @@ fn set_square_corners(hwnd: isize) {
     }
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
+    // Only DWM clips the swapchain AND its backdrop. Never add a second GPUI mask.
+    let preference = if fullscreen { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
     unsafe {
-        let _ = DwmSetWindowAttribute(
+        let hr = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&DWMWCP_DONOTROUND as *const u32).cast(),
+            (&preference as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
+        // Unsupported attribute on Windows 10. Never set a GDI region on Windows 11.
+        if hr == 0x80070057u32 as i32 {
+            legacy_frame::clip_legacy_window(hwnd, fullscreen);
+        }
     }
 }
 
@@ -359,7 +366,7 @@ fn apply_windows_backdrop_inner(
     let is_fullscreen = LAST_WIN_FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed);
     legacy_frame::install_and_sync(hwnd, is_fullscreen);
     if force_reapply {
-        set_square_corners(hwnd);
+        sync_frame_corners(hwnd, is_fullscreen);
     }
 
     let prev_polarity = LAST_WIN_DWM_POLARITY.lock().ok().and_then(|g| *g);
@@ -367,7 +374,8 @@ fn apply_windows_backdrop_inner(
     let dark_flipped = prev_polarity.is_some_and(|(prev_glass, prev_dark)| prev_glass && glass && prev_dark != is_dark);
 
     unsafe {
-        if WCA_CLEARED_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed) != hwnd {
+        if WCA_CLEARED_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed) != hwnd
+        {
             apply_wca(ACCENT_DISABLED, 0, 0);
         }
         let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
@@ -405,7 +413,7 @@ fn apply_windows_backdrop_inner(
             if let Ok(mut guard) = LAST_WIN_DWM_POLARITY.lock() {
                 *guard = applied.then_some((glass, is_dark));
             }
-            if applied && dark_flipped {
+            if applied && (dark_flipped || prev_polarity.is_none()) && !force_reapply {
                 legacy_frame::schedule_reapply_backdrop(hwnd);
             }
             applied
@@ -418,7 +426,7 @@ fn apply_windows_backdrop_inner(
                 // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with a
                 // legible theme-tinted frost floor (never 100% clear) modulated smoothly by slider.
                 let t = crate::theme::glass_opacity_t(glass_opacity_pct);
-                let wca_alpha = ((84.0 + 72.0 * t).round() as u32).clamp(0x54, 0x9c);
+                let wca_alpha = ((64.0 + 80.0 * t).round() as u32).clamp(0x40, 0x90);
                 let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
                 apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
             } else {

@@ -10,6 +10,7 @@ pub(in crate::app) struct HeaderPanelMenuCtx {
     pub(in crate::app) media_active: bool,
     pub(in crate::app) media_count: usize,
     pub(in crate::app) show_roblox_explorer: bool,
+    pub(in crate::app) files_active: bool,
     pub(in crate::app) roblox_active: bool,
     pub(in crate::app) roblox_studio_live: bool,
     pub(in crate::app) terminal_active: bool,
@@ -39,6 +40,7 @@ pub(in crate::app) fn attach_header_panel_menu(
         media_active,
         media_count,
         show_roblox_explorer,
+        files_active,
         roblox_active,
         roblox_studio_live,
         terminal_active,
@@ -70,6 +72,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     let v7 = view.clone();
                                     let v8 = view.clone();
                                     let v9 = view.clone();
+                                    let studio_view = view.clone();
                                     let v10 = view.clone();
                                     let v12 = view.clone();
                                     let v13 = view.clone();
@@ -189,14 +192,26 @@ pub(in crate::app) fn attach_header_panel_menu(
                                         ))
                                         .when(show_roblox_explorer, |col| {
                                             col.child(panel_row(
-                                                "rp-menu-roblox-explorer",
+                                                "rp-menu-files",
                                                 LucideIconName::FolderOpen,
                                                 crate::i18n::t("File explorer", "Explorador de archivos").into(),
-                                                roblox_studio_live.then(|| "Roblox live".into()),
-                                                roblox_active,
+                                                None,
+                                                files_active,
                                                 std::rc::Rc::new(move |_, cx| {
                                                     v9.update(cx, |this, cx| {
-                                                        this.toggle_roblox_explorer_panel(cx);
+                                                        this.toggle_explorer_panel(roblox_explorer_view::ExplorerMode::Files, cx);
+                                                    });
+                                                }),
+                                            ))
+                                            .child(panel_row(
+                                                "rp-menu-roblox-explorer",
+                                                LucideIconName::Square,
+                                                "Roblox Studio".into(),
+                                                roblox_studio_live.then(|| "LIVE".into()),
+                                                roblox_active,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    studio_view.update(cx, |this, cx| {
+                                                        this.toggle_explorer_panel(roblox_explorer_view::ExplorerMode::Roblox, cx);
                                                     });
                                                 }),
                                             ))

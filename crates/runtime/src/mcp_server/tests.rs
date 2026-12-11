@@ -19,6 +19,8 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
         .collect();
     assert!(names_on.contains(&"cockpit_add_connection"));
     assert!(names_on.contains(&"pc_screenshot"));
+    assert!(names_on.contains(&"cockpit_browser"));
+    assert!(names_on.contains(&"cockpit_resources"));
 
     let without_pc = handle_request(json!(3), "tools/list", &json!({}), false);
     let names_off: Vec<&str> = without_pc["result"]["tools"]
@@ -30,6 +32,8 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     assert!(names_off.contains(&"cockpit_add_connection"));
     assert!(names_off.contains(&"fs_patch"));
     assert!(!names_off.contains(&"pc_screenshot"));
+    assert!(!names_off.contains(&"cockpit_browser"));
+    assert_eq!(call_tool("cockpit_browser", &json!({}), false)["isError"], true);
 
     let root = std::env::temp_dir().join(format!("cockpitfs-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();

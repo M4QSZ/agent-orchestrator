@@ -313,6 +313,18 @@ impl AgentCockpitApp {
         });
 
         let pal = floating_palette(is_dark);
+        let panel_close = || {
+            Button::new("subagent-panel-back")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.subagent_view = None;
+                    this.right_panel_open = false;
+                    cx.notify();
+                }))
+        };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
@@ -324,6 +336,7 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
+                    .when(cfg!(target_os = "windows"), |row| row.child(panel_close()))
                     .py_2p5()
                     .items_center()
                     .justify_between()
@@ -331,6 +344,7 @@ impl AgentCockpitApp {
                     .border_color(pal.hairline)
                     .child(
                         h_flex()
+                            .when(cfg!(target_os = "windows"), |title| title.min_w_0().overflow_hidden())
                             .gap_2()
                             .items_center()
                             .min_w_0()
@@ -371,18 +385,8 @@ impl AgentCockpitApp {
                                     .tooltip(crate::i18n::t("Copy subagent report", "Copiar reporte del subagente"))
                                     .value(format_subagent_session_report(session)),
                             )
-                            .child(
-                                Button::new("subagent-panel-back")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Close)
-                                    .tooltip(crate::i18n::t("Close right panel", "Cerrar panel derecho"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.subagent_view = None;
-                                        this.right_panel_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(!cfg!(target_os = "windows"), |row| row.child(panel_close()))
+                            .map(Self::drawer_actions),
                     ),
             )
             .when(peer_sessions.len() > 1, |panel| {

@@ -180,6 +180,9 @@ pub fn try_subagent_permit_scoped(
         };
     }
 
+    if heavy_local && res.heavy_blocked(&lim) {
+        return SubagentAdmitOutcome::Busy { reason: res.label() };
+    }
     let bridge_dir = app_data_dir().join("bridge_locks");
     let bridge_locks = match try_lock_exclusive_bridges_in(&bridge_dir, exclusive_bridges) {
         Ok(locks) => locks,
@@ -207,7 +210,13 @@ pub fn try_subagent_permit_scoped(
         None
     };
 
-    let max_text_slots = if low_ram { 1 } else { host.max_parallel_text };
+    let max_text_slots = if low_ram || (fresh && res.cpu_pct >= lim.cpu_pct) {
+        1
+    } else if fresh {
+        host.max_parallel_text.min(res.build_slots(host.cpu_cores))
+    } else {
+        host.max_parallel_text
+    };
     let slot_dir = app_data_dir().join("subagent_slots");
     let Some(slot_lock) = try_lock_slot_in(&slot_dir, "slot", max_text_slots) else {
         return SubagentAdmitOutcome::Busy {

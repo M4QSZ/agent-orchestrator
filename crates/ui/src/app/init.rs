@@ -790,6 +790,8 @@ impl AgentCockpitApp {
             terminal_scroll: ScrollHandle::new(),
             terminal_poll_task: None,
             terminal_notice: None,
+            process_log: None,
+            process_log_task: None,
             terminal_history: Vec::new(),
             terminal_history_idx: None,
             preview_targets: Vec::new(),
@@ -805,6 +807,7 @@ impl AgentCockpitApp {
             right_panel_menu_open: false,
             native_browser: native_browser::NativeBrowserHost::default(),
             native_browser_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            browser_reader: None,
             native_browser_poll_task: None,
             native_browser_initial_url: native_browser::DEFAULT_HOME_URL.to_string(),
             #[cfg(target_os = "linux")]

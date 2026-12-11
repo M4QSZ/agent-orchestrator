@@ -50,7 +50,7 @@ impl AgentCockpitApp {
                     };
                     let proc_key = proc_item.key.clone();
                     let proc_source = proc_item.source.clone();
-                    let proc_cwd = proc_item.cwd.clone();
+                    let selected = proc_item.clone();
                     let tip_text = {
                         let mut parts = vec![proc_item.command.clone()];
                         if let Some(pid) = proc_item.pid {
@@ -90,7 +90,7 @@ impl AgentCockpitApp {
                                     make_wrapped_tooltip(tip_text.clone().into(), window, cx)
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.focus_terminal_panel(proc_cwd.clone(), cx);
+                                    this.show_process_output(selected.clone(), cx);
                                 }))
                                 .child(
                                     Icon::new(LucideIconName::SquareTerminal)

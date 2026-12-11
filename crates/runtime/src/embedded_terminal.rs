@@ -284,7 +284,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
     name: &'static str,
     mut reader: R,
     state_bg: Arc<Mutex<SharedTermState>>,
-    rev_bg: Arc<AtomicU64>,
+    rev_bg: Arc<TerminalRevision>,
     dsr_writer: Option<Arc<Mutex<Option<Box<dyn Write + Send>>>>>,
     mark_stopped_on_eof: bool,
 ) -> Result<(), String> {
@@ -323,7 +323,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
                         ingest_terminal_chunk(&mut st, &mut parser, &chunk);
                         drop(st);
                         pending.drain(..end);
-                        rev_bg.fetch_add(1, Ordering::Relaxed);
+                        rev_bg.bump();
                     }
                 }
             }
@@ -335,7 +335,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
                     }
                     st.running = false;
                 }
-                rev_bg.fetch_add(1, Ordering::Relaxed);
+                rev_bg.bump();
             }
         })
         .map(|_| ())
@@ -373,6 +373,25 @@ fn kill_shell_descendants(shell_pid: u32) -> usize {
     killed
 }
 
+// Coalesce bursts without dropping bytes or waking an idle UI.
+struct TerminalRevision {
+    seq: AtomicU64,
+    wake: flume::Sender<()>,
+    changes: flume::Receiver<()>,
+}
+
+impl TerminalRevision {
+    fn new() -> Self {
+        let (wake, changes) = flume::bounded(1);
+        Self { seq: AtomicU64::new(1), wake, changes }
+    }
+
+    fn bump(&self) {
+        self.seq.fetch_add(1, Ordering::Relaxed);
+        let _ = self.wake.try_send(());
+    }
+}
+
 /// Sesión interactiva PTY real ligada a un directorio/worktree (macOS, Linux y Windows ConPTY).
 pub struct EmbeddedTerminal {
     working_dir: PathBuf,
@@ -382,7 +401,7 @@ pub struct EmbeddedTerminal {
     #[cfg(windows)]
     fallback_child: Arc<Mutex<Option<std::process::Child>>>,
     pty_child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
-    revision: Arc<AtomicU64>,
+    revision: Arc<TerminalRevision>,
 }
 
 impl EmbeddedTerminal {
@@ -445,7 +464,7 @@ impl EmbeddedTerminal {
                         rows: 32,
                         cols: 110,
                     }));
-                    let revision = Arc::new(AtomicU64::new(1));
+                    let revision = Arc::new(TerminalRevision::new());
                     let writer_arc: Arc<Mutex<Option<Box<dyn Write + Send>>>> =
                         Arc::new(Mutex::new(Some(writer)));
                     if spawn_stream_reader(
@@ -522,7 +541,7 @@ impl EmbeddedTerminal {
             rows: 32,
             cols: 110,
         }));
-        let revision = Arc::new(AtomicU64::new(1));
+        let revision = Arc::new(TerminalRevision::new());
 
         spawn_stream_reader(
             "cockpit-term-stdout",
@@ -604,7 +623,7 @@ impl EmbeddedTerminal {
             rows: 32,
             cols: 110,
         }));
-        let revision = Arc::new(AtomicU64::new(1));
+        let revision = Arc::new(TerminalRevision::new());
 
         let writer_arc: Arc<Mutex<Option<Box<dyn Write + Send>>>> =
             Arc::new(Mutex::new(Some(writer)));
@@ -632,9 +651,13 @@ impl EmbeddedTerminal {
         &self.working_dir
     }
 
+    pub fn changes(&self) -> flume::Receiver<()> {
+        self.revision.changes.clone()
+    }
+
     /// Monotonic counter bumped whenever new output arrives, buffer clears, or process exits.
     pub fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Relaxed)
+        self.revision.seq.load(Ordering::Relaxed)
     }
 
     /// Envía texto o secuencia de control a la terminal.
@@ -658,7 +681,7 @@ impl EmbeddedTerminal {
                 if let Ok(mut st) = self.state.lock() {
                     push_plain_line(&mut st, format!("PS> {line}"));
                 }
-                self.revision.fetch_add(1, Ordering::Relaxed);
+                self.revision.bump();
                 self.write_input(&format!("{line}\r\n"))
             }
         }
@@ -714,7 +737,7 @@ impl EmbeddedTerminal {
                     },
                 );
             }
-            self.revision.fetch_add(1, Ordering::Relaxed);
+            self.revision.bump();
             Ok(())
         }
         #[cfg(not(windows))]
@@ -728,7 +751,7 @@ impl EmbeddedTerminal {
             st.lines.clear();
             st.partial.clear();
         }
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.revision.bump();
     }
 
     pub fn snapshot(&self, tail_lines: usize) -> TerminalSnapshot {
@@ -788,7 +811,7 @@ impl EmbeddedTerminal {
         if let Ok(mut st) = self.state.lock() {
             st.running = false;
         }
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.revision.bump();
     }
 }
 
@@ -827,6 +850,18 @@ pub fn extract_local_urls(line: &str, out: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn terminal_changes_coalesce_without_losing_revisions() {
+        let rev = super::TerminalRevision::new();
+        assert!(rev.changes.try_recv().is_err());
+        for _ in 0..200 { rev.bump(); }
+        assert_eq!(rev.seq.load(std::sync::atomic::Ordering::Relaxed), 201);
+        assert_eq!(rev.changes.len(), 1);
+        rev.changes.try_recv().unwrap();
+        rev.bump();
+        assert!(rev.changes.try_recv().is_ok());
+    }
+
     use super::*;
 
     #[test]
