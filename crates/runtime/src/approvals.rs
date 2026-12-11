@@ -127,6 +127,7 @@ fn acquire_cross_process_lock(dir: &Path) -> Option<std::fs::File> {
     let lock_path = dir.join(APPROVALS_LOCK_FILE);
     let file = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&lock_path)

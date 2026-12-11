@@ -58,9 +58,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn save_workspace_snapshot(&self) {
         let snap = self.build_workspace_snapshot();
         let settings_snap = self.build_app_settings_snapshot();
-        std::thread::spawn(move || {
-            let _ = orchestrator_runtime::app_settings::save_snapshot(&settings_snap);
-        });
+        workspace_state::save_app_settings_async(settings_snap);
         // Indexa el hilo activo en SQLite FTS5 en segundo plano solo cuando no está en streaming
         // y hubo cambios reales en los turnos (evita reescribir FTS5 cada 12s en disco).
         if let Some(active_id) = self.active_thread

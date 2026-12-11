@@ -423,6 +423,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
     } else {
         "orchestrator-ui.old"
     });
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut renamed_old = false;
 
     #[cfg(windows)]
@@ -473,6 +474,7 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         return build_rc;
     }
 
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cockpit_alias_synced = false;
     let cockpit_alias = release_dir.join("Cockpit.exe");
     #[cfg(windows)]

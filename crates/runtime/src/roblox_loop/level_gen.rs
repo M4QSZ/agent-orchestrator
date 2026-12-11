@@ -30,9 +30,9 @@ pub fn generate_solvable_level(
     let mut grid = vec![vec!['.'; w]; h];
     for y in 0..h {
         for x in 0..w {
-            if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
-                grid[y][x] = '#';
-            } else if (x, y) != start && (x, y) != goal && (next_u64() % 100) < density {
+            if (x == 0 || y == 0 || x == w - 1 || y == h - 1)
+                || ((x, y) != start && (x, y) != goal && (next_u64() % 100) < density)
+            {
                 grid[y][x] = '#';
             }
         }

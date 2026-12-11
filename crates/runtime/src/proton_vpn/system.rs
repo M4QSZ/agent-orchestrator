@@ -206,6 +206,7 @@ async fn is_sc_service_running(service_name: &str) -> bool {
     String::from_utf8_lossy(&out.stdout).contains("RUNNING")
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn parse_netsh_connected_vpn_adapter(iface_txt: &str) -> Option<String> {
     for line in iface_txt.lines() {
         let lower = line.to_ascii_lowercase();
@@ -224,6 +225,7 @@ pub(super) fn parse_netsh_connected_vpn_adapter(iface_txt: &str) -> Option<Strin
     None
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn parse_netsh_ipv4(txt: &str) -> Option<String> {
     txt.lines()
         .find(|l| {

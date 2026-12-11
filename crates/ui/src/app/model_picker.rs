@@ -193,7 +193,7 @@ impl AgentCockpitApp {
                 let view_browse = view.clone();
                 let view_back = view.clone();
 
-                // Stage 1: macOS Control Center style — clean model hero + tactile liquid effort bar
+                // Stage 1: clean model hero + tactile effort bar
                 let _ = &tint;
                 let (anim_id, content) = if !browse_models {
                     (

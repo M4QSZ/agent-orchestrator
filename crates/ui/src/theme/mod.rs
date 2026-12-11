@@ -23,14 +23,14 @@ pub(crate) const MONO_FONT: &str = "Menlo";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) const MONO_FONT: &str = "DejaVu Sans Mono";
 
-/// Escala concéntrica unificada de esquinas derivada del marco de 26pt de macOS Tahoe.
+/// Escala concéntrica unificada de esquinas derivada del marco de 26pt de ventana.
 /// Cada nivel resta el margen/padding contenedor (`26 → 18 → 14 → 10 → 6`) para lograr
 /// geometría visual 100% cohesiva en paneles, modales, popovers, tarjetas y controles.
 #[allow(dead_code)]
 pub(crate) mod radius {
     use gpui::{Pixels, px};
 
-    /// Marco exterior de la ventana en modo ventana (macOS 26 Tahoe / Linux CSD / Windows).
+    /// Marco exterior de la ventana en modo ventana (macOS / Linux CSD / Windows).
     pub(crate) const WINDOW: f32 = 26.0;
     /// Paneles flotantes principales con margen de 8px dentro de la ventana de 26pt:
     /// sidebar, panel derecho, modales flotantes, drawer de worktree y compositores.
@@ -89,8 +89,9 @@ pub(crate) mod radius {
 }
 
 pub(crate) use apply::{
-    ActivePalette, DEFAULT_GLASS_OPACITY_PCT, apply_codex_dark_theme, apply_theme_preset_full,
-    clamp_glass_opacity_pct, current_palette, hex_hsla, hex_rgba, rgba_with_alpha,
+    ActivePalette, DEFAULT_GLASS_OPACITY_PCT, MAX_GLASS_OPACITY_PCT, MIN_GLASS_OPACITY_PCT,
+    apply_codex_dark_theme, apply_theme_preset_full, clamp_glass_opacity_pct, current_palette,
+    glass_opacity_t, hex_hsla, hex_rgba, rgba_with_alpha,
 };
 pub(crate) use presets::{ThemeCategory, ThemePreset, ThemeSpec};
 pub(crate) use transform::resolve_theme_spec;

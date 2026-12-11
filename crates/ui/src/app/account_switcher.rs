@@ -580,7 +580,7 @@ impl AgentCockpitApp {
         let showing_browser = self.right_panel_preview_open
             && !self.right_panel_terminal_open
             && self.subagent_view.is_none();
-        // Keep the floating right card translucent in Liquid Glass mode (matching sidebar &
+        // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
         let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
             || (!self.window_active && !cfg!(target_os = "windows"));
@@ -635,8 +635,8 @@ impl AgentCockpitApp {
             && self.window_active
             && theme_pal.glass
             && !theme_pal.high_contrast
-            && crate::macos_glass::has_native_liquid_glass();
-        let simulated_liquid_glass =
+            && crate::macos_glass::has_native_glass_view();
+        let simulated_glass =
             !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
         let panel_r = if cfg!(target_os = "windows") {
             16.0_f32
@@ -670,11 +670,11 @@ impl AgentCockpitApp {
                     .when(!native_glass, |card| {
                         card.border_1().border_color(card_border)
                     })
-                    .when(simulated_liquid_glass, |card| {
+                    .when(simulated_glass, |card| {
                         card.shadow(floating_card_shadow(theme_pal.is_dark, false))
                     })
                     .overflow_hidden()
-                    .when(simulated_liquid_glass, |card| {
+                    .when(simulated_glass, |card| {
                         card.child(
                             div()
                                 .absolute()

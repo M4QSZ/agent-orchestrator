@@ -218,6 +218,7 @@ mod win {
             BringWindowToTop(hwnd);
             SetForegroundWindow(hwnd);
         }
+        crate::windows_shell::sync_windows_glass_active(true);
     }
 
     /// Ensures only one Cockpit GUI instance runs on Windows. If an instance is already alive
@@ -475,6 +476,7 @@ pub use win::{
 mod unix_instance;
 
 #[cfg(not(target_os = "windows"))]
+#[allow(unused_imports)]
 pub use unix_instance::{
     acquire_single_instance_or_activate_existing, allow_close_now, exit_completely, hide_to_tray,
     init_tray, is_hidden_in_tray, remove_tray_icon, set_attention_badge,

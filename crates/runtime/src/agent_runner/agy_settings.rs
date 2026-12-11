@@ -67,6 +67,7 @@ pub(super) fn antigravity_session_settings_payload(
     antigravity_session_settings_payload_with_denies(home_dir, read_only, allowed_bridges, &[])
 }
 
+#[cfg(test)]
 pub(super) fn antigravity_session_settings_payload_with_denies(
     home_dir: Option<&Path>,
     read_only: bool,

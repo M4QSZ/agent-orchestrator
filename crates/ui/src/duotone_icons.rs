@@ -2,7 +2,7 @@
 //! `fill-opacity="0.15"` en estado inactivo y silueta sólida con recorte negativo en estado activo).
 //!
 //! Todos los SVGs usan `currentColor` sobre `viewBox="0 0 24 24"` para heredar y adaptarse
-//! dinámicamente a los 18 temas de Cockpit, modo Claro/Oscuro, Liquid Glass, Monocromo y Alto Contraste
+//! dinámicamente a los 18 temas de Cockpit, modo Claro/Oscuro, Vidrio esmerilado, Monocromo y Alto Contraste
 //! en macOS, Windows, Linux, Android, iOS y Cockpit Tasks.
 
 use gpui::{Hsla, rgb_to_hsla};

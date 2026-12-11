@@ -7,6 +7,7 @@
 //! que todos los descendientes heredan sin parpadeos y sin afectar a instancias externas de `agy`.
 
 /// Formatea un comando y argumentos siguiendo las reglas exactas de `CommandLineToArgvW` en Windows.
+#[cfg(any(windows, test))]
 pub(crate) fn format_windows_cmdline(program: &str, args: &[String]) -> String {
     let mut out = String::new();
     append_windows_arg(&mut out, program, true);
@@ -17,6 +18,7 @@ pub(crate) fn format_windows_cmdline(program: &str, args: &[String]) -> String {
     out
 }
 
+#[cfg(any(windows, test))]
 fn append_windows_arg(out: &mut String, arg: &str, force_quote_if_space_only: bool) {
     let needs_quotes = arg.is_empty()
         || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');

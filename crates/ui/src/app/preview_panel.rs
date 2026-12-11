@@ -162,7 +162,7 @@ impl AgentCockpitApp {
     }
 
     /// Paints `background` across `surface` while punching GPU-antialiased rounded cutouts for
-    /// floating Liquid Glass panels (1:1 parity with macOS Tahoe's `CAShapeLayer` mask) AND for
+    /// floating Frosted Glass panels (1:1 parity with macOS's `CAShapeLayer` mask) AND for
     /// the native WebView2 viewport on Windows when visible. Automatically deduplicates any inner
     /// hole already enclosed by an outer panel cutout so opposite-winding fill never inverts.
     pub(in crate::app) fn with_glass_cutout_backdrop(
@@ -2037,7 +2037,7 @@ mod preview_backdrop_tests {
             8.0,
             &[(sidebar, 16.0), (panel, 16.0)],
         );
-        assert!(p_multi.is_some(), "expected multi-hole cutout path for Liquid Glass sidebars");
+        assert!(p_multi.is_some(), "expected multi-hole cutout path for Frosted Glass sidebars");
         assert!(bounds_contains(panel, hole), "browser viewport should be contained inside right panel");
         assert!(!bounds_contains(sidebar, hole), "browser viewport must not be contained inside sidebar");
 

@@ -49,6 +49,48 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.apply_theme_state(
+            preset,
+            monochrome_accent,
+            high_contrast,
+            glass,
+            glass_opacity_pct,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    pub(in crate::app) fn preview_glass_opacity(
+        &mut self,
+        glass_opacity_pct: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_theme_state(
+            self.theme_preset,
+            self.theme_monochrome_accent,
+            self.theme_high_contrast,
+            true,
+            glass_opacity_pct,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_theme_state(
+        &mut self,
+        preset: ThemePreset,
+        monochrome_accent: bool,
+        high_contrast: bool,
+        glass: bool,
+        glass_opacity_pct: u8,
+        persist: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let glass_opacity_pct = crate::theme::clamp_glass_opacity_pct(glass_opacity_pct);
         self.theme_preset = preset;
         self.theme_monochrome_accent = monochrome_accent;
@@ -68,7 +110,9 @@ impl AgentCockpitApp {
             Some(window),
             cx,
         );
-        self.save_workspace_snapshot();
+        if persist {
+            self.save_workspace_snapshot();
+        }
         cx.notify();
     }
 
@@ -495,39 +539,53 @@ impl AgentCockpitApp {
                     ),
             )
             .when(glass_now, |col| {
-                let snapped_pct = (((glass_pct as u16 + 5) / 10) * 10).clamp(20, 90) as u8;
-                let frac = ((f32::from(snapped_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
-                let stage_label = if snapped_pct <= 30 {
-                    crate::i18n::tr(lang, "Clear", "Claro")
-                } else if snapped_pct >= 70 {
-                    crate::i18n::tr(lang, "Tinted", "Tintado")
+                const STOPS: [u8; 9] = [55, 60, 65, 70, 75, 80, 85, 90, 95];
+                let min_pct = crate::theme::MIN_GLASS_OPACITY_PCT;
+                let max_pct = crate::theme::MAX_GLASS_OPACITY_PCT;
+                let snapped_pct = (((glass_pct as u16 + 2) / 5) * 5).clamp(min_pct as u16, max_pct as u16) as u8;
+                let frac = crate::theme::glass_opacity_t(snapped_pct);
+                let stage_label = if snapped_pct <= 65 {
+                    crate::i18n::tr(lang, "Soft", "Suave")
+                } else if snapped_pct >= 85 {
+                    crate::i18n::tr(lang, "Frosted", "Esmerilado")
                 } else {
                     crate::i18n::tr(lang, "Balanced", "Equilibrado")
                 };
-                let has_tahoe_glass = crate::macos_glass::has_native_liquid_glass();
-                let track_inactive = gpui::Hsla { alpha: 0.24, ..muted };
-                let tick_col = gpui::Hsla { alpha: 0.42, ..muted };
-                let thumb_bg = if pal.is_dark {
-                    gpui::hsla(0.0, 0.0, 0.96, 0.95)
+                let track_inactive = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 1.0, 0.14)
                 } else {
-                    gpui::hsla(0.0, 0.0, 1.0, 0.98)
+                    gpui::hsla(0.0, 0.0, 0.0, 0.12)
+                };
+                let tick_inactive = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 1.0, 0.24)
+                } else {
+                    gpui::hsla(0.0, 0.0, 0.0, 0.22)
+                };
+                let thumb_bg = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 0.98, 0.98)
+                } else {
+                    gpui::hsla(0.0, 0.0, 1.0, 1.0)
                 };
                 let thumb_border = if pal.is_dark {
-                    gpui::hsla(0.0, 0.0, 1.0, 0.35)
+                    gpui::hsla(0.0, 0.0, 1.0, 0.45)
                 } else {
-                    gpui::hsla(0.0, 0.0, 0.0, 0.16)
+                    gpui::hsla(0.0, 0.0, 0.0, 0.20)
                 };
-                let icon_outline = gpui::Hsla { alpha: 0.78, ..fg };
-                let icon_tinted_fill = gpui::Hsla { alpha: 0.72, ..fg };
-                let icon_clear_fill = gpui::Hsla { alpha: 0.14, ..fg };
+                let pill_well_bg = if pal.is_dark {
+                    gpui::hsla(0.0, 0.0, 0.0, 0.22)
+                } else {
+                    gpui::hsla(0.0, 0.0, 0.0, 0.05)
+                };
+                let accent = cx.theme().primary;
 
                 col.child(
                     v_flex()
                         .w_full()
-                        .gap_2()
+                        .gap_2p5()
                         .px_3p5()
-                        .py_2p5()
-                        .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
+                        .py_3()
+                        .rounded(crate::theme::radius::surface())
+                        .rounded_smoothing_ios()
                         .bg(modal_surface_bg(pal.is_dark))
                         .border_1()
                         .border_color(pal.hairline)
@@ -540,71 +598,50 @@ impl AgentCockpitApp {
                                 .child(
                                     h_flex()
                                         .items_center()
-                                        .gap_1p5()
+                                        .gap_2()
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .child("Liquid Glass"),
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Frosted Glass",
+                                                    "Vidrio esmerilado",
+                                                )),
                                         )
-                                        .when(has_tahoe_glass, |row| {
-                                            row.child(
-                                                div()
-                                                    .px_1p5()
-                                                    .py(px(1.))
-                                                    .rounded_full()
-                                                    .bg(pal.pill_active_bg)
-                                                    .border_1()
-                                                    .border_color(pal.glass_border())
-                                                    .text_size(px(9.5))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().primary)
-                                                    .child(crate::i18n::tr(
-                                                        lang,
-                                                        "Tahoe Native",
-                                                        "Nativo Tahoe",
-                                                    )),
-                                            )
-                                        }),
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(muted)
+                                                .child(crate::i18n::tr(
+                                                    lang,
+                                                    "Opacity & legibility",
+                                                    "Opacidad y legibilidad",
+                                                )),
+                                        ),
                                 )
                                 .child(
-                                    div()
-                                        .px_2()
-                                        .py(px(2.))
+                                    h_flex()
+                                        .id("theme-glass-balanced-reset")
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2p5()
+                                        .py(px(3.))
                                         .rounded_full()
                                         .bg(pal.pill_bg)
                                         .border_1()
                                         .border_color(pal.hairline)
-                                        .text_size(px(10.5))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(fg)
-                                        .child(format!("{stage_label} · {snapped_pct}%")),
-                                ),
-                        )
-                        // Apple-style Liquid Glass slider pill: Clear <-> Tinted
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .h(px(38.))
-                                .px_3()
-                                .gap_3()
-                                .items_center()
-                                .rounded_full()
-                                .bg(pal.pill_bg)
-                                .border_1()
-                                .border_color(pal.hairline)
-                                // Left button: Clear (20%)
-                                .child(
-                                    h_flex()
-                                        .id("theme-glass-clear-btn")
-                                        .flex_shrink_0()
-                                        .items_center()
-                                        .gap_1p5()
                                         .cursor_pointer()
+                                        .hover(|s| s.border_color(accent))
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Clear (20%)", "Claro (20%)").into(),
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Click to reset to Balanced (75%)",
+                                                    "Clic para volver a Equilibrado (75%)",
+                                                )
+                                                .into(),
                                                 w,
                                                 cx,
                                             )
@@ -615,64 +652,111 @@ impl AgentCockpitApp {
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                20,
+                                                crate::theme::DEFAULT_GLASS_OPACITY_PCT,
                                                 window,
                                                 cx,
                                             );
                                         }))
                                         .child(
                                             div()
-                                                .relative()
-                                                .w(px(17.))
-                                                .h(px(15.))
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(0.))
-                                                        .top(px(0.))
-                                                        .w(px(11.))
-                                                        .h(px(10.))
-                                                        .rounded(crate::theme::radius::micro())
-                                                        .border_1()
-                                                        .border_color(icon_outline),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(5.))
-                                                        .top(px(4.))
-                                                        .w(px(11.))
-                                                        .h(px(10.))
-                                                        .rounded(crate::theme::radius::micro())
-                                                        .bg(icon_clear_fill)
-                                                        .border_1()
-                                                        .border_color(icon_outline),
-                                                ),
+                                                .size(px(6.))
+                                                .rounded_full()
+                                                .bg(accent),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(10.5))
-                                                .text_color(if snapped_pct <= 30 { fg } else { muted })
-                                                .child(crate::i18n::tr(lang, "Clear", "Claro")),
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .child(format!("{stage_label} · {snapped_pct}%")),
+                                        ),
+                                ),
+                        )
+                        // Unified Frosted Glass opacity slider: Soft (55%) <-> Frosted (95%)
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .h(px(42.))
+                                .px_3()
+                                .gap_3()
+                                .items_center()
+                                .rounded_full()
+                                .bg(pill_well_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                // Left preset button: Soft (55%)
+                                .child(
+                                    h_flex()
+                                        .id("theme-glass-soft-btn")
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(if snapped_pct <= 65 {
+                                            pal.pill_active_bg
+                                        } else {
+                                            gpui::rgba(0x00000000)
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(pal.row_hover))
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(
+                                                crate::i18n::tr(lang, "Soft frost (55%)", "Suave (55%)").into(),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_theme_full(
+                                                this.theme_preset,
+                                                this.theme_monochrome_accent,
+                                                this.theme_high_contrast,
+                                                true,
+                                                min_pct,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .size(px(9.))
+                                                .rounded_full()
+                                                .bg(gpui::Hsla { alpha: 0.25, ..accent })
+                                                .border_1()
+                                                .border_color(gpui::Hsla { alpha: 0.72, ..accent }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .font_weight(if snapped_pct <= 65 {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if snapped_pct <= 65 { fg } else { muted })
+                                                .child(crate::i18n::tr(lang, "Soft", "Suave")),
                                         ),
                                 )
-                                // Center interactive track (click or drag smoothly 20%..=90%)
+                                // Center interactive track (click or drag smoothly 55%..=95% in 5% steps)
                                 .child(
                                     div()
                                         .id("theme-glass-slider-track")
                                         .relative()
                                         .flex_1()
-                                        .h(px(28.))
+                                        .h(px(34.))
                                         .cursor_pointer()
                                         .flex()
                                         .items_center()
-                                        // Track rail + active fill + tick marks
+                                        // Track rail + active fill (padded by 12px = half thumb width)
                                         .child(
                                             div()
                                                 .relative()
                                                 .w_full()
-                                                .h(px(5.))
-                                                .mx(px(14.))
+                                                .h(px(6.))
+                                                .mx(px(12.))
+                                                .mb(px(4.))
                                                 .rounded_full()
                                                 .bg(track_inactive)
                                                 .overflow_hidden()
@@ -681,62 +765,68 @@ impl AgentCockpitApp {
                                                         .h_full()
                                                         .w(gpui::relative(frac))
                                                         .rounded_full()
-                                                        .bg(cx.theme().primary),
+                                                        .bg(accent),
                                                 ),
                                         )
-                                        // Subtle tick dots below the rail (10% increments: 20%..=90%)
+                                        // Crisp tick marks below rail (9 stops: 55%..=95% step 5%)
                                         .child(
                                             h_flex()
                                                 .absolute()
-                                                .left(px(14.))
-                                                .right(px(14.))
+                                                .left(px(12.))
+                                                .right(px(12.))
                                                 .bottom(px(2.))
                                                 .justify_between()
                                                 .items_center()
-                                                .children((20u8..=90u8).step_by(10).map(|pct| {
+                                                .children(STOPS.into_iter().map(|pct| {
+                                                    let is_mid = pct == crate::theme::DEFAULT_GLASS_OPACITY_PCT;
+                                                    let is_active = pct <= snapped_pct;
                                                     div()
-                                                        .size(px(3.))
+                                                        .size(if is_mid { px(4.) } else { px(2.5) })
                                                         .rounded_full()
-                                                        .bg(if snapped_pct == pct {
-                                                            cx.theme().primary
-                                                        } else {
-                                                            tick_col
-                                                        })
+                                                        .bg(if is_active { accent } else { tick_inactive })
                                                 })),
                                         )
-                                        // Glossy pill thumb positioned along the padded rail
+                                        // Refined pill thumb centered cleanly over the rail
                                         .child(
                                             div()
                                                 .absolute()
-                                                .left(px(14.))
-                                                .right(px(14.))
+                                                .left(px(12.))
+                                                .right(px(12.))
                                                 .top_0()
-                                                .bottom_0()
+                                                .bottom(px(4.))
                                                 .flex()
                                                 .items_center()
                                                 .child(
                                                     div()
                                                         .absolute()
-                                                        .top(px(5.))
+                                                        .top(px(7.))
                                                         .left(gpui::relative(frac))
-                                                        .ml(px(-15.))
-                                                        .w(px(30.))
-                                                        .h(px(18.))
+                                                        .ml(px(-12.))
+                                                        .w(px(24.))
+                                                        .h(px(16.))
                                                         .rounded_full()
                                                         .bg(thumb_bg)
                                                         .border_1()
-                                                        .border_color(thumb_border),
+                                                        .border_color(thumb_border)
+                                                        .shadow(floating_card_shadow(pal.is_dark, false))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(
+                                                            div()
+                                                                .w(px(6.))
+                                                                .h(px(6.))
+                                                                .rounded_full()
+                                                                .bg(accent),
+                                                        ),
                                                 ),
                                         )
-                                        // 8 crisp 10% hit-segments (20..=90 step 10) aligned with the padded rail
+                                        // 9 aligned hit-zones (55..=95 step 5): edge zones align to 0% / 100%
                                         .child(
                                             h_flex()
                                                 .absolute()
-                                                .top_0()
-                                                .bottom_0()
-                                                .left(px(14.))
-                                                .right(px(14.))
-                                                .children((20u8..=90u8).step_by(10).map(|pct| {
+                                                .inset_0()
+                                                .children(STOPS.into_iter().map(|pct| {
                                                     div()
                                                         .id(("theme-glass-seg", pct as usize))
                                                         .flex_1()
@@ -762,81 +852,80 @@ impl AgentCockpitApp {
                                                                 if ev.pressed_button == Some(MouseButton::Left)
                                                                     && this.theme_glass_opacity_pct != pct
                                                                 {
-                                                                    this.set_theme_full(
-                                                                        this.theme_preset,
-                                                                        this.theme_monochrome_accent,
-                                                                        this.theme_high_contrast,
-                                                                        true,
-                                                                        pct,
-                                                                        window,
-                                                                        cx,
-                                                                    );
+                                                                    this.preview_glass_opacity(pct, window, cx);
                                                                 }
                                                             },
                                                         ))
+                                                        .on_mouse_up(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |this, _, window, cx| {
+                                                                this.set_theme_full(
+                                                                    this.theme_preset,
+                                                                    this.theme_monochrome_accent,
+                                                                    this.theme_high_contrast,
+                                                                    true,
+                                                                    pct,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
                                                 })),
                                         ),
                                 )
-                                // Right button: Tinted (90%)
+                                // Right preset button: Frosted (95%)
                                 .child(
                                     h_flex()
-                                        .id("theme-glass-tinted-btn")
+                                        .id("theme-glass-frosted-btn")
                                         .flex_shrink_0()
                                         .items_center()
                                         .gap_1p5()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(if snapped_pct >= 85 {
+                                            pal.pill_active_bg
+                                        } else {
+                                            gpui::rgba(0x00000000)
+                                        })
                                         .cursor_pointer()
+                                        .hover(|s| s.bg(pal.row_hover))
                                         .tooltip(move |w, cx| {
                                             make_wrapped_tooltip(
-                                                crate::i18n::tr(lang, "Tinted (90%)", "Tintado (90%)").into(),
+                                                crate::i18n::tr(lang, "Dense frosted (95%)", "Esmerilado (95%)").into(),
                                                 w,
                                                 cx,
                                             )
                                         })
-                                        .on_click(cx.listener(|this, _, window, cx| {
+                                        .on_click(cx.listener(move |this, _, window, cx| {
                                             this.set_theme_full(
                                                 this.theme_preset,
                                                 this.theme_monochrome_accent,
                                                 this.theme_high_contrast,
                                                 true,
-                                                90,
+                                                max_pct,
                                                 window,
                                                 cx,
                                             );
                                         }))
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
-                                                .text_color(if snapped_pct >= 70 { fg } else { muted })
-                                                .child(crate::i18n::tr(lang, "Tinted", "Tintado")),
+                                                .text_size(px(11.))
+                                                .font_weight(if snapped_pct >= 85 {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if snapped_pct >= 85 { fg } else { muted })
+                                                .child(crate::i18n::tr(lang, "Frosted", "Esmerilado")),
                                         )
                                         .child(
                                             div()
-                                                .relative()
-                                                .w(px(17.))
-                                                .h(px(15.))
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(0.))
-                                                        .top(px(0.))
-                                                        .w(px(11.))
-                                                        .h(px(10.))
-                                                        .rounded(crate::theme::radius::micro())
-                                                        .border_1()
-                                                        .border_color(icon_outline),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .left(px(5.))
-                                                        .top(px(4.))
-                                                        .w(px(11.))
-                                                        .h(px(10.))
-                                                        .rounded(crate::theme::radius::micro())
-                                                        .bg(icon_tinted_fill)
-                                                        .border_1()
-                                                        .border_color(icon_outline),
-                                                ),
+                                                .size(px(9.))
+                                                .rounded_full()
+                                                .bg(gpui::Hsla { alpha: 0.92, ..accent })
+                                                .border_1()
+                                                .border_color(accent),
                                         ),
                                 ),
                         )
@@ -846,8 +935,8 @@ impl AgentCockpitApp {
                                 .text_color(muted)
                                 .child(crate::i18n::tr(
                                     lang,
-                                    "Clear is more transparent and tinted increases opacity, adding contrast to content and controls.",
-                                    "Claro es más transparente y tintado aumenta la opacidad, añadiendo contraste al contenido y controles.",
+                                    "Adjust glass density from soft blur (55%) to dense frosted (95%) while keeping text and controls sharp.",
+                                    "Ajusta la densidad del vidrio desde suave (55%) hasta esmerilado (95%) manteniendo siempre nítidos el texto y los controles.",
                                 )),
                         )
                         .when(glass_paused_by_game, |v| {

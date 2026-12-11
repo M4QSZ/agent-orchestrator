@@ -187,31 +187,32 @@ fn set_win11_corner_pref(hwnd: isize, flat: bool) -> bool {
     }
 }
 
-/// Applies native Windows 10 & Windows 11 full-window Liquid Glass:
+/// Applies native Windows 10 & Windows 11 full-window frosted glass:
 /// - Eliminates the invisible 7–8px `WS_THICKFRAME` non-client border halo on BOTH Win10 and Win11
 ///   via our `WM_NCCALCSIZE` subclass (`ClientRect == WindowRect` windowed, exact `rcWork` maximized).
 /// - **Windows 11 (`build >= 22621`)**: official `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`
 ///   Acrylic backdrop (hardware-composited across windowed, maximized, and restore transitions) with
 ///   legacy WCA explicitly cleared (`ACCENT_DISABLED`) so GPUI's `Transparent` WCA never conflicts.
-/// - **Windows 10 / Win11 21H2 (`build < 22621`)**: `SetWindowCompositionAttribute` Acrylic (`alpha=1`)
-///   + GDI `CreateRoundRectRgn` (`10pt`) clipped to `ClientRect`.
+/// - **Windows 10 / Win11 21H2 (`build < 22621`)**: `SetWindowCompositionAttribute` Acrylic modulated
+///   by `glass_opacity_pct` + GDI `CreateRoundRectRgn` (`10pt`) clipped to `ClientRect`.
 /// - **Windows 11 (`build >= 22000`)**: hardware-composited `DWMWCP_ROUND` (`8pt`) without
 ///   `SetWindowRgn` (zero corner jump on drag, native Win11 drop shadow).
-pub(crate) fn apply_windows_liquid_glass(
+pub(crate) fn apply_windows_glass(
     glass: bool,
     glass_opacity_pct: u8,
     is_dark: bool,
     bg_hex: u32,
     is_active: bool,
 ) {
+    let clamped = crate::theme::clamp_glass_opacity_pct(glass_opacity_pct);
     if let Ok(mut guard) = LAST_WIN_GLASS_CFG.lock() {
-        *guard = Some((glass, glass_opacity_pct, is_dark, bg_hex, is_active));
+        *guard = Some((glass, clamped, is_dark, bg_hex, is_active));
     }
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
         return;
     }
-    apply_windows_backdrop_inner(hwnd, glass, is_dark, bg_hex);
+    apply_windows_backdrop_inner(hwnd, glass, clamped, is_dark, bg_hex);
 }
 
 pub(super) fn reapply_windows_backdrop_for_hwnd(hwnd: isize) {
@@ -219,12 +220,18 @@ pub(super) fn reapply_windows_backdrop_for_hwnd(hwnd: isize) {
         return;
     }
     let cfg = LAST_WIN_GLASS_CFG.lock().ok().and_then(|g| *g);
-    if let Some((glass, _, is_dark, bg_hex, _)) = cfg {
-        apply_windows_backdrop_inner(hwnd, glass, is_dark, bg_hex);
+    if let Some((glass, glass_opacity_pct, is_dark, bg_hex, _)) = cfg {
+        apply_windows_backdrop_inner(hwnd, glass, glass_opacity_pct, is_dark, bg_hex);
     }
 }
 
-fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex: u32) {
+fn apply_windows_backdrop_inner(
+    hwnd: isize,
+    glass: bool,
+    glass_opacity_pct: u8,
+    is_dark: bool,
+    bg_hex: u32,
+) {
     #[repr(C)]
     struct Margins {
         cx_left_width: i32,
@@ -363,8 +370,11 @@ fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex:
             // so legacy WCA never conflicts with Win11's native DWMWA_SYSTEMBACKDROP_TYPE compositor.
             apply_wca(ACCENT_DISABLED, 0, 0);
         } else if glass {
-            // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with sheer alpha=1.
-            let abgr = (0x01_u32 << 24) | (b << 16) | (g << 8) | r;
+            // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with a balanced
+            // theme-tinted frost alpha modulated by the 55%..=95% slider for guaranteed legibility.
+            let t = crate::theme::glass_opacity_t(glass_opacity_pct);
+            let wca_alpha = ((38.0 + 66.0 * t).round() as u32).clamp(0x26, 0x68);
+            let abgr = (wca_alpha << 24) | (b << 16) | (g << 8) | r;
             apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
         } else {
             apply_wca(ACCENT_DISABLED, 0, 0);
@@ -372,7 +382,7 @@ fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex:
     }
 }
 
-pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
+pub(crate) fn sync_windows_glass_active(is_active: bool) {
     if let Ok(mut guard) = LAST_WIN_GLASS_CFG.lock()
         && let Some((_, _, _, _, active)) = guard.as_mut()
     {
@@ -386,7 +396,7 @@ pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
     }
 }
 
-pub(crate) fn sync_windows_liquid_glass_fullscreen(is_fullscreen: bool) {
+pub(crate) fn sync_windows_glass_fullscreen(is_fullscreen: bool) {
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
         return;

@@ -52,7 +52,7 @@ struct AiControlsSheetView: View {
     }
 
     private var simplePaceSection: some View {
-        LiquidSliderView(
+        PillSliderView(
             headerTitle: "RITMO",
             stops: simpleStops,
             selectedIndex: Binding(
@@ -70,7 +70,7 @@ struct AiControlsSheetView: View {
 
     private var proEffortSection: some View {
         let idx = proStops.firstIndex(where: { $0.key == store.selectedEffort }) ?? 0
-        return LiquidSliderView(
+        return PillSliderView(
             headerTitle: "ESFUERZO",
             stops: proStops.map { ($0.title, $0.desc) },
             selectedIndex: Binding(
@@ -293,7 +293,7 @@ struct AiControlsSheetView: View {
     }
 }
 
-private struct LiquidSliderView: View {
+private struct PillSliderView: View {
     let headerTitle: String
     let stops: [(title: String, desc: String)]
     @Binding var selectedIndex: Int

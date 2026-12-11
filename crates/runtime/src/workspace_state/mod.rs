@@ -23,7 +23,9 @@ mod tests;
 #[cfg(test)]
 mod tests_recovery;
 
-pub use bg_persist::{save_composer_draft_async, save_workspace_state_async};
+pub use bg_persist::{
+    save_app_settings_async, save_composer_draft_async, save_workspace_state_async,
+};
 pub use cleanup::cleanup_app_data;
 pub use io::{
     atomic_write_bytes, atomic_write_bytes_durable, backups_dir_in, compact_state_for_disk,

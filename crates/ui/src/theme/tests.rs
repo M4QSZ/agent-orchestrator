@@ -188,23 +188,30 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
 
     assert_eq!(clamp_glass_opacity_pct(0), DEFAULT_GLASS_OPACITY_PCT);
     assert_eq!(clamp_glass_opacity_pct(10), MIN_GLASS_OPACITY_PCT);
+    assert_eq!(clamp_glass_opacity_pct(40), MIN_GLASS_OPACITY_PCT);
     assert_eq!(clamp_glass_opacity_pct(100), MAX_GLASS_OPACITY_PCT);
-    assert_eq!(clamp_glass_opacity_pct(50), 50);
+    assert_eq!(clamp_glass_opacity_pct(75), 75);
 
-    assert_eq!(glass_surface_alphas(false, 50), (1.0, 1.0));
-    let (native_bg, native_sb) = glass_surface_alphas_for(true, 50, true);
-    let (fallback_bg, fallback_sb) = glass_surface_alphas_for(true, 50, false);
+    assert_eq!(glass_surface_alphas(false, 75), (1.0, 1.0));
+    let (native_bg, native_sb) = glass_surface_alphas_for(true, 75, true);
+    let (fallback_bg, fallback_sb) = glass_surface_alphas_for(true, 75, false);
     assert!(native_sb < native_bg && native_bg < fallback_bg);
     assert!(fallback_sb < fallback_bg);
-    // Sidebar stays highly transparent while chat/hubs stay less transparent and crisp.
-    assert!(native_sb <= 0.22 && native_bg >= 0.65);
-    let (clear_bg, clear_sb) = glass_surface_alphas_for(true, MIN_GLASS_OPACITY_PCT, true);
-    let (tinted_bg, tinted_sb) = glass_surface_alphas_for(true, MAX_GLASS_OPACITY_PCT, true);
-    assert!(clear_sb <= 0.12 && clear_bg >= 0.55 && tinted_bg >= 0.85 && clear_bg < tinted_bg && clear_sb < tinted_sb);
+    // Sidebar keeps balanced translucent depth while chat/hubs stay crisp and highly readable.
+    assert!(native_sb >= 0.45 && native_sb <= 0.60 && native_bg >= 0.80);
+    let (soft_bg, soft_sb) = glass_surface_alphas_for(true, MIN_GLASS_OPACITY_PCT, true);
+    let (frosted_bg, frosted_sb) = glass_surface_alphas_for(true, MAX_GLASS_OPACITY_PCT, true);
+    assert!(
+        soft_sb >= 0.35
+            && soft_bg >= 0.75
+            && frosted_bg >= 0.94
+            && soft_bg < frosted_bg
+            && soft_sb < frosted_sb
+    );
 
-    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 50);
+    let active = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, true, 75);
     assert!(active.glass);
-    assert_eq!(active.glass_opacity_pct, 50);
+    assert_eq!(active.glass_opacity_pct, 75);
     let card_a = active.glass_card_bg().alpha;
     let hub_card_a = active.glass_hub_card_bg().alpha;
     let hub_modal_a = active.glass_hub_modal_bg().alpha;
@@ -225,22 +232,22 @@ fn glass_surface_alphas_clamp_and_preserve_opaque_default() {
     );
     assert!(
         active.glass_border().alpha > active.border.alpha,
-        "expected Liquid Glass card border rim to be sharper/more luminous than opaque border"
+        "expected frosted glass card border rim to be sharper/more luminous than opaque border"
     );
-    if crate::macos_glass::has_native_liquid_glass() {
+    if crate::macos_glass::has_native_glass_view() {
         assert_eq!(
             active.glass_panel_border().alpha,
             0.0,
-            "expected native Tahoe Liquid Glass panel border to stay transparent so NSGlassEffectView's color-reactive rim shines unobstructed"
+            "expected native OS glass panel border to stay transparent so native rim shines unobstructed"
         );
     } else {
         assert!(
             active.glass_panel_border().alpha > active.border.alpha,
-            "expected fallback Liquid Glass panel border rim to be sharper/more luminous than opaque border"
+            "expected fallback frosted glass panel border rim to be sharper/more luminous than opaque border"
         );
     }
 
-    let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 50);
+    let opaque = ActivePalette::from_preset_full(ThemePreset::CockpitGraphite, false, false, false, 75);
     assert!((opaque.glass_card_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_hub_card_bg().alpha - 1.0).abs() < 0.001);
     assert!((opaque.glass_hub_modal_bg().alpha - 1.0).abs() < 0.001);

@@ -100,7 +100,6 @@ pub(super) fn handle_retrace(args: &Value) -> Value {
 
 /// SWE-grep / WarpGrep (#41): runs 1-16 search queries in parallel across Rust threads ($0),
 /// deduplicates and ranks hits by file/line, warms PASTE speculative skeleton cache, and returns TOON.
-
 pub(super) fn handle_compiled_flow(args: &Value) -> Value {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
     let root = resolve_fs_path(args.get("working_dir").and_then(Value::as_str));

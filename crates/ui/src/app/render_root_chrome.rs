@@ -41,7 +41,7 @@ impl AgentCockpitApp {
             inactive_dot
         };
 
-        // Positioned at exact macOS Tahoe coordinates (x=20, y=21) inside the 8px-inset sidebar card.
+        // Positioned at exact macOS window control coordinates (x=20, y=21) inside the 8px-inset sidebar card.
         h_flex()
             .id("macos-unified-traffic-lights")
             .group("traffic-lights")

@@ -29,7 +29,7 @@ internal fun CockpitActivity.connectedModelsFromSnapshot(): List<ConnectedModelO
 }
 
 /** Deslizador táctil con relleno progresivo para ritmo (Modo Sencillo) o esfuerzo (Modo Pro). */
-internal fun CockpitActivity.buildLiquidSlider(
+internal fun CockpitActivity.buildPillSlider(
     stops: List<Pair<String, String>>,
     initialIndex: Int,
     onSelected: (Int) -> Unit,
@@ -137,7 +137,7 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
         "Profundo" to "Piensa a fondo y coordina subagentes para tareas difíciles",
     )
     showSheet("Tu IA y ritmo", "Solo tus cuentas conectadas", hasInput = connected.size > 8) { dialog, body ->
-        body.addView(buildLiquidSlider(paceStops, simplePaceIndex()) { nextPace ->
+        body.addView(buildPillSlider(paceStops, simplePaceIndex()) { nextPace ->
             selectedEffort = when (nextPace) {
                 0 -> "low"
                 2 -> "high"
@@ -262,7 +262,7 @@ private fun CockpitActivity.openProAiSheet(connected: List<ConnectedModelOpt>) {
         }
         body.addView(heroRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        body.addView(buildLiquidSlider(proEffortStops, initIx) { idx ->
+        body.addView(buildPillSlider(proEffortStops, initIx) { idx ->
             selectedEffort = proEffortKeys[idx]
             updateAiPillUi()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })

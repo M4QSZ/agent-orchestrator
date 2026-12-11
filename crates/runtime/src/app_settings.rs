@@ -186,15 +186,19 @@ fn default_effort() -> String {
     "auto".into()
 }
 
+pub const MIN_GLASS_OPACITY_PCT: u8 = 55;
+pub const MAX_GLASS_OPACITY_PCT: u8 = 95;
+pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 75;
+
 pub fn default_glass_opacity_pct() -> u8 {
-    50
+    DEFAULT_GLASS_OPACITY_PCT
 }
 
 pub fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     if raw == 0 {
         default_glass_opacity_pct()
     } else {
-        raw.clamp(20, 90)
+        raw.clamp(MIN_GLASS_OPACITY_PCT, MAX_GLASS_OPACITY_PCT)
     }
 }
 
@@ -571,6 +575,12 @@ mod tests {
         assert_eq!(normalize_ui_language("English"), Some("en"));
         assert_eq!(normalize_ui_language("es"), Some("es"));
         assert_eq!(normalize_ui_language("fr"), None);
+
+        assert_eq!(clamp_glass_opacity_pct(0), DEFAULT_GLASS_OPACITY_PCT);
+        assert_eq!(clamp_glass_opacity_pct(20), MIN_GLASS_OPACITY_PCT);
+        assert_eq!(clamp_glass_opacity_pct(50), MIN_GLASS_OPACITY_PCT);
+        assert_eq!(clamp_glass_opacity_pct(75), 75);
+        assert_eq!(clamp_glass_opacity_pct(100), MAX_GLASS_OPACITY_PCT);
     }
 
     #[test]

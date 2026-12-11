@@ -213,7 +213,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                             }),
                                     )
                                     .child(
-                                        // Tactile macOS Control Center liquid-fill draggable bar:
+                                        // Tactile pill-fill draggable bar:
                                         // only shows the active stop's name; inactive stops show subtle dots.
                                         div()
                                             .relative()

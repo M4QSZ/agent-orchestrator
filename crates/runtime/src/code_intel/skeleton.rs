@@ -172,7 +172,7 @@ fn skeleton_python(lines: &[&str], include_docstrings: bool) -> Vec<String> {
             }
             let prefix = " ".repeat(indent.min(4));
             out.push(format!("{prefix}[L{start}-L{}] {trimmed}", end + 1));
-            if include_docstrings && i + 1 <= end {
+            if include_docstrings && i < end {
                 let doc = lines[i + 1].trim();
                 if doc.starts_with("\"\"\"") || doc.starts_with("'''") {
                     out.push(format!("{prefix}  {doc}"));

@@ -8,6 +8,7 @@ use super::types::SavedWorkspaceState;
 
 enum BgPersistJob {
     Draft(String),
+    AppSettings(Box<crate::app_settings::AppSettingsSnapshot>),
     Workspace(Box<SavedWorkspaceState>),
 }
 
@@ -30,9 +31,12 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                 let mut last_mirror_hash: Option<u64> = None;
                 while let Ok(first) = rx.recv() {
                     let mut latest_draft: Option<String> = None;
+                    let mut latest_settings: Option<Box<crate::app_settings::AppSettingsSnapshot>> =
+                        None;
                     let mut latest_ws: Option<Box<SavedWorkspaceState>> = None;
                     match first {
                         BgPersistJob::Draft(d) => latest_draft = Some(d),
+                        BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                         BgPersistJob::Workspace(w) => latest_ws = Some(w),
                     }
                     // Ventana corta de coalescencia para no saturar SSDs casi llenos.
@@ -53,6 +57,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                         };
                         match rx.recv_timeout(rem) {
                             Ok(BgPersistJob::Draft(d)) => latest_draft = Some(d),
+                            Ok(BgPersistJob::AppSettings(s)) => latest_settings = Some(s),
                             Ok(BgPersistJob::Workspace(w)) => latest_ws = Some(w),
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -61,6 +66,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     while let Ok(next) = rx.try_recv() {
                         match next {
                             BgPersistJob::Draft(d) => latest_draft = Some(d),
+                            BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                             BgPersistJob::Workspace(w) => latest_ws = Some(w),
                         }
                     }
@@ -70,6 +76,9 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             save_composer_draft(&d);
                             last_draft_hash = Some(h);
                         }
+                    }
+                    if let Some(s) = latest_settings {
+                        let _ = crate::app_settings::save_snapshot(&s);
                     }
                     if let Some(w) = latest_ws {
                         let _ = &mut last_durable_flush;
@@ -124,6 +133,11 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
 /// Guardado no bloqueante del borrador del compositor en el hilo de persistencia.
 pub fn save_composer_draft_async(text: String) {
     let _ = bg_persist_sender().send(BgPersistJob::Draft(text));
+}
+
+/// Guardado no bloqueante y coalescido de `AppSettingsSnapshot` en el hilo de persistencia.
+pub fn save_app_settings_async(snapshot: crate::app_settings::AppSettingsSnapshot) {
+    let _ = bg_persist_sender().send(BgPersistJob::AppSettings(Box::new(snapshot)));
 }
 
 /// Guardado no bloqueante de la instantánea del espacio de trabajo en el hilo de persistencia.

@@ -1,16 +1,15 @@
-//! Native macOS 26 Tahoe Liquid Glass (`NSGlassEffectView` + CoreAnimation cutout backdrop).
+//! Native macOS frosted glass (`NSGlassEffectView` + CoreAnimation cutout backdrop)
+//! with cross-platform window backdrop routing for Windows (DWM/WCA Acrylic) and Linux.
 //!
-//! Architecture (matches macOS System Settings & Gemini Tahoe):
+//! Architecture:
 //! - Bottom layer (`bg_view`): pure CoreAnimation solid `bg_hex` layer (`cornerRadius = 26pt`
 //!   windowed / `0pt` fullscreen) with an even-odd `CAShapeLayer` mask punching rounded-rect
 //!   (`18pt`) holes ONLY where the floating sidebar and right panel sit.
 //!   -> Center chat, outer 8pt gutters, and rounded corner triangles share ONE 100% unified
-//!      opaque background color with zero seam and zero extra full-screen `NSVisualEffectView`
-//!      `IOSurface` overhead (~20 MB GPU RAM saved).
+//!      translucent canvas with zero seam and minimal GPU overhead.
 //! - Glass layer (`container_view`): `NSGlassEffectContainerView` hosting ONLY `sidebar_glass`
 //!   and `right_glass` (`NSGlassEffectView`) positioned directly inside the punched-out holes
-//!   so live macOS desktop wallpaper refraction, optical edge lensing, and color-changing
-//!   specular rim highlights appear exclusively on the floating panels.
+//!   with theme-tinted frosted legibility across the full `55%..=95%` opacity slider range.
 
 use gpui::WindowBackgroundAppearance;
 
@@ -23,7 +22,7 @@ pub(crate) struct GlassPanelRect {
     pub(crate) h: f64,
 }
 
-/// Logical geometry of the floating panels for native macOS 26 Tahoe `NSGlassEffectView` sync.
+/// Logical geometry of the floating panels for native macOS `NSGlassEffectView` sync.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GlassPanelLayout {
     pub(crate) viewport_w: f64,
@@ -43,8 +42,8 @@ pub(crate) struct GlassPanelLayout {
     pub(crate) bottom_scrim_alpha: f64,
 }
 
-/// Returns `true` when running on macOS 26+ with native `NSGlassEffectView` available.
-pub(crate) fn has_native_liquid_glass() -> bool {
+/// Returns `true` when running on a macOS version with native `NSGlassEffectView` available.
+pub(crate) fn has_native_glass_view() -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::ffi::{c_char, c_void};
@@ -63,9 +62,9 @@ pub(crate) fn has_native_liquid_glass() -> bool {
     }
 }
 
-/// Applies native Liquid Glass (macOS 26 unified cutout backdrop + per-panel `NSGlassEffectView`)
-/// or platform blur/opaque appearance to the given GPUI window.
-pub(crate) fn apply_window_liquid_glass(
+/// Applies native frosted glass (macOS unified cutout backdrop + per-panel `NSGlassEffectView`,
+/// Windows DWM/WCA Acrylic, or Linux compositor blur) to the given GPUI window.
+pub(crate) fn apply_window_glass(
     window: &mut gpui::Window,
     glass: bool,
     glass_opacity_pct: u8,
@@ -80,7 +79,7 @@ pub(crate) fn apply_window_liquid_glass(
             window.set_background_appearance(WindowBackgroundAppearance::Opaque);
             return;
         }
-        if has_native_liquid_glass() {
+        if has_native_glass_view() {
             window.set_background_appearance(WindowBackgroundAppearance::Transparent);
             sync_macos_window_appearance(window, is_dark);
             upsert_macos_glass_view(window, glass_opacity_pct, bg_hex);
@@ -96,7 +95,7 @@ pub(crate) fn apply_window_liquid_glass(
         // configure DWM Acrylic (Win11) or WCA Acrylic (Win10) without GPUI stacking
         // a second conflicting WCA policy on top of Windows 11 DWM.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-        crate::windows_shell::apply_windows_liquid_glass(
+        crate::windows_shell::apply_windows_glass(
             glass,
             glass_opacity_pct,
             is_dark,
@@ -119,7 +118,7 @@ pub(crate) fn apply_window_liquid_glass(
 pub(crate) fn sync_window_glass_panels(window: &gpui::Window, layout: GlassPanelLayout) {
     #[cfg(target_os = "macos")]
     {
-        if !has_native_liquid_glass() {
+        if !has_native_glass_view() {
             return;
         }
         update_macos_glass_panels(window, layout);
@@ -130,11 +129,11 @@ pub(crate) fn sync_window_glass_panels(window: &gpui::Window, layout: GlassPanel
     }
 }
 
-/// Keeps the backdrop outer corner radius aligned with windowed (26pt Tahoe) vs fullscreen (0pt).
+/// Keeps the backdrop outer corner radius aligned with windowed (26pt) vs fullscreen (0pt).
 pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen: bool) {
     #[cfg(target_os = "macos")]
     {
-        if !has_native_liquid_glass() {
+        if !has_native_glass_view() {
             return;
         }
         update_macos_glass_corner_radius(
@@ -145,7 +144,7 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
     #[cfg(target_os = "windows")]
     {
         let _ = window;
-        crate::windows_shell::sync_windows_liquid_glass_fullscreen(is_fullscreen);
+        crate::windows_shell::sync_windows_glass_fullscreen(is_fullscreen);
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -178,11 +177,11 @@ pub(crate) fn sync_window_rounded_region(
     }
 }
 
-/// Synchronizes native Tahoe inactive-window solid backdrop mode (frees GPU IOSurfaces when unfocused).
+/// Synchronizes inactive-window solid backdrop mode (frees GPU IOSurfaces when unfocused).
 pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
     #[cfg(target_os = "macos")]
     {
-        if !has_native_liquid_glass() {
+        if !has_native_glass_view() {
             return;
         }
         update_macos_glass_active(window, is_active);
@@ -190,7 +189,7 @@ pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
     #[cfg(target_os = "windows")]
     {
         let _ = window;
-        crate::windows_shell::sync_windows_liquid_glass_active(is_active);
+        crate::windows_shell::sync_windows_glass_active(is_active);
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -273,7 +272,7 @@ mod imp {
         /// floating glass panels by `bg_mask_layer`) so top & bottom chat scrims continue seamlessly
         /// across the 8pt/4pt outer gutters around sidebar & right panel with zero vertical seam.
         gutter_scrims: [usize; 4],
-        /// `NSGlassEffectContainerView` coordinating sibling Liquid Glass panels.
+        /// `NSGlassEffectContainerView` coordinating sibling frosted glass panels.
         container_view: usize,
         /// Plain `NSView` assigned as `container_view.contentView` hosting sidebar & right glass.
         container_host: usize,
@@ -281,12 +280,12 @@ mod imp {
         sidebar_glass: usize,
         /// Floating right side panel `NSGlassEffectView`.
         right_glass: usize,
-        /// Last applied opacity percentage (20..=90) and theme background hex.
+        /// Last applied opacity percentage (55..=95) and theme background hex.
         last_opacity_pct: u8,
         last_bg_hex: u32,
         /// Cached last applied window outer corner radius.
         last_window_radius: Option<f64>,
-        /// Cached last applied window active/focused state (inactive -> Tahoe solid backdrop).
+        /// Cached last applied window active/focused state (inactive -> solid backdrop).
         last_is_active: bool,
         /// Cached last applied panel layout.
         last_layout: Option<GlassPanelLayout>,
@@ -639,7 +638,7 @@ mod imp {
             let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
                 std::mem::transmute(objc_msgSend as *const ());
 
-            let t = ((f64::from(glass_opacity_pct) - 20.0) / 70.0).clamp(0.0, 1.0);
+            let t = f64::from(crate::theme::glass_opacity_t(glass_opacity_pct));
             let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
             let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
             let b = f64::from(bg_hex & 0xff) / 255.0;
@@ -647,11 +646,10 @@ mod imp {
             let solid_mode = is_fullscreen || !is_active;
 
             if solid_mode {
-                // Fullscreen Spaces (pitch-black backdrop) or inactive Tahoe windows:
+                // Fullscreen Spaces or unfocused windows:
                 // collapse behind-window blur & native NSGlassEffectView panels to 0x0 + hidden
-                // (matching native macOS Tahoe inactive windows AND freeing ~50-80 MB GPU IOSurfaces)
-                // and paint an unbroken solid theme canvas while preserving outer corner radius
-                // (26pt windowed, 0pt fullscreen).
+                // (freeing ~50-80 MB GPU IOSurfaces) and paint an unbroken solid theme canvas
+                // while preserving outer corner radius (26pt windowed, 0pt fullscreen).
                 collapse_and_hide_view(bg_blur_view);
                 collapse_and_hide_view(sidebar_glass);
                 collapse_and_hide_view(right_glass);
@@ -659,9 +657,9 @@ mod imp {
                 set_bg_view_color(bg_tint_view, bg_hex, 1.0);
                 update_gutter_scrims(bg_tint_view, gutter_scrims, last_layout, bg_hex, true);
             } else {
-                // Active windowed Liquid Glass: main chat canvas uses behind-window frosted blur with
-                // translucent theme tint tracking Clear (20%) -> Tinted (90%), while floating
-                // sidebars use native Tahoe NSGlassEffectView over cutout holes with beveled specular rims.
+                // Active windowed Frosted Glass: main chat canvas uses behind-window frosted blur
+                // with readable theme tint tracking Soft (55%) -> Frosted (95%), while floating
+                // sidebars use regular frosted NSGlassEffectView with continuous theme tinting.
                 set_bg_mask_attached(bg_view, bg_mask_layer, true);
                 if !bg_blur_view.is_null() {
                     if let Some(layout) = last_layout {
@@ -676,22 +674,23 @@ mod imp {
                     send_set_bool(bg_blur_view, sel_registerName(c"setHidden:".as_ptr()), 0);
                 }
                 let chat_alpha = if is_light {
-                    (0.64 + 0.24 * t).clamp(0.64, 0.88)
+                    (0.80 + 0.16 * t).clamp(0.80, 0.96)
                 } else {
-                    (0.58 + 0.28 * t).clamp(0.58, 0.86)
+                    (0.76 + 0.19 * t).clamp(0.76, 0.95)
                 };
                 set_bg_view_color(bg_tint_view, bg_hex, chat_alpha);
 
-                let sb_style: isize = if t <= 0.35 { 1 } else { 0 };
-                let sb_tint_a = if t <= 0.58 {
-                    0.0
+                // Always use regular frosted glass (`style = 0`), never ultra-clear (`1`),
+                // and apply smooth theme tinting across the full slider range for crisp legibility.
+                let sb_tint_a = if is_light {
+                    (0.28 + 0.34 * t).clamp(0.28, 0.62)
                 } else {
-                    ((t - 0.58) / 0.42) * 0.22
+                    (0.24 + 0.34 * t).clamp(0.24, 0.58)
                 };
                 configure_glass_panel(
                     sidebar_glass,
                     color_cls,
-                    sb_style,
+                    0,
                     PANEL_CORNER_RADIUS,
                     r,
                     g,
@@ -699,16 +698,15 @@ mod imp {
                     sb_tint_a,
                 );
 
-                let rp_style: isize = if t <= 0.35 { 1 } else { 0 };
-                let rp_tint_a = if t <= 0.54 {
-                    0.0
+                let rp_tint_a = if is_light {
+                    (0.32 + 0.34 * t).clamp(0.32, 0.66)
                 } else {
-                    ((t - 0.54) / 0.46) * 0.24
+                    (0.28 + 0.34 * t).clamp(0.28, 0.62)
                 };
                 configure_glass_panel(
                     right_glass,
                     color_cls,
-                    rp_style,
+                    0,
                     PANEL_CORNER_RADIUS,
                     r,
                     g,
@@ -1241,6 +1239,14 @@ mod imp {
                 st.last_window_radius = Some(radius);
             }
 
+            let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let ca_tx_cls = objc_getClass(c"CATransaction".as_ptr());
+            if !ca_tx_cls.is_null() {
+                send_void(ca_tx_cls, sel_registerName(c"begin".as_ptr()));
+                send_set_bool(ca_tx_cls, sel_registerName(c"setDisableActions:".as_ptr()), 1);
+            }
+
             apply_glass_appearance_params(
                 bg_view,
                 bg_blur_view,
@@ -1257,6 +1263,10 @@ mod imp {
                 last_is_active,
                 last_layout,
             );
+
+            if !ca_tx_cls.is_null() {
+                send_void(ca_tx_cls, sel_registerName(c"commit".as_ptr()));
+            }
         }
     }
 

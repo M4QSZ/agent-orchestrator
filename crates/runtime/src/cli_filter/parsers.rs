@@ -165,14 +165,11 @@ pub(super) fn filter_git_diff(input: &str, max_chars: usize) -> String {
     let mut hunk_lines = 0usize;
     let mut skipped_in_hunk = 0usize;
     for line in input.lines() {
-        if line.starts_with("diff --git ") || line.starts_with("+++ ") || line.starts_with("--- ") {
-            if skipped_in_hunk > 0 {
-                out.push(format!("... [{skipped_in_hunk} líneas del hunk omitidas]"));
-                skipped_in_hunk = 0;
-            }
-            hunk_lines = 0;
-            out.push(line.to_string());
-        } else if line.starts_with("@@ ") {
+        if line.starts_with("diff --git ")
+            || line.starts_with("+++ ")
+            || line.starts_with("--- ")
+            || line.starts_with("@@ ")
+        {
             if skipped_in_hunk > 0 {
                 out.push(format!("... [{skipped_in_hunk} líneas del hunk omitidas]"));
                 skipped_in_hunk = 0;

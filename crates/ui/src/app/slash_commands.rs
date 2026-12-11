@@ -796,7 +796,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn merge_saved_threads_into_ui(
         &mut self,
         incoming: Vec<workspace_state::SavedThread>,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> workspace_state::MergeReport {
         let mut snap = self.build_workspace_snapshot();
         let before_ids: HashSet<String> = snap.threads.iter().map(|t| t.id.clone()).collect();

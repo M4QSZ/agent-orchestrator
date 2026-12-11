@@ -122,18 +122,6 @@ impl AgentCockpitApp {
             + usize::from(is_claude_now && browser_now)
             + usize::from(vpn_app_on);
 
-        let todo_pending_count = self.todos.iter().filter(|i| !i.completed).count();
-        let _starred_count: usize = self
-            .threads
-            .iter()
-            .filter(|t| !t.is_trashed())
-            .flat_map(|t| t.turns.iter())
-            .filter(|tu| !tu.is_user && tu.starred)
-            .count()
-            + self.favorite_images.len();
-        let trash_count = self.threads.iter().filter(|t| t.is_trashed()).count()
-            + self.trashed_projects.len();
-
         let section_hdr = |label: &'static str, first: bool| {
             div()
                 .px_2p5()
@@ -369,9 +357,6 @@ impl AgentCockpitApp {
         let v_news = view.clone();
         let v_help = view.clone();
         let v_clr = view.clone();
-        let v_todo = view.clone();
-        let v_star = view.clone();
-        let v_trash = view.clone();
         let _ = sep_col;
 
         let gm_peer_name = peer_name_now.clone();

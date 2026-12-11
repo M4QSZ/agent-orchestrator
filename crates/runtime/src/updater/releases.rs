@@ -78,9 +78,7 @@ pub(super) fn matches_os_and_arch(lower_name: &str, os: &str, arch: &str) -> boo
         || lower_name.contains("amd64")
         || lower_name.contains("x64");
     let mentions_universal = lower_name.contains("universal");
-    let arch_ok = if mentions_universal && os == "macos" {
-        true
-    } else if !mentions_arm && !mentions_x64 {
+    let arch_ok = if (mentions_universal && os == "macos") || (!mentions_arm && !mentions_x64) {
         true
     } else if arch == "aarch64" {
         mentions_arm

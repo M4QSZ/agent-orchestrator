@@ -31,7 +31,7 @@ pub(in crate::app) struct RestoredWorkspace {
 pub(in crate::app) fn restore_saved_workspace(
     saved_ws: Option<SavedWorkspaceState>,
     default_dir: PathBuf,
-    cx: &mut Context<AgentCockpitApp>,
+    _cx: &mut Context<AgentCockpitApp>,
 ) -> RestoredWorkspace {
         let (
             working_dir,

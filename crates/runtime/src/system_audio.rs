@@ -1,6 +1,6 @@
 //! Real-time system audio capture & 22-band FFT spectrum analyzer for the chat timeline.
 //!
-//! - **macOS 14.2+ / 26 Tahoe**: Native CoreAudio Process Tap (`CATapDescription` +
+//! - **macOS 14.2+**: Native CoreAudio Process Tap (`CATapDescription` +
 //!   `AudioHardwareCreateProcessTap` + private Aggregate Device + HAL IOProc). Captures
 //!   global system output audio with zero virtual drivers and zero muting (`CATapUnmuted`).
 //! - **Windows**: WASAPI loopback via `cpal` default output device.
@@ -355,13 +355,15 @@ mod platform {
         in_client_data: *mut c_void,
     ) -> OSStatus;
 
-    #[link(name = "CoreAudio", kind = "framework")]
     #[link(name = "Foundation", kind = "framework")]
     unsafe extern "C" {
         fn objc_getClass(name: *const c_char) -> *mut c_void;
         fn sel_registerName(name: *const c_char) -> *mut c_void;
         fn objc_msgSend();
+    }
 
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
         fn AudioHardwareCreateProcessTap(
             in_description: *mut c_void,
             out_tap_id: *mut AudioObjectID,

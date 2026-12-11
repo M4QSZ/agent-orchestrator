@@ -262,28 +262,28 @@ impl Render for AgentCockpitApp {
         let max_right_panel_w = layout.max_right_panel_w;
         let right_panel_w = layout.right_panel_w;
 
-        let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
-        // On Windows, WCA Acrylic blur stays active across maximized, fullscreen, and unfocused
+        let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
+        // On Windows, Acrylic blur stays active across maximized, fullscreen, and unfocused
         // states (matching the user's expectation that transparency never vanishes in fullscreen).
         let chat_translucent = glass_panels_floating
             && (!is_fullscreen || cfg!(target_os = "windows"))
             && (is_window_active || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // Match macOS Tahoe's exact 2-depth Liquid Glass hierarchy on Windows & Linux:
-        // - Center chat + 8px outer gutters: deep, highly readable frosted theme canvas (0.74..0.92).
-        // - Floating left sidebar & right panel: punched cleanly out of `body` (just like macOS's
+        // Consistent 2-depth frosted glass hierarchy across Windows & Linux:
+        // - Center chat + 8px outer gutters: deep, highly readable frosted theme canvas (0.80..0.96).
+        // - Floating left sidebar & right panel: punched cleanly out of `body` (matching macOS's
         //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
-        let full_glass_t = (f32::from(eff_glass_pct.saturating_sub(20)) / 70.0).clamp(0.0, 1.0);
+        let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if is_dark {
-            (0.74 + 0.18 * full_glass_t).clamp(0.74, 0.92)
+            (0.80 + 0.15 * full_glass_t).clamp(0.80, 0.95)
         } else {
-            (0.78 + 0.16 * full_glass_t).clamp(0.78, 0.94)
+            (0.84 + 0.12 * full_glass_t).clamp(0.84, 0.96)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
-        // across macOS, Windows, and Linux (1:1 symmetry with macOS Tahoe). On Windows/Linux-CSD
-        // with right-side `— □ ×` controls, those controls stay cleanly pinned at top-right.
+        // across macOS, Windows, and Linux. On Windows/Linux-CSD with right-side `— □ ×`
+        // controls, those controls stay cleanly pinned at top-right.
         let has_right_win_controls = !left_traffic_inset
             && !is_fullscreen
             && (cfg!(target_os = "windows") || is_csd);
@@ -754,8 +754,8 @@ impl Render for AgentCockpitApp {
 
         // Smooth physics-spring floating sidebar layout over unified window background:
         // glides open/closed from the left edge while seamlessly displacing the chat area.
-        // In Liquid Glass mode, keep `body` transparent so the native macOS vibrancy shines
-        // cleanly into the 8px Tahoe outer margin and sidebars without double-compositing.
+        // In Frosted Glass mode, keep `body` transparent so the native vibrancy shines
+        // cleanly into the 8px outer margin and sidebars without double-compositing.
         let overlay_scrim = if is_dark {
             rgba(0x00000048)
         } else {
@@ -781,7 +781,7 @@ impl Render for AgentCockpitApp {
                 if chat_translucent {
                     // Punch GPU-antialiased rounded holes in the frosted center-chat backdrop
                     // strictly behind the floating left sidebar & right panel cards (1:1 parity
-                    // with macOS Tahoe's `CAShapeLayer` mask) so those cards reveal live blurred
+                    // with macOS's `CAShapeLayer` mask) so those cards reveal live blurred
                     // desktop colors without double-compositing the center chat's deeper tint.
                     let mut panel_holes: Vec<(f32, f32, f32, f32, f32)> = Vec::with_capacity(2);
                     if docked_sidebar_open && !sidebar_sliding {

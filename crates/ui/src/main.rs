@@ -235,7 +235,7 @@ fn main() {
                 }
                 #[cfg(not(target_os = "windows"))]
                 if initial_glass {
-                    window.set_background_appearance(if macos_glass::has_native_liquid_glass() {
+                    window.set_background_appearance(if macos_glass::has_native_glass_view() {
                         WindowBackgroundAppearance::Transparent
                     } else {
                         WindowBackgroundAppearance::Blurred
@@ -296,7 +296,7 @@ fn main() {
                 let hwnd = windows_shell::apply_windows_taskbar_icon();
                 tray::init_tray(hwnd);
                 let _ = windows_shell::sync_windows_rounded_region(0.0, 0.0, false);
-                windows_shell::sync_windows_liquid_glass_active(true);
+                windows_shell::sync_windows_glass_active(true);
                 cx.spawn(async move |cx| {
                     for delay_ms in [250u64, 900u64] {
                         cx.background_executor()
@@ -305,7 +305,7 @@ fn main() {
                         let _ = cx.update(|_| {
                             let hwnd = windows_shell::apply_windows_taskbar_icon();
                             tray::init_tray(hwnd);
-                            windows_shell::sync_windows_liquid_glass_active(true);
+                            windows_shell::sync_windows_glass_active(true);
                         });
                     }
                 })
@@ -334,7 +334,7 @@ fn main() {
     orchestrator_runtime::linux_headless_browser::stop_linux_embedded_browser();
 }
 
-/// Attaches a minimal unified `NSToolbar` to the native `NSWindow` so macOS 26 Tahoe
+/// Attaches a minimal unified `NSToolbar` to the native `NSWindow` so macOS
 /// renders its 26pt continuous rounded window corners (concentric with our 8px-inset
 /// 18px floating panels) without drawing any separator line or intercepting clicks.
 #[cfg(target_os = "macos")]
@@ -427,7 +427,7 @@ fn apply_macos_rounded_window_chrome(window: &gpui::Window) {
         let responds_sel = sel_registerName(c"respondsToSelector:".as_ptr());
         let set_toolbar_style = sel_registerName(c"setToolbarStyle:".as_ptr());
         if send_responds(ns_window, responds_sel, set_toolbar_style) != 0 {
-            // NSWindowToolbarStyleUnified = 3 -> 26pt Tahoe rounded window corners
+            // NSWindowToolbarStyleUnified = 3 -> 26pt rounded window corners
             send_set_isize(ns_window, set_toolbar_style, 3);
         }
 

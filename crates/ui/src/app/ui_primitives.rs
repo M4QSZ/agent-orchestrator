@@ -138,7 +138,7 @@ pub(in crate::app) fn menu_pill_badge(
         .child(text.into())
 }
 
-/// Unified elevated rounded-14px menu surface for all Cockpit popovers (concentric with 18px Tahoe panels).
+/// Unified elevated rounded-14px menu surface for all Cockpit popovers (concentric with 18px panels).
 pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Popover {
     let pal = floating_palette(is_dark);
     popover

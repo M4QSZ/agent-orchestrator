@@ -88,10 +88,10 @@ impl AgentCockpitApp {
             && self.window_active
             && pal.glass
             && !pal.high_contrast
-            && crate::macos_glass::has_native_liquid_glass();
+            && crate::macos_glass::has_native_glass_view();
         let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
             || (!self.window_active && !cfg!(target_os = "windows"));
-        let simulated_liquid_glass =
+        let simulated_glass =
             !is_overlay && !native_glass && !solid_fallback && pal.glass && !pal.high_contrast;
         let effective_bg: gpui::Background = if is_overlay {
             pal.glass_surface(pal.popover, 0.94).into()
@@ -124,15 +124,15 @@ impl AgentCockpitApp {
             .when(!native_glass, |card| {
                 card.border_1().border_color(effective_border)
             })
-            .when(simulated_liquid_glass, |card| {
+            .when(simulated_glass, |card| {
                 card.shadow(floating_card_shadow(is_dark, false))
             })
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
             .overflow_hidden()
-            .when(simulated_liquid_glass, |card| {
-                // Subtle top specular bevel highlight replicating macOS Tahoe's optical glass rim.
+            .when(simulated_glass, |card| {
+                // Subtle top specular bevel highlight for frosted floating cards.
                 card.child(
                     div()
                         .absolute()

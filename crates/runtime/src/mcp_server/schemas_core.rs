@@ -168,7 +168,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
                     "theme_monochrome_accent": { "type": "boolean", "description": "Monochrome accent on/off." },
                     "theme_high_contrast": { "type": "boolean", "description": "High-contrast accessibility mode (WCAG AAA) on/off." },
                     "theme_glass": { "type": "boolean", "description": "Translucent glass window backdrop (Windows Acrylic / macOS Vibrancy blur) on/off. Auto-paused in Game Mode." },
-                    "theme_glass_opacity": { "type": "number", "description": "Glass opacity (65-95 percent, or 0.65-0.95)." },
+                    "theme_glass_opacity": { "type": "number", "description": "Glass opacity (55-95 percent, or 0.55-0.95)." },
                     "ui_language": { "type": "string", "description": "Interface language: en | es (English or Spanish)." },
                     "permission_profile": { "type": "string", "description": "read_only | accept_edits | full_access (or solo lectura | editar | acceso completo)." },
                     "effort": { "type": "string", "description": "auto | low | medium | high | xhigh | max | ultra." },

@@ -227,10 +227,10 @@ fn extract_plan_section_heading(trimmed: &str) -> Option<String> {
         .or_else(|| trimmed.strip_prefix("#### "))
     {
         rest.trim()
-    } else if let Some(inner) = trimmed
-        .strip_prefix("**")
-        .and_then(|s| s.strip_suffix("**"))
-    {
+    } else {
+        let inner = trimmed
+            .strip_prefix("**")
+            .and_then(|s| s.strip_suffix("**"))?;
         let low = inner.trim().to_ascii_lowercase();
         if low.starts_with("parte ")
             || low.starts_with("part ")
@@ -242,8 +242,6 @@ fn extract_plan_section_heading(trimmed: &str) -> Option<String> {
         } else {
             return None;
         }
-    } else {
-        return None;
     };
     let clean = raw
         .trim_end_matches('#')

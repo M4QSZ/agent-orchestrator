@@ -54,10 +54,10 @@ const V0_2_14_ITEMS: &[ReleaseHighlight] = &[
     ReleaseHighlight {
         badge_es: "Glass UI",
         badge_en: "Glass UI",
-        title_es: "Tarjetas «Modified files» y «Thinking…» transparentes sobre Liquid Glass",
-        title_en: "Transparent “Modified files” and “Thinking…” bars over Liquid Glass",
+        title_es: "Tarjetas «Modified files» y «Thinking…» transparentes sobre vidrio esmerilado",
+        title_en: "Transparent “Modified files” and “Thinking…” bars over Frosted Glass",
         detail_es: "Se eliminaron los fondos opacos de las barras de archivos modificados y pensamiento en el feed para que se integren limpiamente con el vidrio translúcido.",
-        detail_en: "Removed opaque background fills from the Modified files card and live Thinking… pill so they blend seamlessly over translucent Liquid Glass surfaces.",
+        detail_en: "Removed opaque background fills from the Modified files card and live Thinking… pill so they blend seamlessly over translucent Frosted Glass surfaces.",
     },
 ];
 
@@ -82,12 +82,12 @@ const V0_2_13_ITEMS: &[ReleaseHighlight] = &[
 
 const V0_2_12_ITEMS: &[ReleaseHighlight] = &[
     ReleaseHighlight {
-        badge_es: "Diseño Tahoe",
-        badge_en: "Tahoe UI",
-        title_es: "Esquinas concéntricas 26pt/18px con suavizado iOS squircle y pills completos",
-        title_en: "26pt/18px concentric Tahoe corners with iOS squircle smoothing & pill highlights",
-        detail_es: "Ventana macOS, paneles flotantes, barra lateral y compositor estilo Gemini (`26px`) unificados con radios concéntricos y resaltados `rounded_full` en todas las filas del sidebar.",
-        detail_en: "Unified macOS window corners, floating glass panels, Gemini-style rounded composer (`26px`), and full pill row highlighters across the entire sidebar.",
+        badge_es: "Diseño modular",
+        badge_en: "Modern UI",
+        title_es: "Esquinas concéntricas 26pt/18px con suavizado squircle y pills completos",
+        title_en: "26pt/18px concentric corners with squircle smoothing & pill highlights",
+        detail_es: "Ventana principal, paneles flotantes, barra lateral y compositor redondeado (`26px`) unificados con radios concéntricos y resaltados `rounded_full` en todas las filas del sidebar.",
+        detail_en: "Unified window corners, floating glass panels, rounded composer (`26px`), and full pill row highlighters across the entire sidebar.",
     },
     ReleaseHighlight {
         badge_es: "Animaciones",
@@ -98,12 +98,12 @@ const V0_2_12_ITEMS: &[ReleaseHighlight] = &[
         detail_en: "Fluid spring animations across sidebar slides, in-sidebar profile menu overlay, modals, popovers, view switches, and New Chat centered composer dock transitions.",
     },
     ReleaseHighlight {
-        badge_es: "Liquid Glass",
-        badge_en: "Liquid Glass",
-        title_es: "Slider Clear↔Tinted estilo Apple, Recientes plegable y botón Skills",
-        title_en: "Apple-style Liquid Glass Clear↔Tinted slider, collapsible Recents & Skills popover",
-        detail_es: "Nuevo deslizador Clear↔Tinted en Apariencia, sección Recientes desplegable en el sidebar, hover limpio sin ruido visual, autocompletado contextual y botón Skills junto a Edit.",
-        detail_en: "New Clear↔Tinted slider in Appearance, collapsible Recent chats section, cleaner hover states without badge clutter, contextual inline autocomplete, and user Skills popover next to Edit.",
+        badge_es: "Vidrio",
+        badge_en: "Frosted Glass",
+        title_es: "Slider de opacidad de vidrio esmerilado, Recientes plegable y botón Skills",
+        title_en: "Frosted Glass opacity slider, collapsible Recents & Skills popover",
+        detail_es: "Nuevo control de opacidad de vidrio en Apariencia, sección Recientes desplegable en el sidebar, hover limpio sin ruido visual, autocompletado contextual y botón Skills junto a Edit.",
+        detail_en: "New Frosted Glass opacity slider in Appearance, collapsible Recent chats section, cleaner hover states without badge clutter, contextual inline autocomplete, and user Skills popover next to Edit.",
     },
 ];
 
@@ -298,8 +298,8 @@ pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
         version: "0.2.12",
         date: "2026-12-09",
-        headline_es: "Rediseño Tahoe 26pt/18px, pills redondeados, animaciones spring y Liquid Glass Clear↔Tinted",
-        headline_en: "Tahoe 26pt/18px redesign, pill highlighters, spring animations & Liquid Glass Clear↔Tinted",
+        headline_es: "Rediseño 26pt/18px, pills redondeados, animaciones spring y slider de vidrio esmerilado",
+        headline_en: "26pt/18px redesign, pill highlighters, spring animations & Frosted Glass slider",
         items: V0_2_12_ITEMS,
     },
     ReleaseNotesEntry {
