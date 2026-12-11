@@ -134,6 +134,40 @@ pub fn humanize_entry(entry: &Entry) -> HumanSummary {
 }
 
 fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
+    if msg_low.contains("not supported when using codex with a chatgpt account") {
+        return HumanSummary {
+            tag: "Codex · Modelo",
+            title: "Codex rechazó el modelo para esta cuenta de ChatGPT".into(),
+            hint: "Actualiza los modelos en Cuentas y selecciona otro modelo disponible antes de reintentar.",
+        };
+    }
+    if msg_low.contains("resource not accessible by personal access token") {
+        return HumanSummary {
+            tag: "GitHub · Permisos",
+            title: "GitHub denegó la operación al token del puente".into(),
+            hint: "Verifica el acceso al repositorio. Para subir archivos, revisa el permiso Contents de escritura.",
+        };
+    }
+    let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
+    if tool.contains("chrome-devtools") || tool.contains("chrome_devtools") || tool.contains("playwright") {
+        if msg_low.contains("could not connect to chrome") {
+            return HumanSummary {
+                tag: "Navegador · Conexión",
+                title: "El puente no pudo conectarse a Chrome".into(),
+                hint: "Acepta la depuración remota en Chrome o abre Chrome Trabajo desde Puentes MCP.",
+            };
+        }
+        if msg_low.contains("did not become interactive")
+            || (msg_low.contains("element uid") && msg_low.contains("not found"))
+            || (tool.ends_with("wait_for") && msg_low.contains("timed out") && msg_low.contains("text matching"))
+        {
+            return HumanSummary {
+                tag: "Navegador · Elemento",
+                title: "El elemento no apareció o no estaba disponible".into(),
+                hint: "Comprueba la pestaña, actualiza la captura del DOM y usa el identificador o texto actual del elemento.",
+            };
+        }
+    }
     match classify_failure(&entry.message) {
         FailureKind::Region => HumanSummary {
             tag: "Región / VPN",

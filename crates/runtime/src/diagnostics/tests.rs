@@ -77,6 +77,25 @@ fn sample_entry() -> Entry {
 }
 
 #[test]
+fn agent_errors_distinguish_browser_and_account_failures_from_network() {
+    let mut entry = sample_entry();
+    entry.category = Category::Agent;
+    for (tool, message, tag) in [
+        ("chrome_devtools/fill", "Element did not become interactive within the configured timeout", "Navegador · Elemento"),
+        ("chrome-devtools/click", "Element uid 1_101 not found on page 1", "Navegador · Elemento"),
+        ("chrome-devtools/wait_for", "Timed out after waiting 20000ms. Text matching is case-sensitive", "Navegador · Elemento"),
+        ("playwright/browser_navigate", "Could not connect to chrome", "Navegador · Conexión"),
+        ("github/push_files", "403 Resource not accessible by personal access token", "GitHub · Permisos"),
+        ("", "Model is not supported when using Codex with a ChatGPT account.", "Codex · Modelo"),
+        ("chrome-devtools/click", "connection reset", "Red / Conexión"),
+    ] {
+        entry.tool = (!tool.is_empty()).then(|| tool.to_owned());
+        entry.message = message.into();
+        assert_eq!(humanize_entry(&entry).tag, tag, "{message}");
+    }
+}
+
+#[test]
 fn entry_roundtrips_as_one_json_line() {
     let entry = sample_entry();
     let line = serde_json::to_string(&entry).unwrap();

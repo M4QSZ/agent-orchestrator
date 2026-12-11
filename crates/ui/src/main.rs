@@ -301,7 +301,7 @@ fn main() {
             {
                 let hwnd = windows_shell::apply_windows_taskbar_icon();
                 tray::init_tray(hwnd);
-                let _ = windows_shell::sync_windows_rounded_region(0.0, 0.0, false);
+                windows_shell::sync_windows_frame(false);
                 windows_shell::sync_windows_glass_active(true);
                 cx.spawn(async move |cx| {
                     for delay_ms in [250u64, 900u64] {
