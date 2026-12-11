@@ -1,6 +1,5 @@
 //! Eliminates the invisible 7–8px Win32 `WS_THICKFRAME` non-client border halo on both
 //! Windows 10 and Windows 11 while preserving native resize hit-tests, Aero Snap,
-//! hardware-antialiased Win11 rounded corners (`DWMWCP_ROUND`), Win10 rounded clipping,
 //! and continuous Acrylic blur across maximize, minimize, restore, and focus transitions.
 
 use std::cell::Cell;
@@ -82,16 +81,8 @@ struct MonitorInfo {
     dw_flags: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Region {
-    rect: Rect,
-    dpi: u32,
-}
-
 struct FrameState {
-    applied: Cell<Option<Region>>,
     fullscreen: Cell<bool>,
-    win11_corners: Cell<bool>,
     last_zoomed: Cell<bool>,
     was_minimized: Cell<bool>,
     reapply_pending: Cell<bool>,
@@ -110,16 +101,13 @@ unsafe extern "system" {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn DefWindowProcW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
-    fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
     fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
-    fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
     fn ScreenToClient(hwnd: isize, point: *mut Point) -> i32;
     fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
     fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn IsZoomed(hwnd: isize) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
-    fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
     fn SetWindowPos(
         hwnd: isize,
         hwnd_insert_after: isize,
@@ -134,29 +122,14 @@ unsafe extern "system" {
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
-#[link(name = "gdi32")]
-unsafe extern "system" {
-    fn CreateRoundRectRgn(left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> isize;
-    fn DeleteObject(object: isize) -> i32;
-}
-
-/// Installs the borderless zero-halo frame subclass on `hwnd` (Windows 10 and Windows 11)
-/// and syncs corner clipping (`DWMWCP_ROUND` on Win11, `SetWindowRgn` on Win10).
-/// Returns `true` when Win10 GDI rounded clipping is currently active.
-pub(super) fn install_and_sync(
-    hwnd: isize,
-    is_fullscreen: Option<bool>,
-    win11_corners: bool,
-) -> bool {
+pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
     // The subclass and its state are owned by the GPUI window's UI thread.
     unsafe {
         let mut data = 0;
         let mut freshly_installed = false;
         if GetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, &mut data) == 0 {
             let state = Box::into_raw(Box::new(FrameState {
-                applied: Cell::new(None),
-                fullscreen: Cell::new(is_fullscreen.unwrap_or(false)),
-                win11_corners: Cell::new(win11_corners),
+                fullscreen: Cell::new(is_fullscreen),
                 last_zoomed: Cell::new(IsZoomed(hwnd) != 0),
                 was_minimized: Cell::new(IsIconic(hwnd) != 0),
                 reapply_pending: Cell::new(false),
@@ -165,35 +138,26 @@ pub(super) fn install_and_sync(
             if SetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, data) == 0 {
                 drop(Box::from_raw(state));
                 tracing::warn!("Could not install Windows window frame");
-                return false;
+                return;
             }
             freshly_installed = true;
         }
         let state = &*(data as *const FrameState);
-        let frame_mode_changed = state.win11_corners.replace(win11_corners) != win11_corners;
-        if let Some(fs) = is_fullscreen {
-            state.fullscreen.set(fs);
+        state.fullscreen.set(is_fullscreen);
+        sync_frame_style(hwnd, is_fullscreen, freshly_installed);
+    }
+}
+
+fn sync_frame_style(hwnd: isize, fullscreen: bool, freshly_installed: bool) {
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
+        let style_changed = !fullscreen && (style & WS_THICKFRAME) != 0 && desired_style != style;
+        if style_changed {
+            SetWindowLongW(hwnd, GWL_STYLE, desired_style);
         }
-        // GPUI creates normal windows with `WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`
-        // WITHOUT `WS_CAPTION`.
-        // - Adding `WS_CAPTION` gives authentic factory Windows 11 hardware-antialiased
-        //   `DWMWCP_ROUND` corners, 1px border, and native drop shadow.
-        // - Clearing `WS_SYSMENU` prevents Windows DWM from compositing native `— ❐ ✕` caption
-        //   buttons behind our translucent DirectComposition swapchain (which otherwise appear as
-        //   a duplicate ghost row above Cockpit's custom `— □ ×` controls), while keeping GPUI's
-        //   `HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE` handling and Aero Snap 100% functional.
-        let mut style_changed = false;
-        if !state.fullscreen.get() {
-            let style = GetWindowLongW(hwnd, GWL_STYLE);
-            let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
-            if (style & WS_THICKFRAME) != 0 && desired_style != style {
-                SetWindowLongW(hwnd, GWL_STYLE, desired_style);
-                style_changed = true;
-            }
-        }
-        if freshly_installed || style_changed || frame_mode_changed {
-            // Trigger an immediate WM_NCCALCSIZE pass so DWM latches the updated WS_CAPTION
-            // frame and native Win11 rounded corners from frame 1.
+        if freshly_installed || style_changed {
+            super::set_square_corners(hwnd);
             let _ = SetWindowPos(
                 hwnd,
                 0,
@@ -203,15 +167,6 @@ pub(super) fn install_and_sync(
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
-        }
-        if !win11_corners {
-            update_win10_region(hwnd, state);
-            state.applied.get().is_some()
-        } else {
-            if state.applied.replace(None).is_some() {
-                let _ = SetWindowRgn(hwnd, 0, 1);
-            }
-            false
         }
     }
 }
@@ -262,14 +217,6 @@ unsafe extern "system" fn frame_proc(
         // Custom borderless client area calculation:
         // - Maximized: snap cleanly to `rcWork` (with 1px bottom inset when taskbar auto-hides so
         //   DWM never promotes the window into exclusive fullscreen MPO and strips Acrylic blur).
-        // - Windowed on Windows 11 22H2+ (`win11_corners = true`, native `DWMWA_SYSTEMBACKDROP_TYPE`):
-        //   let `DefWindowProcW` compute the standard invisible left/right/bottom resize border and
-        //   restore ONLY `rgrc[0].top = saved_top`. Keeping the standard left/right/bottom frame
-        //   metrics is what tells Windows 11 DWM to clip BOTH Acrylic and GPUI's DirectComposition
-        //   swapchain to authentic 8px hardware-antialiased rounded corners (`DWMWCP_ROUND`) with
-        //   native 1px border & drop shadow (and zero 7px halo because WCA is disabled!).
-        // - Windowed on Windows 10 / Win11 21H2 (`win11_corners = false`, WCA Acrylic):
-        //   keep `rgrc[0] == WindowRect` (0px non-client margin) and clip via `SetWindowRgn`.
         if msg == WM_NCCALCSIZE && wparam != 0 && lparam != 0 && !(*state).fullscreen.get() {
             if IsZoomed(hwnd) != 0 {
                 let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -290,13 +237,6 @@ unsafe extern "system" fn frame_proc(
                         return 0;
                     }
                 }
-            }
-            if (*state).win11_corners.get() {
-                let params = &mut *(lparam as *mut NcCalcSizeParams);
-                let saved_top = params.rgrc[0].top;
-                let res = DefWindowProcW(hwnd, msg, wparam, lparam);
-                params.rgrc[0].top = saved_top;
-                return res;
             }
             return 0;
         }
@@ -373,38 +313,10 @@ unsafe extern "system" fn frame_proc(
                 if iconic {
                     st.was_minimized.set(true);
                 } else {
-                    if !st.fullscreen.get() {
-                        // GPUI's `toggle_fullscreen` restores its saved style (which re-adds
-                        // `WS_SYSMENU` and drops `WS_CAPTION`). Re-enforce our clean rounded
-                        // no-double-button style whenever we return to windowed/maximized mode.
-                        let style = GetWindowLongW(hwnd, GWL_STYLE);
-                        let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
-                        if (style & WS_THICKFRAME) != 0 && desired_style != style {
-                            SetWindowLongW(hwnd, GWL_STYLE, desired_style);
-                            let _ = SetWindowPos(
-                                hwnd,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE
-                                    | SWP_NOSIZE
-                                    | SWP_NOZORDER
-                                    | SWP_NOACTIVATE
-                                    | SWP_FRAMECHANGED,
-                            );
-                        }
-                    }
+                    sync_frame_style(hwnd, st.fullscreen.get(), false);
                     let zoomed = IsZoomed(hwnd) != 0;
                     let zoomed_changed = st.last_zoomed.replace(zoomed) != zoomed;
                     let restored_from_min = st.was_minimized.replace(false);
-                    if st.win11_corners.get() {
-                        let flat = st.fullscreen.get() || zoomed;
-                        let _ = super::set_win11_corner_pref(hwnd, flat);
-                    } else {
-                        update_win10_region(hwnd, st);
-                    }
                     let size_state_transition =
                         msg == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED);
                     if zoomed_changed || restored_from_min || size_state_transition {
@@ -426,79 +338,6 @@ unsafe extern "system" fn frame_proc(
         }
 
         result
-    }
-}
-
-fn update_win10_region(hwnd: isize, state: &FrameState) {
-    let desired = unsafe {
-        if IsIconic(hwnd) != 0 {
-            return;
-        }
-        if state.fullscreen.get()
-            || IsZoomed(hwnd) != 0
-            || GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME == 0
-        {
-            None
-        } else {
-            let mut outer = Rect::default();
-            let mut client = Rect::default();
-            let mut origin = Point::default();
-            if GetWindowRect(hwnd, &mut outer) == 0
-                || GetClientRect(hwnd, &mut client) == 0
-                || ClientToScreen(hwnd, &mut origin) == 0
-                || client.right <= 0
-                || client.bottom <= 0
-            {
-                return;
-            }
-            let left = origin.x - outer.left;
-            let top = origin.y - outer.top;
-            Some(Region {
-                rect: Rect {
-                    left,
-                    top,
-                    right: left + client.right,
-                    bottom: top + client.bottom,
-                },
-                dpi: match GetDpiForWindow(hwnd) {
-                    0 => 96,
-                    dpi => dpi,
-                },
-            })
-        }
-    };
-    let previous = state.applied.get();
-    if previous == desired {
-        return;
-    }
-    unsafe {
-        let handle = if let Some(Region { rect, dpi }) = desired {
-            let diameter =
-                ((2.0 * super::WIN10_CORNER_RADIUS) * (dpi as f32 / 96.0)).round() as i32;
-            let handle = CreateRoundRectRgn(
-                rect.left,
-                rect.top,
-                // GDI drops the last row and column when building the region.
-                rect.right + 1,
-                rect.bottom + 1,
-                diameter,
-                diameter,
-            );
-            if handle == 0 {
-                return;
-            }
-            handle
-        } else {
-            0
-        };
-        // SetWindowRgn sends WM_WINDOWPOSCHANGED synchronously. Cache first to avoid recursion.
-        state.applied.set(desired);
-        if SetWindowRgn(hwnd, handle, 1) == 0 {
-            state.applied.set(previous);
-            if handle != 0 {
-                DeleteObject(handle);
-            }
-        }
     }
 }
 
