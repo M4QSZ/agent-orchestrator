@@ -75,7 +75,7 @@ impl AgentCockpitApp {
         let is_fullscreen = self.applied_glass_fullscreen.unwrap_or(false);
         let has_right_ctrls =
             !cfg!(target_os = "macos") && !prefers_left_window_controls() && !is_fullscreen;
-        if has_right_ctrls { 108.0 } else { 0.0 }
+        if has_right_ctrls { 96.0 } else { 0.0 }
     }
 }
 
@@ -275,7 +275,15 @@ impl Render for AgentCockpitApp {
         // - Floating left sidebar & right panel: punched cleanly out of `body` (matching macOS's
         //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
-        let full_glass_alpha = if is_dark {
+        let full_glass_alpha = if cfg!(target_os = "windows") {
+            // Windows 11 DWM Acrylic already applies a frosted base tint under the swapchain;
+            // calibrate the center chat canvas so perceived translucency matches macOS 1:1.
+            if is_dark {
+                (0.68 + 0.24 * full_glass_t).clamp(0.68, 0.92)
+            } else {
+                (0.72 + 0.20 * full_glass_t).clamp(0.72, 0.92)
+            }
+        } else if is_dark {
             (0.78 + 0.17 * full_glass_t).clamp(0.78, 0.95)
         } else {
             (0.82 + 0.14 * full_glass_t).clamp(0.82, 0.96)
@@ -283,10 +291,12 @@ impl Render for AgentCockpitApp {
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
         // across macOS, Windows, and Linux. On Windows/Linux-CSD with right-side `— □ ×`
-        // controls, those controls stay cleanly pinned at top-right.
+        // controls, our sleek rounded controls sit once at top-right (`top: 13px, right: 14px`).
         let has_right_win_controls = !left_traffic_inset
             && !is_fullscreen
             && (cfg!(target_os = "windows") || is_csd);
+        let right_win_controls = has_right_win_controls
+            .then(|| self.render_right_window_controls(window, cx));
         let right_panel_top_pad = 8.0_f32;
         let header_top_inset = px(8.);
         let header_scrim_solid_h: f32 = 44.0;
@@ -442,8 +452,8 @@ impl Render for AgentCockpitApp {
             } else {
                 Vec::new()
             };
-        let chat_header_suppress_controls = draw_custom_traffic_lights
-            || (has_right_win_controls && self.right_panel_open);
+        let chat_header_reserve_right_controls =
+            has_right_win_controls && !self.right_panel_open;
         let chat_pane = v_flex()
             .relative()
             .size_full()
@@ -523,12 +533,11 @@ impl Render for AgentCockpitApp {
                     .left_0()
                     .right_0()
                     .pt(header_top_inset)
-                    .when(has_right_win_controls && !self.right_panel_open, |d| d.pr(px(8.)))
                     .window_control_area(gpui::WindowControlArea::Drag)
                     .child(self.render_header(
                         is_fullscreen,
                         left_traffic_inset,
-                        chat_header_suppress_controls,
+                        chat_header_reserve_right_controls,
                         docked_sidebar_open,
                         chat_area_w,
                         cx,
@@ -685,25 +694,7 @@ impl Render for AgentCockpitApp {
                         )
                     })
                     .child(right_panel_slot),
-            )
-            .when(has_right_win_controls && self.right_panel_open, |ws| {
-                // Keep native Windows/Linux-CSD `— □ ×` controls anchored in the top-right corner
-                // of the full-height floating right panel card (`top: 8px, right: 8px`), matching
-                // the exact vertical row of the sidebar & chat header with zero 38px drop.
-                ws.child(
-                    div()
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .child(
-                            TitleBar::new()
-                                .h(px(36.))
-                                .bg(rgba(0x00000000))
-                                .border_b_0()
-                                .pl_0(),
-                        ),
-                )
-            });
+            );
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
         let sidebar_slot_base = div()
@@ -1278,6 +1269,7 @@ impl Render for AgentCockpitApp {
                         .child(self.render_floating_modal_overlay(modal, is_fullscreen, cx)),
                 )
             })
+            .when_some(right_win_controls, |root, ctrls| root.child(ctrls))
             .when_some(drag_overlay, |root, ov| root.child(ov));
 
         let elapsed_ms = render_start.elapsed().as_millis() as u64;

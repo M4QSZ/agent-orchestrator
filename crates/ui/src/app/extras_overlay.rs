@@ -270,6 +270,8 @@ impl AgentCockpitApp {
         } else {
             MODAL_MAX_W
         };
+        let reserve_top_win_bar =
+            !is_fullscreen && !cfg!(target_os = "macos") && !prefers_left_window_controls();
         div()
             .id("floating-modal-backdrop")
             .occlude()
@@ -280,7 +282,33 @@ impl AgentCockpitApp {
             .items_center()
             .justify_center()
             .px_4()
-            .py_4()
+            .pb_4()
+            .pt(if reserve_top_win_bar { px(46.) } else { px(16.) })
+            .when(reserve_top_win_bar, |bg| {
+                // Keep the top window drag bar interactive above modals on Windows/Linux
+                // so `— □ ×` controls never collide with or clip behind modal cards.
+                bg.child(
+                    div()
+                        .id("modal-top-drag-strip")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(44.))
+                        .window_control_area(gpui::WindowControlArea::Drag)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, ev: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                if ev.click_count >= 2 {
+                                    window.zoom_window();
+                                } else {
+                                    window.start_window_move();
+                                }
+                            }),
+                        ),
+                )
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.active_modal == Some(ActiveModal::WhatsNew) {
                     orchestrator_runtime::updater::mark_current_version_seen();

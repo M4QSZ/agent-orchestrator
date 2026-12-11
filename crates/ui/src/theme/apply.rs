@@ -232,10 +232,27 @@ impl ActivePalette {
                 };
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
-            let (top, bot) = if self.is_dark {
-                // Over Windows 11 DWM Acrylic / Linux compositor blur (~45% base frost),
-                // keep the card tint luminous so desktop hues glow cleanly like macOS
-                // without sacrificing text contrast across 55%..=95%.
+            let (top, bot) = if cfg!(target_os = "windows") {
+                // Windows 11 DWM Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) already composites
+                // ~55-65% frosted luminance behind the swapchain; using lighter GPUI frost alphas
+                // avoids double-stacking opacity and produces a 1:1 visual match with macOS's
+                // luminous `NSGlassEffectView` across the entire 55%..=95% slider range.
+                if self.is_dark {
+                    let top_a = (0.28 + 0.34 * t).clamp(0.28, 0.62);
+                    let bot_a = (0.20 + 0.34 * t).clamp(0.20, 0.54);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
+                    )
+                } else {
+                    let top_a = (0.38 + 0.32 * t).clamp(0.38, 0.70);
+                    let bot_a = (0.30 + 0.32 * t).clamp(0.30, 0.62);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.64) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.34) },
+                    )
+                }
+            } else if self.is_dark {
                 let top_a = (0.42 + 0.30 * t).clamp(0.42, 0.72);
                 let bot_a = (0.34 + 0.32 * t).clamp(0.34, 0.66);
                 (
@@ -274,7 +291,23 @@ impl ActivePalette {
                 };
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
-            let (top, bot) = if self.is_dark {
+            let (top, bot) = if cfg!(target_os = "windows") {
+                if self.is_dark {
+                    let top_a = (0.32 + 0.32 * t).clamp(0.32, 0.64);
+                    let bot_a = (0.24 + 0.34 * t).clamp(0.24, 0.58);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.04) },
+                    )
+                } else {
+                    let top_a = (0.42 + 0.30 * t).clamp(0.42, 0.72);
+                    let bot_a = (0.34 + 0.30 * t).clamp(0.34, 0.64);
+                    (
+                        Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
+                        Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                    )
+                }
+            } else if self.is_dark {
                 let top_a = (0.46 + 0.28 * t).clamp(0.46, 0.74);
                 let bot_a = (0.38 + 0.30 * t).clamp(0.38, 0.68);
                 (

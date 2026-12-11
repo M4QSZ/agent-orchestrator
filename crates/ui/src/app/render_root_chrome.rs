@@ -143,4 +143,111 @@ impl AgentCockpitApp {
             )
             .into_any_element()
     }
+
+    /// Sleek Cockpit-styled native right-side window controls (`— □ ×`) for Windows and Linux CSD.
+    ///
+    /// Replaces `gpui_kit::TitleBar`'s sharp-cornered 34×36 rectangles so controls:
+    /// - Sit vertically centered (`top: 13px, right: 14px`) inside the 8px-inset 36px header row
+    ///   and inside the 18px rounded top-right corner of the floating right panel with zero bleed.
+    /// - Preserve 100% native Windows `WM_NCHITTEST` (`HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`)
+    ///   behavior including Windows 11 Snap Layouts on maximize hover.
+    pub(in crate::app) fn render_right_window_controls(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let is_windows = cfg!(target_os = "windows");
+        let is_linux = cfg!(target_os = "linux");
+        let is_active = window.is_window_active();
+        let is_maximized = window.is_maximized();
+        let wc = window.window_controls();
+        let can_min = is_windows || wc.minimize;
+        let can_max = is_windows || wc.maximize;
+        let pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
+        let icon_color = gpui::Hsla {
+            alpha: if is_active { 0.86 } else { 0.48 },
+            ..fg
+        };
+        let hover_bg = pal.row_hover;
+        let active_bg = pal.row_active;
+        let close_hover_bg = rgba(0xe81123d8);
+        let close_active_bg = rgba(0xc50f1fee);
+        let close_hover_fg = gpui::hsla(0.0, 0.0, 1.0, 1.0);
+
+        let build_btn = |id: &'static str,
+                         icon: gpui_kit::component::IconName,
+                         area: gpui::WindowControlArea,
+                         is_close: bool| {
+            let h_bg = if is_close { close_hover_bg } else { hover_bg };
+            let a_bg = if is_close { close_active_bg } else { active_bg };
+            let h_fg = if is_close { close_hover_fg } else { fg };
+            div()
+                .id(id)
+                .w(px(28.))
+                .h(px(26.))
+                .rounded(px(7.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .text_color(icon_color)
+                .hover(move |s| s.bg(h_bg).text_color(h_fg))
+                .active(move |s| s.bg(a_bg).text_color(h_fg))
+                .when(is_windows, |d| d.window_control_area(area))
+                .when(is_linux, move |d| {
+                    d.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            match area {
+                                gpui::WindowControlArea::Min => window.minimize_window(),
+                                gpui::WindowControlArea::Max => window.zoom_window(),
+                                gpui::WindowControlArea::Close => window.remove_window(),
+                                _ => {}
+                            }
+                        })
+                })
+                .child(Icon::new(icon).size(px(11.5)))
+        };
+
+        h_flex()
+            .id("cockpit-right-window-controls")
+            .absolute()
+            .top(px(13.))
+            .right(px(14.))
+            .items_center()
+            .gap(px(2.))
+            .when(can_min, |row| {
+                row.child(build_btn(
+                    "win-ctrl-min",
+                    gpui_kit::component::IconName::WindowMinimize,
+                    gpui::WindowControlArea::Min,
+                    false,
+                ))
+            })
+            .when(can_max, |row| {
+                let max_icon = if is_maximized {
+                    gpui_kit::component::IconName::WindowRestore
+                } else {
+                    gpui_kit::component::IconName::WindowMaximize
+                };
+                row.child(build_btn(
+                    "win-ctrl-max",
+                    max_icon,
+                    gpui::WindowControlArea::Max,
+                    false,
+                ))
+            })
+            .child(build_btn(
+                "win-ctrl-close",
+                gpui_kit::component::IconName::WindowClose,
+                gpui::WindowControlArea::Close,
+                true,
+            ))
+            .into_any_element()
+    }
 }

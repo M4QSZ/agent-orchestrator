@@ -369,10 +369,16 @@ fn apply_windows_backdrop_inner(
     };
 
     let is_zoomed = unsafe { IsZoomed(hwnd) != 0 };
+    // Ensure our zero-halo `WM_NCCALCSIZE` subclass and `WS_CAPTION` frame style are latched
+    // BEFORE asking DWM for `DWMWCP_ROUND`, border color, and `DWMSBT_TRANSIENTWINDOW` so
+    // Windows 11 hardware-rounds the entire window (including the Acrylic backdrop) from frame 1.
     let win11_corners = set_win11_corner_pref(hwnd, is_zoomed);
-
-    // Always install our zero-halo WM_NCCALCSIZE + resize-edge subclass on Win10 AND Win11.
     let _ = legacy_frame::install_and_sync(hwnd, None, win11_corners);
+    if win11_corners {
+        // Re-assert corner preference after SWP_FRAMECHANGED in case WS_CAPTION was just added.
+        LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
+        let _ = set_win11_corner_pref(hwnd, is_zoomed);
+    }
 
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);

@@ -16,7 +16,7 @@ use gpui::{
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, TitleBar,
+    ActiveTheme as _, Icon, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},

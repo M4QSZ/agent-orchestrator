@@ -146,8 +146,8 @@ impl AgentCockpitApp {
                     .w_full()
                     .h(px(36.))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(74.) } else { px(23.) })
-                    .pr(px(18.))
+                    .pl(if left_traffic_inset { px(74.) } else { px(16.) })
+                    .pr(px(14.))
                     .gap_1p5()
                     .items_center()
                     .justify_between()
@@ -175,7 +175,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(15.5))
+                                        .text_size(px(16.5))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(cx.theme().foreground)
                                         .child("Cockpit"),

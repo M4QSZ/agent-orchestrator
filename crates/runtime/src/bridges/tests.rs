@@ -287,9 +287,18 @@ fn personal_chrome_devtools_active_port_validates_format_and_live_socket() {
     .unwrap();
     assert_eq!(personal_chrome_remote_debugging_port_from(&dir), Some(live_port));
 
-    // Stale file after Chrome closes -> rejected.
+    // Stale file after Chrome closes -> rejected (poll briefly in case macOS kernel
+    // keeps the dropped loopback socket's half-open backlog alive for a few ms).
     drop(listener);
-    assert_eq!(personal_chrome_remote_debugging_port_from(&dir), None);
+    let mut closed_detected = false;
+    for _ in 0..10 {
+        if personal_chrome_remote_debugging_port_from(&dir).is_none() {
+            closed_detected = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(closed_detected, "stale DevToolsActivePort should be rejected after listener closes");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

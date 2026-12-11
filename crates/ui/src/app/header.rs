@@ -7,7 +7,7 @@ impl AgentCockpitApp {
         &self,
         is_fullscreen: bool,
         left_traffic_inset: bool,
-        suppress_titlebar_controls: bool,
+        reserve_right_win_controls: bool,
         docked_sidebar_open: bool,
         chat_area_w: f32,
         cx: &mut Context<Self>,
@@ -99,7 +99,13 @@ impl AgentCockpitApp {
             .items_center()
             .justify_between()
             .pl(left_inset)
-            .pr(if is_compact { px(8.) } else { px(12.) })
+            .pr(if reserve_right_win_controls {
+                px(108.)
+            } else if is_compact {
+                px(8.)
+            } else {
+                px(12.)
+            })
             .gap(if is_compact { px(4.) } else { px(8.) })
             .child(
                 h_flex()
@@ -534,61 +540,57 @@ impl AgentCockpitApp {
                         }),
                 );
 
-        if suppress_titlebar_controls || is_fullscreen {
-            // Custom 36px transparent floating drag titlebar aligned with the 36px sidebar header.
-            h_flex()
-                .id("custom-macos-titlebar")
-                .w_full()
-                .h(px(36.))
-                .flex_shrink_0()
-                .items_center()
-                .bg(rgba(0x00000000))
-                .window_control_area(gpui::WindowControlArea::Drag)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
-                        if ev.click_count >= 2 {
-                            this.titlebar_drag_armed = false;
-                            window.zoom_window();
+        // Unified 36px transparent floating drag titlebar aligned with the 36px sidebar header
+        // across macOS, Windows, and Linux (right-side `— □ ×` controls render once at root).
+        let _ = is_fullscreen;
+        h_flex()
+            .id("custom-macos-titlebar")
+            .w_full()
+            .h(px(36.))
+            .flex_shrink_0()
+            .items_center()
+            .bg(rgba(0x00000000))
+            .window_control_area(gpui::WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
+                    if ev.click_count >= 2 {
+                        this.titlebar_drag_armed = false;
+                        if cfg!(target_os = "macos") {
+                            window.titlebar_double_click();
                         } else {
-                            this.titlebar_drag_armed = true;
+                            window.zoom_window();
                         }
-                    }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| {
-                        this.titlebar_drag_armed = false;
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| {
-                        this.titlebar_drag_armed = false;
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, _| {
-                    if this.titlebar_drag_armed {
-                        this.titlebar_drag_armed = false;
-                        if ev.pressed_button == Some(MouseButton::Left) {
-                            window.start_window_move();
-                        }
+                    } else {
+                        this.titlebar_drag_armed = true;
                     }
-                }))
-                .on_mouse_down(MouseButton::Right, |ev, window, _| {
-                    window.show_window_menu(ev.position);
-                })
-                .child(header_content)
-                .into_any_element()
-        } else {
-            TitleBar::new()
-                .h(px(36.))
-                .bg(rgba(0x00000000))
-                .border_b_0()
-                .pl_0()
-                .child(header_content)
-                .into_any_element()
-        }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.titlebar_drag_armed = false;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.titlebar_drag_armed = false;
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, _| {
+                if this.titlebar_drag_armed {
+                    this.titlebar_drag_armed = false;
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        window.start_window_move();
+                    }
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, |ev, window, _| {
+                window.show_window_menu(ev.position);
+            })
+            .child(header_content)
+            .into_any_element()
     }
 
 }

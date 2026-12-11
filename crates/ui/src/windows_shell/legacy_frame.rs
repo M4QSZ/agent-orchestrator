@@ -11,6 +11,7 @@ const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCACTIVATE: u32 = 0x0086;
 const WM_NCLBUTTONDOWN: u32 = 0x00a1;
 const WM_DPICHANGED: u32 = 0x02e0;
 const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031e;
@@ -20,6 +21,7 @@ const SIZE_MINIMIZED: usize = 1;
 const SIZE_MAXIMIZED: usize = 2;
 const GWL_STYLE: i32 = -16;
 const WS_THICKFRAME: i32 = 0x0004_0000;
+const WS_CAPTION: i32 = 0x00C0_0000;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOZORDER: u32 = 0x0004;
@@ -98,6 +100,7 @@ unsafe extern "system" {
     fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
     fn ScreenToClient(hwnd: isize, point: *mut Point) -> i32;
     fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+    fn SetWindowLongW(hwnd: isize, index: i32, new_long: i32) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn IsZoomed(hwnd: isize) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
@@ -156,9 +159,23 @@ pub(super) fn install_and_sync(
         if let Some(fs) = is_fullscreen {
             state.fullscreen.set(fs);
         }
-        if freshly_installed {
+        // GPUI creates normal windows with `WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`
+        // WITHOUT `WS_CAPTION`. When `WM_NCCALCSIZE` returns `0` to eliminate the 7px non-client halo,
+        // Windows 11 DWM refuses to round corners or render native shadows unless `WS_CAPTION` is set.
+        // Adding `WS_CAPTION` while our `WM_NCCALCSIZE = 0` keeps client area 100% full-bleed restores
+        // authentic factory Win11 hardware-antialiased `DWMWCP_ROUND` corners, border, and shadow.
+        let mut style_changed = false;
+        if !state.fullscreen.get() {
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            if (style & WS_THICKFRAME) != 0 && (style & WS_CAPTION) == 0 {
+                SetWindowLongW(hwnd, GWL_STYLE, style | WS_CAPTION);
+                style_changed = true;
+            }
+        }
+        if freshly_installed || style_changed {
             // Trigger an immediate WM_NCCALCSIZE pass so GPUI's client rect expands to
-            // fill 100% of WindowRect from frame 1 (zero 7px non-client Acrylic halo).
+            // fill 100% of WindowRect from frame 1 (zero 7px non-client Acrylic halo)
+            // and DWM latches the updated WS_CAPTION frame for native Win11 rounded corners.
             let _ = SetWindowPos(
                 hwnd,
                 0,
@@ -233,6 +250,12 @@ unsafe extern "system" fn frame_proc(
             }
             // Windowed: keep rgrc[0] identical to WindowRect (0px non-client margin).
             return 0;
+        }
+
+        if msg == WM_NCACTIVATE && !(*state).fullscreen.get() {
+            // Passing lparam = -1 updates DWM active border/shadow state without letting
+            // legacy GDI ever paint a classic Win32 caption bar over our custom titlebar.
+            return DefSubclassProc(hwnd, msg, wparam, -1);
         }
 
         if msg == WM_NCLBUTTONDOWN && (10..=17).contains(&wparam) {
