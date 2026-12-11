@@ -46,6 +46,7 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
         fn SendMessageW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> isize;
         fn SetClassLongPtrW(hWnd: isize, nIndex: i32, dwNewLong: isize) -> isize;
         fn SetWindowTextW(hWnd: isize, lpString: *const u16) -> i32;
+        fn GetWindowLongW(hWnd: isize, nIndex: i32) -> i32;
     }
     const IMAGE_ICON: u32 = 1;
     const LR_DEFAULTSIZE: u32 = 0x0040;
@@ -56,8 +57,12 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
     const ICON_SMALL2: usize = 2;
     const GCLP_HICON: i32 = -14;
     const GCLP_HICONSM: i32 = -34;
+    const GWL_STYLE: i32 = -16;
+    const WS_THICKFRAME: i32 = 0x0004_0000;
 
     struct FoundWindows {
+        visible_main: isize,
+        any_main: isize,
         visible: isize,
         any: isize,
     }
@@ -66,36 +71,46 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             if hwnd != 0 && hinst != 0 {
-                let big = LoadImageW(hinst, 1, IMAGE_ICON, 48, 48, LR_SHARED);
-                let big32 = LoadImageW(hinst, 1, IMAGE_ICON, 32, 32, LR_SHARED);
-                let fallback = LoadImageW(hinst, 1, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
-                let small = LoadImageW(hinst, 1, IMAGE_ICON, 16, 16, LR_SHARED);
-                let h_big = if big != 0 {
-                    big
-                } else if big32 != 0 {
-                    big32
-                } else {
-                    fallback
-                };
-                let h_small = if small != 0 { small } else { h_big };
-                if h_big != 0 {
-                    SetClassLongPtrW(hwnd, GCLP_HICON, h_big);
-                    SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);
+                let is_main = (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0;
+                let is_vis = IsWindowVisible(hwnd) != 0;
+                if is_main {
+                    let big = LoadImageW(hinst, 1, IMAGE_ICON, 48, 48, LR_SHARED);
+                    let big32 = LoadImageW(hinst, 1, IMAGE_ICON, 32, 32, LR_SHARED);
+                    let fallback = LoadImageW(hinst, 1, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+                    let small = LoadImageW(hinst, 1, IMAGE_ICON, 16, 16, LR_SHARED);
+                    let h_big = if big != 0 {
+                        big
+                    } else if big32 != 0 {
+                        big32
+                    } else {
+                        fallback
+                    };
+                    let h_small = if small != 0 { small } else { h_big };
+                    if h_big != 0 {
+                        SetClassLongPtrW(hwnd, GCLP_HICON, h_big);
+                        SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);
+                    }
+                    if h_small != 0 {
+                        SetClassLongPtrW(hwnd, GCLP_HICONSM, h_small);
+                        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small);
+                        SendMessageW(hwnd, WM_SETICON, ICON_SMALL2, h_small);
+                    }
+                    let title: Vec<u16> = format!("{}\0", crate::window_title()).encode_utf16().collect();
+                    SetWindowTextW(hwnd, title.as_ptr());
                 }
-                if h_small != 0 {
-                    SetClassLongPtrW(hwnd, GCLP_HICONSM, h_small);
-                    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small);
-                    SendMessageW(hwnd, WM_SETICON, ICON_SMALL2, h_small);
-                }
-                let title: Vec<u16> = format!("{}\0", crate::window_title()).encode_utf16().collect();
-                SetWindowTextW(hwnd, title.as_ptr());
                 if lparam != 0 {
                     let out = &mut *(lparam as *mut FoundWindows);
+                    if is_main && is_vis && out.visible_main == 0 {
+                        out.visible_main = hwnd;
+                    }
+                    if is_main && out.any_main == 0 {
+                        out.any_main = hwnd;
+                    }
+                    if is_vis && out.visible == 0 {
+                        out.visible = hwnd;
+                    }
                     if out.any == 0 {
                         out.any = hwnd;
-                    }
-                    if IsWindowVisible(hwnd) != 0 && out.visible == 0 {
-                        out.visible = hwnd;
                     }
                 }
             }
@@ -103,7 +118,12 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
         1
     }
 
-    let mut found = FoundWindows { visible: 0, any: 0 };
+    let mut found = FoundWindows {
+        visible_main: 0,
+        any_main: 0,
+        visible: 0,
+        any: 0,
+    };
     unsafe {
         EnumThreadWindows(
             GetCurrentThreadId(),
@@ -111,15 +131,32 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
             (&mut found as *mut FoundWindows) as isize,
         );
     }
-    let hwnd = if found.visible != 0 {
+    let hwnd = if found.visible_main != 0 {
+        found.visible_main
+    } else if found.any_main != 0 {
+        found.any_main
+    } else if found.visible != 0 {
         found.visible
     } else {
         found.any
     };
-    if hwnd != 0 {
-        CACHED_MAIN_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+    if hwnd != 0 && (found.visible_main != 0 || found.any_main != 0) {
+        register_main_hwnd(hwnd);
     }
     hwnd
+}
+
+/// Registers the authoritative GPUI main `HWND` (from `HasWindowHandle` or `WS_THICKFRAME` scan)
+/// and resets cached DWM probe state whenever the active main window handle changes.
+pub(crate) fn register_main_hwnd(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    let prev = CACHED_MAIN_HWND.swap(hwnd, std::sync::atomic::Ordering::Relaxed);
+    if prev != hwnd {
+        WIN11_CORNERS_STATE.store(0, std::sync::atomic::Ordering::Relaxed);
+        LAST_WIN11_CORNER_PREF.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -280,7 +317,7 @@ fn apply_windows_backdrop_inner(
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     const DWMSBT_NONE: u32 = 1;
     const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Official Win11 22621+ Desktop Acrylic backdrop
     const WCA_ACCENT_POLICY: u32 = 19;
@@ -288,7 +325,7 @@ fn apply_windows_backdrop_inner(
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
     let dark_val: u32 = u32::from(is_dark);
-    let border_none: u32 = DWMWA_COLOR_NONE;
+    let border_default: u32 = DWMWA_COLOR_DEFAULT;
     let backdrop_type: u32 = if glass {
         DWMSBT_TRANSIENTWINDOW
     } else {
@@ -347,10 +384,11 @@ fn apply_windows_backdrop_inner(
         );
         let mut native_dwm_backdrop_ok = false;
         if win11_corners {
+            // Preserve Windows 11's native factory rounded window border & shadow.
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_BORDER_COLOR,
-                (&border_none as *const u32).cast(),
+                (&border_default as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
             // On Windows 11 22621+, official DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW)

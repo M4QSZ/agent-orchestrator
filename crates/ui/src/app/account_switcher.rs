@@ -638,15 +638,11 @@ impl AgentCockpitApp {
             && crate::macos_glass::has_native_glass_view();
         let simulated_glass =
             !native_glass && !solid_fallback && theme_pal.glass && !theme_pal.high_contrast;
-        let panel_r = if cfg!(target_os = "windows") {
-            16.0_f32
-        } else {
-            crate::theme::radius::PANEL
-        };
+        let panel_r = crate::theme::radius::PANEL;
         let top_sheen_color = if theme_pal.is_dark {
-            rgba(0xffffff28)
+            rgba(0xffffff3a)
         } else {
-            rgba(0xffffffb8)
+            rgba(0xffffffd4)
         };
         div()
             .size_full()
@@ -670,17 +666,14 @@ impl AgentCockpitApp {
                     .when(!native_glass, |card| {
                         card.border_1().border_color(card_border)
                     })
-                    .when(simulated_glass, |card| {
-                        card.shadow(floating_card_shadow(theme_pal.is_dark, false))
-                    })
                     .overflow_hidden()
                     .when(simulated_glass, |card| {
                         card.child(
                             div()
                                 .absolute()
                                 .top_0()
-                                .left(px(14.))
-                                .right(px(14.))
+                                .left(px(16.))
+                                .right(px(16.))
                                 .h(px(1.))
                                 .bg(top_sheen_color),
                         )

@@ -95,6 +95,9 @@ pub(crate) fn apply_window_glass(
         // configure DWM Acrylic (Win11) or WCA Acrylic (Win10) without GPUI stacking
         // a second conflicting WCA policy on top of Windows 11 DWM.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        if let Some(hwnd) = resolve_win32_hwnd(window) {
+            crate::windows_shell::register_main_hwnd(hwnd);
+        }
         crate::windows_shell::apply_windows_glass(
             glass,
             glass_opacity_pct,
@@ -143,7 +146,9 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = window;
+        if let Some(hwnd) = resolve_win32_hwnd(window) {
+            crate::windows_shell::register_main_hwnd(hwnd);
+        }
         crate::windows_shell::sync_windows_glass_fullscreen(is_fullscreen);
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -188,12 +193,24 @@ pub(crate) fn sync_window_glass_active(window: &gpui::Window, is_active: bool) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = window;
+        if let Some(hwnd) = resolve_win32_hwnd(window) {
+            crate::windows_shell::register_main_hwnd(hwnd);
+        }
         crate::windows_shell::sync_windows_glass_active(is_active);
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = (window, is_active);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_win32_hwnd(window: &gpui::Window) -> Option<isize> {
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
     }
 }
 
@@ -224,13 +241,6 @@ mod imp {
         y: f64,
         w: f64,
         h: f64,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -434,180 +444,14 @@ mod imp {
         unsafe {
             let send_set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
                 std::mem::transmute(objc_msgSend as *const ());
-            let send_set_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect) =
-                std::mem::transmute(objc_msgSend as *const ());
-            let send_set_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
-                std::mem::transmute(objc_msgSend as *const ());
-            let send_set_point: unsafe extern "C" fn(*mut c_void, *mut c_void, CGPoint) =
-                std::mem::transmute(objc_msgSend as *const ());
-            let send_is_flipped: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
-                std::mem::transmute(objc_msgSend as *const ());
-            let send_array: unsafe extern "C" fn(
-                *mut c_void,
-                *mut c_void,
-                *const *mut c_void,
-                usize,
-            ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
-            let send_num: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) -> *mut c_void =
-                std::mem::transmute(objc_msgSend as *const ());
-
             let set_hidden_sel = sel_registerName(c"setHidden:".as_ptr());
-            if is_fullscreen || bg_tint_view.is_null() {
-                for ptr in gutter_scrims {
-                    if ptr != 0 {
-                        send_set_bool(ptr as *mut c_void, set_hidden_sel, 1);
-                    }
-                }
-                return;
-            }
-            let Some(layout) = layout else {
-                for ptr in gutter_scrims {
-                    if ptr != 0 {
-                        send_set_bool(ptr as *mut c_void, set_hidden_sel, 1);
-                    }
-                }
-                return;
-            };
-
-            let ns_array_cls = objc_getClass(c"NSArray".as_ptr());
-            let ns_num_cls = objc_getClass(c"NSNumber".as_ptr());
-            if ns_array_cls.is_null() || ns_num_cls.is_null() {
-                return;
-            }
-
-            let flipped = send_is_flipped(bg_tint_view, sel_registerName(c"isFlipped".as_ptr())) != 0;
-            let start_pt = if flipped {
-                CGPoint { x: 0.5, y: 0.0 }
-            } else {
-                CGPoint { x: 0.5, y: 1.0 }
-            };
-            let end_pt = if flipped {
-                CGPoint { x: 0.5, y: 1.0 }
-            } else {
-                CGPoint { x: 0.5, y: 0.0 }
-            };
-
-            let r = f64::from((bg_hex >> 16) & 0xff) / 255.0;
-            let g = f64::from((bg_hex >> 8) & 0xff) / 255.0;
-            let b = f64::from(bg_hex & 0xff) / 255.0;
-
-            let arr_sel = sel_registerName(c"arrayWithObjects:count:".as_ptr());
-            let num_sel = sel_registerName(c"numberWithDouble:".as_ptr());
-            let set_frame_sel = sel_registerName(c"setFrame:".as_ptr());
-            let set_colors_sel = sel_registerName(c"setColors:".as_ptr());
-            let set_locs_sel = sel_registerName(c"setLocations:".as_ptr());
-            let set_start_sel = sel_registerName(c"setStartPoint:".as_ptr());
-            let set_end_sel = sel_registerName(c"setEndPoint:".as_ptr());
-
-            let top_h = layout.top_scrim_h.max(0.0);
-            let bot_h = layout.bottom_scrim_h.max(0.0);
-            let bot_a = layout.bottom_scrim_alpha.clamp(0.0, 1.0);
-            let vp_w = layout.viewport_w.max(1.0);
-            let vp_h = layout.viewport_h.max(1.0);
-
-            // Top dark frosted gradient stops: matches render_root.rs 3-band piecewise fade exactly.
-            let top_compact = top_h <= 46.0;
-            let top_alphas = if top_compact {
-                [0.92, 0.80, 0.36, 0.0]
-            } else {
-                [0.92, 0.78, 0.28, 0.0]
-            };
-            let top_loc_vals = if top_compact {
-                [0.0, 0.55, 0.80, 1.0]
-            } else {
-                [0.0, 0.50, 0.75, 1.0]
-            };
-            let top_cg = [
-                CGColorCreateSRGB(r, g, b, top_alphas[0]),
-                CGColorCreateSRGB(r, g, b, top_alphas[1]),
-                CGColorCreateSRGB(r, g, b, top_alphas[2]),
-                CGColorCreateSRGB(r, g, b, top_alphas[3]),
-            ];
-            let top_colors_arr = send_array(ns_array_cls, arr_sel, top_cg.as_ptr(), 4);
-            let top_nums = [
-                send_num(ns_num_cls, num_sel, top_loc_vals[0]),
-                send_num(ns_num_cls, num_sel, top_loc_vals[1]),
-                send_num(ns_num_cls, num_sel, top_loc_vals[2]),
-                send_num(ns_num_cls, num_sel, top_loc_vals[3]),
-            ];
-            let top_locs_arr = send_array(ns_array_cls, arr_sel, top_nums.as_ptr(), 4);
-
-            // Bottom composer fade stops: matches main_chat.rs `bottom_fade` exactly.
-            let bot_cg = [
-                CGColorCreateSRGB(r, g, b, 0.0),
-                CGColorCreateSRGB(r, g, b, bot_a),
-            ];
-            let bot_colors_arr = send_array(ns_array_cls, arr_sel, bot_cg.as_ptr(), 2);
-            let bot_nums = [
-                send_num(ns_num_cls, num_sel, 0.0),
-                send_num(ns_num_cls, num_sel, 1.0),
-            ];
-            let bot_locs_arr = send_array(ns_array_cls, arr_sel, bot_nums.as_ptr(), 2);
-
-            let top_y = if flipped { 0.0 } else { (vp_h - top_h).max(0.0) };
-            let bot_y = if flipped { (vp_h - bot_h).max(0.0) } else { 0.0 };
-
-            let left_w = layout.left_gutter_w.clamp(0.0, vp_w);
-            let right_w = layout.right_gutter_w.clamp(0.0, vp_w);
-
-            let apply_one = |ptr: usize,
-                             show: bool,
-                             rect: NSRect,
-                             colors: *mut c_void,
-                             locs: *mut c_void| {
-                if ptr == 0 {
-                    return;
-                }
-                let layer = ptr as *mut c_void;
-                if show && rect.w >= 1.0 && rect.h >= 1.0 {
-                    send_set_frame(layer, set_frame_sel, rect);
-                    send_set_point(layer, set_start_sel, start_pt);
-                    send_set_point(layer, set_end_sel, end_pt);
-                    send_set_ptr(layer, set_colors_sel, colors);
-                    send_set_ptr(layer, set_locs_sel, locs);
-                    send_set_bool(layer, set_hidden_sel, 0);
-                } else {
-                    send_set_bool(layer, set_hidden_sel, 1);
-                }
-            };
-
-            apply_one(
-                gutter_scrims[0],
-                left_w >= 1.0 && top_h >= 1.0,
-                NSRect { x: 0.0, y: top_y, w: left_w, h: top_h },
-                top_colors_arr,
-                top_locs_arr,
-            );
-            apply_one(
-                gutter_scrims[1],
-                left_w >= 1.0 && bot_h >= 1.0 && bot_a > 0.001,
-                NSRect { x: 0.0, y: bot_y, w: left_w, h: bot_h },
-                bot_colors_arr,
-                bot_locs_arr,
-            );
-            apply_one(
-                gutter_scrims[2],
-                right_w >= 1.0 && top_h >= 1.0,
-                NSRect { x: (vp_w - right_w).max(0.0), y: top_y, w: right_w, h: top_h },
-                top_colors_arr,
-                top_locs_arr,
-            );
-            apply_one(
-                gutter_scrims[3],
-                right_w >= 1.0 && bot_h >= 1.0 && bot_a > 0.001,
-                NSRect { x: (vp_w - right_w).max(0.0), y: bot_y, w: right_w, h: bot_h },
-                bot_colors_arr,
-                bot_locs_arr,
-            );
-
-            for cg in top_cg {
-                if !cg.is_null() {
-                    CGColorRelease(cg);
-                }
-            }
-            for cg in bot_cg {
-                if !cg.is_null() {
-                    CGColorRelease(cg);
+            // Top & bottom fades are painted directly in GPUI Metal across all three columns
+            // (left gutter, center chat, right gutter) with exact panel cutouts so macOS and
+            // Windows share one seamless unified chat backdrop with zero color mismatch.
+            let _ = (bg_tint_view, layout, bg_hex, is_fullscreen);
+            for ptr in gutter_scrims {
+                if ptr != 0 {
+                    send_set_bool(ptr as *mut c_void, set_hidden_sel, 1);
                 }
             }
         }

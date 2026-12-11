@@ -50,8 +50,8 @@ pub(crate) fn glass_surface_alphas_for(
         let sidebar_a = (0.36 + 0.34 * t).clamp(0.36, 0.70);
         (bg_a, sidebar_a)
     } else {
-        let bg_a = (0.80 + 0.15 * t).clamp(0.80, 0.95);
-        let sidebar_a = (0.56 + 0.28 * t).clamp(0.56, 0.84);
+        let bg_a = (0.78 + 0.17 * t).clamp(0.78, 0.95);
+        let sidebar_a = (0.40 + 0.32 * t).clamp(0.40, 0.72);
         (bg_a, sidebar_a)
     }
 }
@@ -210,7 +210,7 @@ impl ActivePalette {
             let native = crate::macos_glass::has_native_glass_view();
             match (self.is_dark, native) {
                 (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff36),
+                (true, false) => rgba(0xffffff3c),
                 (false, false) => rgba(0x00000022),
             }
         } else {
@@ -233,18 +233,21 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                let top_a = (0.64 + 0.24 * t).clamp(0.64, 0.88);
-                let bot_a = (0.58 + 0.26 * t).clamp(0.58, 0.84);
+                // Over Windows 11 DWM Acrylic / Linux compositor blur (~45% base frost),
+                // keep the card tint luminous so desktop hues glow cleanly like macOS
+                // without sacrificing text contrast across 55%..=95%.
+                let top_a = (0.42 + 0.30 * t).clamp(0.42, 0.72);
+                let bot_a = (0.34 + 0.32 * t).clamp(0.34, 0.66);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.08) },
-                    Rgba { alpha: bot_a, ..self.card },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.12) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.03) },
                 )
             } else {
-                let top_a = (0.74 + 0.20 * t).clamp(0.74, 0.94);
-                let bot_a = (0.68 + 0.22 * t).clamp(0.68, 0.90);
+                let top_a = (0.56 + 0.28 * t).clamp(0.56, 0.84);
+                let bot_a = (0.48 + 0.30 * t).clamp(0.48, 0.78);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.55) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.60) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
                 )
             };
             linear_gradient(
@@ -272,18 +275,18 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                let top_a = (0.68 + 0.22 * t).clamp(0.68, 0.90);
-                let bot_a = (0.62 + 0.24 * t).clamp(0.62, 0.86);
+                let top_a = (0.46 + 0.28 * t).clamp(0.46, 0.74);
+                let bot_a = (0.38 + 0.30 * t).clamp(0.38, 0.68);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.08) },
-                    Rgba { alpha: bot_a, ..self.card },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.12) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.03) },
                 )
             } else {
-                let top_a = (0.76 + 0.18 * t).clamp(0.76, 0.94);
-                let bot_a = (0.70 + 0.20 * t).clamp(0.70, 0.90);
+                let top_a = (0.58 + 0.26 * t).clamp(0.58, 0.84);
+                let bot_a = (0.50 + 0.28 * t).clamp(0.50, 0.78);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.52) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.26) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.56) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.28) },
                 )
             };
             linear_gradient(

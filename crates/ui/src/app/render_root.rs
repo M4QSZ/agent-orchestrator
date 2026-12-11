@@ -276,9 +276,9 @@ impl Render for AgentCockpitApp {
         //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
         let full_glass_t = crate::theme::glass_opacity_t(eff_glass_pct);
         let full_glass_alpha = if is_dark {
-            (0.80 + 0.15 * full_glass_t).clamp(0.80, 0.95)
+            (0.78 + 0.17 * full_glass_t).clamp(0.78, 0.95)
         } else {
-            (0.84 + 0.12 * full_glass_t).clamp(0.84, 0.96)
+            (0.82 + 0.14 * full_glass_t).clamp(0.82, 0.96)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
@@ -314,19 +314,11 @@ impl Render for AgentCockpitApp {
         } else {
             (36.0_f32, 18.0_f32, 18.0_f32, 0.78_f32, 0.28_f32)
         };
-        let (glass_top_c0, glass_top_c1, glass_top_c2) = if !native_glass && chat_translucent {
-            (
-                gpui::Hsla { alpha: 0.88, ..bg_opaque },
-                gpui::Hsla { alpha: glass_top_a1 * 0.90, ..bg_opaque },
-                gpui::Hsla { alpha: glass_top_a2 * 0.88, ..bg_opaque },
-            )
-        } else {
-            (
-                gpui::Hsla { alpha: 0.92, ..bg_opaque },
-                gpui::Hsla { alpha: glass_top_a1, ..bg_opaque },
-                gpui::Hsla { alpha: glass_top_a2, ..bg_opaque },
-            )
-        };
+        let (glass_top_c0, glass_top_c1, glass_top_c2) = (
+            gpui::Hsla { alpha: 0.90, ..bg_opaque },
+            gpui::Hsla { alpha: glass_top_a1, ..bg_opaque },
+            gpui::Hsla { alpha: glass_top_a2, ..bg_opaque },
+        );
         let glass_top_c3 = gpui::Hsla { alpha: 0.0, ..bg_opaque };
         let glass_top_fade_1 = gpui::linear_gradient(
             180.,
@@ -418,6 +410,55 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, cx).into_any_element()
         };
 
+        let sidebar_sliding = self
+            .sidebar_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
+        let right_panel_sliding = self
+            .right_panel_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
+        let glass_panel_r = crate::theme::radius::PANEL;
+        let sidebar_panel_hole: Vec<(f32, f32, f32, f32, f32)> =
+            if docked_sidebar_open && !sidebar_sliding {
+                let hw = (sidebar_w - 12.0).max(0.0);
+                let hh = (vp_h - 16.0).max(0.0);
+                if hw >= 2.0 && hh >= 2.0 {
+                    vec![(8.0, 8.0, hw, hh, glass_panel_r)]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+        let right_panel_hole: Vec<(f32, f32, f32, f32, f32)> =
+            if self.right_panel_open && !right_panel_sliding {
+                let hx = (vp_w - right_panel_w) + 4.0;
+                let hw = (right_panel_w - 12.0).max(0.0);
+                let hh = (vp_h - right_panel_top_pad - 8.0).max(0.0);
+                if hw >= 2.0 && hh >= 2.0 {
+                    vec![(hx, right_panel_top_pad, hw, hh, glass_panel_r)]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+        let lateral_shadow_edge = if is_dark {
+            gpui::hsla(0.0, 0.0, 0.0, 0.22)
+        } else {
+            gpui::hsla(0.0, 0.0, 0.0, 0.07)
+        };
+        let lateral_shadow_clear = gpui::hsla(0.0, 0.0, 0.0, 0.0);
+        let left_edge_shadow = gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(lateral_shadow_edge, 0.0),
+            gpui::linear_color_stop(lateral_shadow_clear, 1.0),
+        );
+        let right_edge_shadow = gpui::linear_gradient(
+            270.,
+            gpui::linear_color_stop(lateral_shadow_edge, 0.0),
+            gpui::linear_color_stop(lateral_shadow_clear, 1.0),
+        );
+
         let chat_header_suppress_controls = draw_custom_traffic_lights
             || (has_right_win_controls && self.right_panel_open);
         let chat_pane = v_flex()
@@ -491,6 +532,30 @@ impl Render for AgentCockpitApp {
                         .bg(glass_top_fade_3),
                 )
             })
+            // Soft lateral shadows cast by the floating left/right panels onto the unified chat canvas
+            // (placed after top fades so the shadow runs seamlessly from top to bottom on macOS & Windows).
+            .when(docked_sidebar_open, |p| {
+                p.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(14.))
+                        .bg(left_edge_shadow),
+                )
+            })
+            .when(self.right_panel_open, |p| {
+                p.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(14.))
+                        .bg(right_edge_shadow),
+                )
+            })
             // Floating transparent titlebar overlay strictly scoped to the chat column.
             .child(
                 div()
@@ -529,47 +594,62 @@ impl Render for AgentCockpitApp {
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
-                        .when(pal.glass && pal.high_contrast, |col| {
-                            col.child(
+                        .when(chat_translucent || (pal.glass && pal.high_contrast), |col| {
+                            let rp_holes = if chat_translucent {
+                                right_panel_hole.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            col.child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top_0()
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h1))
-                                    .bg(glass_top_fade_1),
-                            )
-                            .child(
+                                    .h(px(glass_top_h1)),
+                                glass_top_fade_1,
+                                rp_holes.clone(),
+                            ))
+                            .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top(px(glass_top_h1))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h2))
-                                    .bg(glass_top_fade_2),
-                            )
-                            .child(
+                                    .h(px(glass_top_h2)),
+                                glass_top_fade_2,
+                                rp_holes.clone(),
+                            ))
+                            .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top(px(glass_top_h1 + glass_top_h2))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h3))
-                                    .bg(glass_top_fade_3),
-                            )
+                                    .h(px(glass_top_h3)),
+                                glass_top_fade_3,
+                                rp_holes,
+                            ))
                         })
                         .when(
-                            has_chat_bottom_fade && pal.glass && pal.high_contrast,
+                            has_chat_bottom_fade
+                                && (chat_translucent || (pal.glass && pal.high_contrast)),
                             |col| {
-                                col.child(
+                                let rp_holes = if chat_translucent {
+                                    right_panel_hole.clone()
+                                } else {
+                                    Vec::new()
+                                };
+                                col.child(self.with_panel_cutout_scrim(
                                     div()
                                         .absolute()
                                         .bottom_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(bottom_fade_h))
-                                        .bg(bottom_fade),
-                                )
+                                        .h(px(bottom_fade_h)),
+                                    bottom_fade,
+                                    rp_holes,
+                                ))
                             },
                         )
                         .child(
@@ -684,47 +764,62 @@ impl Render for AgentCockpitApp {
                         .h_full()
                         .min_h_0()
                         .overflow_hidden()
-                        .when(pal.glass && pal.high_contrast, |col| {
-                            col.child(
+                        .when(chat_translucent || (pal.glass && pal.high_contrast), |col| {
+                            let sb_holes = if chat_translucent {
+                                sidebar_panel_hole.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            col.child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top_0()
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h1))
-                                    .bg(glass_top_fade_1),
-                            )
-                            .child(
+                                    .h(px(glass_top_h1)),
+                                glass_top_fade_1,
+                                sb_holes.clone(),
+                            ))
+                            .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top(px(glass_top_h1))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h2))
-                                    .bg(glass_top_fade_2),
-                            )
-                            .child(
+                                    .h(px(glass_top_h2)),
+                                glass_top_fade_2,
+                                sb_holes.clone(),
+                            ))
+                            .child(self.with_panel_cutout_scrim(
                                 div()
                                     .absolute()
                                     .top(px(glass_top_h1 + glass_top_h2))
                                     .left_0()
                                     .right_0()
-                                    .h(px(glass_top_h3))
-                                    .bg(glass_top_fade_3),
-                            )
+                                    .h(px(glass_top_h3)),
+                                glass_top_fade_3,
+                                sb_holes,
+                            ))
                         })
                         .when(
-                            has_chat_bottom_fade && pal.glass && pal.high_contrast,
+                            has_chat_bottom_fade
+                                && (chat_translucent || (pal.glass && pal.high_contrast)),
                             |col| {
-                                col.child(
+                                let sb_holes = if chat_translucent {
+                                    sidebar_panel_hole.clone()
+                                } else {
+                                    Vec::new()
+                                };
+                                col.child(self.with_panel_cutout_scrim(
                                     div()
                                         .absolute()
                                         .bottom_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(bottom_fade_h))
-                                        .bg(bottom_fade),
-                                )
+                                        .h(px(bottom_fade_h)),
+                                    bottom_fade,
+                                    sb_holes,
+                                ))
                             },
                         )
                         .child(
@@ -761,17 +856,6 @@ impl Render for AgentCockpitApp {
         } else {
             rgba(0x00000022)
         };
-        let sidebar_sliding = self
-            .sidebar_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
-        let right_panel_sliding = self
-            .right_panel_anim_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
-        let glass_panel_r = if cfg!(target_os = "windows") {
-            16.0_f32
-        } else {
-            crate::theme::radius::PANEL
-        };
         let body = div()
             .relative()
             .size_full()
@@ -784,21 +868,8 @@ impl Render for AgentCockpitApp {
                     // with macOS's `CAShapeLayer` mask) so those cards reveal live blurred
                     // desktop colors without double-compositing the center chat's deeper tint.
                     let mut panel_holes: Vec<(f32, f32, f32, f32, f32)> = Vec::with_capacity(2);
-                    if docked_sidebar_open && !sidebar_sliding {
-                        let hw = (sidebar_w - 12.0).max(0.0);
-                        let hh = (vp_h - 16.0).max(0.0);
-                        if hw >= 2.0 && hh >= 2.0 {
-                            panel_holes.push((8.0, 8.0, hw, hh, glass_panel_r));
-                        }
-                    }
-                    if self.right_panel_open && !right_panel_sliding {
-                        let hx = (vp_w - right_panel_w) + 4.0;
-                        let hw = (right_panel_w - 12.0).max(0.0);
-                        let hh = (vp_h - right_panel_top_pad - 8.0).max(0.0);
-                        if hw >= 2.0 && hh >= 2.0 {
-                            panel_holes.push((hx, right_panel_top_pad, hw, hh, glass_panel_r));
-                        }
-                    }
+                    panel_holes.extend_from_slice(&sidebar_panel_hole);
+                    panel_holes.extend_from_slice(&right_panel_hole);
                     self.with_glass_cutout_backdrop(d, bg_full_glass.into(), outer_r, panel_holes)
                 } else {
                     self.with_browser_backdrop(d, bg_opaque.into(), outer_r)

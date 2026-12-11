@@ -161,6 +161,60 @@ impl AgentCockpitApp {
         self.with_glass_cutout_backdrop(surface, background, outer_radius, Vec::new())
     }
 
+    /// Paints a top or bottom fade scrim across a sidebar/right-panel gutter while punching
+    /// exact per-corner rounded cutouts strictly inside `panel_holes` (so zero dark scrim ever
+    /// bleeds behind translucent floating glass panels or over Windows WebView2).
+    pub(in crate::app) fn with_panel_cutout_scrim(
+        &self,
+        surface: gpui::Div,
+        background: gpui::Background,
+        panel_holes: Vec<(f32, f32, f32, f32, f32)>,
+    ) -> gpui::Div {
+        if panel_holes.is_empty() {
+            return surface.bg(background);
+        }
+        surface.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let mut holes: Vec<(gpui::Bounds<gpui::Pixels>, [f32; 4])> =
+                        Vec::with_capacity(panel_holes.len());
+                    for &(hx, hy, hw, hh, hr) in &panel_holes {
+                        if hw >= 2.0 && hh >= 2.0 {
+                            let raw = gpui::Bounds::new(
+                                gpui::point(px(hx.round()), px(hy.round())),
+                                gpui::size(px(hw.round()), px(hh.round())),
+                            );
+                            let clipped = bounds.intersect(&raw);
+                            if !clipped.is_empty() {
+                                let same_left = (f32::from(clipped.origin.x) - f32::from(raw.origin.x)).abs() <= 1.0;
+                                let same_top = (f32::from(clipped.origin.y) - f32::from(raw.origin.y)).abs() <= 1.0;
+                                let same_right = (f32::from(clipped.bottom_right().x) - f32::from(raw.bottom_right().x)).abs() <= 1.0;
+                                let same_bottom = (f32::from(clipped.bottom_right().y) - f32::from(raw.bottom_right().y)).abs() <= 1.0;
+                                let corners = [
+                                    if same_top && same_left { hr } else { 0.0 },
+                                    if same_top && same_right { hr } else { 0.0 },
+                                    if same_bottom && same_right { hr } else { 0.0 },
+                                    if same_bottom && same_left { hr } else { 0.0 },
+                                ];
+                                holes.push((clipped, corners));
+                            }
+                        }
+                    }
+                    if holes.is_empty() {
+                        window.paint_quad(gpui::PaintQuad::new(bounds).background(background));
+                        return;
+                    }
+                    if let Some(path) = build_multi_rounded_cutout_path_corners(bounds, 0.0, &holes) {
+                        window.paint_path(path, background);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
     /// Paints `background` across `surface` while punching GPU-antialiased rounded cutouts for
     /// floating Frosted Glass panels (1:1 parity with macOS's `CAShapeLayer` mask) AND for
     /// the native WebView2 viewport on Windows when visible. Automatically deduplicates any inner
@@ -999,6 +1053,20 @@ impl AgentCockpitApp {
 
         let ext_url = active_url.clone();
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
+        let close_on_left = cfg!(target_os = "windows") || win_ctrl_pad > 0.0;
+        let close_btn = || {
+            Button::new("preview-close-btn")
+                .xsmall()
+                .ghost()
+                .icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t(
+                    "Close built-in browser",
+                    "Cerrar navegador interno",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_preview_panel(cx);
+                }))
+        };
 
         v_flex()
             .flex_1()
@@ -1008,7 +1076,8 @@ impl AgentCockpitApp {
             .pt_1p5()
             .pb_2p5()
             .gap_1p5()
-            // Single-row minimalist tab strip + close button (never wraps onto two lines)
+            // Single-row minimalist tab strip + close button (on left of tabs on Windows so it
+            // never sits next to native — □ × window controls; on right on macOS).
             .child(
                 h_flex()
                     .w_full()
@@ -1017,6 +1086,7 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_between()
                     .gap_1()
+                    .when(close_on_left, |row| row.child(close_btn()))
                     .child(
                         h_flex()
                             .flex_1()
@@ -1038,19 +1108,7 @@ impl AgentCockpitApp {
                                     })),
                             ),
                     )
-                    .child(
-                        Button::new("preview-close-btn")
-                            .xsmall()
-                            .ghost()
-                            .icon(LucideIconName::Close)
-                            .tooltip(crate::i18n::t(
-                                "Close built-in browser",
-                                "Cerrar navegador interno",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_preview_panel(cx);
-                            })),
-                    ),
+                    .when(!close_on_left, |row| row.child(close_btn())),
             )
             .child(
                 // Minimalist Cockpit omnibox bar (← → ↻ pill URL bar · DevTools · External)
@@ -1919,6 +1977,16 @@ fn append_rounded_rect_subpath(
     radius: f32,
     clockwise: bool,
 ) {
+    append_rounded_rect_subpath_corners(builder, rect, [radius; 4], clockwise);
+}
+
+/// Appends a rounded rectangle subpath with independent `[tl, tr, br, bl]` corner radii.
+fn append_rounded_rect_subpath_corners(
+    builder: &mut gpui::PathBuilder,
+    rect: gpui::Bounds<gpui::Pixels>,
+    radii: [f32; 4],
+    clockwise: bool,
+) {
     let x0 = f32::from(rect.origin.x);
     let y0 = f32::from(rect.origin.y);
     let w = f32::from(rect.size.width);
@@ -1928,9 +1996,13 @@ fn append_rounded_rect_subpath(
     }
     let x1 = x0 + w;
     let y1 = y0 + h;
-    let r = radius.max(0.0).min(w * 0.5).min(h * 0.5);
+    let max_r = (w * 0.5).min(h * 0.5);
+    let r_tl = radii[0].max(0.0).min(max_r);
+    let r_tr = radii[1].max(0.0).min(max_r);
+    let r_br = radii[2].max(0.0).min(max_r);
+    let r_bl = radii[3].max(0.0).min(max_r);
     let pt = |x: f32, y: f32| gpui::point(px(x), px(y));
-    if r <= 0.25 {
+    if r_tl <= 0.25 && r_tr <= 0.25 && r_br <= 0.25 && r_bl <= 0.25 {
         builder.move_to(pt(x0, y0));
         if clockwise {
             builder.line_to(pt(x1, y0));
@@ -1945,27 +2017,51 @@ fn append_rounded_rect_subpath(
         return;
     }
     // Exact cubic Bézier quarter-circle constant: (4/3) * tan(pi/8).
-    let k = 0.552_284_75_f32 * r;
+    const K: f32 = 0.552_284_75_f32;
     if clockwise {
-        builder.move_to(pt(x0 + r, y0));
-        builder.line_to(pt(x1 - r, y0));
-        builder.cubic_bezier_to(pt(x1, y0 + r), pt(x1 - r + k, y0), pt(x1, y0 + r - k));
-        builder.line_to(pt(x1, y1 - r));
-        builder.cubic_bezier_to(pt(x1 - r, y1), pt(x1, y1 - r + k), pt(x1 - r + k, y1));
-        builder.line_to(pt(x0 + r, y1));
-        builder.cubic_bezier_to(pt(x0, y1 - r), pt(x0 + r - k, y1), pt(x0, y1 - r + k));
-        builder.line_to(pt(x0, y0 + r));
-        builder.cubic_bezier_to(pt(x0 + r, y0), pt(x0, y0 + r - k), pt(x0 + r - k, y0));
+        builder.move_to(pt(x0 + r_tl, y0));
+        builder.line_to(pt(x1 - r_tr, y0));
+        if r_tr > 0.25 {
+            let k = K * r_tr;
+            builder.cubic_bezier_to(pt(x1, y0 + r_tr), pt(x1 - r_tr + k, y0), pt(x1, y0 + r_tr - k));
+        }
+        builder.line_to(pt(x1, y1 - r_br));
+        if r_br > 0.25 {
+            let k = K * r_br;
+            builder.cubic_bezier_to(pt(x1 - r_br, y1), pt(x1, y1 - r_br + k), pt(x1 - r_br + k, y1));
+        }
+        builder.line_to(pt(x0 + r_bl, y1));
+        if r_bl > 0.25 {
+            let k = K * r_bl;
+            builder.cubic_bezier_to(pt(x0, y1 - r_bl), pt(x0 + r_bl - k, y1), pt(x0, y1 - r_bl + k));
+        }
+        builder.line_to(pt(x0, y0 + r_tl));
+        if r_tl > 0.25 {
+            let k = K * r_tl;
+            builder.cubic_bezier_to(pt(x0 + r_tl, y0), pt(x0, y0 + r_tl - k), pt(x0 + r_tl - k, y0));
+        }
     } else {
-        builder.move_to(pt(x0 + r, y0));
-        builder.cubic_bezier_to(pt(x0, y0 + r), pt(x0 + r - k, y0), pt(x0, y0 + r - k));
-        builder.line_to(pt(x0, y1 - r));
-        builder.cubic_bezier_to(pt(x0 + r, y1), pt(x0, y1 - r + k), pt(x0 + r - k, y1));
-        builder.line_to(pt(x1 - r, y1));
-        builder.cubic_bezier_to(pt(x1, y1 - r), pt(x1 - r + k, y1), pt(x1, y1 - r + k));
-        builder.line_to(pt(x1, y0 + r));
-        builder.cubic_bezier_to(pt(x1 - r, y0), pt(x1, y0 + r - k), pt(x1 - r + k, y0));
-        builder.line_to(pt(x0 + r, y0));
+        builder.move_to(pt(x0 + r_tl, y0));
+        if r_tl > 0.25 {
+            let k = K * r_tl;
+            builder.cubic_bezier_to(pt(x0, y0 + r_tl), pt(x0 + r_tl - k, y0), pt(x0, y0 + r_tl - k));
+        }
+        builder.line_to(pt(x0, y1 - r_bl));
+        if r_bl > 0.25 {
+            let k = K * r_bl;
+            builder.cubic_bezier_to(pt(x0 + r_bl, y1), pt(x0, y1 - r_bl + k), pt(x0 + r_bl - k, y1));
+        }
+        builder.line_to(pt(x1 - r_br, y1));
+        if r_br > 0.25 {
+            let k = K * r_br;
+            builder.cubic_bezier_to(pt(x1, y1 - r_br), pt(x1 - r_br + k, y1), pt(x1, y1 - r_br + k));
+        }
+        builder.line_to(pt(x1, y0 + r_tr));
+        if r_tr > 0.25 {
+            let k = K * r_tr;
+            builder.cubic_bezier_to(pt(x1 - r_tr, y0), pt(x1, y0 + r_tr - k), pt(x1 - r_tr + k, y0));
+        }
+        builder.line_to(pt(x0 + r_tl, y0));
     }
     builder.close();
 }
@@ -1983,23 +2079,37 @@ fn bounds_contains(outer: gpui::Bounds<gpui::Pixels>, inner: gpui::Bounds<gpui::
 }
 
 /// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with smoothly
-/// anti-aliased rounded cutouts at every non-empty `holes` entry via opposite winding.
-fn build_multi_rounded_cutout_path(
+/// anti-aliased per-corner rounded cutouts at every non-empty `holes` entry via opposite winding.
+fn build_multi_rounded_cutout_path_corners(
     outer: gpui::Bounds<gpui::Pixels>,
     outer_radius: f32,
-    holes: &[(gpui::Bounds<gpui::Pixels>, f32)],
+    holes: &[(gpui::Bounds<gpui::Pixels>, [f32; 4])],
 ) -> Option<gpui::Path<gpui::Pixels>> {
     if outer.is_empty() || holes.iter().all(|(h, _)| h.is_empty()) {
         return None;
     }
     let mut builder = gpui::PathBuilder::fill();
     append_rounded_rect_subpath(&mut builder, outer, outer_radius, true);
-    for &(hole, hole_radius) in holes {
+    for &(hole, hole_radii) in holes {
         if !hole.is_empty() {
-            append_rounded_rect_subpath(&mut builder, hole, hole_radius, false);
+            append_rounded_rect_subpath_corners(&mut builder, hole, hole_radii, false);
         }
     }
     builder.build().ok()
+}
+
+/// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with smoothly
+/// anti-aliased rounded cutouts at every non-empty `holes` entry via opposite winding.
+fn build_multi_rounded_cutout_path(
+    outer: gpui::Bounds<gpui::Pixels>,
+    outer_radius: f32,
+    holes: &[(gpui::Bounds<gpui::Pixels>, f32)],
+) -> Option<gpui::Path<gpui::Pixels>> {
+    let converted: Vec<(gpui::Bounds<gpui::Pixels>, [f32; 4])> = holes
+        .iter()
+        .map(|&(h, r)| (h, [r; 4]))
+        .collect();
+    build_multi_rounded_cutout_path_corners(outer, outer_radius, &converted)
 }
 
 /// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with a smoothly
@@ -2043,5 +2153,15 @@ mod preview_backdrop_tests {
 
         let empty = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(0.), px(0.)));
         assert!(build_rounded_cutout_path(panel, 18.0, empty, 13.0).is_none());
+
+        // Per-corner top scrim cutout: top corners rounded (18px), clipped bottom corners square (0px).
+        let top_band = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(280.), px(36.)));
+        let top_hole = gpui::Bounds::new(gpui::point(px(8.), px(8.)), gpui::size(px(268.), px(28.)));
+        let p_scrim = build_multi_rounded_cutout_path_corners(
+            top_band,
+            0.0,
+            &[(top_hole, [18.0, 18.0, 0.0, 0.0])],
+        );
+        assert!(p_scrim.is_some(), "expected per-corner cutout path for gutter top scrim");
     }
 }

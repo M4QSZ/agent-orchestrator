@@ -105,15 +105,11 @@ impl AgentCockpitApp {
         } else {
             sidebar_card_border
         };
-        let panel_radius = if cfg!(target_os = "windows") {
-            px(16.)
-        } else {
-            crate::theme::radius::panel()
-        };
+        let panel_radius = crate::theme::radius::panel();
         let top_sheen_color = if is_dark {
-            rgba(0xffffff28)
+            rgba(0xffffff3a)
         } else {
-            rgba(0xffffffb8)
+            rgba(0xffffffd4)
         };
         v_flex()
             .relative()
@@ -123,9 +119,6 @@ impl AgentCockpitApp {
             .bg(effective_bg)
             .when(!native_glass, |card| {
                 card.border_1().border_color(effective_border)
-            })
-            .when(simulated_glass, |card| {
-                card.shadow(floating_card_shadow(is_dark, false))
             })
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
@@ -137,8 +130,8 @@ impl AgentCockpitApp {
                     div()
                         .absolute()
                         .top_0()
-                        .left(px(14.))
-                        .right(px(14.))
+                        .left(px(16.))
+                        .right(px(16.))
                         .h(px(1.))
                         .bg(top_sheen_color),
                 )
