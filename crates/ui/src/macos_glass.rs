@@ -91,10 +91,12 @@ pub(crate) fn apply_window_liquid_glass(
     }
     #[cfg(target_os = "windows")]
     {
+        // WebView2 sits under the GPUI surface. Cockpit paints the solid theme
+        // around it, so even the solid theme needs an alpha-capable swap chain.
         window.set_background_appearance(if glass {
             WindowBackgroundAppearance::Blurred
         } else {
-            WindowBackgroundAppearance::Opaque
+            WindowBackgroundAppearance::Transparent
         });
         crate::windows_shell::apply_windows_liquid_glass(
             glass,
@@ -1215,7 +1217,6 @@ mod imp {
 
             let is_fullscreen = window.is_fullscreen();
             let radius: f64 = if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 };
-            apply_layer_corner_radius(bg_view, radius);
             if let Ok(mut map) = GLASS_VIEWS.lock()
                 && let Some(st) = map.get_mut(&win_key)
             {
@@ -1350,6 +1351,15 @@ mod imp {
         let Some((_, ns_window)) = resolve_ns_view_and_window(window) else {
             return;
         };
+        // One clip for the GPUI surface, native glass panels and the behind-window blur.
+        unsafe {
+            let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let content = get(ns_window, sel_registerName(c"contentView".as_ptr()));
+            if !content.is_null() {
+                apply_layer_corner_radius(content, radius);
+            }
+        }
         let win_key = ns_window as usize;
         let targets = {
             let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1390,7 +1400,6 @@ mod imp {
                 is_active,
                 last_layout,
             ) = targets;
-            apply_layer_corner_radius(bg_view, radius);
             let color_cls = objc_getClass(c"NSColor".as_ptr());
             if !color_cls.is_null() {
                 let is_fullscreen = radius <= 0.1;
@@ -1469,10 +1478,6 @@ mod imp {
                 send_set_bool(ca_tx_cls, sel_registerName(c"setDisableActions:".as_ptr()), 1);
             }
 
-            apply_layer_corner_radius(
-                bg_view,
-                if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 },
-            );
             let color_cls = objc_getClass(c"NSColor".as_ptr());
             if !color_cls.is_null() {
                 apply_glass_appearance_params(

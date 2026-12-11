@@ -577,7 +577,10 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
-        let solid_fallback = is_fullscreen || !self.window_active;
+        let showing_browser = self.right_panel_preview_open
+            && !self.right_panel_terminal_open
+            && self.subagent_view.is_none();
+        let solid_fallback = is_fullscreen || !self.window_active || showing_browser;
         let card_bg: gpui::Background = if solid_fallback {
             theme_pal.card.into()
         } else {
@@ -604,7 +607,7 @@ impl AgentCockpitApp {
             self.render_account_panel(cx).into_any_element()
         };
 
-        let inner_el = if self.right_panel_tab_seq > 0 {
+        let inner_el = if self.right_panel_tab_seq > 0 && !showing_browser {
             div()
                 .size_full()
                 .min_w_0()
@@ -646,7 +649,7 @@ impl AgentCockpitApp {
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
                     .rounded_smoothing_ios()
-                    .bg(card_bg)
+                    .map(|card| self.with_browser_backdrop(card, card_bg))
                     .when(!native_glass, |card| {
                         card.border_1().border_color(card_border)
                     })

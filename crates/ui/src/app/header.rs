@@ -534,7 +534,7 @@ impl AgentCockpitApp {
                         }),
                 );
 
-        if suppress_titlebar_controls || (cfg!(target_os = "macos") && is_fullscreen) {
+        if suppress_titlebar_controls || is_fullscreen {
             // Custom 36px transparent floating drag titlebar aligned with the 36px sidebar header.
             h_flex()
                 .id("custom-macos-titlebar")

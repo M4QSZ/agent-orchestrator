@@ -6,8 +6,7 @@
 //! - `window.request_animation_frame()` marca sucia **solo** la micro-vista de 14–16px, nunca
 //!   `AgentCockpitApp`, evitando re-renderizar toda la app 60–144 veces/s.
 //! - La fase usa reloj monotónico `Instant` continuo (cero salto/pausa al completar cada vuelta).
-//! - Todos los trazos y ondas usan SVGs cacheados en atlas + matrices GPU (`Transformation::rotate`
-//!   y `Transformation::scale`), eliminando el salto entero de píxeles y el pase MSAA por frame.
+//! - El arco usa SVG y la onda usa círculos GPUI con un núcleo visible al reducir movimiento.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,9 +14,9 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
+    AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Render, Styled, Transformation, Window, div, percentage, px, rgba, size as gpui_size, svg,
+    Render, Styled, Transformation, Window, div, percentage, px, rgba, svg,
 };
 
 use super::tooltip::remaining_color;
@@ -88,54 +87,28 @@ impl Render for IsolatedAnimView {
                     .into_any_element()
             }
             AnimKind::ThinkingRipple { color } => {
-                let size = 16.0_f32;
-                let phase = ((elapsed_secs / 1.55) % 1.0) as f32;
-                let breath = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
-                let core_scale = 0.86 + 0.24 * breath;
-                let core_alpha = 0.64 + 0.36 * breath;
-
+                let phase = (elapsed_secs / 1.4).fract() as f32;
                 div()
-                    .relative()
+                    .size(px(16.))
                     .flex_shrink_0()
-                    .size(px(size))
-                    .children([0.0_f32, 0.5_f32].into_iter().map(move |offset| {
-                        let t = (phase + offset) % 1.0;
-                        // Expansión continua subpíxel en GPU con ease-out cúbico suave.
-                        let inv = 1.0 - t;
-                        let ease = 1.0 - inv * inv * inv;
-                        let scale = 0.24 + 0.76 * ease;
-                        // Envolvente suave: nace sin "pop" en t=0 y se disuelve limpio en t=1.
-                        let fade_in = (t * 5.0).min(1.0);
-                        let fade_out = inv * inv;
-                        let alpha = fade_in * fade_out * 0.82;
-                        let ring_col = Hsla {
-                            alpha: color.alpha * alpha,
-                            ..color
-                        };
-                        div().absolute().inset_0().child(
-                            svg()
-                                .size(px(size))
-                                .path("ui/thinking-ring.svg")
-                                .text_color(ring_col)
-                                .with_transformation(Transformation::scale(gpui_size(
-                                    scale, scale,
-                                ))),
-                        )
+                    .flex()
+                    .relative()
+                    .items_center()
+                    .justify_center()
+                    .children([0.0, 0.5].into_iter().map(move |offset| {
+                        let wave = (phase + offset).fract();
+                        let diameter = 6.0 + 10.0 * wave;
+                        let inset = px((16.0 - diameter) / 2.0);
+                        div()
+                            .absolute()
+                            .top(inset)
+                            .left(inset)
+                            .size(px(diameter))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(color.opacity(1.0 - wave))
                     }))
-                    .child(
-                        div().absolute().inset_0().child(
-                            svg()
-                                .size(px(size))
-                                .path("ui/thinking-dot.svg")
-                                .text_color(Hsla {
-                                    alpha: color.alpha * core_alpha,
-                                    ..color
-                                })
-                                .with_transformation(Transformation::scale(gpui_size(
-                                    core_scale, core_scale,
-                                ))),
-                        ),
-                    )
+                    .child(div().size(px(5.)).rounded_full().bg(color))
                     .into_any_element()
             }
             AnimKind::SidebarEqBars { color } => {
@@ -216,8 +189,9 @@ impl Element for IsolatedAnimElement {
                 None => {
                     let shared = Rc::new(Cell::new(spec));
                     let shared_for_view = shared.clone();
-                    let entity = cx.new(|_| IsolatedAnimView {
-                        spec: shared_for_view,
+                    let entity = cx.new(|cx| {
+                        cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
+                        IsolatedAnimView { spec: shared_for_view }
                     });
                     IsolatedAnimSlot {
                         entity,

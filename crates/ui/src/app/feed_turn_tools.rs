@@ -234,12 +234,7 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .justify_center()
                                     .child(if is_active {
-                                        crate::usage_ring::orbital_arc(
-                                            ("live-activity-arc", turn.id),
-                                            13.5,
-                                            primary,
-                                            is_dark,
-                                        )
+                                        crate::usage_ring::thinking_ripple(turn.id, fg)
                                     } else if is_turn_error {
                                         Icon::new(LucideIconName::Close)
                                             .size(px(11.5))

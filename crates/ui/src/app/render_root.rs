@@ -206,9 +206,7 @@ impl Render for AgentCockpitApp {
         let win_rounded = crate::macos_glass::sync_window_rounded_region(vp_w, vp_h, is_fullscreen);
         if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
-            if eff_glass {
-                crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
-            }
+            crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
         }
         let is_window_active = window.is_window_active();
         self.window_active = is_window_active;
@@ -218,10 +216,14 @@ impl Render for AgentCockpitApp {
                 crate::macos_glass::sync_window_glass_active(window, is_window_active);
             }
         }
-        let is_csd = matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+        let decorations = window.window_decorations();
+        let is_csd = matches!(decorations, gpui::Decorations::Client { .. });
+        let round_content = win_rounded && !window.is_maximized()
+            && (cfg!(target_os = "windows")
+                || matches!(decorations, gpui::Decorations::Client { tiling } if !tiling.is_tiled()));
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
-        // Unified macOS-style traffic lights on Windows & Linux so visual chrome matches macOS 1:1.
-        let draw_custom_traffic_lights = !cfg!(target_os = "macos")
+        // Server-decorated Linux windows already have controls supplied by the compositor.
+        let draw_custom_traffic_lights = is_csd
             && !is_fullscreen
             && prefers_left_window_controls();
         let left_traffic_inset = has_native_macos_lights || draw_custom_traffic_lights;
@@ -791,7 +793,7 @@ impl Render for AgentCockpitApp {
             .min_w_0()
             .min_h_0()
             .when(!native_glass && !fallback_glass_cutout, |d| {
-                d.bg(bg_opaque)
+                self.with_browser_backdrop(d, bg_opaque.into())
             })
             .child(
                 h_flex()
@@ -1078,12 +1080,10 @@ impl Render for AgentCockpitApp {
             .id("cockpit-root-drop")
             .relative()
             .size_full()
-            .when((is_csd || cfg!(target_os = "windows")) && !is_fullscreen && win_rounded, |root| {
+            .when(round_content, |root| {
                 root.rounded(crate::theme::radius::window())
                     .rounded_smoothing_ios()
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(pal.hairline)
             })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let mods = ev.keystroke.modifiers;

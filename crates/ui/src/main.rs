@@ -35,7 +35,7 @@ mod vpn_badge;
 mod windows_shell;
 
 use gpui::{
-    AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
+    AppContext as _, Bounds, Styled as _, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
 };
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use orchestrator_runtime::OrchestratorRuntime;
@@ -217,7 +217,7 @@ fn main() {
                 }
             }
 
-            gpui_kit::open_window(options, cx, |window, cx| {
+            cx.open_window(options, |window, cx| {
                 window.set_window_title(window_title());
                 #[cfg(target_os = "macos")]
                 apply_macos_rounded_window_chrome(window);
@@ -272,7 +272,8 @@ fn main() {
                         true
                     }
                 });
-                app_entity
+                // The app paints its own backdrop, including transparent glass and WebView areas.
+                cx.new(|cx| gpui_kit::base::Root::new(app_entity, window, cx).bg(gpui::transparent_black()))
             })
             .expect("Failed to open main window");
 

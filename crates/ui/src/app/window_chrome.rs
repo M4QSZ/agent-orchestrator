@@ -13,6 +13,7 @@ pub(in crate::app) const STEER_TOOL_KEY: &str = "__steer__";
 
 /// Parses GTK / GNOME `button-layout` or `gtk-decoration-layout` strings
 /// (e.g. `'close,minimize,maximize:'` -> `true`, `':minimize,maximize,close'` -> `false`).
+#[cfg(target_os = "linux")]
 pub(in crate::app) fn parse_gtk_button_layout(raw: &str) -> Option<bool> {
     let cleaned = raw.trim().trim_matches(|c| c == '\'' || c == '"');
     let (left, _) = cleaned.split_once(':')?;
@@ -20,6 +21,7 @@ pub(in crate::app) fn parse_gtk_button_layout(raw: &str) -> Option<bool> {
 }
 
 /// Parses KDE Plasma `kwinrc` contents for `ButtonsOnLeft=` containing `'X'` (Close).
+#[cfg(target_os = "linux")]
 pub(in crate::app) fn parse_kwin_buttons_on_left(kwinrc: &str) -> Option<bool> {
     for line in kwinrc.lines() {
         let trimmed = line.trim();
@@ -33,6 +35,7 @@ pub(in crate::app) fn parse_kwin_buttons_on_left(kwinrc: &str) -> Option<bool> {
 }
 
 /// Parses XFWM4 `xfwm4.xml` `button_layout` property (e.g. `CMH|O` -> close `'C'` left of `'|'`).
+#[cfg(target_os = "linux")]
 pub(in crate::app) fn parse_xfwm_button_layout(xml: &str) -> Option<bool> {
     let (_, after_name) = xml.split_once("name=\"button_layout\"")?;
     let (_, val_start) = after_name.split_once("value=\"")?;
@@ -87,24 +90,24 @@ pub(in crate::app) fn linux_wm_buttons_on_left() -> bool {
     false
 }
 
-/// Returns `true` when window controls sit on the top-left (macOS traffic lights unified
-/// across macOS, Windows, and Linux; opt out with `COCKPIT_MACOS_TITLEBAR=0`).
+/// Linux clients follow the desktop's titlebar layout unless explicitly overridden.
 pub(in crate::app) fn prefers_left_window_controls() -> bool {
-    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CACHED.get_or_init(|| {
-        if let Ok(raw) = std::env::var("COCKPIT_MACOS_TITLEBAR") {
-            let v = raw.trim().to_ascii_lowercase();
-            if matches!(v.as_str(), "1" | "true" | "yes" | "on") {
-                return true;
+    #[cfg(target_os = "linux")]
+    {
+        static LEFT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *LEFT.get_or_init(|| {
+            let layout = std::env::var("COCKPIT_MACOS_TITLEBAR").unwrap_or_default();
+            match layout.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => true,
+                "0" | "false" | "no" | "off" => false,
+                _ => linux_wm_buttons_on_left(),
             }
-            if matches!(v.as_str(), "0" | "false" | "no" | "off") {
-                return false;
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (parse_gtk_button_layout, parse_kwin_buttons_on_left, parse_xfwm_button_layout);
-        true
-    })
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 /// Unified soft layered drop shadow for floating cards, modals and menus.

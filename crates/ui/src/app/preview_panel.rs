@@ -149,6 +149,52 @@ impl AgentCockpitApp {
             && self.sidebar_drag_preview.is_none()
     }
 
+    /// DirectComposition draws GPUI above child HWNDs. Leave the WebView2 rectangle
+    /// clear in every ancestor background, including when the rest of Cockpit is opaque.
+    pub(in crate::app) fn with_browser_backdrop(
+        &self,
+        surface: gpui::Div,
+        background: gpui::Background,
+    ) -> gpui::Div {
+        if !cfg!(target_os = "windows")
+            || !self.native_browser_should_be_visible()
+            || !self.native_browser.has_tabs()
+        {
+            return surface.bg(background);
+        }
+        let viewport = Arc::clone(&self.native_browser_bounds);
+        surface.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let hole = viewport.lock().ok().and_then(|g| *g).map(|(x, y, w, h)| {
+                        bounds.intersect(&gpui::Bounds::new(
+                            gpui::point(px(x.round()), px(y.round())),
+                            gpui::size(px(w.round()), px(h.round())),
+                        ))
+                    });
+                    let Some(hole) = hole.filter(|b| !b.is_empty()) else {
+                        window.paint_quad(gpui::PaintQuad::new(bounds).background(background));
+                        return;
+                    };
+                    let end = bounds.bottom_right();
+                    let inner_end = hole.bottom_right();
+                    let widths = gpui::Edges {
+                        left: hole.origin.x - bounds.origin.x,
+                        right: end.x - inner_end.x,
+                        top: hole.origin.y - bounds.origin.y,
+                        bottom: end.y - inner_end.y,
+                    };
+                    window.paint_quad(gpui::PaintQuad::new(bounds)
+                        .border_widths(widths)
+                        .border_color(background));
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
     pub(in crate::app) fn sync_native_browser(
         &mut self,
         window: &mut Window,
