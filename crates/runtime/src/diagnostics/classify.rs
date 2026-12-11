@@ -265,6 +265,15 @@ fn is_ordinary_external_lookup_error(server: &str, tool: &str, message: &str) ->
             || contains(message, "not_found"))
 }
 
+/// La protección contra acciones sobre una ventana modificada es una petición de
+/// volver a leer el estado, no un fallo de la aplicación ni del transporte.
+fn is_cua_refresh_request(server: &str, tool: &str, message: &str) -> bool {
+    server == "cua_repl"
+        && tool == "js"
+        && message.starts_with("The user changed ")
+        && message.ends_with("Re-query the latest state with `get_app_state` before sending more actions.")
+}
+
 /// Clasifica un fallo de herramienta. Devuelve `None` si no merece ser registrado.
 pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     let is_supabase_tool = contains(server, "supabase") || contains(tool, "supabase");
@@ -284,6 +293,7 @@ pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     } else if is_permission_block(message) {
         Some(Category::Permission)
     } else if (is_builtin_server(server) && !tool.is_empty())
+        || is_cua_refresh_request(server, tool, message)
         || is_ordinary_roblox_tool_error(server, tool, message)
         || is_ordinary_external_lookup_error(server, tool, message)
     {

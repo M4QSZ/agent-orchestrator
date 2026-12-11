@@ -638,6 +638,64 @@ fn parse_wlr_randr_bounds(stdout: &str) -> Option<(i32, i32, i32, i32)> {
     None
 }
 
+// Usar la misma ventana para leer y actuar. Una consulta explícita nunca
+// debe pasar a la app frontal si el proceso desaparece durante una actualización.
+const MAC_AX_WINDOW: &str = r#"
+function resolveWindow(procs, query) {
+  var partial = null;
+  for (var i = 0; i < procs.length; i++) {
+    try {
+      var p = procs[i], name = String(p.name() || ""), lower = name.toLowerCase();
+      if (!query && (!p.frontmost() || lower === "cockpit" || lower === "orchestrator-ui")) continue;
+      if (!query || lower === query) {
+        var first = p.windows();
+        return first.length ? { name: name, win: first[0] } : null;
+      }
+      if (!partial && lower.indexOf(query) !== -1) partial = p;
+    } catch (e) {}
+  }
+  if (!query) return null;
+  if (partial) {
+    try {
+      var windows = partial.windows();
+      return windows.length ? { name: String(partial.name()), win: windows[0] } : null;
+    } catch (e) { return null; }
+  }
+  for (var j = 0; j < procs.length; j++) {
+    try {
+      var wins = procs[j].windows();
+      for (var w = 0; w < wins.length; w++) {
+        if (String(wins[w].name() || "").toLowerCase().indexOf(query) !== -1)
+          return { name: String(procs[j].name()), win: wins[w] };
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+"#;
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_ax_keeps_the_requested_window_or_stops() {
+    let cases = r#"
+function proc(name, titles, front) {
+  return { name: function() { return name; }, frontmost: function() { return front; },
+    windows: function() { return titles.map(function(t) { return { name: function() { return t; } }; }); } };
+}
+var procs = [proc("Editor", ["Demo", "Notes"], true), proc("Demo", ["Work"], false)];
+if (resolveWindow(procs, "missing") !== null) throw Error("stale target");
+if (resolveWindow(procs, "demo").win.name() !== "Work") throw Error("exact process");
+if (resolveWindow(procs, "notes").win.name() !== "Notes") throw Error("second window");
+if (resolveWindow(procs, "").name !== "Editor") throw Error("frontmost");
+if (resolveWindow([proc("Demo", [], true)], "demo") !== null) throw Error("no window");
+"#;
+    let output = Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", &format!("{MAC_AX_WINDOW}{cases}")])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// Intenta ejecutar una acción de accesibilidad en segundo plano sin mover el cursor ni robar foco:
 /// - macOS: JXA `System Events` (`click()` / `value = ...`)
 /// - Linux: AT-SPI2 vía `python3` (`pyatspi` / `gi.repository.Atspi`)
@@ -667,46 +725,17 @@ var target = {target_json}.toLowerCase();
 var typeFilter = {ct_json}.toLowerCase();
 var act = {act_json};
 var inputText = {text_json};
-var procs = se.applicationProcesses.whose({{ visible: true }})();
-var targetProc = null;
-if (query.length > 0) {{
-  for (var i = 0; i < procs.length; i++) {{
-    var pname = "";
-    try {{ pname = String(procs[i].name() || ""); }} catch (e) {{}}
-    if (pname.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
-    try {{
-      var wins = procs[i].windows();
-      for (var w = 0; w < wins.length; w++) {{
-        var wt = String(wins[w].name() || "");
-        if (wt.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
-      }}
-    }} catch (e) {{}}
-    if (targetProc) break;
-  }}
-}}
-if (!targetProc) {{
-  for (var i = 0; i < procs.length; i++) {{
-    try {{
-      if (procs[i].frontmost()) {{
-        var pn = String(procs[i].name() || "");
-        if (pn.toLowerCase() !== "cockpit" && pn.toLowerCase() !== "orchestrator-ui") {{
-          targetProc = procs[i]; break;
-        }}
-      }}
-    }} catch (e) {{}}
-  }}
-}}
-if (!targetProc) {{
-  JSON.stringify({{ fallback: true }});
+{MAC_AX_WINDOW}
+var selected = resolveWindow(se.applicationProcesses.whose({{ visible: true }})(), query);
+if (!selected) {{
+  JSON.stringify({{ error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." }});
 }} else {{
-  var winTitle = String(targetProc.name() || "");
-  var wins = [];
-  try {{ wins = targetProc.windows(); }} catch (e) {{}}
+  var winTitle = selected.name;
   var bestEl = null, bestScore = 0, bestName = "", bestRole = "";
-  if (wins.length > 0) {{
-    try {{ var wt = String(wins[0].name() || ""); if (wt) winTitle += " — " + wt; }} catch (e) {{}}
+  if (selected.win) {{
+    try {{ var wt = String(selected.win.name() || ""); if (wt) winTitle += " — " + wt; }} catch (e) {{}}
     var elems = [];
-    try {{ elems = wins[0].entireContents(); }} catch (e) {{}}
+    try {{ elems = selected.win.entireContents(); }} catch (e) {{}}
     for (var idx = 0; idx < elems.length && idx < 400; idx++) {{
       var el = elems[idx];
       var role = "";
@@ -737,7 +766,7 @@ if (!targetProc) {{
         JSON.stringify({{ ok: "OK background `click` on " + bestRole + " `" + bestName + "` in `" + winTitle + "` (macOS AX, 0 vision tokens)." }});
       }}
     }} catch (e) {{
-      JSON.stringify({{ fallback: true }});
+      JSON.stringify({{ error: "No se pudo confirmar la acción. Consulta pc_ui_tree antes de reintentar." }});
     }}
   }}
 }}
@@ -748,14 +777,21 @@ if (!targetProc) {{
             .stdin(Stdio::null())
             .output()
             .ok()?;
-        if !out.status.success() {
-            return None;
+        // El script puede fallar después del clic. Solo repetir por coordenadas
+        // cuando el script confirme que no encontró el control y no actuó.
+        let result = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+        if out.status.success() && let Some(val) = result {
+            if val.get("fallback").and_then(|v| v.as_bool()) == Some(true) {
+                return None;
+            }
+            if let Some(error) = val.get("error").and_then(|v| v.as_str()) {
+                return Some(Err(error.to_string()));
+            }
+            if let Some(msg) = val.get("ok").and_then(|v| v.as_str()) {
+                return Some(Ok(msg.to_string()));
+            }
         }
-        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-        return val
-            .get("ok")
-            .and_then(|v| v.as_str())
-            .map(|msg| Ok(msg.to_string()));
+        return Some(Err("Acción sin confirmar en macOS. Revisa pc_ui_tree antes de reintentar.".into()));
     }
 
     // Linux AT-SPI2 background action (`pyatspi`)
@@ -972,57 +1008,17 @@ _main()
 var se = Application("System Events");
 var query = {q_json}.toLowerCase();
 var limit = {limit};
-var procs = se.applicationProcesses.whose({{ visible: true }})();
-var targetProc = null;
-if (query.length > 0) {{
-  for (var i = 0; i < procs.length; i++) {{
-    var pname = "";
-    try {{ pname = String(procs[i].name() || ""); }} catch (e) {{}}
-    if (pname.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
-    try {{
-      var wins = procs[i].windows();
-      for (var w = 0; w < wins.length; w++) {{
-        var wt = String(wins[w].name() || "");
-        if (wt.toLowerCase().indexOf(query) !== -1) {{ targetProc = procs[i]; break; }}
-      }}
-    }} catch (e) {{}}
-    if (targetProc) break;
-  }}
-}}
-if (!targetProc) {{
-  for (var i = 0; i < procs.length; i++) {{
-    try {{
-      if (procs[i].frontmost()) {{
-        var pn = String(procs[i].name() || "");
-        if (pn.toLowerCase() !== "cockpit" && pn.toLowerCase() !== "orchestrator-ui") {{
-          targetProc = procs[i];
-          break;
-        }}
-      }}
-    }} catch (e) {{}}
-  }}
-}}
-if (!targetProc) {{
-  for (var i = 0; i < procs.length; i++) {{
-    var pn = "";
-    try {{ pn = String(procs[i].name() || ""); }} catch (e) {{}}
-    if (pn && pn.toLowerCase() !== "cockpit" && pn.toLowerCase() !== "orchestrator-ui") {{
-      targetProc = procs[i];
-      break;
-    }}
-  }}
-}}
-if (!targetProc) {{
-  JSON.stringify({{ error: "No se encontró ninguna ventana accesible en macOS." }});
+{MAC_AX_WINDOW}
+var selected = resolveWindow(se.applicationProcesses.whose({{ visible: true }})(), query);
+if (!selected) {{
+  JSON.stringify({{ error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." }});
 }} else {{
-  var winTitle = String(targetProc.name() || "");
+  var winTitle = selected.name;
   var nodes = [];
-  var wins = [];
-  try {{ wins = targetProc.windows(); }} catch (e) {{}}
-  if (wins.length > 0) {{
-    try {{ var wt = String(wins[0].name() || ""); if (wt) winTitle = winTitle + " — " + wt; }} catch (e) {{}}
+  if (selected.win) {{
+    try {{ var wt = String(selected.win.name() || ""); if (wt) winTitle = winTitle + " — " + wt; }} catch (e) {{}}
     var elems = [];
-    try {{ elems = wins[0].entireContents(); }} catch (e) {{}}
+    try {{ elems = selected.win.entireContents(); }} catch (e) {{}}
     var nextId = 1;
     for (var idx = 0; idx < elems.length && nodes.length < limit; idx++) {{
       var el = elems[idx];

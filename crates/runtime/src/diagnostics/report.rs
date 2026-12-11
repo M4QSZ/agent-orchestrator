@@ -24,7 +24,17 @@ fn clip_str(text: &str, max_chars: usize) -> String {
 
 /// Elimina páginas HTML extensas y espacios redundantes para mantener bajos los tokens y legible la UI.
 pub fn sanitize_error_snippet(raw: &str, max_chars: usize) -> String {
-    let redacted = redact_secrets(raw);
+    let mut redacted = redact_secrets(raw);
+    // El puntero cambia entre intentos del mismo fallo de macOS. Conservar la
+    // ruta y el código de la causa en el resumen, y el mensaje íntegro en Entry.
+    if redacted.starts_with("Computer Use server error ")
+        && let Some((prefix, rest)) = redacted.split_once("NSUnderlyingError=0x")
+        && let Some((pointer, cause)) = rest.split_once(" {Error Domain=")
+        && !pointer.is_empty()
+        && pointer.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        redacted = format!("{prefix}NSUnderlyingError={{Error Domain={cause}");
+    }
     let lower = redacted.to_ascii_lowercase();
     let trimmed = if let Some(idx) = lower.find("<!doctype").or_else(|| lower.find("<html")) {
         let prefix = redacted[..idx].trim();
@@ -149,6 +159,32 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
+    if tool == "cua_repl/js" {
+        if msg_low.contains("js execution timed out; kernel reset") {
+            return HumanSummary {
+                tag: "Computer Use · Sesión",
+                title: "Se agotó el tiempo y se reinició el entorno JavaScript".into(),
+                hint: "Vuelve a conectar con la app y consulta su estado antes de repetir una acción. Las variables anteriores ya no existen.",
+            };
+        }
+        if msg_low.contains("screencapturekit.scstreamerrordomain code=-3811") {
+            return HumanSummary {
+                tag: "Computer Use · Captura",
+                title: "macOS no pudo iniciar la captura de pantalla".into(),
+                hint: "Consulta primero el árbol de accesibilidad sin captura. Si persiste, revisa el permiso de grabación de pantalla del proceso que captura.",
+            };
+        }
+        if msg_low.contains("nsosstatuserrordomain code=-600 ")
+            || msg_low.contains("procnotfound")
+            || msg_low.ends_with("computer use server error -10005: app quit")
+        {
+            return HumanSummary {
+                tag: "Computer Use · Proceso",
+                title: "La instancia de la app ya no está disponible".into(),
+                hint: "Comprueba si la app sigue abierta. Tras reiniciarla, vuelve a localizar la ventana y sus controles antes de hacer clic.",
+            };
+        }
+    }
     if tool.contains("chrome-devtools") || tool.contains("chrome_devtools") || tool.contains("playwright") {
         if msg_low.contains("could not connect to chrome") {
             return HumanSummary {

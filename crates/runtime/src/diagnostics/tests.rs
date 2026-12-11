@@ -96,6 +96,47 @@ fn agent_errors_distinguish_browser_and_account_failures_from_network() {
 }
 
 #[test]
+fn computer_use_refresh_is_scoped_and_actual_failures_remain_visible() {
+    let mut entry = sample_entry();
+    entry.category = Category::Agent;
+    entry.tool = Some("cua_repl/js".into());
+    entry.message = "The user changed '/Applications/Example.app'. Re-query the latest state with `get_app_state` before sending more actions.".into();
+    assert_eq!(reclassify(&entry), None);
+    assert_eq!(classify("other", "js", &entry.message), Some(Category::Agent));
+    assert_eq!(classify("cua_repl", "js", "The user changed settings"), Some(Category::Agent));
+
+    for (message, tag) in [
+        ("js execution timed out; kernel reset, rerun your request", "Computer Use · Sesión"),
+        ("Computer Use server error -10005: Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3811", "Computer Use · Captura"),
+        ("Computer Use server error -10005: App quit", "Computer Use · Proceso"),
+        ("Computer Use server error -10005: Error Domain=NSCocoaErrorDomain Code=256", "Herramienta"),
+        ("connection reset", "Red / Conexión"),
+        ("HTTP 403 Forbidden", "403 / Bloqueo"),
+    ] {
+        entry.message = message.into();
+        assert_eq!(reclassify(&entry), Some(Category::Agent));
+        assert_eq!(humanize_entry(&entry).tag, tag, "{message}");
+    }
+}
+
+#[test]
+fn computer_use_groups_process_failures_without_losing_the_raw_cause() {
+    let mut entry = sample_entry();
+    entry.category = Category::Agent;
+    entry.tool = Some("cua_repl/js".into());
+    entry.message = "Computer Use server error -10005: Error Domain=NSCocoaErrorDomain Code=256 UserInfo={NSURL=file:///Applications/Example.app/, NSUnderlyingError=0x123abc {Error Domain=NSOSStatusErrorDomain Code=-600 \"procNotFound\"}}".into();
+    let mut retry = entry.clone();
+    retry.message = retry.message.replace("0x123abc", "0x9999");
+    let report = format_compact_report(&[entry.clone(), retry.clone()]);
+    assert!(report.contains("1 únicos / 2 totales"));
+    assert!(report.contains("Computer Use · Proceso"));
+    assert!(report.contains("Code=-600"));
+    assert!(entry.message.contains("0x123abc"));
+    retry.message = retry.message.replace("Example.app", "Other.app");
+    assert!(!format_compact_report(&[entry, retry]).contains("x2 ·"));
+}
+
+#[test]
 fn entry_roundtrips_as_one_json_line() {
     let entry = sample_entry();
     let line = serde_json::to_string(&entry).unwrap();

@@ -85,7 +85,7 @@ pub fn is_heavy_local_task(exclusive_bridges: &[String], prompt: &str) -> bool {
 pub struct SubagentPermit {
     _lock: std::fs::File,
     _heavy_lock: Option<std::fs::File>,
-    _bridge_locks: Vec<std::fs::File>,
+    _bridge_locks: Vec<BridgeLock>,
     pub warnings: Vec<String>,
 }
 
@@ -114,10 +114,21 @@ fn try_lock_slot_in(dir: &Path, prefix: &str, max_slots: usize) -> Option<std::f
     None
 }
 
+// Un proceso creado en paralelo puede conservar el descriptor hasta exec.
+// Desbloquear explícitamente al terminar, incluso tras una adquisición parcial.
+#[derive(Debug)]
+pub(super) struct BridgeLock(std::fs::File);
+
+impl Drop for BridgeLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) fn try_lock_exclusive_bridges_in(
     dir: &Path,
     bridges: &[String],
-) -> Result<Vec<std::fs::File>, String> {
+) -> Result<Vec<BridgeLock>, String> {
     if bridges.is_empty() {
         return Ok(Vec::new());
     }
@@ -137,9 +148,21 @@ pub(super) fn try_lock_exclusive_bridges_in(
         if file.try_lock().is_err() {
             return Err(bridge.clone());
         }
-        locks.push(file);
+        locks.push(BridgeLock(file));
     }
     Ok(locks)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn bridge_unlock_does_not_wait_for_inherited_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let bridges = ["test".into()];
+    let held = try_lock_exclusive_bridges_in(dir.path(), &bridges).unwrap();
+    let inherited = held[0].0.try_clone().unwrap();
+    drop(held);
+    let _next = try_lock_exclusive_bridges_in(dir.path(), &bridges).unwrap();
+    drop(inherited);
 }
 
 /// Evalúa RAM, puentes exclusivos y ranuras disponibles antes de conceder permiso a un subagente.

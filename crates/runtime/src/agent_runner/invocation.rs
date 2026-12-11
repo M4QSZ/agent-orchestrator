@@ -217,6 +217,14 @@ fn prepare_expanded_prompt(
             "measuring".to_string()
         };
         if spec.pc_control {
+            if spec.kind == AgentKind::CodexCli
+                && !is_subagent
+                && spec.resume_id.as_deref().is_none_or(str::is_empty)
+            {
+                expanded_prompt.push_str(
+                    "\n\n[Computer Use] cua_repl: refresh AX after user changes. Reacquire the app and controls after relaunch or kernel reset. If capture fails use AX only. Verify effects before retrying clicks.",
+                );
+            }
             expanded_prompt.push_str(&format!(
                 "\n\n[Host] {state}. Before heavy work check cockpit_resources and submit via pc_run_command_queued (via cockpit_batch if hidden)."
             ));

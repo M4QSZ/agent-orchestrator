@@ -55,9 +55,6 @@ pub(super) fn codex_bridge_args(
                 env.push(("COCKPIT_LEAN_SUBAGENT".into(), "1".into()));
             }
             env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
-            if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
-                env.push(("COCKPIT_THREAD_ID".into(), thread.into()));
-            }
             if !remote {
                 policy.extend([
                     "-c".into(),
@@ -117,9 +114,6 @@ pub(super) fn codex_bridge_args(
         }
         if !remote && !nested {
             env.push(("COCKPIT_RUN_ID".into(), spec.id.to_string()));
-            if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
-                env.push(("COCKPIT_THREAD_ID".into(), thread.into()));
-            }
             if let Some(sid) = spec.resume_id.as_deref().filter(|s| !s.trim().is_empty()) {
                 env.push(("COCKPIT_DEDUP_SCOPE".into(), format!("{:?}:{sid}", spec.kind)));
             }

@@ -406,6 +406,7 @@ fn approval_only_covers_scoped_coordinator_tools() {
     };
     let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "test", std::env::temp_dir());
     spec.permission_profile = PermissionProfile::SafeReadOnly;
+    spec.env.push(("COCKPIT_THREAD_ID".into(), "thread-1".into()));
     let plain = codex_bridge_args(&spec, &mut servers());
     assert!(plain.iter().any(|arg| arg.contains("cockpit_terminal_status.approval_mode=\"approve\"")));
     assert!(plain.iter().any(|arg| arg.contains("cockpit_timer.approval_mode=\"approve\"")));
@@ -455,6 +456,13 @@ fn approval_only_covers_scoped_coordinator_tools() {
     assert!(!nested.iter().any(|arg| arg.contains("cockpit_offload.approval_mode")));
     assert!(!nested.iter().any(|arg| arg.contains("cockpit_self_rebuild.approval_mode")));
     assert!(nested.iter().any(|arg| arg.contains("COCKPIT_DELEGATE_DEPTH")));
+
+    // Duplicate keys invalidate the inline TOML table, making Codex reject the entire config.
+    for args in [&plain, &scope, &write_scope, &nested] {
+        let env = args.iter().find(|a| a.starts_with("mcp_servers.cockpit.env=")).unwrap();
+        assert_eq!(env.matches("COCKPIT_THREAD_ID=").count(), 1);
+        assert!(env.contains("COCKPIT_THREAD_ID=\"thread-1\""));
+    }
 
     let mut ext_servers = vec![
         ServerSpec {
