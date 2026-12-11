@@ -657,6 +657,9 @@ impl AgentCockpitApp {
                             .get(b.id)
                             .is_some_and(|s| !s.value.trim().is_empty());
                         let configurable = bridges::has_configurable_input(b);
+                        let oauth_remote = bridges::is_oauth_remote_bridge(b, &self.bridge_state);
+                        let oauth_url = bridges::oauth_bridge_url(b);
+                        let oauth_connected = oauth_remote && bridges::has_oauth_token(b.id);
                         let vis = bridge_visual_meta(b.id);
                         let card_border = if on {
                             brand_rgba(vis.accent_hex, if is_dark { 0.48 } else { 0.38 })
@@ -703,7 +706,13 @@ impl AgentCockpitApp {
                                                             .items_center()
                                                             .gap_1p5()
                                                             .min_w_0()
-                                                            .when(on, |r| r.child(status_dot(theme_pal.ok)))
+                                                            .when(on, |r| {
+                                                                r.child(status_dot(if oauth_remote && !oauth_connected {
+                                                                    theme_pal.warn
+                                                                } else {
+                                                                    theme_pal.ok
+                                                                }))
+                                                            })
                                                             .child(
                                                                 div()
                                                                     .text_xs()
@@ -726,8 +735,18 @@ impl AgentCockpitApp {
                                                                 muted,
                                                             ))
                                                             .child(menu_pill_badge(
-                                                                vis.tag,
-                                                                on,
+                                                                if oauth_remote {
+                                                                    if oauth_connected {
+                                                                        crate::i18n::t("Connected", "Conectado")
+                                                                    } else if on {
+                                                                        crate::i18n::t("Sign in", "Falta login")
+                                                                    } else {
+                                                                        vis.tag
+                                                                    }
+                                                                } else {
+                                                                    vis.tag
+                                                                },
+                                                                on && (!oauth_remote || oauth_connected),
                                                                 false,
                                                                 is_dark,
                                                                 fg,
@@ -825,6 +844,34 @@ impl AgentCockpitApp {
                                                         .label(scarlet_label)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.launch_scarlet_action(cx);
+                                                        })),
+                                                )
+                                            })
+                                            .when(oauth_remote && oauth_url.is_some(), |r| {
+                                                let url = oauth_url.unwrap_or("");
+                                                r.child(
+                                                    Button::new(("m-bridge-oauth", ix))
+                                                        .xsmall()
+                                                        .map(|btn| {
+                                                            if oauth_connected {
+                                                                btn.ghost()
+                                                            } else {
+                                                                btn.outline()
+                                                            }
+                                                        })
+                                                        .label(if oauth_connected {
+                                                            crate::i18n::t("Reconnect", "Reconectar")
+                                                        } else {
+                                                            crate::i18n::t("Connect", "Conectar")
+                                                        })
+                                                        .tooltip(crate::i18n::t(
+                                                            "Authorize official OAuth 2.1 in your browser and sync token to all engines",
+                                                            "Autorizar OAuth 2.1 oficial en tu navegador y sincronizar token en todos los motores",
+                                                        ))
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.connect_bridge_oauth_action(
+                                                                b.id, b.name, url, cx,
+                                                            );
                                                         })),
                                                 )
                                             })

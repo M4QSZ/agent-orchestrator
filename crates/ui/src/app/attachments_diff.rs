@@ -327,6 +327,14 @@ impl AgentCockpitApp {
         }
         self.bridge_state.entry(b.id.to_string()).or_default().enabled = !enabled;
         self.persist_bridges();
+        if !enabled
+            && bridges::is_oauth_remote_bridge(b, &self.bridge_state)
+            && !bridges::has_oauth_token(b.id)
+            && let Some(oauth_url) = bridges::oauth_bridge_url(b)
+        {
+            self.connect_bridge_oauth_action(b.id, b.name, oauth_url, cx);
+            return;
+        }
         if self.bridge_notice.is_none() {
             self.bridge_notice = Some(format!(
                 "{} {}",

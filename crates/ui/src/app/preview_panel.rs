@@ -760,6 +760,39 @@ impl AgentCockpitApp {
         }
     }
 
+    fn cdp_dispatch_key_down(&self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(ref sess) = self.cdp_session else {
+            return;
+        };
+        let mods = ev.keystroke.modifiers;
+        let key = ev.keystroke.key.as_str();
+        let is_paste = (cfg!(target_os = "macos") && mods.platform && key.eq_ignore_ascii_case("v"))
+            || (!cfg!(target_os = "macos") && mods.control && key.eq_ignore_ascii_case("v"));
+        if is_paste {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                && !text.is_empty()
+            {
+                sess.send(CdpCommand::InsertText(text));
+            }
+            return;
+        }
+        if mods.control || mods.platform || mods.alt {
+            return;
+        }
+        match key {
+            "enter" => sess.send(CdpCommand::KeyEnter),
+            "backspace" => sess.send(CdpCommand::KeyBackspace),
+            _ => {
+                if let Some(ref ch) = ev.keystroke.key_char
+                    && !ch.is_empty()
+                    && ch.chars().all(|c| !c.is_control())
+                {
+                    sess.send(CdpCommand::InsertText(ch.clone()));
+                }
+            }
+        }
+    }
+
     fn cdp_dispatch_click(&self, ev: &gpui::MouseDownEvent, button: &'static str) {
         let Some(ref sess) = self.cdp_session else {
             return;
@@ -1575,9 +1608,10 @@ impl AgentCockpitApp {
                 col.child(row)
             })
             .child(
-                // Viewport interactivo CDP (0 airspace: pintado como textura GPUI + reenvío click/scroll)
+                // Viewport interactivo CDP (0 airspace: pintado como textura GPUI + reenvío click/scroll/teclado/pegar)
                 div()
                     .id("cdp-browser-viewport")
+                    .track_focus(&self.cdp_viewport_focus)
                     .relative()
                     .flex_1()
                     .min_h(px(260.))
@@ -1590,10 +1624,14 @@ impl AgentCockpitApp {
                     .bg(cx.theme().background)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, ev: &gpui::MouseDownEvent, _, _| {
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.cdp_viewport_focus, cx);
                             this.cdp_dispatch_click(ev, "left");
                         }),
                     )
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                        this.cdp_dispatch_key_down(ev, cx);
+                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, ev: &gpui::MouseDownEvent, _, _| {

@@ -174,6 +174,41 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    pub(in crate::app) fn connect_bridge_oauth_action(
+        &mut self,
+        bridge_id: &'static str,
+        bridge_name: &'static str,
+        mcp_url: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.bridge_notice = Some(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+            format!("Opening browser to authorize {bridge_name} (OAuth 2.1)…")
+        } else {
+            format!("Abriendo navegador para autorizar {bridge_name} (OAuth 2.1)…")
+        });
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            bridges::oauth_login_bridge_blocking(bridge_id, mcp_url)
+        });
+        cx.spawn(async move |weak_self, cx| {
+            let res = task.await;
+            let _ = weak_self.update(cx, |this, cx| {
+                match res {
+                    Ok(msg) => {
+                        this.bridge_state = bridges::load_state();
+                        this.persist_bridges();
+                        this.bridge_notice = Some(msg);
+                    }
+                    Err(err) => {
+                        this.bridge_notice = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::app) fn toggle_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_busy {
             return;

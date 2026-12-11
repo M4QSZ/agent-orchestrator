@@ -79,11 +79,15 @@ pub fn build_all_servers(
         // Supabase modernizado: sin PAT conecta directo al MCP remoto oficial con OAuth 2.1;
         // con PAT conserva el servidor local `@supabase/mcp-server-supabase`.
         if b.id == "supabase" && trimmed_val.is_empty() {
+            let mut headers = Vec::new();
+            if let Some(tok) = super::oauth::valid_bearer_token(b.id) {
+                headers.push(("Authorization".to_string(), format!("Bearer {tok}")));
+            }
             out.push(ServerSpec {
                 id: b.id.to_string(),
                 transport: ServerTransport::Http {
                     url: "https://mcp.supabase.com/mcp".to_string(),
-                    headers: Vec::new(),
+                    headers,
                 },
             });
             continue;
@@ -99,6 +103,8 @@ pub fn build_all_servers(
                     format!("Bearer {trimmed_val}")
                 };
                 headers.push(("Authorization".to_string(), auth));
+            } else if let Some(tok) = super::oauth::valid_bearer_token(b.id) {
+                headers.push(("Authorization".to_string(), format!("Bearer {tok}")));
             }
             out.push(ServerSpec {
                 id: b.id.to_string(),

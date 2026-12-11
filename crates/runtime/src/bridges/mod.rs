@@ -5,6 +5,7 @@
 mod catalog;
 mod hidden_console;
 mod hints;
+mod oauth;
 mod servers;
 mod storage;
 mod sync;
@@ -20,6 +21,10 @@ pub use hints::{
     active_bridge_guardrail_hint, cli_anything_prompt_hint, cli_anything_prompt_hint_from_list,
     cockpit_self_config_hint, discover_cli_anything_in_dirs, discover_cli_anything_tools,
     minify_mcp_description, token_saving_bridge_hint,
+};
+pub use oauth::{
+    has_oauth_token, is_oauth_remote_bridge, oauth_bridge_url, oauth_login_bridge_blocking,
+    remove_oauth_token, valid_bearer_token,
 };
 pub use servers::{
     active_servers, active_servers_filtered, active_servers_scoped, build_all_servers,

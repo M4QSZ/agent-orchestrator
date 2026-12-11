@@ -37,10 +37,13 @@ mod vpn_badge;
 mod windows_shell;
 
 use gpui::{
-    AppContext as _, Bounds, Styled as _, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
+    AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, Styled as _, SystemMenuType,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
 };
-use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use gpui_kit::component::{Theme, ThemeMode, TitleBar, input};
 use orchestrator_runtime::OrchestratorRuntime;
+
+gpui::actions!(cockpit_app, [QuitApp]);
 
 use crate::app::AgentCockpitApp;
 use crate::assets::CockpitAssets;
@@ -188,6 +191,9 @@ fn main() {
     app.run(move |cx| {
         let launch_ui = move |cx: &mut gpui::App| {
             gpui_kit::init(cx);
+            install_app_menus(cx);
+            #[cfg(target_os = "macos")]
+            install_macos_webview_edit_shortcuts();
             #[cfg(target_os = "linux")]
             linux_window_frame::register(cx);
             Theme::change(ThemeMode::Dark, None, cx);
@@ -454,5 +460,317 @@ fn apply_macos_rounded_window_chrome(window: &gpui::Window) {
         );
 
         send_void(ns_window, sel_registerName(c"layoutIfNeeded".as_ptr()));
+    }
+}
+
+/// Registers standard native application menus (including Edit: Undo, Redo, Cut, Copy, Paste,
+/// Select All) so macOS `WKWebView` and all GPUI inputs share native clipboard & edit shortcuts.
+fn install_app_menus(cx: &mut gpui::App) {
+    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-q", QuitApp, None)]);
+
+    cx.set_menus([
+        Menu::new(window_title()).items([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(format!("Quit {}", window_title()), QuitApp),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("Window"),
+    ]);
+}
+
+/// On macOS, child `WKWebView` instances rely on two AppKit invariants for `Cmd+V/C/X/A/Z`:
+/// 1. `NSApp.mainMenu` must expose `Edit` items with nil-targeted responder selectors
+///    (`cut:`, `copy:`, `paste:`, `pasteAsPlainText:`, `selectAll:`, `undo:`, `redo:`).
+///    (`gpui_ce_macos` wires `Undo`/`Redo` to `handleGPUIMenuItem:` instead of `undo:`/`redo:`,
+///    so we patch those two selectors here while keeping `GPUIApplicationDelegate` support.)
+/// 2. `GPUIView::performKeyEquivalent:` must NOT intercept `Cmd+*` shortcuts when the window's
+///    `firstResponder` is a child `NSView` (such as `WKContentView` inside our embedded browser);
+///    returning `NO` lets AppKit dispatch the shortcut straight to `NSApp.mainMenu` -> `WKWebView`
+///    instead of stealing pastes into the last focused GPUI input.
+#[cfg(target_os = "macos")]
+fn install_macos_webview_edit_shortcuts() {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::Once;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    const NSEVENT_MOD_SHIFT: usize = 1 << 17;
+    const NSEVENT_MOD_OPTION: usize = 1 << 19;
+    const NSEVENT_MOD_COMMAND: usize = 1 << 20;
+
+    static ORIG_PERFORM_KEY_EQUIV: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static SWIZZLE_ONCE: Once = Once::new();
+
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn class_getInstanceMethod(cls: *mut c_void, name: *mut c_void) -> *mut c_void;
+        fn method_setImplementation(method: *mut c_void, imp: *mut c_void) -> *mut c_void;
+    }
+
+    unsafe extern "C" fn cockpit_gpui_perform_key_equivalent(
+        this: *mut c_void,
+        sel: *mut c_void,
+        event: *mut c_void,
+    ) -> i8 {
+        unsafe {
+            let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_bool_1: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let window = send_0(this, sel_registerName(c"window".as_ptr()));
+            if !window.is_null() {
+                let first_responder = send_0(window, sel_registerName(c"firstResponder".as_ptr()));
+                if !first_responder.is_null() && first_responder != this {
+                    let ns_view_cls = objc_getClass(c"NSView".as_ptr());
+                    if !ns_view_cls.is_null()
+                        && send_bool_1(
+                            first_responder,
+                            sel_registerName(c"isKindOfClass:".as_ptr()),
+                            ns_view_cls,
+                        ) != 0
+                        && send_bool_1(
+                            first_responder,
+                            sel_registerName(c"isDescendantOf:".as_ptr()),
+                            this,
+                        ) != 0
+                    {
+                        // A native child view (embedded WKWebView) owns keyboard focus:
+                        // let AppKit dispatch `Cmd+V/C/X/A/Z` via `NSApp.mainMenu` or `keyDown:`.
+                        return 0;
+                    }
+                }
+            }
+
+            let orig = ORIG_PERFORM_KEY_EQUIV.load(Ordering::Acquire);
+            if !orig.is_null() {
+                let orig_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+                    std::mem::transmute(orig);
+                return orig_fn(this, sel, event);
+            }
+            0
+        }
+    }
+
+    SWIZZLE_ONCE.call_once(|| unsafe {
+        let gpui_view_cls = objc_getClass(c"GPUIView".as_ptr());
+        if !gpui_view_cls.is_null() {
+            let method = class_getInstanceMethod(
+                gpui_view_cls,
+                sel_registerName(c"performKeyEquivalent:".as_ptr()),
+            );
+            if !method.is_null() {
+                let prev = method_setImplementation(
+                    method,
+                    cockpit_gpui_perform_key_equivalent as *const () as *mut c_void,
+                );
+                ORIG_PERFORM_KEY_EQUIV.store(prev, Ordering::Release);
+            }
+        }
+    });
+
+    // Patch the Edit submenu selectors & key equivalents so `WKWebView` handles Undo/Redo/Paste.
+    unsafe {
+        let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_usize: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_cstr_ret: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_cstr: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_ptr: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_set_usize: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_init_item: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let send_insert: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, isize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+
+        let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+        let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+        let ns_item_cls = objc_getClass(c"NSMenuItem".as_ptr());
+        if ns_app_cls.is_null() || ns_str_cls.is_null() || ns_item_cls.is_null() {
+            return;
+        }
+        let app = send_0(ns_app_cls, sel_registerName(c"sharedApplication".as_ptr()));
+        let main_menu = send_0(app, sel_registerName(c"mainMenu".as_ptr()));
+        if main_menu.is_null() {
+            return;
+        }
+
+        let make_nsstr = |cstr: &CStr| -> *mut c_void {
+            send_cstr(
+                ns_str_cls,
+                sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                cstr.as_ptr(),
+            )
+        };
+        let title_of = |obj: *mut c_void| -> String {
+            let ns_title = send_0(obj, sel_registerName(c"title".as_ptr()));
+            if ns_title.is_null() {
+                return String::new();
+            }
+            let ptr = send_cstr_ret(ns_title, sel_registerName(c"UTF8String".as_ptr()));
+            if ptr.is_null() {
+                return String::new();
+            }
+            CStr::from_ptr(ptr).to_string_lossy().into_owned()
+        };
+
+        let top_items = send_0(main_menu, sel_registerName(c"itemArray".as_ptr()));
+        let top_count = send_usize(top_items, sel_registerName(c"count".as_ptr()));
+        for i in 0..top_count {
+            let top_item = send_idx(top_items, sel_registerName(c"objectAtIndex:".as_ptr()), i);
+            let submenu = send_0(top_item, sel_registerName(c"submenu".as_ptr()));
+            if submenu.is_null() || title_of(submenu) != "Edit" {
+                continue;
+            }
+            let items = send_0(submenu, sel_registerName(c"itemArray".as_ptr()));
+            let count = send_usize(items, sel_registerName(c"count".as_ptr()));
+            let mut paste_index: Option<isize> = None;
+            let mut has_paste_plain = false;
+
+            for j in 0..count {
+                let item = send_idx(items, sel_registerName(c"objectAtIndex:".as_ptr()), j);
+                match title_of(item).as_str() {
+                    "Undo" => {
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setAction:".as_ptr()),
+                            sel_registerName(c"undo:".as_ptr()),
+                        );
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"z"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND,
+                        );
+                    }
+                    "Redo" => {
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setAction:".as_ptr()),
+                            sel_registerName(c"redo:".as_ptr()),
+                        );
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"z"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND | NSEVENT_MOD_SHIFT,
+                        );
+                    }
+                    "Cut" => {
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"x"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND,
+                        );
+                    }
+                    "Copy" => {
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"c"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND,
+                        );
+                    }
+                    "Paste" => {
+                        paste_index = Some(j as isize);
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"v"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND,
+                        );
+                    }
+                    "Paste and Match Style" => {
+                        has_paste_plain = true;
+                    }
+                    "Select All" => {
+                        send_set_ptr(
+                            item,
+                            sel_registerName(c"setKeyEquivalent:".as_ptr()),
+                            make_nsstr(c"a"),
+                        );
+                        send_set_usize(
+                            item,
+                            sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                            NSEVENT_MOD_COMMAND,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
+            if !has_paste_plain && let Some(ix) = paste_index {
+                let alloc = send_0(ns_item_cls, sel_registerName(c"alloc".as_ptr()));
+                let plain_item = send_init_item(
+                    alloc,
+                    sel_registerName(c"initWithTitle:action:keyEquivalent:".as_ptr()),
+                    make_nsstr(c"Paste and Match Style"),
+                    sel_registerName(c"pasteAsPlainText:".as_ptr()),
+                    make_nsstr(c"v"),
+                );
+                if !plain_item.is_null() {
+                    send_set_usize(
+                        plain_item,
+                        sel_registerName(c"setKeyEquivalentModifierMask:".as_ptr()),
+                        NSEVENT_MOD_COMMAND | NSEVENT_MOD_OPTION | NSEVENT_MOD_SHIFT,
+                    );
+                    send_insert(
+                        submenu,
+                        sel_registerName(c"insertItem:atIndex:".as_ptr()),
+                        plain_item,
+                        ix + 1,
+                    );
+                    send_void(plain_item, sel_registerName(c"release".as_ptr()));
+                }
+            }
+            break;
+        }
     }
 }

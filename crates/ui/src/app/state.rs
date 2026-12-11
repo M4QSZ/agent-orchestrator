@@ -50,6 +50,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _browser_url_sub: gpui::Subscription,
     pub(in crate::app) browser_type_input: Entity<InputState>,
     pub(in crate::app) _browser_type_sub: gpui::Subscription,
+    pub(in crate::app) cdp_viewport_focus: gpui::FocusHandle,
     pub(in crate::app) cdp_pages: Vec<orchestrator_runtime::cdp_browser::CdpPageInfo>,
     pub(in crate::app) cdp_session: Option<std::sync::Arc<orchestrator_runtime::cdp_browser::CdpScreencastSession>>,
     pub(in crate::app) cdp_frame_image: Option<std::sync::Arc<gpui::RenderImage>>,

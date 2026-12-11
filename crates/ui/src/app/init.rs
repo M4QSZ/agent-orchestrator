@@ -813,6 +813,7 @@ impl AgentCockpitApp {
             _browser_url_sub,
             browser_type_input,
             _browser_type_sub,
+            cdp_viewport_focus: cx.focus_handle(),
             cdp_pages: Vec::new(),
             cdp_session: None,
             cdp_frame_image: None,

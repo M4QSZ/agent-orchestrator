@@ -92,6 +92,41 @@ fn compact_title_from_url(url: &str) -> String {
     url.chars().take(24).collect()
 }
 
+/// Detects OAuth / SSO sign-in popups (`window.open`) that rely on `window.opener` callbacks
+/// (Google, Apple, Microsoft, GitHub, Canva, Figma, Slack, Notion) so they open as real native
+/// popup windows instead of detached tabs.
+pub(crate) fn is_oauth_popup_url(raw: &str) -> bool {
+    let low = raw.trim().to_ascii_lowercase();
+    if !(low.starts_with("https://") || low.starts_with("http://")) {
+        return false;
+    }
+    if let Ok(parsed) = url::Url::parse(&low)
+        && let Some(host) = parsed.host_str()
+    {
+        let auth_host = host == "accounts.google.com"
+            || host == "appleid.apple.com"
+            || host == "login.microsoftonline.com"
+            || host == "login.live.com"
+            || host.ends_with(".auth0.com")
+            || host.ends_with(".okta.com");
+        if auth_host {
+            return true;
+        }
+        let path_q = format!(
+            "{}?{}",
+            parsed.path(),
+            parsed.query().unwrap_or("")
+        );
+        return path_q.contains("/oauth")
+            || path_q.contains("/authorize")
+            || path_q.contains("/auth/")
+            || path_q.contains("/sso")
+            || path_q.contains("redirect_uri=")
+            || path_q.contains("client_id=");
+    }
+    false
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod imp {
     use super::*;
@@ -752,7 +787,9 @@ mod imp {
                 })
                 .with_new_window_req_handler(move |popup_url, _features| {
                     let low = popup_url.to_ascii_lowercase();
-                    if low.starts_with("http://") || low.starts_with("https://") {
+                    if is_oauth_popup_url(&low) {
+                        NewWindowResponse::Allow
+                    } else if low.starts_with("http://") || low.starts_with("https://") {
                         if let Ok(mut g) = newwin_meta.lock() {
                             if g.pending_new_tabs.len() < 4 {
                                 g.pending_new_tabs.push(popup_url);
@@ -902,5 +939,14 @@ mod tests {
             "https://www.google.com/search?q=rust+gpui+docs"
         );
         assert!(normalize_omnibox_input("   ").is_err());
+    }
+
+    #[test]
+    fn oauth_popup_detector_allows_sign_in_popups_and_tabs_normal_links() {
+        assert!(is_oauth_popup_url("https://accounts.google.com/o/oauth2/v2/auth?client_id=abc"));
+        assert!(is_oauth_popup_url("https://www.canva.com/oauth/authorize?redirect_uri=x"));
+        assert!(is_oauth_popup_url("https://appleid.apple.com/auth/authorize"));
+        assert!(!is_oauth_popup_url("https://www.canva.com/design/DAHdcymfTSs/edit"));
+        assert!(!is_oauth_popup_url("https://github.com/M4QSZ/Cockpit"));
     }
 }

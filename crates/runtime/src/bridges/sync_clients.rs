@@ -67,7 +67,46 @@ pub(super) fn sync_codex_config_mcp(servers: &[ServerSpec]) {
         "[mcp_servers.cockpit]\ncommand = \"{escaped_cmd}\"\nargs = [{}]\nstartup_timeout_sec = 60\ntool_timeout_sec = 600",
         escaped_args.join(", ")
     );
-    let updated = upsert_toml_mcp_section(&existing, "[mcp_servers.cockpit]", &block);
+    let mut updated = upsert_toml_mcp_section(&existing, "[mcp_servers.cockpit]", &block);
+
+    // Sincronizar también puentes HTTP/OAuth activos con token (p. ej. Canva, Figma, Slack, Supabase)
+    // para que `codex` tenga el Bearer OAuth vigente tanto en Cockpit como en CLI directo.
+    for srv in servers {
+        let ServerTransport::Http { url, headers } = &srv.transport else {
+            continue;
+        };
+        if headers.is_empty() {
+            continue;
+        }
+        let safe_id: String = srv
+            .id
+            .replace('-', "_")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if safe_id.is_empty() {
+            continue;
+        }
+        let escaped_url = url.replace('\\', "\\\\").replace('"', "\\\"");
+        let hdr_pairs: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| {
+                let ek = k.replace('\\', "\\\\").replace('"', "\\\"");
+                let ev = v.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("\"{ek}\" = \"{ev}\"")
+            })
+            .collect();
+        let section = format!("[mcp_servers.{safe_id}]");
+        let mut srv_block = format!(
+            "{section}\nurl = \"{escaped_url}\"\nhttp_headers = {{ {} }}",
+            hdr_pairs.join(", ")
+        );
+        if srv.id.eq_ignore_ascii_case("canva") {
+            srv_block.push_str("\ntool_timeout_sec = 90");
+        }
+        updated = upsert_toml_mcp_section(&updated, &section, &srv_block);
+    }
+
     if updated != existing {
         let _ = std::fs::write(&cfg_path, updated);
     }
