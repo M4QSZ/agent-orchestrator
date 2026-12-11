@@ -125,6 +125,16 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
 static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static LAST_WIN_GLASS_CFG: std::sync::Mutex<Option<(bool, u8, bool, u32, bool)>> =
     std::sync::Mutex::new(None);
+/// `0` = unknown, `1` = Windows 10 (no DWM rounded corners -> needs `legacy_frame`),
+/// `2` = Windows 11 (native DWM `DWMWCP_ROUND` -> MUST NOT call `SetWindowRgn`).
+static WIN11_CORNERS_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// `0` = unset, `1` = `DWMWCP_DONOTROUND`, `2` = `DWMWCP_ROUND`.
+static LAST_WIN11_CORNER_PREF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Exact DIP corner radius of Windows 11's native hardware-antialiased `DWMWCP_ROUND` frame.
+pub(crate) const WIN11_CORNER_RADIUS: f32 = 8.0;
+/// Clean circular DIP corner radius used by `legacy_frame` on Windows 10 (`build < 22000`).
+pub(crate) const WIN10_CORNER_RADIUS: f32 = 10.0;
 
 fn current_main_hwnd() -> isize {
     let cached = CACHED_MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
@@ -134,9 +144,56 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
-/// Applies native Windows 10 & Windows 11 full-window Liquid Glass (DWM Acrylic on Win11,
-/// `SetWindowCompositionAttribute` Acrylic on Win10, full-client `DwmExtendFrameIntoClientArea`,
-/// dark-mode frame, and borderless `26pt` client rounded region) matching macOS Tahoe.
+fn set_win11_corner_pref(hwnd: isize, flat: bool) -> bool {
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
+
+    let pref_code: u8 = if flat { 1 } else { 2 };
+    let cached = WIN11_CORNERS_STATE.load(std::sync::atomic::Ordering::Relaxed);
+    if cached == 1 {
+        return false;
+    }
+    if cached == 2
+        && LAST_WIN11_CORNER_PREF.load(std::sync::atomic::Ordering::Relaxed) == pref_code
+    {
+        return true;
+    }
+    let corner_pref: u32 = if flat { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+    let hr = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_pref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if hr == 0 {
+        WIN11_CORNERS_STATE.store(2, std::sync::atomic::Ordering::Relaxed);
+        LAST_WIN11_CORNER_PREF.store(pref_code, std::sync::atomic::Ordering::Relaxed);
+        true
+    } else {
+        WIN11_CORNERS_STATE.store(1, std::sync::atomic::Ordering::Relaxed);
+        false
+    }
+}
+
+/// Applies native Windows 10 & Windows 11 full-window Liquid Glass:
+/// - **Windows 11 (`build >= 22000`)**: uses hardware-composited `DWMWCP_ROUND` (`8pt`) +
+///   `DWMWA_SYSTEMBACKDROP_TYPE` (`DWMSBT_TRANSIENTWINDOW` Acrylic on 22621+, WCA Acrylic on 21H2)
+///   WITHOUT `SetWindowRgn` so DWM clips Acrylic flush to the visible client frame (zero 7px
+///   non-interactable halo, zero jagged GDI notches, zero drag jump, native Win11 drop shadow).
+/// - **Windows 10 (`build < 22000`)**: uses `SetWindowCompositionAttribute` Acrylic + `legacy_frame`
+///   client-region clipping (`10pt`) to strip Win10's 7px `WS_THICKFRAME` border cleanly.
 pub(crate) fn apply_windows_liquid_glass(
     glass: bool,
     glass_opacity_pct: u8,
@@ -186,6 +243,11 @@ pub(crate) fn apply_windows_liquid_glass(
         fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
 
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsZoomed(hwnd: isize) -> i32;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
@@ -193,10 +255,8 @@ pub(crate) fn apply_windows_liquid_glass(
     }
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
-    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMSBT_NONE: u32 = 1;
     const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Full-window Acrylic glass on Windows 11
@@ -205,15 +265,13 @@ pub(crate) fn apply_windows_liquid_glass(
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
     let dark_val: u32 = u32::from(is_dark);
-    // Disable DWM's 8px corner & rectangular 1px border so our client-exact 26pt subclass
-    // region (`legacy_frame`) clips HWND + Acrylic cleanly to match macOS Tahoe & Linux CSD.
-    let corner_pref: u32 = DWMWCP_DONOTROUND;
     let border_none: u32 = DWMWA_COLOR_NONE;
     let r = (bg_hex >> 16) & 0xff;
     let g = (bg_hex >> 8) & 0xff;
     let b = bg_hex & 0xff;
-    let eff_glass = glass && is_active;
-    let backdrop: u32 = if eff_glass {
+    // Keep DWM Acrylic enabled across focus changes on Win11: DWM natively handles
+    // unfocused backdrop transitions without tearing down the sheet or flashing on drag.
+    let backdrop: u32 = if glass {
         DWMSBT_TRANSIENTWINDOW
     } else {
         DWMSBT_NONE
@@ -252,6 +310,9 @@ pub(crate) fn apply_windows_liquid_glass(
         let _ = set_wca(hwnd, &mut data);
     };
 
+    let is_zoomed = unsafe { IsZoomed(hwnd) != 0 };
+    let win11_corners = set_win11_corner_pref(hwnd, is_zoomed);
+
     unsafe {
         // Extend the DWM composition sheet across the entire client area so Acrylic
         // covers 100% of the window on both Windows 10 and Windows 11.
@@ -262,18 +323,14 @@ pub(crate) fn apply_windows_liquid_glass(
             (&dark_val as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&corner_pref as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_BORDER_COLOR,
-            (&border_none as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
+        if win11_corners {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_none as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
         let backdrop_hr = DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
@@ -286,12 +343,11 @@ pub(crate) fn apply_windows_liquid_glass(
             // appearance so DWMWA_SYSTEMBACKDROP_TYPE drives the single clean Acrylic pass.
             apply_wca(ACCENT_DISABLED, 0, 0);
         } else {
-            // Windows 10 (build < 22621): use legacy WCA Acrylic blur across the full client area.
-            // Keep `accent_flags = 0` (matching gpui_ce_windows) to prevent Win10's thick inner border
-            // and keep `alpha >= 1` so DWM enables live blur while GPUI paints the theme tint.
-            if eff_glass {
+            // Windows 10 & Win11 21H2 (build < 22621): use legacy WCA Acrylic blur across the
+            // full client area with sheer alpha so live desktop blur shines cleanly behind GPUI.
+            if glass {
                 let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
-                let alpha = (20.0 + 56.0 * t).round().clamp(1.0, 140.0) as u32;
+                let alpha = (14.0 + 30.0 * t).round().clamp(1.0, 96.0) as u32;
                 let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
                 apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
             } else {
@@ -300,27 +356,45 @@ pub(crate) fn apply_windows_liquid_glass(
         }
     }
 
-    let _ = legacy_frame::install_and_sync(hwnd, None);
+    // Only clip with `SetWindowRgn` on Windows 10 where DWM lacks `DWMWCP_ROUND`.
+    // Calling `SetWindowRgn` on Windows 11 breaks `DWMWA_SYSTEMBACKDROP_TYPE`, causing an
+    // outer non-interactable Acrylic halo and jagged/jumping corners during window drag.
+    if !win11_corners {
+        let _ = legacy_frame::install_and_sync(hwnd, None);
+    }
 }
 
 pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
-    if let Ok(guard) = LAST_WIN_GLASS_CFG.lock()
-        && let Some((glass, pct, is_dark, bg_hex, _)) = *guard
+    if let Ok(mut guard) = LAST_WIN_GLASS_CFG.lock()
+        && let Some((_, _, _, _, active)) = guard.as_mut()
     {
-        drop(guard);
-        apply_windows_liquid_glass(glass, pct, is_dark, bg_hex, is_active);
+        *active = is_active;
     }
 }
 
-/// Clips the Windows HWND client area to a true 26pt rounded rectangle (matching macOS Tahoe
-/// & Linux CSD) via the `legacy_frame` subclass on both Windows 10 and Windows 11, while keeping
-/// native resize hit-tests intact and restoring flat bounds when maximized or fullscreen.
-pub(crate) fn sync_windows_rounded_region(_logical_w: f32, _logical_h: f32, is_fullscreen: bool) -> bool {
+/// Synchronizes Windows 10/11 outer corner geometry with DWM and returns the exact DIP outer
+/// corner radius GPUI should clip to (`8.0` on Win11 `DWMWCP_ROUND`, `10.0` on Win10
+/// `legacy_frame`, `0.0` when maximized or fullscreen) along with `use_ios_smoothing = false`
+/// so GPUI's GPU curve matches DWM/GDI pixel-for-pixel with zero corner wedges or notches.
+pub(crate) fn sync_windows_rounded_region(
+    _logical_w: f32,
+    _logical_h: f32,
+    is_fullscreen: bool,
+) -> (f32, bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsZoomed(hwnd: isize) -> i32;
+    }
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
-        return !is_fullscreen;
+        return (if is_fullscreen { 0.0 } else { WIN11_CORNER_RADIUS }, false);
     }
-    legacy_frame::install_and_sync(hwnd, Some(is_fullscreen))
+    let flat = is_fullscreen || unsafe { IsZoomed(hwnd) != 0 };
+    if set_win11_corner_pref(hwnd, flat) {
+        return (if flat { 0.0 } else { WIN11_CORNER_RADIUS }, false);
+    }
+    let clipped = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen));
+    (if clipped { WIN10_CORNER_RADIUS } else { 0.0 }, false)
 }
 
 /// Ensures standard Windows Git & developer tool directories are present on `PATH`

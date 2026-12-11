@@ -148,9 +148,16 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
     }
 }
 
-/// Keeps the Windows HWND outer clip region rounded to 26pt (matching macOS Tahoe & Linux CSD).
-/// Returns `true` when the Windows window should render rounded outer corners.
-pub(crate) fn sync_window_rounded_region(logical_w: f32, logical_h: f32, is_fullscreen: bool) -> bool {
+/// Synchronizes outer rounded window geometry with the platform compositor and returns
+/// `(outer_radius_dip, use_ios_smoothing)`:
+/// - macOS / Linux CSD: `(26.0, true)` when windowed, `(0.0, false)` in fullscreen.
+/// - Windows 11: `(8.0, false)` matching hardware-antialiased `DWMWCP_ROUND` (zero halo/notches).
+/// - Windows 10: `(10.0, false)` matching `legacy_frame` client clip.
+pub(crate) fn sync_window_rounded_region(
+    logical_w: f32,
+    logical_h: f32,
+    is_fullscreen: bool,
+) -> (f32, bool) {
     #[cfg(target_os = "windows")]
     {
         crate::windows_shell::sync_windows_rounded_region(logical_w, logical_h, is_fullscreen)
@@ -158,7 +165,11 @@ pub(crate) fn sync_window_rounded_region(logical_w: f32, logical_h: f32, is_full
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (logical_w, logical_h);
-        !is_fullscreen
+        if is_fullscreen {
+            (0.0, false)
+        } else {
+            (crate::theme::radius::WINDOW, true)
+        }
     }
 }
 

@@ -582,7 +582,7 @@ impl AgentCockpitApp {
             && self.subagent_view.is_none();
         // Keep the floating browser card translucent in Liquid Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
-        let solid_fallback = is_fullscreen || !self.window_active;
+        let solid_fallback = is_fullscreen || (!self.window_active && !cfg!(target_os = "windows"));
         let card_bg: gpui::Background = if solid_fallback {
             theme_pal.card.into()
         } else {
@@ -635,6 +635,11 @@ impl AgentCockpitApp {
             && theme_pal.glass
             && !theme_pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();
+        let panel_r = if cfg!(target_os = "windows") {
+            12.0_f32
+        } else {
+            crate::theme::radius::PANEL
+        };
         div()
             .size_full()
             .min_w_0()
@@ -649,10 +654,10 @@ impl AgentCockpitApp {
                     .size_full()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(crate::theme::radius::panel())
-                    .rounded_smoothing_ios()
+                    .rounded(px(panel_r))
+                    .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
                     .map(|card| {
-                        self.with_browser_backdrop(card, card_bg, crate::theme::radius::PANEL)
+                        self.with_browser_backdrop(card, card_bg, panel_r)
                     })
                     .when(!native_glass, |card| {
                         card.border_1().border_color(card_border)

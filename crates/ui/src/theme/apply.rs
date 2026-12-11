@@ -209,8 +209,8 @@ impl ActivePalette {
             let native = crate::macos_glass::has_native_liquid_glass();
             match (self.is_dark, native) {
                 (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff42),
-                (false, false) => rgba(0xffffffcc),
+                (true, false) => rgba(0xffffff30),
+                (false, false) => rgba(0xffffffc8),
             }
         } else {
             self.border
@@ -235,18 +235,18 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                // Over the unified full-window translucent Acrylic backdrop on Windows/Linux,
-                // keep the floating sidebar sheer and luminously frosted so it mirrors macOS Tahoe's
-                // `NSGlassEffectView` without stacking dark opacity on top of the window tint.
-                let top_a = 0.14 + 0.16 * t;
-                let bot_a = 0.07 + 0.14 * t;
+                // Over the unified full-window Acrylic/Blur canvas on Windows/Linux, keep the
+                // floating sidebar whisper-sheer so the exact same continuous Liquid Glass
+                // background flows uninterruptedly into the left menu with only a subtle sheen.
+                let top_a = 0.05 + 0.07 * t;
+                let bot_a = 0.01 + 0.04 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.10) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.22) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
                 )
             } else {
-                let top_a = 0.34 + 0.22 * t;
-                let bot_a = 0.18 + 0.20 * t;
+                let top_a = 0.12 + 0.12 * t;
+                let bot_a = 0.04 + 0.08 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.88) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
@@ -277,15 +277,17 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                let top_a = 0.18 + 0.18 * t;
-                let bot_a = 0.10 + 0.16 * t;
+                // Match the sidebar's whisper-sheer Liquid Glass sheen so the continuous
+                // Acrylic/Blur canvas never cuts abruptly at the right panel edge.
+                let top_a = 0.06 + 0.08 * t;
+                let bot_a = 0.02 + 0.04 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.22) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
                 )
             } else {
-                let top_a = 0.38 + 0.22 * t;
-                let bot_a = 0.22 + 0.20 * t;
+                let top_a = 0.14 + 0.12 * t;
+                let bot_a = 0.05 + 0.08 * t;
                 (
                     Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.84) },
                     Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.38) },

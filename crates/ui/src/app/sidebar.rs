@@ -89,23 +89,29 @@ impl AgentCockpitApp {
             && pal.glass
             && !pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();
+        let solid_fallback = is_fullscreen || (!self.window_active && !cfg!(target_os = "windows"));
         let effective_bg: gpui::Background = if is_overlay {
             pal.glass_surface(pal.popover, 0.94).into()
-        } else if is_fullscreen || !self.window_active {
+        } else if solid_fallback {
             pal.card.into()
         } else {
             sidebar_card_bg
         };
-        let effective_border = if is_overlay || is_fullscreen || !self.window_active {
+        let effective_border = if is_overlay || solid_fallback {
             pal.glass_border()
         } else {
             sidebar_card_border
         };
+        let panel_radius = if cfg!(target_os = "windows") {
+            px(12.)
+        } else {
+            crate::theme::radius::panel()
+        };
         v_flex()
             .relative()
             .size_full()
-            .rounded(crate::theme::radius::panel())
-            .rounded_smoothing_ios()
+            .rounded(panel_radius)
+            .when(!cfg!(target_os = "windows"), |card| card.rounded_smoothing_ios())
             .bg(effective_bg)
             .when(!native_glass, |card| {
                 card.border_1().border_color(effective_border)

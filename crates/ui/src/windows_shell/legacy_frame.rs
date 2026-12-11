@@ -176,7 +176,7 @@ fn update_region(hwnd: isize, state: &FrameState) {
     unsafe {
         let handle = if let Some(Region { rect, dpi }) = desired {
             let diameter =
-                ((2.0 * crate::theme::radius::WINDOW) * (dpi as f32 / 96.0)).round() as i32;
+                ((2.0 * super::WIN10_CORNER_RADIUS) * (dpi as f32 / 96.0)).round() as i32;
             let handle = CreateRoundRectRgn(
                 rect.left,
                 rect.top,

@@ -203,7 +203,8 @@ impl Render for AgentCockpitApp {
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
         let show_right_panel_inner = self.right_panel_open || right_panel_closing;
         let is_fullscreen = window.is_fullscreen();
-        let win_rounded = crate::macos_glass::sync_window_rounded_region(vp_w, vp_h, is_fullscreen);
+        let (win_outer_radius, win_outer_ios_smooth) =
+            crate::macos_glass::sync_window_rounded_region(vp_w, vp_h, is_fullscreen);
         if self.applied_glass_fullscreen != Some(is_fullscreen) {
             self.applied_glass_fullscreen = Some(is_fullscreen);
             crate::macos_glass::sync_window_glass_fullscreen(window, is_fullscreen);
@@ -218,9 +219,11 @@ impl Render for AgentCockpitApp {
         }
         let decorations = window.window_decorations();
         let is_csd = matches!(decorations, gpui::Decorations::Client { .. });
-        let round_content = win_rounded && !window.is_maximized()
+        let round_content = win_outer_radius > 0.0
+            && !window.is_maximized()
             && (cfg!(target_os = "windows")
                 || matches!(decorations, gpui::Decorations::Client { tiling } if !tiling.is_tiled()));
+        let outer_r = if round_content { win_outer_radius } else { 0.0 };
         let has_native_macos_lights = cfg!(target_os = "macos") && !is_fullscreen;
         // Server-decorated Linux windows already have controls supplied by the compositor.
         let draw_custom_traffic_lights = is_csd
@@ -249,14 +252,29 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
-        let chat_translucent = glass_panels_floating && !is_fullscreen && is_window_active;
+        // On Windows, DWM Acrylic natively dims/transitions when unfocused, so keep the
+        // unified sheer glass canvas consistent instead of snapping panels opaque on blur.
+        let chat_translucent = glass_panels_floating
+            && !is_fullscreen
+            && (is_window_active || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // On Windows 10/11 & Linux in Liquid Glass mode, paint one continuous translucent
-        // glass tint across the entire window (top bar, 8px margins, chat, and behind floating
-        // panels) so full-window Acrylic/Blur shines everywhere just like macOS.
+        // On Windows 10/11 & Linux in Liquid Glass mode, paint one continuous sheer glass
+        // tint across 100% of the window (top bar, margins, left sidebar, chat, right panel).
+        // Windows DWM Acrylic already applies frosted dark/light tinting underneath, so keep
+        // GPUI's overlay sheer so live Liquid Glass shines cleanly across every region.
         let full_glass_t = (f32::from(eff_glass_pct.saturating_sub(20)) / 70.0).clamp(0.0, 1.0);
-        let full_glass_alpha = (0.36 + 0.36 * full_glass_t).clamp(0.36, 0.72);
+        let full_glass_alpha = if cfg!(target_os = "windows") {
+            if is_dark {
+                (0.10 + 0.30 * full_glass_t).clamp(0.10, 0.40)
+            } else {
+                (0.18 + 0.32 * full_glass_t).clamp(0.18, 0.50)
+            }
+        } else if is_dark {
+            (0.24 + 0.36 * full_glass_t).clamp(0.24, 0.60)
+        } else {
+            (0.30 + 0.34 * full_glass_t).clamp(0.30, 0.64)
+        };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
         // so scope the floating header strictly to the chat pane and keep the header aligned
@@ -290,10 +308,11 @@ impl Render for AgentCockpitApp {
             (36.0_f32, 18.0_f32, 18.0_f32, 0.78_f32, 0.28_f32)
         };
         let (glass_top_c0, glass_top_c1, glass_top_c2) = if !native_glass && chat_translucent {
+            let top_max = (full_glass_alpha * 0.72).clamp(0.12, 0.32);
             (
-                gpui::Hsla { alpha: (full_glass_alpha + 0.14).min(0.84), ..bg_opaque },
-                gpui::Hsla { alpha: full_glass_alpha * 0.82, ..bg_opaque },
-                gpui::Hsla { alpha: full_glass_alpha * 0.34, ..bg_opaque },
+                gpui::Hsla { alpha: top_max, ..bg_opaque },
+                gpui::Hsla { alpha: top_max * 0.48, ..bg_opaque },
+                gpui::Hsla { alpha: top_max * 0.16, ..bg_opaque },
             )
         } else {
             (
@@ -807,11 +826,6 @@ impl Render for AgentCockpitApp {
                 } else {
                     bg_opaque.into()
                 };
-                let outer_r = if round_content {
-                    crate::theme::radius::WINDOW
-                } else {
-                    0.0
-                };
                 self.with_browser_backdrop(d, body_bg, outer_r)
             })
             .child(
@@ -1100,8 +1114,8 @@ impl Render for AgentCockpitApp {
             .relative()
             .size_full()
             .when(round_content, |root| {
-                root.rounded(crate::theme::radius::window())
-                    .rounded_smoothing_ios()
+                root.rounded(px(outer_r))
+                    .when(win_outer_ios_smooth, |r| r.rounded_smoothing_ios())
                     .overflow_hidden()
             })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
