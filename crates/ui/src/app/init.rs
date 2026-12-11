@@ -1249,6 +1249,8 @@ impl AgentCockpitApp {
             bot_tagline_input,
             bot_persona_input,
             bot_notice: None,
+            bot_draft: Default::default(),
+            desktop_pets: HashMap::new(),
             roblox_explorer,
             colab_status: orchestrator_runtime::colab_runner::cached_status_snapshot(),
             colab_busy: false,

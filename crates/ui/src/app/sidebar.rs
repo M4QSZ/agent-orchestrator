@@ -353,7 +353,8 @@ impl AgentCockpitApp {
                         let bot_name = self.assistant_bot.display_name().to_string();
                         let bot_emoji = self.assistant_bot.display_emoji().to_string();
                         let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
-                        let bot_accent = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
+                        let bot_accent = if self.theme_monochrome_accent { cx.theme().muted_foreground } else { gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32())) };
+                        let bot_state = desktop_pet::state(self.threads.iter().find(|thread| thread.is_assistant_bot), !self.pending_approvals.is_empty());
                         let bot_active = self
                             .active_thread_ref()
                             .is_some_and(|t| t.is_assistant_bot);
@@ -419,7 +420,7 @@ impl AgentCockpitApp {
                                                     .justify_center()
                                                     .text_size(px(11.))
                                                     .text_color(bot_accent)
-                                                    .child(bot_emoji),
+                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 22.)),
                                             )
                                             .child(
                                                 div()

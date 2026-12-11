@@ -66,6 +66,7 @@ mod accounts_actions;
 mod activity_rows;
 mod approvals_ui;
 mod assistant_bot_modal;
+mod desktop_pet;
 mod attachments_diff;
 mod autocomplete;
 mod bridges_actions;

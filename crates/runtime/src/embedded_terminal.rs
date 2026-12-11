@@ -1,9 +1,7 @@
 //! Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
 //!
-//! - En Windows usa una sesión persistente de `powershell.exe -NoLogo -NoProfile -NoExit -Command -`
-//!   con `CREATE_NO_WINDOW` (`0x0800_0000`) y tuberías UTF-8 para evitar bloqueos de ConPTY
-//!   (`PSEUDOCONSOLE_INHERIT_CURSOR`) y `os error 232`.
-//! - En Unix/macOS usa `portable-pty` conservando vivo `MasterPty` durante toda la sesión.
+//! - Windows usa ConPTY con PowerShell y recurre a tuberías si no está disponible.
+//! - Linux y macOS usan una PTY con la shell del usuario o /bin/sh.
 //! - Detecta automáticamente URLs locales (`http://localhost:<puerto>`) para Live Preview.
 
 use std::collections::VecDeque;
@@ -232,6 +230,56 @@ fn ingest_terminal_chunk(st: &mut SharedTermState, parser: &mut AnsiParser, chun
     extract_local_urls(&cur_preview, &mut st.detected_urls);
 }
 
+// Reads can split UTF-8, CRLF, title changes and even the initial ConPTY cursor query.
+// Keep only the unfinished suffix, separately for each output stream.
+fn complete_prefix(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b'\r' if i + 1 == bytes.len() => return i,
+            0x1b => {
+                let Some(&kind) = bytes.get(i + 1) else {
+                    return i;
+                };
+                i += 2;
+                match kind {
+                    b'[' => {
+                        while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                            i += 1;
+                        }
+                        if i == bytes.len() {
+                            return start;
+                        }
+                        i += 1;
+                    }
+                    b']' => loop {
+                        if i == bytes.len() {
+                            return start;
+                        }
+                        if bytes[i] == 7 || (bytes[i] == b'\\' && bytes[i - 1] == 0x1b) {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    },
+                    _ => {}
+                }
+            }
+            0xc2..=0xf4 if bytes.len() - i < 4 => {
+                if let Err(err) = std::str::from_utf8(&bytes[i..])
+                    && err.error_len().is_none()
+                {
+                    return i + err.valid_up_to();
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 fn spawn_stream_reader<R: Read + Send + 'static>(
     name: &'static str,
     mut reader: R,
@@ -245,11 +293,22 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
         .spawn(move || {
             let mut parser = AnsiParser::new();
             let mut buf = [0u8; 4096];
+            let mut pending = Vec::new();
             loop {
                 match reader.read(&mut buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        pending.extend_from_slice(&buf[..n]);
+                        let end = complete_prefix(&pending);
+                        if end == 0 {
+                            // Bound malformed unterminated escape sequences.
+                            if pending.len() > 16_384 {
+                                pending.clear();
+                            }
+                            continue;
+                        }
+                        let chunk = String::from_utf8_lossy(&pending[..end]);
                         // Answer VT100 Device Status Report (`ESC[6n` cursor position query)
                         // immediately so Windows ConPTY + PSReadLine never block waiting for CPR.
                         if chunk.contains("\x1b[6n")
@@ -263,6 +322,7 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
                         let mut st = state_bg.lock().unwrap_or_else(|e| e.into_inner());
                         ingest_terminal_chunk(&mut st, &mut parser, &chunk);
                         drop(st);
+                        pending.drain(..end);
                         rev_bg.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -330,13 +390,19 @@ impl EmbeddedTerminal {
     /// con tuberías si ConPTY no está disponible en builds muy antiguos de Windows 10).
     #[cfg(windows)]
     pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        if !working_dir.is_dir() {
+            return Err(format!(
+                "Directorio de terminal no disponible: {}",
+                working_dir.display()
+            ));
+        }
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
         // Fast PATH probe for PowerShell 7 (`pwsh.exe`) without spawning a `.NET` child process.
         let has_pwsh_on_path = std::env::var_os("PATH").is_some_and(|paths| {
             std::env::split_paths(&paths).any(|dir| dir.join("pwsh.exe").is_file())
         });
-        let prefer_piped_fallback = std::env::var_os("CI").is_some();
+        let prefer_piped_fallback = std::env::var_os("CI").is_some() && !cfg!(test);
 
         // 1) Try native Windows ConPTY for real interactive TTY, ANSI colors, Ctrl+C & resize
         //    (skip ConPTY on headless CI runners where CreatePseudoConsole can stall without a desktop).
@@ -357,9 +423,14 @@ impl EmbeddedTerminal {
             let mut cmd = CommandBuilder::new(shell);
             cmd.arg("-NoLogo");
             cmd.arg("-NoProfile");
-            if working_dir.is_dir() {
-                cmd.cwd(working_dir);
-            }
+            // GPUI already edits and recalls commands. Avoid PSReadLine repainting the
+            // prompt and writing to the user's console history from the embedded PTY.
+            cmd.arg("-NoExit");
+            cmd.arg("-Command");
+            // A launcher may ignore Ctrl+C, a flag inherited even across ConPTY.
+            // Reset it inside this shell only. Restricted PowerShell may forbid Add-Type.
+            cmd.arg(r#"Remove-Module PSReadLine -ErrorAction SilentlyContinue; try { Add-Type -Name ConsoleSignals -Namespace Cockpit -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool ignore);' -ErrorAction Stop; [void][Cockpit.ConsoleSignals]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) } catch {}"#);
+            cmd.cwd(working_dir);
             cmd.env("TERM", "xterm-256color");
             if let Ok(child) = pair.slave.spawn_command(cmd) {
                 drop(pair.slave);
@@ -401,6 +472,11 @@ impl EmbeddedTerminal {
             }
         }
 
+        Self::spawn_piped(working_dir)
+    }
+
+    #[cfg(windows)]
+    fn spawn_piped(working_dir: &Path) -> Result<Self, String> {
         // 2) Graceful fallback: piped persistent PowerShell (legacy Win10 / restricted sandbox).
         use std::os::windows::process::CommandExt as _;
         use std::process::{Command, Stdio};
@@ -411,9 +487,7 @@ impl EmbeddedTerminal {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        if working_dir.is_dir() {
-            cmd.current_dir(working_dir);
-        }
+        cmd.current_dir(working_dir);
 
         let mut child = cmd
             .spawn()
@@ -481,6 +555,12 @@ impl EmbeddedTerminal {
     /// Arranca una shell interactiva PTY en Unix/macOS (`$SHELL`).
     #[cfg(not(windows))]
     pub fn spawn(working_dir: &Path) -> Result<Self, String> {
+        if !working_dir.is_dir() {
+            return Err(format!(
+                "Directorio de terminal no disponible: {}",
+                working_dir.display()
+            ));
+        }
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
         let pty_sys = native_pty_system();
@@ -493,17 +573,19 @@ impl EmbeddedTerminal {
             })
             .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
 
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let mut cmd = CommandBuilder::new(shell);
-        if working_dir.is_dir() {
+        let launch = |shell: &std::ffi::OsStr| {
+            let mut cmd = CommandBuilder::new(shell);
             cmd.cwd(working_dir);
+            cmd.env("TERM", "xterm-256color");
+            pair.slave.spawn_command(cmd)
+        };
+        let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
+        let sh = std::ffi::OsStr::new("/bin/sh");
+        let child = match shell.as_deref() {
+            Some(path) if path != sh => launch(path).or_else(|_| launch(sh)),
+            _ => launch(sh),
         }
-        cmd.env("TERM", "xterm-256color");
-
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| format!("No se pudo iniciar shell interactiva: {e}"))?;
+        .map_err(|e| format!("No se pudo iniciar shell interactiva: {e}"))?;
         drop(pair.slave);
         let reader = pair
             .master
@@ -653,7 +735,8 @@ impl EmbeddedTerminal {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cap = tail_lines.clamp(20, MAX_SCROLLBACK_LINES);
         let skip = st.lines.len().saturating_sub(cap);
-        let mut styled_lines: Vec<Vec<StyledSegment>> = st.lines.iter().skip(skip).cloned().collect();
+        let mut styled_lines: Vec<Vec<StyledSegment>> =
+            st.lines.iter().skip(skip).cloned().collect();
         if !segments_to_plain(&st.partial).trim().is_empty() {
             styled_lines.push(st.partial.clone());
         }
@@ -692,7 +775,12 @@ impl EmbeddedTerminal {
         if let Ok(mut c) = self.pty_child.lock()
             && let Some(mut ch) = c.take()
         {
+            #[cfg(windows)]
             let _ = ch.kill();
+            #[cfg(unix)]
+            if ch.kill().is_ok() {
+                let _ = ch.wait();
+            }
         }
         if let Ok(mut m) = self.master.lock() {
             *m = None;
@@ -712,12 +800,18 @@ impl Drop for EmbeddedTerminal {
 
 /// Detecta URLs locales (`http://localhost:<puerto>` o `http://127.0.0.1:<puerto>`) en la salida.
 pub fn extract_local_urls(line: &str, out: &mut Vec<String>) {
-    for prefix in ["http://localhost:", "http://127.0.0.1:", "https://localhost:"] {
+    for prefix in [
+        "http://localhost:",
+        "http://127.0.0.1:",
+        "https://localhost:",
+    ] {
         let mut rest = line;
         while let Some(idx) = rest.find(prefix) {
             let tail = &rest[idx..];
             let end = tail
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ',' | ';'))
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ',' | ';')
+                })
                 .unwrap_or(tail.len());
             let candidate = tail[..end].trim_end_matches(['.', '/']).to_string();
             if candidate.len() > prefix.len() && !out.contains(&candidate) {
@@ -736,23 +830,112 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fragmented_terminal_output_preserves_utf8_escapes_and_crlf() {
+        let mut pending = Vec::new();
+        let mut chunks = Vec::new();
+        for &byte in "ñ🦊\r\n\x1b[6n\x1b[32m\x1b]0;title\x1b\\".as_bytes() {
+            pending.push(byte);
+            let end = complete_prefix(&pending);
+            if end > 0 {
+                chunks.push(String::from_utf8(pending.drain(..end).collect()).unwrap());
+            }
+        }
+        assert_eq!(
+            chunks,
+            [
+                "ñ",
+                "🦊",
+                "\r\n",
+                "\x1b[6n",
+                "\x1b[32m",
+                "\x1b]0;title\x1b\\"
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_worktree_never_runs_commands_in_the_app_directory() {
+        assert!(
+            EmbeddedTerminal::spawn(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("Cargo.toml")
+                    .as_path()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn detects_local_dev_server_urls_without_duplicates() {
         let mut urls = Vec::new();
-        extract_local_urls("  ➜  Local:   http://localhost:5173/  (ready in 210 ms)", &mut urls);
-        extract_local_urls("Listening on http://127.0.0.1:3000 and http://localhost:5173", &mut urls);
+        extract_local_urls(
+            "  ➜  Local:   http://localhost:5173/  (ready in 210 ms)",
+            &mut urls,
+        );
+        extract_local_urls(
+            "Listening on http://127.0.0.1:3000 and http://localhost:5173",
+            &mut urls,
+        );
         assert_eq!(urls, vec!["http://localhost:5173", "http://127.0.0.1:3000"]);
+    }
+
+    #[test]
+    fn interrupt_returns_control_to_the_same_pty() {
+        let term = EmbeddedTerminal::spawn(&std::env::temp_dir()).unwrap();
+        if term.master.lock().unwrap().is_none() {
+            // Legacy PowerShell pipes have no terminal signal support.
+            return;
+        }
+        let wait_for = |marker: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            loop {
+                let snap = term.snapshot(40);
+                if snap.lines.iter().any(|l| l.trim() == marker) {
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{marker}: {:?}",
+                    snap.lines
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        #[cfg(windows)]
+        term.send_command("echo RUNNING; Start-Sleep -Seconds 20")
+            .unwrap();
+        #[cfg(not(windows))]
+        term.send_command("echo RUNNING; sleep 20").unwrap();
+        wait_for("RUNNING");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        term.send_ctrl_c().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        term.send_command("echo RESUMED").unwrap();
+        wait_for("RESUMED");
     }
 
     #[test]
     fn spawned_terminal_stays_alive_and_runs_persistent_commands() {
         let term = EmbeddedTerminal::spawn(&std::env::temp_dir()).expect("spawn terminal");
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        check_persistent_commands(term);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn piped_powershell_runs_persistent_commands() {
+        check_persistent_commands(EmbeddedTerminal::spawn_piped(&std::env::temp_dir()).unwrap());
+    }
+
+    fn check_persistent_commands(term: EmbeddedTerminal) {
+        term.resize(24, 88);
         assert!(
             term.snapshot(20).running,
             "terminal closed immediately after spawn"
         );
-        term.send_command("echo COCKPIT_TERM_OK_1").expect("write 1");
-        term.send_command("echo COCKPIT_TERM_OK_2").expect("write 2");
+        term.send_command("echo COCKPIT_TERM_OK_1")
+            .expect("write 1");
+        term.send_command("echo COCKPIT_TERM_OK_2")
+            .expect("write 2");
         let timeout_secs = if cfg!(windows) { 15 } else { 6 };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
         let mut saw_both = false;
@@ -772,6 +955,8 @@ mod tests {
             term.snapshot(40).lines
         );
         term.shutdown();
+        assert!(!term.snapshot(20).running);
+        assert!(term.send_command("echo closed").is_err());
     }
 
     #[test]
@@ -791,7 +976,10 @@ mod tests {
         ingest_terminal_chunk(&mut st, &mut parser, "Progress 10%\rProgress 100%\n");
         assert_eq!(st.lines.len(), 2);
         assert_eq!(segments_to_plain(&st.lines[0]), "PASS build");
-        assert_eq!(st.lines[0][0].style.fg, Some(orchestrator_core::AnsiColor::Green));
+        assert_eq!(
+            st.lines[0][0].style.fg,
+            Some(orchestrator_core::AnsiColor::Green)
+        );
         assert_eq!(segments_to_plain(&st.lines[1]), "Progress 100%");
 
         // ESC[2J clears screen
@@ -806,8 +994,13 @@ mod tests {
             "\x1b]0;Windows PowerShell\x07\x1b[1;1HPS> echo ok\x1b[2;1HCOCKPIT_TERM_OK_1\x1b[3;1H",
         );
         let plain: Vec<String> = st.lines.iter().map(|l| segments_to_plain(l)).collect();
-        assert!(plain.iter().any(|l| l.trim() == "COCKPIT_TERM_OK_1"), "got: {plain:?}");
-        assert!(!plain.iter().any(|l| l.contains("Windows PowerShell")), "OSC leaked: {plain:?}");
+        assert!(
+            plain.iter().any(|l| l.trim() == "COCKPIT_TERM_OK_1"),
+            "got: {plain:?}"
+        );
+        assert!(
+            !plain.iter().any(|l| l.contains("Windows PowerShell")),
+            "OSC leaked: {plain:?}"
+        );
     }
 }
-

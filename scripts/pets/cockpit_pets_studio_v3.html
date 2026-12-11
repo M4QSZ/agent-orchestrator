@@ -1,0 +1,2736 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cockpit Pets Studio v2 — High-Detail Pixel Art (48×48)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    .pixelated {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    /* Fondos según estilo visual */
+    .theme-kawaii {
+      background-color: #F6F5F0;
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(254, 226, 120, 0.16), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(155, 224, 184, 0.16), transparent 45%);
+      color: #2B2D38;
+    }
+    .theme-cockpit {
+      background-color: #141519;
+      background-image:
+        radial-gradient(circle at 18% 18%, rgba(126, 189, 242, 0.07), transparent 45%),
+        radial-gradient(circle at 82% 82%, rgba(249, 164, 168, 0.06), transparent 45%);
+      color: #F1F5F9;
+    }
+    .theme-lcd {
+      background-color: #C5D6A8;
+      background-image:
+        linear-gradient(to right, rgba(20, 48, 30, 0.07) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(20, 48, 30, 0.07) 1px, transparent 1px);
+      background-size: 6px 6px;
+      color: #163020;
+    }
+    .theme-mono {
+      background-color: #E8EAEF;
+      background-image: radial-gradient(rgba(20, 22, 30, 0.08) 1px, transparent 1px);
+      background-size: 16px 16px;
+      color: #181B24;
+    }
+
+    .theme-mono-dark {
+      background-color: #111214;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+      background-size: 16px 16px;
+      color: #F1F5F9;
+    }
+
+    .glass-dark {
+      background: rgba(23, 24, 30, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: #F1F5F9;
+    }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.32); }
+
+    @keyframes hudPop {
+      0% { transform: translate(-50%, -94%) scale(0.92); opacity: 0; }
+      100% { transform: translate(-50%, -100%) scale(1); opacity: 1; }
+    }
+    .hud-pop { animation: hudPop 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+  </style>
+</head>
+<body class="theme-cockpit">
+
+  <!-- Escenario Interactivo a Pantalla Completa -->
+  <canvas id="playgroundCanvas" class="fixed inset-0 w-full h-full block pixelated cursor-grab active:cursor-grabbing"></canvas>
+
+  <!-- Burbuja HUD Flotante sobre el personaje seleccionado -->
+  <div id="petHud" class="fixed z-30 hidden pointer-events-auto hud-pop" style="left:0; top:0;">
+    <div class="glass-dark rounded-2xl p-3 w-64 shadow-2xl border border-white/15">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="hudName" class="font-bold text-sm tracking-tight text-white">Gato</span>
+            <span id="hudStateBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">Pendiente</span>
+          </div>
+          <p id="hudSubtitle" class="text-[11px] text-slate-400 leading-tight mt-0.5 truncate">Acecha un destello</p>
+        </div>
+        <button id="hudCloseBtn" class="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded-lg hover:bg-white/10" title="Cerrar">✕</button>
+      </div>
+
+      <p id="hudMessage" class="mt-2 text-xs bg-white/5 rounded-xl px-2.5 py-1.5 text-slate-200 border border-white/5 leading-snug">
+        Siguiendo un destello...
+      </p>
+
+      <!-- Barras de Ánimo y Energía -->
+      <div class="mt-2.5 grid grid-cols-2 gap-2 text-[10px] text-slate-400">
+        <div>
+          <div class="flex justify-between mb-0.5"><span>Ánimo</span><span id="hudHappyVal" class="mono text-pink-300">92%</span></div>
+          <div class="h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div id="hudHappyBar" class="h-full bg-gradient-to-r from-pink-400 to-rose-400 rounded-full" style="width:92%"></div>
+          </div>
+        </div>
+        <div>
+          <div class="flex justify-between mb-0.5"><span>Energía</span><span id="hudEnergyVal" class="mono text-sky-300">86%</span></div>
+          <div class="h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div id="hudEnergyBar" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 rounded-full" style="width:86%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Botones interactivos de Permiso -->
+      <div id="hudPermissionRow" class="hidden mt-2.5 flex gap-1.5">
+        <button id="hudApproveBtn" class="flex-1 py-1.5 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition shadow">
+          ✓ Aprobar
+        </button>
+        <button id="hudRejectBtn" class="flex-1 py-1.5 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-400/30 transition">
+          ✕ Rechazar
+        </button>
+      </div>
+
+      <!-- Acciones rápidas -->
+      <div class="mt-2.5 grid grid-cols-4 gap-1">
+        <button data-hud-act="pet" class="py-1 rounded-lg bg-white/5 hover:bg-pink-500/25 text-xs transition" title="Dar cariño">💖</button>
+        <button data-hud-act="eat" class="py-1 rounded-lg bg-white/5 hover:bg-amber-500/25 text-xs transition" title="Dar comida">🍱</button>
+        <button data-hud-act="climb" class="py-1 rounded-lg bg-white/5 hover:bg-violet-500/25 text-xs transition" title="Trepar pared">🧗</button>
+        <button data-hud-act="inspect" class="py-1 rounded-lg bg-white/5 hover:bg-indigo-500/25 text-xs transition" title="Abrir en Lupa 48×48">🔍</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Barra Superior Flotante -->
+  <header class="fixed top-3 left-3 right-3 z-40 pointer-events-none flex flex-wrap items-center justify-between gap-2">
+    <div class="pointer-events-auto glass-dark rounded-2xl px-3.5 py-2 flex items-center gap-2.5 shadow-xl">
+      <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"></span>
+      <h1 class="font-extrabold text-sm tracking-tight text-white">Cockpit Pets v3</h1>
+      <span class="mono text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">48×48 px</span>
+      <span id="activeCountBadge" class="mono text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-200">5 activos</span>
+    </div>
+
+    <!-- Controles rápidos de estado -->
+    <div class="pointer-events-auto glass-dark rounded-2xl px-2 py-1.5 flex items-center gap-1 flex-wrap shadow-xl">
+      <button data-quick-state="idle" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-white/10 text-slate-200 transition">🎮 Juego</button>
+      <button id="topDropFood" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-amber-500/20 text-amber-200 transition">🍱 Comida</button>
+      <button id="topPetMode" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-pink-500/20 text-pink-200 transition">💖 Cariño</button>
+      <div class="w-px h-4 bg-white/10 mx-0.5"></div>
+      <button data-quick-state="thinking" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-sky-500/20 text-sky-200 transition">🧠 Pensando</button>
+      <button data-quick-state="permission" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-amber-500/20 text-amber-300 transition">🔐 Permiso</button>
+      <button data-quick-state="error" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-rose-500/20 text-rose-300 transition">⚠️ Fallo</button>
+      <button data-quick-state="done" class="px-2.5 py-1 rounded-xl text-xs font-medium hover:bg-emerald-500/20 text-emerald-300 transition">✨ Listo</button>
+    </div>
+
+    <!-- Selector de Estilo Visual y Toggle Drawer -->
+    <div class="pointer-events-auto glass-dark rounded-2xl px-2 py-1.5 flex items-center gap-1.5 shadow-xl">
+      <select id="styleSelect" class="bg-white/10 hover:bg-white/15 text-xs font-semibold text-white rounded-xl px-2.5 py-1.5 outline-none cursor-pointer border border-white/10">
+        <option value="cockpit" class="bg-slate-900">⚡ Cockpit Color</option>
+        <option value="kawaii" class="bg-slate-900">🎨 Kawaii Base</option>
+        <option value="lcd" class="bg-slate-900">📟 Tamagotchi LCD</option>
+        <option value="mono" class="bg-slate-900">◼️ Pixel Mono</option>
+      </select>
+      <button id="monoToggle" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/15 text-white border border-white/10 transition" title="Versión monocromática (también ?mono=1 o CockpitPets.setMono(true))">◐ Mono</button>
+      <button id="toggleDrawerBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500 hover:bg-indigo-400 text-white transition shadow-md flex items-center gap-1.5">
+        <span>Studio</span>
+        <span id="drawerArrow">▸</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Toast de notificaciones -->
+  <div id="toastBanner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div class="glass-dark rounded-full px-4 py-1.5 text-xs font-medium text-slate-100 shadow-xl border border-white/15">
+      <span id="toastText">Listo</span>
+    </div>
+  </div>
+
+  <!-- Panel Studio Colapsable (4 Pestañas) -->
+  <aside id="studioDrawer" class="fixed top-20 bottom-3 right-3 z-40 w-[min(94vw,448px)] glass-dark rounded-3xl shadow-2xl flex flex-col overflow-hidden transition-transform duration-300 translate-x-0">
+    <!-- Pestañas -->
+    <div class="p-2 border-b border-white/10 grid grid-cols-4 gap-1 bg-black/25">
+      <button data-tab="chars" class="drawer-tab py-2 rounded-2xl text-[11px] font-bold bg-white/15 text-white transition">Personajes</button>
+      <button data-tab="actions" class="drawer-tab py-2 rounded-2xl text-[11px] font-bold text-slate-400 hover:text-white hover:bg-white/5 transition">Estados</button>
+      <button data-tab="inspector" class="drawer-tab py-2 rounded-2xl text-[11px] font-bold text-slate-400 hover:text-white hover:bg-white/5 transition">Lupa 48px</button>
+      <button data-tab="export" class="drawer-tab py-2 rounded-2xl text-[11px] font-bold text-slate-400 hover:text-white hover:bg-white/5 transition">Descargar</button>
+    </div>
+
+    <!-- PESTAÑA 1: PERSONAJES (COCKPIT GRID) -->
+    <div id="tab-chars" class="drawer-pane flex-1 flex flex-col overflow-hidden">
+      <div class="px-3 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 bg-white/[0.02]">
+        <div class="flex gap-1.5">
+          <button id="btnSpawnAll" class="px-2.5 py-1 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-[11px] font-bold text-white transition">Invocar 16</button>
+          <button id="btnSoloSelected" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-slate-200 transition">Solo 1</button>
+          <button id="btnClearStage" class="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-[11px] font-semibold text-rose-200 transition">Limpiar</button>
+        </div>
+        <span class="text-[10px] text-amber-300 font-semibold">Pendiente</span>
+      </div>
+      <div id="galleryGrid" class="flex-1 overflow-y-auto custom-scroll p-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+    </div>
+
+    <!-- PESTAÑA 2: ESTADOS Y ACCIONES -->
+    <div id="tab-actions" class="drawer-pane hidden flex-1 overflow-y-auto custom-scroll p-4 flex flex-col gap-4">
+      <div class="rounded-2xl bg-white/5 border border-white/10 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold text-white">Simulador de Agente IA</span>
+          <span class="text-[10px] text-indigo-300 mono">Pensando → Permiso → Listo</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="taskInput" type="text" placeholder="Ej. Desplegar build a producción..." class="flex-1 bg-black/35 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-400 outline-none focus:border-indigo-400" />
+          <button id="btnRunAgent" class="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-xs font-bold text-white transition">Ejecutar</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Aplicar estado</span>
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input id="applyAllToggle" type="checkbox" checked class="accent-indigo-500" />
+            <span>A todos en pantalla</span>
+          </label>
+        </div>
+        <div id="actionsStateGrid" class="grid grid-cols-2 gap-1.5"></div>
+      </div>
+
+      <div class="rounded-2xl bg-white/5 border border-white/10 p-3 flex flex-col gap-3">
+        <div class="text-xs font-bold text-white">Física y Escenario</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btnActFood" class="py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-xs font-bold text-amber-200 transition">🍱 Lanzar Comida</button>
+          <button id="btnActClimb" class="py-2 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/30 text-xs font-bold text-violet-200 transition">🧗 Trepar Paredes</button>
+        </div>
+        <div class="grid grid-cols-2 gap-3 text-xs text-slate-300">
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between"><span>Escala</span><span id="scaleVal" class="mono text-indigo-300">2.5×</span></div>
+            <input id="petScaleSlider" type="range" min="1.5" max="4" step="0.5" value="2.5" class="accent-indigo-500" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between"><span>Velocidad</span><span id="speedVal" class="mono text-indigo-300">1.0×</span></div>
+            <input id="petSpeedSlider" type="range" min="0.5" max="2" step="0.25" value="1" class="accent-indigo-500" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- PESTAÑA 3: INSPECTOR DE FRAMES (LUPA 48×48) -->
+    <div id="tab-inspector" class="drawer-pane hidden flex-1 overflow-y-auto custom-scroll p-4 flex flex-col gap-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 id="inspName" class="font-extrabold text-base text-white">Gato</h2>
+          <p id="inspSub" class="text-xs text-slate-400">Acecha un destello</p>
+        </div>
+        <select id="inspCharSelect" class="bg-white/10 text-xs font-semibold text-white rounded-xl px-2.5 py-1.5 border border-white/10 outline-none"></select>
+      </div>
+
+      <!-- Visor Lupa con Rejilla Opcional -->
+      <div class="rounded-2xl bg-black/40 border border-white/10 p-3 flex flex-col items-center">
+        <div class="relative rounded-xl overflow-hidden border border-white/10 bg-[#F6F5F0]/10">
+          <canvas id="loupeCanvas" width="288" height="288" class="pixelated w-56 h-56 block"></canvas>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center justify-center gap-2 w-full">
+          <button id="inspPlayBtn" class="px-3 py-1 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-xs font-bold text-white">⏸ Pausa</button>
+          <button id="inspStepBtn" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white">⏭ +1 Frame</button>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-white/5 px-2.5 py-1 rounded-xl cursor-pointer">
+            <input id="inspGridToggle" type="checkbox" class="accent-indigo-500" />
+            <span>Rejilla 48px</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Tira de 4 frames -->
+      <div>
+        <div class="flex justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+          <span>Frames del estado</span>
+          <span id="inspStateLabel" class="text-indigo-300">Juego / Idle</span>
+        </div>
+        <div id="inspFrameStrip" class="grid grid-cols-5 gap-1.5"></div>
+        <p id="inspVariantLabel" class="mono text-[10px] text-slate-500 mt-1.5"></p>
+      </div>
+
+      <!-- Selector de estado en el inspector -->
+      <div id="inspStateGrid" class="grid grid-cols-2 gap-1.5"></div>
+    </div>
+
+    <!-- PESTAÑA 4: DESCARGAR / CÓDIGO -->
+    <div id="tab-export" class="drawer-pane hidden flex-1 overflow-y-auto custom-scroll p-4 flex flex-col gap-3">
+      <div class="rounded-2xl bg-white/5 border border-white/10 p-3.5">
+        <div class="text-xs font-bold text-white mb-1">Opciones de Exportación (48×48 base)</div>
+        <p class="text-[11px] text-slate-400 mb-3">Estilo activo: <span id="expStyleLabel" class="text-indigo-300 font-semibold">Cockpit Color</span></p>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-semibold">Personaje</label>
+            <select id="expCharSelect" class="mt-1 w-full bg-black/40 text-xs text-white rounded-xl px-2.5 py-2 border border-white/10 outline-none"></select>
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-semibold">Escala PNG</label>
+            <select id="expScaleSelect" class="mt-1 w-full bg-black/40 text-xs text-white rounded-xl px-2.5 py-2 border border-white/10 outline-none">
+              <option value="1">1× (48×48 px nativo)</option>
+              <option value="2">2× (96×96 px)</option>
+              <option value="4" selected>4× (192×192 px nítido)</option>
+              <option value="8">8× (384×384 px HD)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnExpSheet" class="w-full p-3.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-left transition shadow-lg">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sm text-white">🖼️ Sprite Sheet PNG Transparente</span>
+          <span class="text-xs bg-white/20 px-2 py-0.5 rounded-lg text-white font-semibold">.PNG</span>
+        </div>
+        <p class="text-[11px] text-indigo-100 mt-1">10 estados · frames variables (4–10 por estado) en cuadrícula 48×48.</p>
+      </button>
+
+      <button id="btnExpJson" class="w-full p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left transition">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sm text-white">📦 Metadatos y Coordenadas</span>
+          <span class="text-xs bg-white/10 px-2 py-0.5 rounded-lg text-slate-200 font-semibold">.JSON</span>
+        </div>
+        <p class="text-[11px] text-slate-300 mt-1">Estados, frames, FPS y paletas listos para Godot, Unity, Rust o Web.</p>
+      </button>
+
+      <button id="btnExpAtlas" class="w-full p-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-left transition">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sm text-emerald-200">🧩 Atlas Maestro (Los 16 Personajes)</span>
+          <span class="text-xs bg-emerald-400/20 px-2 py-0.5 rounded-lg text-emerald-200 font-semibold">.PNG</span>
+        </div>
+        <p class="text-[11px] text-emerald-100/80 mt-1">Lámina 4×4 con los 16 personajes en alta definición pixel-perfect.</p>
+      </button>
+
+      <button id="btnExpWidget" class="w-full p-3.5 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-left transition">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sm text-amber-200">💻 Widget Standalone Autocontenido</span>
+          <span class="text-xs bg-amber-400/20 px-2 py-0.5 rounded-lg text-amber-200 font-semibold">.HTML</span>
+        </div>
+        <p class="text-[11px] text-amber-100/80 mt-1">Archivo HTML+JS listo para incrustar el personaje con todos sus estados.</p>
+      </button>
+    </div>
+  </aside>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. ESTADOS Y CATÁLOGO DE LOS 16 PERSONAJES (PALETAS EXACTAS DE REFERENCIA)
+  // =========================================================================
+  const STATES = [
+    { id: 'idle',       label: 'Juego / Idle',   badge: 'Pendiente',         color: '#facc15' },
+    { id: 'walk',       label: 'Caminando',      badge: 'Explorando',        color: '#38bdf8' },
+    { id: 'climb',      label: 'Trepando',       badge: 'Escalando',         color: '#a78bfa' },
+    { id: 'drag',       label: 'Cargado',        badge: 'En el aire',        color: '#f472b6' },
+    { id: 'eat',        label: 'Comiendo',       badge: 'Comiendo',          color: '#fbbf24' },
+    { id: 'pet',        label: 'Cariño',         badge: 'Feliz',             color: '#fb7185' },
+    { id: 'thinking',   label: 'Pensando',       badge: 'Pensando...',       color: '#60a5fa' },
+    { id: 'permission', label: 'Permiso',        badge: 'Permiso requerido', color: '#f59e0b' },
+    { id: 'error',      label: 'Fallo',          badge: 'Error',             color: '#f43f5e' },
+    { id: 'done',       label: 'Terminado',      badge: '¡Listo!',           color: '#34d399' }
+  ];
+
+  // Cada estado tiene su propia cantidad de fotogramas, velocidad y punto de bucle
+  const STATE_ANIM = {
+    idle:       { frames: 4,  ms: 185, loopFrom: 0 },
+    walk:       { frames: 4,  ms: 185, loopFrom: 0 },
+    climb:      { frames: 4,  ms: 185, loopFrom: 0 },
+    drag:       { frames: 4,  ms: 115, loopFrom: 0 },
+    eat:        { frames: 4,  ms: 185, loopFrom: 0 },
+    pet:        { frames: 4,  ms: 185, loopFrom: 0 },
+    thinking:   { frames: 8,  ms: 150, loopFrom: 0 },  // mira arriba, se balancea, idea
+    permission: { frames: 6,  ms: 170, loopFrom: 0 },  // se pone de puntillas y pide
+    error:      { frames: 8,  ms: 85,  loopFrom: 3 },  // susto (0-2) y luego mareo en bucle (3-7)
+    done:       { frames: 10, ms: 90,  loopFrom: 0 }   // anticipa, salta, aterriza, celebra
+  };
+  const MAX_FRAMES = 10;
+  const animOf = (st) => STATE_ANIM[st] || STATE_ANIM.idle;
+
+  // Personalidad: ritmo, elasticidad y prop propio por estado para cada mascota
+  const PERSONALITY = {
+    gato:     { motion: { tempo: 1.00, squish: 1.0,  amp: 1.0, side:  1 }, think: 'cloud', done: 'confetti', error: 'stars', perm: 'question' },
+    oso:      { motion: { tempo: 1.25, squish: 0.8,  amp: 0.7, side: -1 }, think: 'bulb',  done: 'hearts',   error: 'rain',  perm: 'sign' },
+    rana:     { motion: { tempo: 0.90, squish: 1.35, amp: 1.2, side:  1 }, think: 'orbit', done: 'stars',    error: 'smoke', perm: 'bell' },
+    pollito:  { motion: { tempo: 0.80, squish: 1.2,  amp: 1.1, side: -1 }, think: 'cloud', done: 'confetti', error: 'bang',  perm: 'bell' },
+    fantasma: { motion: { tempo: 1.10, squish: 0.9,  amp: 1.0, side:  1 }, think: 'orbit', done: 'stars',    error: 'smoke', perm: 'lock' },
+    zorro:    { motion: { tempo: 0.90, squish: 1.0,  amp: 1.1, side: -1 }, think: 'bulb',  done: 'check',    error: 'stars', perm: 'question' },
+    pinguino: { motion: { tempo: 1.00, squish: 1.1,  amp: 0.8, side:  1 }, think: 'gear',  done: 'confetti', error: 'rain',  perm: 'sign' },
+    brote:    { motion: { tempo: 1.00, squish: 1.4,  amp: 1.0, side: -1 }, think: 'orbit', done: 'hearts',   error: 'rain',  perm: 'question' },
+    robot:    { motion: { tempo: 1.00, squish: 0.15, amp: 0.8, side:  1, stiff: true }, think: 'gear', done: 'check', error: 'smoke', perm: 'lock' },
+    perro:    { motion: { tempo: 0.85, squish: 1.1,  amp: 1.1, side: -1 }, think: 'bulb',  done: 'hearts',   error: 'stars', perm: 'sign' },
+    pulpo:    { motion: { tempo: 1.00, squish: 1.3,  amp: 0.9, side:  1 }, think: 'gear',  done: 'confetti', error: 'smoke', perm: 'bell' },
+    estrella: { motion: { tempo: 0.90, squish: 0.8,  amp: 1.0, side: -1 }, think: 'orbit', done: 'stars',    error: 'bang',  perm: 'lock' },
+    hongo:    { motion: { tempo: 1.10, squish: 1.2,  amp: 0.8, side:  1 }, think: 'cloud', done: 'hearts',   error: 'rain',  perm: 'question' },
+    panda:    { motion: { tempo: 1.30, squish: 0.8,  amp: 0.6, side: -1 }, think: 'cloud', done: 'check',    error: 'stars', perm: 'sign' },
+    pato:     { motion: { tempo: 0.95, squish: 1.0,  amp: 0.9, side:  1 }, think: 'bulb',  done: 'confetti', error: 'bang',  perm: 'bell' },
+    foca:     { motion: { tempo: 1.05, squish: 1.2,  amp: 0.7, side: -1 }, think: 'orbit', done: 'stars',    error: 'bang',  perm: 'question' }
+  };
+
+  const CHARACTERS = [
+    {
+      id: 'gato', name: 'Gato', subtitle: 'Acecha un destello', floats: false, food: 'fish',
+      p: { base: '#F7E6D5', hi: '#FFF5EB', shade: '#E7CBB5', out: '#B28876', outTop: '#C9A18F',
+           acc: '#F79B9B', accShade: '#E27C7E', accOut: '#BE686C', inner: '#F2B5B5', eye: '#4E342E', blush: '#F4A6A6' },
+      phrases: {
+        idle: '¡Casi atrapo ese destello!', walk: 'Patrullando el borde...', climb: 'Clavando garritas en la pared.',
+        drag: '¡Miau! Me llevas colgando.', eat: '¡Ñam! Pescadito fresco.', pet: 'Prrrrr... qué suavito.',
+        thinking: 'Analizando con bigotes atentos...', permission: 'Levanto mi patita, ¿apruebas?', error: '¡Miau! Algo salió mal.', done: '¡Purr-fecto! Misión lista.'
+      }
+    },
+    {
+      id: 'oso', name: 'Oso', subtitle: 'Bosteza despacio', floats: false, food: 'honey',
+      p: { base: '#F9D47E', hi: '#FFEBAD', shade: '#EBB85E', out: '#B98746', outTop: '#CFA05D',
+           acc: '#97D8B6', accShade: '#79BD9A', accOut: '#64A386', snout: '#FBF0CE', inner: '#DF9F52', eye: '#4E342E', blush: '#F2A28E' },
+      phrases: {
+        idle: 'Bostezo... qué tranquilo todo.', walk: 'Caminando pasito a pasito.', climb: 'Subiendo despacito el muro.',
+        drag: 'Cargado como peluchito.', eat: '¡Miel dorada! Deliciosa.', pet: '¡Abrazo de oso calentito!',
+        thinking: 'Procesando con calma...', permission: '¿Me das permiso para seguir?', error: 'Uy... veo estrellitas.', done: '¡Todo listo y ordenado!'
+      }
+    },
+    {
+      id: 'rana', name: 'Rana', subtitle: 'Infla la papada', floats: false, food: 'fly',
+      p: { base: '#9BE0B8', hi: '#B8EED0', shade: '#7BC99F', out: '#589B7A', outTop: '#6FB391',
+           belly: '#EEF5C8', bellyShade: '#DCE6B1', eye: '#2C473B', blush: '#F59CA8' },
+      phrases: {
+        idle: 'Croac... inflando la papada.', walk: '¡Boing! Saltito verde.', climb: 'Pegada al cristal con ventosas.',
+        drag: '¡Croac! Pataleando en el aire.', eat: '¡Zas! Atrapado al vuelo.', pet: '¡Croac de pura felicidad!',
+        thinking: 'Burbujas de ideas subiendo...', permission: 'Ojitos brillantes... ¿ok?', error: '¡Puf! Me puse roja.', done: '¡Salto de victoria!'
+      }
+    },
+    {
+      id: 'pollito', name: 'Pollito', subtitle: 'Escucha y pía bajito', floats: false, food: 'seed',
+      p: { base: '#FDE47F', hi: '#FFF1A8', shade: '#F3C95E', out: '#C29342', outTop: '#D6A956',
+           peach: '#F6B58B', beak: '#F28F4B', beakOut: '#C46C35', eye: '#4E342E', blush: '#F49D8E' },
+      phrases: {
+        idle: 'Pío, pío... cantando bajito.', walk: 'Pasitos rápidos y alegres.', climb: '¡Aleteando fuerte hacia arriba!',
+        drag: '¡Pío! ¡Mis alitas!', eat: 'Picoteando semillitas ricas.', pet: '¡Pío feliz! Qué cálido.',
+        thinking: 'Escuchando cada detalle...', permission: '¿Puedo continuar? Pío...', error: '¡Ups! Algo falló.', done: '¡Melodía de éxito!'
+      }
+    },
+    {
+      id: 'fantasma', name: 'Fantasma', subtitle: 'Flota tras una voluta', floats: true, food: 'wisp',
+      p: { base: '#F6F4FC', hi: '#FFFFFF', shade: '#DCD8F2', out: '#A59EC7', outTop: '#BBB5DA',
+           eye: '#4B4463', blush: '#F0B6D4' },
+      phrases: {
+        idle: 'Flotando tras una voluta...', walk: 'Deslizándome sin gravedad.', climb: 'Flotando junto al borde.',
+        drag: '¡Me estiro como nubecita!', eat: 'Absorbiendo un dulce etéreo.', pet: '¡Booo de amor suave!',
+        thinking: 'Orbitando ideas en el éter...', permission: '¿Autorizas abrir esta puerta?', error: '¡Bzzzt! Fallo espectral.', done: '¡Giro estelar completado!'
+      }
+    },
+    {
+      id: 'zorro', name: 'Zorro', subtitle: 'Olfatea a ambos lados', floats: false, food: 'berry',
+      p: { base: '#F8A568', hi: '#FFC491', shade: '#E5844A', out: '#B5623A', outTop: '#CC784E',
+           cream: '#FFF5EB', creamShade: '#EAD7C5', eye: '#542D1B', blush: '#F4948C' },
+      phrases: {
+        idle: 'Snif, snif... olfateando el aire.', walk: 'Trote ágil y silencioso.', climb: 'Salto ágil por la pared.',
+        drag: 'Colita esponjosa en el aire.', eat: 'Mordisqueando una baya dulce.', pet: 'Orejitas felices de cariño.',
+        thinking: 'Rastreando la mejor ruta...', permission: 'Orejas arriba... ¿puedo?', error: '¡Me escondo tras mi cola!', done: '¡Éxito con estilo!'
+      }
+    },
+    {
+      id: 'pinguino', name: 'Pingüino', subtitle: 'Se balancea en frío', floats: false, food: 'fish',
+      p: { base: '#6FA8E8', hi: '#A3CBF7', shade: '#558DD2', out: '#3D679F', outTop: '#5482BE',
+           white: '#FCFDFF', whiteShade: '#E2EBF7', beak: '#FFB262', beakShade: '#F08F45', feet: '#FF9F5A', feetOut: '#C76A33',
+           scarf: '#FF8FA6', scarfShade: '#EC7090', scarfOut: '#C3587A', eye: '#26364D', blush: '#FFA9B8' },
+      phrases: {
+        idle: 'Balanceándome en el hielo.', walk: 'Caminata pingüino izq-der.', climb: 'Escalando con aletitas.',
+        drag: '¡Aleteando súper rápido!', eat: '¡Glup! Sardina fresca.', pet: '¡Abrazote helado pero tierno!',
+        thinking: 'Enfriando los servidores...', permission: 'Te ofrezco esta piedrita, ¿ok?', error: '¡Plaf! Me resbalé.', done: '¡Deslizamiento triunfal!'
+      }
+    },
+    {
+      id: 'brote', name: 'Brote', subtitle: 'Sigue una gota', floats: false, food: 'drop',
+      p: { base: '#AEEAB3', hi: '#CEFACF', shade: '#8AD496', out: '#60A570', outTop: '#78BA87',
+           leaf: '#92DE9A', leafShade: '#6FC279', eye: '#3B5E46', blush: '#F5A6B5' },
+      phrases: {
+        idle: 'Siguiendo una gotita de agua...', walk: 'Rebotando como mochi verde.', climb: 'Subiendo pegajoso por el muro.',
+        drag: '¡Blandito y elástico!', eat: '¡Agua fresca! Creciendo feliz.', pet: '¡Fotosíntesis de cariño!',
+        thinking: 'Hojitas girando como radar...', permission: 'Brotó una duda... ¿apruebas?', error: 'Mis hojitas se doblaron...', done: '¡Florecí! Tarea completa.'
+      }
+    },
+    {
+      id: 'robot', name: 'Robot', subtitle: 'Carga el visor por tramos', floats: true, food: 'battery',
+      p: { base: '#A7D5F2', hi: '#D3ECFC', shade: '#81B4DC', out: '#5F7CB0', outTop: '#7695C9',
+           visor: '#4C6B9E', visorDark: '#39527D', cyan: '#9CEBFF', lav: '#8A96D6', lavShade: '#707BBF' },
+      phrases: {
+        idle: 'Cargando visor por tramos...', walk: 'Propulsores en crucero.', climb: 'Imanes de pared activados.',
+        drag: '¡Alerta O_O! Sin tracción.', eat: 'Batería al 100%. ¡Bip bop!', pet: 'Corazones cian en el visor.',
+        thinking: 'Compilando hilos en paralelo...', permission: 'Requiere autorización humana.', error: 'ERROR X_X Cortocircuito.', done: '¡Compilado sin errores!'
+      }
+    },
+    {
+      id: 'perro', name: 'Perro', subtitle: 'Escucha y ladea la cabeza', floats: false, food: 'bone',
+      p: { base: '#F7E8D5', hi: '#FFF8EE', shade: '#E8CFB2', out: '#A98465', outTop: '#C19D7D',
+           ear: '#C9946A', earShade: '#AD7A51', earOut: '#88603F', muzzle: '#FFFBF5', nose: '#4A3226',
+           collar: '#FF8FA6', collarShade: '#EC7090', collarOut: '#C3587A', tag: '#FFD45C', tagOut: '#C9962E',
+           tongue: '#FF8FA8', eye: '#4A3226', blush: '#F7A3A3' },
+      phrases: {
+        idle: '¿Guau? Ladeando la cabecita...', walk: 'Trotando súper feliz.', climb: 'Rascando el borde para subir.',
+        drag: '¡Lengüita fuera! Qué divertido.', eat: '¡Crunch! Huesito sabroso.', pet: '¡Cola moviéndose a mil!',
+        thinking: 'Olfateando la solución...', permission: 'Ojitos tiernos... ¿me dejas?', error: 'Orejitas caídas... ups.', done: '¡Guau! ¡Lo logramos!'
+      }
+    },
+    {
+      id: 'pulpo', name: 'Pulpo', subtitle: 'Tamborilea con tentáculos', floats: false, food: 'shrimp',
+      p: { base: '#F9A4A8', hi: '#FFC4C7', shade: '#E88289', out: '#C2656E', outTop: '#D67C85',
+           eye: '#542B30', blush: '#FF7D90', ink: '#6B4685' },
+      phrases: {
+        idle: 'Tamborileando los 6 tentáculos...', walk: 'Caminata rítmica marina.', climb: '¡Ventosas pegadas al techo!',
+        drag: '¡Todos los tentáculos agitados!', eat: '¡Ñam! Camaroncito rico.', pet: '¡Abrazo séxtuple!',
+        thinking: 'Malabares con datos...', permission: 'Sostengo el permiso, ¿firmas?', error: '¡Puf! Nube de tinta.', done: '¡Ola de tentáculos!'
+      }
+    },
+    {
+      id: 'estrella', name: 'Estrella', subtitle: 'Enciende una punta', floats: true, food: 'stardust',
+      p: { base: '#FFD95E', hi: '#FFF3B3', shade: '#F4B446', out: '#C98629', outTop: '#DB9E3B',
+           glow: '#FFFBE8', eye: '#5A3A1C', blush: '#FF9B8A' },
+      phrases: {
+        idle: 'Encendiendo cada punta...', walk: 'Flotando con brillo dorado.', climb: 'Rebotando por los bordes.',
+        drag: '¡Girando con chispitas!', eat: 'Absorbiendo polvo estelar.', pet: '¡Brillo al 100% de amor!',
+        thinking: 'Conectando constelaciones...', permission: 'Faro ámbar pidiendo paso.', error: 'Me apagué un poquito...', done: '¡Estallido dorado!'
+      }
+    },
+    {
+      id: 'hongo', name: 'Hongo', subtitle: 'Se mece bajo el sombrero', floats: false, food: 'drop',
+      p: { base: '#E6A3CE', hi: '#F5C4E3', shade: '#CB82B3', out: '#9B5F88', outTop: '#B3749E',
+           spot: '#FFF3F7', gill: '#C27AA8', stem: '#FCEAD9', stemShade: '#E8D0BA', stemOut: '#B58E76', eye: '#523048', blush: '#F5A6B8' },
+      phrases: {
+        idle: 'Meciéndome bajo el sombrero.', walk: 'Pasitos rebotadores.', climb: 'Saltitos por la pared.',
+        drag: 'Me escondo un poquito...', eat: 'Rocío brillante absorbido.', pet: '¡Sombrerito feliz!',
+        thinking: 'Soltando esporas de ideas...', permission: 'Asomo una duda... ¿apruebas?', error: '¡Sombrero aplastado!', done: '¡Esporas doradas de éxito!'
+      }
+    },
+    {
+      id: 'panda', name: 'Panda', subtitle: 'Cabecea de sueño', floats: false, food: 'bamboo',
+      p: { base: '#FAFBFD', hi: '#FFFFFF', shade: '#DCE2EC', out: '#272B38', outTop: '#3C4254',
+           dark: '#383E4F', darkHi: '#4E566B', eye: '#FFFFFF', blush: '#F5A6B8' },
+      phrases: {
+        idle: 'Cabeceando... zZz...', walk: 'Caminando tranquilito.', climb: 'Abrazo perezoso al borde.',
+        drag: 'Modo siesta aérea.', eat: '¡Crunch! Bambú crujiente.', pet: '¡Qué gustito da!',
+        thinking: 'Meditación zen profunda...', permission: 'Cartel de bambú: ¿ok?', error: '¡Rodé patas arriba!', done: '¡Voltereta de victoria!'
+      }
+    },
+    {
+      id: 'pato', name: 'Pato', subtitle: 'Picotea el suelo', floats: false, food: 'crumb',
+      p: { base: '#FFE071', hi: '#FFF4B4', shade: '#F2BF4E', out: '#BF8E34', outTop: '#D3A447',
+           bill: '#FFA062', billShade: '#EE7F43', billOut: '#C2612F', bow: '#8EC9FF', bowShade: '#6AAAE8', bowOut: '#4F86C2',
+           eye: '#4A3220', blush: '#FF9E9E' },
+      phrases: {
+        idle: 'Cuac, picoteando el suelo...', walk: 'Caminata pato elegante.', climb: '¡Salpicando al subir!',
+        drag: '¡Cuac! Patitas al aire.', eat: '¡Miguitas deliciosas!', pet: '¡Cuac de pura ternura!',
+        thinking: 'Pensando en mi charquito...', permission: '¡CUAC! Necesito tu ok.', error: '¡Me volteé al revés!', done: '¡Orgullo de patito!'
+      }
+    },
+    {
+      id: 'foca', name: 'Foca', subtitle: 'Sigue la pelota con el hocico', floats: false, food: 'fish',
+      p: { base: '#F2F6FC', hi: '#FFFFFF', shade: '#D3DEEE', out: '#7F92B3', outTop: '#97A8C7',
+           muzzle: '#FFFFFF', spot: '#DCE5F2', nose: '#3A4660', eye: '#34405A', blush: '#FFB0C3' },
+      phrases: {
+        idle: 'Siguiendo la pelota con el hocico.', walk: 'Deslizándome sobre mi pancita.', climb: 'Rebotando por el borde.',
+        drag: '¡Foca plátano en el aire!', eat: '¡Pescadito al vuelo!', pet: '¡Aplausos de aletas!',
+        thinking: 'Equilibrando un orbe de datos...', permission: 'Aplauso educado, ¿puedo?', error: '¡Bonk! Se cayó la pelota.', done: '¡Estrella en el hocico!'
+      }
+    }
+  ];
+
+  CHARACTERS.forEach(c => Object.assign(c, PERSONALITY[c.id]));
+  const tempoOf = (char) => (char && char.motion && char.motion.tempo) || 1;
+
+  // =========================================================================
+  // 2. MOTOR DE PIXEL ART 48×48 CON SEL-OUT PASTEL AUTOMÁTICO
+  // =========================================================================
+  class PixelGrid48 {
+    constructor() {
+      this.size = 48;
+      this.data = new Array(2304).fill(null);
+    }
+    px(x, y, col) {
+      x = Math.round(x); y = Math.round(y);
+      if (x >= 0 && x < 48 && y >= 0 && y < 48) this.data[y * 48 + x] = col;
+    }
+    get(x, y) {
+      if (x < 0 || x >= 48 || y < 0 || y >= 48) return null;
+      return this.data[y * 48 + x];
+    }
+    rect(x, y, w, h, col) {
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.px(x + i, y + j, col);
+    }
+    roundRect(x, y, w, h, r, base, shade, hi) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          let inside = true;
+          if (i < r && j < r && Math.hypot(i - r + 0.5, j - r + 0.5) > r) inside = false;
+          if (i >= w - r && j < r && Math.hypot(i - (w - r) + 0.5, j - r + 0.5) > r) inside = false;
+          if (i < r && j >= h - r && Math.hypot(i - r + 0.5, j - (h - r) + 0.5) > r) inside = false;
+          if (i >= w - r && j >= h - r && Math.hypot(i - (w - r) + 0.5, j - (h - r) + 0.5) > r) inside = false;
+          if (inside) {
+            let col = base;
+            if (shade && (j >= h - 3 || i >= w - 2)) col = shade;
+            else if (hi && j <= 2 && i >= 2 && i < w - 3) col = hi;
+            this.px(x + i, y + j, col);
+          }
+        }
+      }
+    }
+    ellipse(cx, cy, rx, ry, col) {
+      for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+        for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+          const dx = (x - cx) / rx, dy = (y - cy) / ry;
+          if (dx * dx + dy * dy <= 1.0) this.px(x, y, col);
+        }
+      }
+    }
+    shadedEllipse(cx, cy, rx, ry, base, shade, hi) {
+      for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+        for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+          const dx = (x - cx) / rx, dy = (y - cy) / ry;
+          const d = dx * dx + dy * dy;
+          if (d <= 1.0) {
+            let col = base;
+            if (shade && (dy > 0.48 || (dx > 0.48 && dy > 0.12))) col = shade;
+            else if (hi && dx < -0.18 && dy < -0.32 && d > 0.14 && d < 0.78) col = hi;
+            this.px(x, y, col);
+          }
+        }
+      }
+    }
+    triangle(x0, y0, x1, y1, x2, y2, col) {
+      const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+      const maxX = Math.min(47, Math.ceil(Math.max(x0, x1, x2)));
+      const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+      const maxY = Math.min(47, Math.ceil(Math.max(y0, y1, y2)));
+      const edge = (ax, ay, bx, by, px, py) => (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const w0 = edge(x1, y1, x2, y2, x, y);
+          const w1 = edge(x2, y2, x0, y0, x, y);
+          const w2 = edge(x0, y0, x1, y1, x, y);
+          if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0)) {
+            this.px(x, y, col);
+          }
+        }
+      }
+    }
+    // Contorno selectivo pastel (sel-out): más suave arriba, más definido abajo
+    selOut(outCol, topCol) {
+      const copy = this.data.slice();
+      for (let y = 0; y < 48; y++) {
+        for (let x = 0; x < 48; x++) {
+          if (copy[y * 48 + x] !== null) continue;
+          const up = y > 0 && copy[(y - 1) * 48 + x] !== null;
+          const dn = y < 47 && copy[(y + 1) * 48 + x] !== null;
+          const lf = x > 0 && copy[y * 48 + (x - 1)] !== null;
+          const rt = x < 47 && copy[y * 48 + (x + 1)] !== null;
+          if (up || dn || lf || rt) {
+            this.data[y * 48 + x] = (dn && !up && topCol) ? topCol : outCol;
+          }
+        }
+      }
+    }
+    // Mezcla otra capa encima (permite contornos interiores nítidos entre cabeza y cuerpo)
+    merge(other) {
+      for (let i = 0; i < 2304; i++) {
+        if (other.data[i] !== null) this.data[i] = other.data[i];
+      }
+    }
+  }
+
+  // Expresión facial detallada 48×48 según estado y frame
+  function drawFace48(g, cx, cy, p, state, f, opts = {}) {
+    const sp = opts.spread || 6;
+    const eyeCol = p.eye || '#4E342E';
+    const blush = p.blush || '#F4A6A6';
+
+    const WH = '#FFFFFF';
+    // Ojo kawaii brillante: brillo grande arriba, reflejo pequeño abajo y fondo tintado
+    const cuteEye = (ex, h = 4, look = 0) => {
+      const top = cy - 2;
+      g.rect(ex - 1, top, 3, h, eyeCol);
+      g.rect(ex - 1, top + h - 1, 3, 1, mix(eyeCol, blush, 0.42));
+      const hx = look > 0 ? ex : ex - 1;
+      g.px(hx, top, WH); g.px(hx, top + 1, WH);
+      g.px(look > 0 ? ex - 1 : ex + 1, top + h - 2, mix(eyeCol, WH, 0.65));
+    };
+    // Mejillas rosadas con brillito (más grandes cuando pide permiso)
+    if (!opts.noBlush) {
+      const bw = state === 'permission' ? 4 : 3;
+      const shine = mix(blush, WH, 0.5);
+      g.rect(cx - sp - bw, cy + 2, bw, 2, blush); g.px(cx - sp - bw, cy + 2, shine);
+      g.rect(cx + sp + 1, cy + 2, bw, 2, blush); g.px(cx + sp + 1, cy + 2, shine);
+    }
+
+    // Ojos
+    if (state === 'error') {
+      if (f === 0) {
+        // Susto: ojos "O" abiertos
+        for (const s of [-1, 1]) {
+          const ex = cx + s * sp;
+          g.rect(ex - 1, cy - 2, 3, 4, eyeCol);
+          g.px(ex, cy - 1, WH); g.px(ex, cy, WH);
+        }
+      } else if (f < 3) {
+        // Golpe: ojos X
+        for (const s of [-1, 1]) {
+          const ex = cx + s * sp;
+          g.px(ex - 1, cy - 1, eyeCol); g.px(ex + 1, cy - 1, eyeCol);
+          g.px(ex, cy, eyeCol);
+          g.px(ex - 1, cy + 1, eyeCol); g.px(ex + 1, cy + 1, eyeCol);
+        }
+      } else {
+        // Mareo: espirales que giran en sentidos opuestos
+        const ring = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+        for (const s of [-1, 1]) {
+          const ex = cx + s * sp;
+          const gap = s < 0 ? (f * 3) % 8 : (8 - (f * 3) % 8) % 8;
+          ring.forEach(([ox, oy], i) => { if (i !== gap) g.px(ex + ox, cy + oy, eyeCol); });
+          g.px(ex, cy, eyeCol);
+        }
+      }
+    } else if (state === 'done') {
+      if (f >= 3 && f <= 5) {
+        // Ojos estrella en la cima del salto
+        for (const s of [-1, 1]) {
+          const ex = cx + s * sp;
+          g.px(ex, cy - 2, eyeCol); g.px(ex, cy - 1, eyeCol);
+          g.rect(ex - 2, cy, 5, 1, eyeCol);
+          g.px(ex, cy + 1, eyeCol); g.px(ex, cy + 2, eyeCol);
+          g.px(ex, cy, WH);
+        }
+      } else if (f >= 8) {
+        // Guiño: ^ y -
+        const exl = cx - sp, exr = cx + sp;
+        g.px(exl - 2, cy + 1, eyeCol); g.px(exl - 1, cy, eyeCol); g.px(exl, cy - 1, eyeCol); g.px(exl + 1, cy, eyeCol); g.px(exl + 2, cy + 1, eyeCol);
+        g.rect(exr - 2, cy, 5, 1, eyeCol);
+      } else {
+        for (const s of [-1, 1]) {
+          const ex = cx + s * sp;
+          g.px(ex - 2, cy + 1, eyeCol); g.px(ex - 1, cy, eyeCol);
+          g.px(ex, cy - 1, eyeCol); g.px(ex + 1, cy, eyeCol); g.px(ex + 2, cy + 1, eyeCol);
+        }
+      }
+    } else if (state === 'thinking') {
+      // Mira hacia arriba a un lado y luego al otro; parpadeo en f6
+      const look = f < 4 ? -1 : 1;
+      for (const s of [-1, 1]) {
+        const ex = cx + s * sp;
+        if (f === 6) { g.rect(ex - 1, cy, 3, 1, eyeCol); continue; }
+        cuteEye(ex, 4, look);
+        g.px(ex + look, cy - 3, eyeCol);
+      }
+    } else if (state === 'permission') {
+      // Ojitos de cachorro: más altos con doble brillo que titila
+      for (const s of [-1, 1]) {
+        const ex = cx + s * sp;
+        cuteEye(ex, 4, 0);
+        g.px(ex + 1, cy + 1, WH);
+        if (f % 3 === 1) g.px(ex + 1, cy - 2, WH);
+      }
+    } else if (state === 'pet') {
+      // Ojos felices ^ ^
+      for (const s of [-1, 1]) {
+        const ex = cx + s * sp;
+        g.px(ex - 2, cy + 1, eyeCol); g.px(ex - 1, cy, eyeCol);
+        g.px(ex, cy - 1, eyeCol); g.px(ex + 1, cy, eyeCol); g.px(ex + 2, cy + 1, eyeCol);
+      }
+    } else if (state === 'drag') {
+      // Ojos sorprendidos O O
+      for (const s of [-1, 1]) {
+        const ex = cx + s * sp;
+        cuteEye(ex, 4, 0);
+        g.px(ex, cy, WH);
+      }
+    } else if ((opts.closedIdle && (state === 'idle' || state === 'walk')) || (state === 'idle' && f === 3 && !opts.noBlink)) {
+      // Ojos serenos en arco ︶ ︶
+      for (const s of [-1, 1]) {
+        const ex = cx + s * sp;
+        g.px(ex - 2, cy, eyeCol); g.px(ex - 1, cy + 1, eyeCol);
+        g.px(ex, cy + 1, eyeCol); g.px(ex + 1, cy, eyeCol);
+      }
+    } else {
+      // Ojos kawaii 3×4 brillantes
+      for (const s of [-1, 1]) cuteEye(cx + s * sp, 4, 0);
+    }
+
+    // Boquita
+    if (!opts.noMouth) {
+      if (state === 'eat' && f % 2 === 0) {
+        g.rect(cx - 1, cy + 2, 3, 3, '#D96C75');
+        g.px(cx, cy + 4, '#F5A6B5');
+      } else if (state === 'error') {
+        if (f === 0) {
+          g.rect(cx - 1, cy + 2, 3, 2, eyeCol);
+        } else {
+          // Boca ondulada que tiembla
+          const ph = f % 2;
+          for (let i = -2; i <= 2; i++) g.px(cx + i, cy + 2 + ((i + ph + 4) % 2), eyeCol);
+        }
+      } else if (state === 'done' && f >= 2 && f <= 6) {
+        // Sonrisa abierta con lengua
+        g.rect(cx - 2, cy + 2, 5, 1, eyeCol);
+        g.rect(cx - 1, cy + 3, 3, 1, '#D96C75');
+      } else if (state === 'thinking') {
+        g.rect(cx - 1 + (f < 4 ? -1 : 1), cy + 3, 2, 1, eyeCol);
+      } else if (state === 'permission' && f % 2 === 0) {
+        g.rect(cx - 1, cy + 2, 2, 2, '#D96C75');
+      } else if (opts.wMouth) {
+        // Boquita en w (ω)
+        g.px(cx - 2, cy + 2, eyeCol); g.px(cx - 1, cy + 3, eyeCol);
+        g.px(cx, cy + 2, eyeCol); g.px(cx + 1, cy + 3, eyeCol); g.px(cx + 2, cy + 2, eyeCol);
+      } else {
+        g.px(cx - 1, cy + 2, eyeCol); g.px(cx, cy + 3, eyeCol); g.px(cx + 1, cy + 2, eyeCol);
+      }
+    }
+  }
+
+  // Props de estado en pixel art 48×48
+  function drawStateProps48(g, char, state, f) {
+    const bob = (f % 2 === 0) ? 0 : -1;
+
+    if (state === 'pet') {
+      const hx = 36 + (f % 2), hy = 7 - (f % 3);
+      g.px(hx, hy, '#FF5C8A'); g.px(hx + 2, hy, '#FF5C8A');
+      g.rect(hx - 1, hy + 1, 5, 2, '#FF5C8A');
+      g.rect(hx, hy + 3, 3, 1, '#FF5C8A'); g.px(hx + 1, hy + 4, '#FF5C8A');
+      g.px(hx, hy + 1, '#FFB3C6');
+      if (f >= 2) {
+        g.px(7, 10 - (f - 2), '#FF85A1'); g.px(9, 10 - (f - 2), '#FF85A1');
+        g.rect(7, 11 - (f - 2), 3, 1, '#FF85A1'); g.px(8, 12 - (f - 2), '#FF85A1');
+      }
+    } else if (state === 'eat') {
+      const fx = 36, fy = 33 + bob;
+      if (char.food === 'fish') {
+        g.ellipse(fx + 2, fy + 1, 3, 2, '#7EBDF2');
+        g.px(fx + 5, fy, '#5FA0DB'); g.px(fx + 5, fy + 2, '#5FA0DB');
+        g.px(fx + 1, fy + 1, '#2C3D52');
+      } else if (char.food === 'honey') {
+        g.rect(fx, fy, 6, 5, '#F5B841'); g.rect(fx, fy, 6, 2, '#FFF0A6');
+      } else if (char.food === 'bamboo') {
+        g.rect(fx + 2, fy - 4, 3, 9, '#6EC96B'); g.rect(fx + 5, fy - 3, 2, 2, '#9BE897');
+      } else if (char.food === 'bone') {
+        g.rect(fx, fy + 1, 6, 2, '#FFF5E6');
+        g.rect(fx - 1, fy, 2, 4, '#FFF5E6'); g.rect(fx + 5, fy, 2, 4, '#FFF5E6');
+      } else if (char.food === 'battery') {
+        g.rect(fx, fy - 1, 5, 7, '#4ADE80'); g.rect(fx + 1, fy - 2, 3, 1, '#CBD5E1');
+      } else {
+        g.ellipse(fx + 2, fy + 2, 2.5, 2.5, '#FF6B8B'); g.px(fx + 2, fy - 1, '#6EC96B');
+      }
+    } else if (state === 'thinking') {
+      propsThinking(g, char, f);
+    } else if (state === 'permission') {
+      propsPermission(g, char, f);
+    } else if (state === 'error') {
+      propsError(g, char, f);
+    } else if (state === 'done') {
+      propsDone(g, char, f);
+    }
+  }
+
+  // =========================================================================
+  // 2b. ANIMACIONES DE AGENTE: POSES (SQUASH/STRETCH/INCLINACIÓN) + PROPS PROPIOS
+  // =========================================================================
+  function blob(g, draw, out, top) {
+    const s = new PixelGrid48();
+    draw(s);
+    s.selOut(out, top || out);
+    g.merge(s);
+  }
+  function glyph(g, x, y, rows, col) {
+    rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '#') g.px(x + i, y + j, col); });
+  }
+  function mix(a, b, t) {
+    if (!a || !b || a[0] !== '#' || b[0] !== '#') return a;
+    const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16);
+    const ch = (s) => Math.round(((A >> s) & 255) * (1 - t) + ((B >> s) & 255) * t);
+    return '#' + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1);
+  }
+  function heart5(g, x, y, col, hi) {
+    g.px(x + 1, y, col); g.px(x + 3, y, col);
+    g.rect(x, y + 1, 5, 1, col);
+    g.rect(x + 1, y + 2, 3, 1, col);
+    g.px(x + 2, y + 3, col);
+    if (hi) g.px(x + 1, y + 1, hi);
+  }
+  function plus3(g, x, y, col, center) {
+    g.px(x, y - 1, col); g.rect(x - 1, y, 3, 1, col); g.px(x, y + 1, col);
+    if (center) g.px(x, y, center);
+  }
+
+  // Pose por estado/frame, modulada por la personalidad de cada mascota
+  function statePose(char, state, f) {
+    const m = char.motion || { tempo: 1, squish: 1, amp: 1, side: 1 };
+    const sq = (v) => 1 + (v - 1) * (m.squish ?? 1);
+    const P = { dx: 0, dy: 0, sx: 1, sy: 1, shear: 0, ax: 24, ay: char.floats ? 30 : 42 };
+    const TAU = Math.PI * 2;
+
+    // Estados base con vida: respiración, rebote y meneo blandito
+    if (state === 'idle') {
+      const SY = [1, 1.03, 1.05, 1.02], SX = [1, 0.99, 0.97, 0.99];
+      P.sx = sq(SX[f]); P.sy = sq(SY[f]);
+    } else if (state === 'walk') {
+      P.sy = sq(f % 2 ? 1.04 : 0.96); P.sx = sq(f % 2 ? 0.97 : 1.03); P.shear = m.stiff ? 0 : 0.035;
+    } else if (state === 'pet') {
+      P.sy = sq([1.04, 0.96, 1.04, 0.96][f]); P.sx = sq([0.97, 1.04, 0.97, 1.04][f]);
+      P.shear = m.stiff ? 0 : [0.05, 0, -0.05, 0][f];
+    } else if (state === 'eat') {
+      P.sy = sq(f % 2 === 0 ? 0.95 : 1.02); P.sx = sq(f % 2 === 0 ? 1.05 : 0.99);
+    } else if (state === 'drag') {
+      P.sy = sq(1.08); P.sx = sq(0.94); P.shear = m.stiff ? 0 : [0.04, 0, -0.04, 0][f]; P.ay = 6;
+    }
+
+    if (state === 'thinking') {
+      const t = (f / 8) * TAU;
+      P.shear = Math.sin(t) * 0.07 * (m.side || 1);   // cabeza que se balancea pensativa
+      P.dy = (f % 4 === 2) ? -1 : 0;
+      if (char.floats) { P.dy = Math.round(Math.sin(t) * 2); P.shear *= 0.6; }
+      if (m.stiff) { P.shear = 0; P.dx = f < 4 ? -1 : 1; }
+    } else if (state === 'done') {
+      if (char.floats) {
+        P.dy = Math.round(-Math.sin((f / 10) * TAU) * 3 * m.amp);
+        P.shear = Math.sin((f / 10) * TAU * 2) * 0.08;
+        const s = [1, 1.06, 1, 0.94, 1, 1.06, 1, 0.94, 1, 1][f];
+        P.sx = sq(s); P.sy = sq(2 - s);
+      } else {
+        const DY = [0, 1, -2, -5, -6, -5, -1, 1, -1, 0];
+        const SX = [1, 1.14, 0.9, 0.92, 1, 0.95, 1, 1.15, 0.96, 1];
+        const SY = [1, 0.86, 1.12, 1.08, 1, 1.05, 1, 0.85, 1.04, 1];
+        const SH = [0, 0, 0, 0.05, 0, -0.05, 0, 0, 0, 0];
+        P.dy = Math.round(DY[f] * m.amp); P.sx = sq(SX[f]); P.sy = sq(SY[f]); P.shear = SH[f] * (m.side || 1);
+      }
+      if (m.stiff) P.shear = 0;
+    } else if (state === 'error') {
+      const DX = [0, 2, -2, 1, 0, 0, 0, 0];
+      const DY = [-2, 0, 0, 0, 1, 1, 1, 1];
+      const SX = [0.9, 1.1, 1.1, 1.04, 1, 1, 1, 1];
+      const SY = [1.12, 0.9, 0.9, 0.96, 0.96, 0.97, 0.96, 0.97];
+      P.dx = DX[f]; P.dy = Math.round(DY[f] * m.amp); P.sx = sq(SX[f]); P.sy = sq(SY[f]);
+      if (f >= 3) P.shear = Math.sin(((f - 3) / 5) * TAU) * 0.07;  // tambaleo mareado
+      if (char.floats && f >= 3) P.dy = 2;                          // se hunde un poquito
+      if (m.stiff) { P.shear = 0; if (f >= 3) P.dx = (f % 2) ? 1 : -1; }
+    } else if (state === 'permission') {
+      const DY = [0, -1, -2, -2, -1, 0];
+      const SY = [1, 1.04, 1.07, 1.07, 1.04, 1];
+      const SX = [1, 0.98, 0.95, 0.95, 0.98, 1];
+      const SH = [0, 0.02, 0.05, 0.06, 0.03, 0];
+      P.dy = Math.round(DY[f] * m.amp); P.sx = sq(SX[f]); P.sy = sq(SY[f]); P.shear = SH[f];
+      if (m.stiff) P.shear = 0;
+    }
+    return P;
+  }
+
+  // Transformación nearest-neighbor (squash/stretch + inclinación) anclada a los pies
+  function transformGrid(g, t) {
+    const sx = t.sx || 1, sy = t.sy || 1, sh = t.shear || 0;
+    if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001 && Math.abs(sh) < 0.001) return g;
+    const out = new PixelGrid48();
+    const ax = t.ax, ay = t.ay;
+    for (let y = 0; y < 48; y++) {
+      for (let x = 0; x < 48; x++) {
+        const vy = y + 0.5 - ay;
+        const u = (x + 0.5 - ax + sh * vy) / sx;
+        const v = vy / sy;
+        out.data[y * 48 + x] = g.get(Math.floor(ax + u), Math.floor(ay + v));
+      }
+    }
+    return out;
+  }
+
+  // ---- PENSANDO (8 frames): nube, engranaje, órbita o bombilla ----
+  function propsThinking(g, char, f) {
+    const v = char.think;
+    if (v === 'cloud') {
+      if (f >= 1) blob(g, s => s.rect(33, 14, 2, 2, '#FFFFFF'), '#94A3B8');
+      if (f >= 2) blob(g, s => s.rect(36, 10, 3, 2, '#FFFFFF'), '#94A3B8');
+      if (f >= 3) {
+        const k = f === 3 ? 0.7 : 1;
+        blob(g, s => {
+          s.ellipse(40.5, 6, 5.5 * k, 3.2 * k, '#FFFFFF');
+          s.ellipse(37.5, 5, 2.5 * k, 2.2 * k, '#FFFFFF');
+          s.ellipse(43.5, 5, 2.5 * k, 2.2 * k, '#FFFFFF');
+        }, '#94A3B8');
+        const n = Math.min(3, f - 3);
+        for (let i = 0; i < n; i++) g.rect(37 + i * 3, 6 - (f === 7 && i === 1 ? 1 : 0), 2, 2, '#60A5FA');
+      }
+    } else if (v === 'gear') {
+      const a = f * (Math.PI * 2 / 3) / 8;   // 120° por ciclo → bucle perfecto con 6 dientes
+      blob(g, s => {
+        s.ellipse(40, 8, 3.4, 3.4, '#C7D2FE');
+        for (let k = 0; k < 6; k++) {
+          const ang = a + k * Math.PI / 3;
+          s.rect(Math.round(40 + Math.cos(ang) * 4.4 - 0.5), Math.round(8 + Math.sin(ang) * 4.4 - 0.5), 2, 2, '#C7D2FE');
+        }
+      }, '#6366F1');
+      g.rect(39, 7, 2, 2, '#6366F1');
+      const b = -f * Math.PI / 8;
+      blob(g, s => {
+        s.ellipse(33, 14, 2, 2, '#A5B4FC');
+        for (let k = 0; k < 4; k++) {
+          const ang = b + k * Math.PI / 2;
+          s.px(Math.round(33 + Math.cos(ang) * 3), Math.round(14 + Math.sin(ang) * 3), '#A5B4FC');
+        }
+      }, '#6366F1');
+      if (f % 4 === 0) plus3(g, 45, 2, '#FDE047', '#FFFFFF');
+    } else if (v === 'orbit') {
+      for (let k = 0; k < 3; k++) {
+        const ang = Math.PI * 2 * (f / 8 + k / 3);
+        const x = Math.round(24 + Math.cos(ang) * 14), y = Math.round(9 + Math.sin(ang) * 3.5);
+        if (Math.sin(ang) > 0) {
+          g.rect(x, y, 2, 2, '#9CEBFF'); g.px(x, y, '#FFFFFF');
+          const pa = ang - 0.45;
+          g.px(Math.round(24 + Math.cos(pa) * 14), Math.round(9 + Math.sin(pa) * 3.5), '#BFDBFE');
+        } else {
+          g.px(x, y, '#60A5FA');
+        }
+      }
+    } else if (v === 'bulb') {
+      const on = (f === 5 || f === 7), dim = f === 6;
+      blob(g, s => s.ellipse(39, 6, 3.2, 3.5, on ? '#FDE047' : (dim ? '#FEF9C3' : '#E2E8F0')), on ? '#CA8A04' : '#94A3B8');
+      g.rect(38, 10, 3, 1, '#94A3B8'); g.rect(38, 11, 3, 1, '#64748B');
+      g.px(39, 6, on ? '#FFFFFF' : '#94A3B8'); g.px(38, 7, on ? '#FFFFFF' : '#94A3B8'); g.px(40, 7, on ? '#FFFFFF' : '#94A3B8');
+      if (on) {
+        const L = f === 7 ? 3 : 2;
+        g.rect(39 - 5 - L + 1, 6, L, 1, '#FEF08A'); g.rect(44, 6, L, 1, '#FEF08A');
+        g.rect(39, 0, 1, Math.max(1, L - 1), '#FEF08A');
+        g.px(35, 2, '#FEF08A'); g.px(43, 2, '#FEF08A');
+      } else if (f < 5) {
+        g.px(34, 15 - f * 2, '#93C5FD');
+        if (f >= 2) g.px(32, 17 - (f - 2) * 2, '#93C5FD');
+      }
+    }
+  }
+
+  // ---- LISTO (10 frames): check, confeti, estrellas o corazones ----
+  function propsDone(g, char, f) {
+    const v = char.done;
+    const acc = char.p.acc || char.p.blush || '#F472B6';
+    if (v === 'check') {
+      if (f >= 1) {
+        const r = f === 1 ? 2.5 : (f === 2 ? 4 : (f === 3 ? 5.5 : 5));
+        blob(g, s => s.ellipse(40, 8, r, r, '#34D399'), '#047857');
+        const path = [[37, 8], [38, 9], [39, 10], [40, 9], [41, 8], [42, 7], [43, 6]];
+        const n = Math.max(0, Math.min(7, (f - 2) * 2));
+        for (let i = 0; i < n; i++) { g.px(path[i][0], path[i][1], '#FFFFFF'); g.px(path[i][0], path[i][1] - 1, '#FFFFFF'); }
+      }
+      if (f >= 7) {
+        if (f % 2) plus3(g, 33, 3, '#FDE047', '#FFFFFF'); else plus3(g, 46, 15, '#FDE047', '#FFFFFF');
+      }
+    } else if (v === 'confetti') {
+      const cols = ['#F472B6', '#60A5FA', '#FDE047', '#34D399', '#A78BFA', acc];
+      if (f >= 1) {
+        for (let k = 0; k < 12; k++) {
+          if (f >= 9 && k % 2) continue;
+          const ang = k * (Math.PI * 2 / 12) + 0.3;
+          const r = 3 + (f - 1) * 2.6;
+          const x = Math.round(24 + Math.cos(ang) * r * 1.25);
+          const y = Math.round(9 + Math.sin(ang) * r * 0.8 + (f - 1) * (f - 1) * 0.25);
+          if ((k + f) % 2) g.rect(x, y, 2, 1, cols[k % 6]); else g.rect(x, y, 1, 2, cols[k % 6]);
+        }
+      } else {
+        plus3(g, 24, 4, '#FDE047', '#FFFFFF');
+      }
+    } else if (v === 'stars') {
+      const L = f < 2 ? 2 : 4;
+      const cx = 39, cy = 8;
+      if (f % 4 < 2) {
+        g.rect(cx - L, cy, L * 2 + 1, 1, '#FACC15'); g.rect(cx, cy - L, 1, L * 2 + 1, '#FACC15');
+      } else {
+        for (let i = 1; i < L; i++) {
+          g.px(cx - i, cy - i, '#FACC15'); g.px(cx + i, cy - i, '#FACC15');
+          g.px(cx - i, cy + i, '#FACC15'); g.px(cx + i, cy + i, '#FACC15');
+        }
+      }
+      g.rect(cx - 1, cy - 1, 3, 3, '#FDE047'); g.px(cx, cy, '#FFFFFF');
+      const spots = [[8, 6], [44, 19], [6, 20], [32, 2]];
+      plus3(g, spots[f % 4][0], spots[f % 4][1], '#FFFFFF');
+      plus3(g, spots[(f + 2) % 4][0], spots[(f + 2) % 4][1], '#FDE047');
+    } else if (v === 'hearts') {
+      const xs = [6, 39, 33];
+      for (let k = 0; k < 3; k++) {
+        const t = (f + k * 3) % 10;
+        const x = xs[k] + Math.round(Math.sin((f + k) * 1.2));
+        const y = Math.round(30 - t * 2.8);
+        if (y < 1) continue;
+        blob(g, s => heart5(s, x, y, t > 7 ? '#FDA4AF' : '#FB7185', '#FFE4E6'), '#BE185D');
+      }
+    }
+  }
+
+  // ---- PROBLEMA (8 frames: 0-2 susto, 3-7 mareo en bucle) ----
+  function propsError(g, char, f) {
+    const v = char.error;
+    if (f <= 2) {
+      // Líneas de impacto alrededor de la cabeza
+      for (let i = 0; i < 3; i++) { g.px(10 - i - f, 9 - i, '#F43F5E'); g.px(37 + i + f, 9 - i, '#F43F5E'); }
+      g.rect(23, 2 - (f === 0 ? 1 : 0), 2, 3, '#F43F5E');
+    }
+    if (v === 'stars') {
+      if (f >= 3) {
+        for (let k = 0; k < 3; k++) {
+          const ang = Math.PI * 2 * ((f - 3) / 5 + k / 3);
+          const front = Math.sin(ang) > 0;
+          plus3(g, Math.round(24 + Math.cos(ang) * 12), Math.round(8 + Math.sin(ang) * 3), front ? '#FDE047' : '#CA8A04', front ? '#FFFFFF' : null);
+        }
+      }
+    } else if (v === 'smoke') {
+      for (let k = 0; k < 3; k++) {
+        const t = (f + k * 2) % 6;
+        const x = 16 + k * 7 + (t % 2), y = 10 - t * 1.4, r = 1 + t * 0.4;
+        blob(g, s => s.ellipse(x, y, r, r, '#E2E8F0'), '#94A3B8');
+      }
+      if (f <= 2) { g.px(41, 3, '#FDE047'); g.px(40, 4, '#FDE047'); g.px(41, 5, '#FDE047'); g.px(40, 6, '#FDE047'); g.px(41, 7, '#FDE047'); }
+    } else if (v === 'bang') {
+      const o = f % 2;
+      const r = f === 0 ? 5.5 : 4.5;
+      blob(g, s => s.ellipse(40 + o, 8, r, r, '#F43F5E'), '#9F1239');
+      g.rect(40 + o, 5, 1, 4, '#FFFFFF'); g.px(40 + o, 10, '#FFFFFF');
+      if (f % 2 === 0) {
+        g.px(33 + o, 2, '#FB7185'); g.px(34 + o, 3, '#FB7185');
+        g.px(47, 2, '#FB7185'); g.px(46, 3, '#FB7185');
+        g.px(33 + o, 14, '#FB7185'); g.px(34 + o, 13, '#FB7185');
+      }
+    } else if (v === 'rain') {
+      blob(g, s => {
+        s.ellipse(24, 4, 7, 2.4, '#94A3B8');
+        s.ellipse(20, 3, 3, 2, '#94A3B8');
+        s.ellipse(28, 3, 3, 2, '#94A3B8');
+      }, '#475569');
+      for (let k = 0; k < 4; k++) {
+        const x = Math.round(19 + k * 3.5);
+        const y = 8 + ((f * 2 + k * 3) % 9);
+        g.rect(x, y, 1, 2, '#60A5FA');
+      }
+      if (f === 5) { g.px(27, 7, '#FDE047'); g.px(26, 8, '#FDE047'); g.px(27, 9, '#FDE047'); g.px(26, 10, '#FDE047'); }
+    }
+    // Gota de sudor (salvo bajo la lluvia)
+    if (f >= 3 && v !== 'rain') {
+      const y = 13 + ((f - 3) % 5);
+      g.px(35, y, '#BAE6FD'); g.rect(34, y + 1, 3, 2, '#7DD3FC'); g.px(34, y + 1, '#FFFFFF');
+    }
+  }
+
+  // ---- PERMISO (6 frames): candado, pregunta, cartel u campana ----
+  const GLYPH_Q = ['.##.', '#..#', '...#', '..#.', '....', '..#.'];
+  const GLYPH_O = ['###', '#.#', '#.#', '#.#', '###'];
+  const GLYPH_K = ['#.#', '#.#', '##.', '#.#', '#.#'];
+  const GLYPH_Q2 = ['##', '.#', '#.', '..', '#.'];
+  function propsPermission(g, char, f) {
+    const v = char.perm;
+    const bob = [0, -1, -2, -2, -1, 0][f];
+    if (v === 'lock') {
+      const lx = 35, ly = 5 + bob;
+      const lift = [0, 0, 1, 2, 1, 0][f];
+      g.rect(lx + 2, ly - lift, 4, 1, '#B45309');
+      g.rect(lx + 1, ly + 1 - lift, 1, 2 + lift, '#B45309');
+      g.rect(lx + 6, ly + 1 - lift, 1, 2, '#B45309');
+      blob(g, s => s.rect(lx, ly + 3, 8, 6, '#FBBF24'), '#B45309');
+      g.rect(lx + 1, ly + 4, 6, 1, '#FDE68A');
+      g.rect(lx + 3, ly + 5, 2, 2, '#78350F'); g.px(lx + 3, ly + 7, '#78350F');
+      if (f === 2 || f === 3) {
+        g.px(lx - 3, ly + 5, '#FCD34D'); g.px(lx - 2, ly + 3, '#FCD34D');
+        g.px(lx + 10, ly + 5, '#FCD34D'); g.px(lx + 9, ly + 3, '#FCD34D');
+      }
+    } else if (v === 'question') {
+      const big = f === 2 || f === 3;
+      const bx = 36 - (big ? 1 : 0), by = 2 + Math.round(bob / 2) - (big ? 1 : 0), sz = big ? 11 : 10;
+      blob(g, s => {
+        s.roundRect(bx, by, sz, sz, 3, '#FFFFFF', null, null);
+        s.triangle(bx + 1, by + sz - 2, bx + 4, by + sz - 1, bx, by + sz + 2, '#FFFFFF');
+      }, '#F59E0B');
+      glyph(g, bx + Math.floor((sz - 4) / 2), by + 2, GLYPH_Q, '#B45309');
+    } else if (v === 'sign') {
+      const sx = 34 + (f === 2 ? -1 : (f === 3 ? 1 : 0)), sy = 3 + bob;
+      g.rect(sx + 5, sy + 8, 1, 8, '#A16207');
+      blob(g, s => s.rect(sx, sy, 12, 8, '#FEF3C7'), '#B45309');
+      glyph(g, sx + 1, sy + 2, GLYPH_O, '#78350F');
+      glyph(g, sx + 5, sy + 2, GLYPH_K, '#78350F');
+      glyph(g, sx + 9, sy + 2, GLYPH_Q2, '#78350F');
+    } else if (v === 'bell') {
+      const sw = [-2, -1, 1, 2, 1, -1][f];
+      const bx = 40;
+      g.px(bx, 1, '#B45309');
+      blob(g, s => {
+        s.rect(bx - 1 + Math.round(sw * 0.25), 2, 3, 1, '#FBBF24');
+        s.rect(bx - 2 + Math.round(sw * 0.4), 3, 5, 1, '#FBBF24');
+        s.rect(bx - 2 + Math.round(sw * 0.55), 4, 5, 1, '#FBBF24');
+        s.rect(bx - 3 + Math.round(sw * 0.7), 5, 7, 1, '#FBBF24');
+        s.rect(bx - 3 + Math.round(sw * 0.85), 6, 7, 1, '#FBBF24');
+        s.rect(bx - 4 + sw, 7, 9, 1, '#FBBF24');
+      }, '#B45309');
+      g.px(bx - 1 + Math.round(sw * 0.4), 3, '#FEF3C7'); g.px(bx - 2 + Math.round(sw * 0.7), 5, '#FEF3C7');
+      g.px(bx + Math.round(sw * 1.3), 9, '#78350F');
+      if (Math.abs(sw) === 2) {
+        const side = sw > 0 ? 1 : -1;
+        const rx = bx + side * 7;
+        g.px(rx, 3, '#FCD34D'); g.px(rx + side, 4, '#FCD34D'); g.px(rx + side, 5, '#FCD34D'); g.px(rx, 6, '#FCD34D');
+        g.px(bx - side * 6, 4, '#FCD34D'); g.px(bx - side * 6, 5, '#FCD34D');
+      }
+    }
+  }
+
+  // =========================================================================
+  // 3. GENERACIÓN DE LOS 16 PERSONAJES A 48×48 CON ANATOMÍA EXACTA
+  // =========================================================================
+  function renderCharacter48(char, state, f) {
+    const g = new PixelGrid48();
+    const p = char.p;
+
+    const pose = statePose(char, state, f);
+    const walkBob = (state === 'walk') ? ((f % 2 === 0) ? 0 : -2) : 0;
+    const idleBob = (state === 'idle' && f === 1) ? 1 : 0;
+    const dragSt = (state === 'drag') ? 2 : 0;
+    const dy = walkBob + idleBob + pose.dy;
+    const dx = pose.dx;
+
+    switch (char.id) {
+      case 'gato': {
+        // Capa cuerpo (suéter coral + colita crema curvada)
+        const body = new PixelGrid48();
+        const wag = (f % 2 === 0) ? 0 : -2;
+        body.ellipse(34 + dx, 35 + dy + wag, 2.5, 4.5, p.base);
+        body.ellipse(32 + dx, 38 + dy, 3.5, 2, p.shade);
+        body.selOut(p.out, p.outTop);
+
+        const sweater = new PixelGrid48();
+        sweater.shadedEllipse(23 + dx, 36 + dy + dragSt, 9.5, 6, p.acc, p.accShade, null);
+        sweater.selOut(p.accOut, p.accOut);
+        g.merge(body);
+        g.merge(sweater);
+
+        // Capa cabeza crema + orejas triangulares con interior rosa
+        const head = new PixelGrid48();
+        head.triangle(11 + dx, 19 + dy, 13 + dx, 8 + dy, 21 + dx, 15 + dy, p.base);
+        head.triangle(35 + dx, 19 + dy, 33 + dx, 8 + dy, 25 + dx, 15 + dy, p.base);
+        head.shadedEllipse(23 + dx, 23 + dy, 12.5, 9.5, p.base, p.shade, p.hi);
+        head.triangle(13 + dx, 17 + dy, 14 + dx, 11 + dy, 18 + dx, 15 + dy, p.inner);
+        head.triangle(33 + dx, 17 + dy, 32 + dx, 11 + dy, 28 + dx, 15 + dy, p.inner);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        // Bigotitos 3px a cada lado
+        g.rect(8 + dx, 24 + dy, 3, 1, p.out); g.rect(8 + dx, 27 + dy, 3, 1, p.out);
+        g.rect(36 + dx, 24 + dy, 3, 1, p.out); g.rect(36 + dx, 27 + dy, 3, 1, p.out);
+        drawFace48(g, 23 + dx, 24 + dy, p, state, f, { spread: 6, wMouth: true });
+
+        // Destello que acecha en idle
+        if (state === 'idle') {
+          const sx = 6 + ((f * 4) % 10), sy = 39 - (f % 2);
+          g.px(sx, sy - 1, '#FDE047'); g.rect(sx - 1, sy, 3, 1, '#FDE047'); g.px(sx, sy + 1, '#FDE047');
+        }
+        break;
+      }
+
+      case 'oso': {
+        // Short verde menta
+        const shorts = new PixelGrid48();
+        shorts.roundRect(16 + dx, 36 + dy + dragSt, 15, 6, 2, p.acc, p.accShade, null);
+        shorts.rect(23 + dx, 40 + dy + dragSt, 1, 2, null);
+        shorts.selOut(p.accOut, p.accOut);
+        g.merge(shorts);
+
+        // Cuerpo y bracitos dorados
+        const body = new PixelGrid48();
+        body.shadedEllipse(23 + dx, 33 + dy, 9, 6.5, p.base, p.shade, null);
+        const armY = (state === 'permission' || state === 'done') ? 26 : 33;
+        body.shadedEllipse(13 + dx, armY + dy, 3, 3.5, p.base, p.shade, null);
+        body.shadedEllipse(33 + dx, armY + dy, 3, 3.5, p.base, p.shade, null);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Cabeza + orejas redondas con interior ocre
+        const head = new PixelGrid48();
+        head.shadedEllipse(13 + dx, 12 + dy, 4.5, 4.5, p.base, p.shade, p.hi);
+        head.shadedEllipse(33 + dx, 12 + dy, 4.5, 4.5, p.base, p.shade, p.hi);
+        head.ellipse(13 + dx, 12 + dy, 2, 2, p.inner);
+        head.ellipse(33 + dx, 12 + dy, 2, 2, p.inner);
+        head.shadedEllipse(23 + dx, 21 + dy, 12, 9.5, p.base, p.shade, p.hi);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        // Hocico crema claro + nariz marrón
+        g.ellipse(23 + dx, 24 + dy, 4, 3, p.snout);
+        drawFace48(g, 23 + dx, 22 + dy, p, state, f, { spread: 6, noMouth: true });
+        g.rect(22 + dx, 23 + dy, 3, 2, p.eye);
+        if (state === 'idle' && (f === 1 || f === 2)) {
+          g.ellipse(23 + dx, 26 + dy, 2, 2, '#D97B7B'); // Bostezo
+        }
+        break;
+      }
+
+      case 'rana': {
+        const sac = (state === 'idle' && (f === 1 || f === 2)) ? 2 : 0;
+        const body = new PixelGrid48();
+        body.shadedEllipse(16 + dx, 16 + dy, 5, 5, p.base, p.shade, p.hi);
+        body.shadedEllipse(31 + dx, 16 + dy, 5, 5, p.base, p.shade, p.hi);
+        body.shadedEllipse(23.5 + dx, 29 + dy, 13.5 + sac, 10.5, p.base, p.shade, p.hi);
+        // Gran panza crema pálido
+        body.shadedEllipse(23.5 + dx, 33 + dy, 9.5, 6, p.belly, p.bellyShade, null);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Ojos saltones arriba
+        drawFace48(g, 23.5 + dx, 16 + dy, p, state, f, { spread: 7, noMouth: true, noBlush: true });
+        // Mejillas coral-rosa debajo de los ojos
+        g.rect(13 + dx, 22 + dy, 4, 2, p.blush);
+        g.rect(30 + dx, 22 + dy, 4, 2, p.blush);
+        // Sonrisa sutil
+        g.px(21 + dx, 22 + dy, p.eye); g.rect(22 + dx, 23 + dy, 4, 1, p.eye); g.px(26 + dx, 22 + dy, p.eye);
+        break;
+      }
+
+      case 'pollito': {
+        // Patitas naranjas de 3 deditos
+        const leg = (state === 'walk' && f % 2 === 1) ? 2 : 0;
+        g.rect(17 + dx, 39 + dy - leg, 2, 3, p.beak);
+        g.px(16 + dx, 42 + dy - leg, p.beakOut); g.px(18 + dx, 42 + dy - leg, p.beakOut); g.px(19 + dx, 41 + dy - leg, p.beakOut);
+        g.rect(28 + dx, 39 + dy + leg, 2, 3, p.beak);
+        g.px(27 + dx, 41 + dy + leg, p.beakOut); g.px(29 + dx, 42 + dy + leg, p.beakOut); g.px(30 + dx, 42 + dy + leg, p.beakOut);
+
+        const body = new PixelGrid48();
+        const wingY = (state === 'drag' || state === 'climb') ? (25 - (f % 2) * 3) : 29;
+        body.shadedEllipse(10 + dx, wingY + dy, 3.5, 4.5, p.base, p.shade, p.hi);
+        body.shadedEllipse(37 + dx, wingY + dy, 3.5, 4.5, p.base, p.shade, p.hi);
+        // Mechón de plumas en coronilla
+        body.ellipse(23 + dx, 11 + dy, 2.5, 3.5, p.base);
+        body.ellipse(26 + dx, 12 + dy, 2, 2.5, p.base);
+        // Cuerpo redondo amarillo mantequilla con sombra melocotón abajo
+        body.shadedEllipse(23.5 + dx, 27 + dy, 12.5, 12, p.base, p.peach, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        drawFace48(g, 23.5 + dx, 25 + dy, p, state, f, { spread: 6, noMouth: true });
+        // Piquito naranja pequeño
+        g.rect(22 + dx, 26 + dy, 4, 2, p.beak);
+        g.rect(23 + dx, 28 + dy, 2, 1, p.beakOut);
+
+        if (state === 'idle' && f % 2 === 0) {
+          g.rect(38, 10, 2, 6, '#F59E0B'); g.rect(36, 15, 3, 2, '#F59E0B'); g.rect(39, 10, 3, 2, '#F59E0B');
+        }
+        break;
+      }
+
+      case 'fantasma': {
+        const fl = Math.round(Math.sin(f * Math.PI / 2) * 2);
+        const fy = dy + fl;
+        const body = new PixelGrid48();
+        // Bracitos levantados suavemente
+        body.shadedEllipse(10 + dx, 25 + fy, 4, 3, p.base, p.shade, p.hi);
+        body.shadedEllipse(37 + dx, 25 + fy, 4, 3, p.base, p.shade, p.hi);
+        // Cabeza y cuerpo ondulado
+        body.shadedEllipse(23.5 + dx, 21 + fy, 11, 11, p.base, p.shade, p.hi);
+        body.rect(13 + dx, 21 + fy, 22, 14 + dragSt * 2, p.base);
+        // 4 pliegues ondulados abajo
+        const wv = (f % 2);
+        body.shadedEllipse(15 + dx, 36 + fy + wv, 3.5, 3, p.base, p.shade, null);
+        body.shadedEllipse(21 + dx, 37 + fy + (1 - wv), 3.5, 3, p.base, p.shade, null);
+        body.shadedEllipse(27 + dx, 37 + fy + wv, 3.5, 3, p.base, p.shade, null);
+        body.shadedEllipse(32 + dx, 36 + fy + (1 - wv), 3.5, 3, p.base, p.shade, null);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        drawFace48(g, 23.5 + dx, 22 + fy, p, state, f, { spread: 5 });
+        if (state === 'idle') {
+          g.ellipse(39, 15 - (f % 3) * 2, 2, 2, p.shade);
+          g.px(39, 14 - (f % 3) * 2, '#FFFFFF');
+        }
+        break;
+      }
+
+      case 'zorro': {
+        // Gran cola naranja con punta blanca levantada a la derecha
+        const tail = new PixelGrid48();
+        const wag = (f % 2 === 0) ? 0 : -2;
+        tail.shadedEllipse(35 + dx, 33 + dy + wag, 5.5, 6.5, p.base, p.shade, null);
+        tail.ellipse(37 + dx, 29 + dy + wag, 3.5, 3.5, p.cream);
+        tail.selOut(p.out, p.outTop);
+        g.merge(tail);
+
+        // Cuerpo sentado con pechito blanco y dos patitas juntitas
+        const body = new PixelGrid48();
+        body.shadedEllipse(23 + dx, 35 + dy, 8.5, 6.5, p.base, p.shade, null);
+        body.ellipse(23 + dx, 35 + dy, 4.5, 4.5, p.cream);
+        body.rect(19 + dx, 39 + dy, 3, 3, p.shade);
+        body.rect(25 + dx, 39 + dy, 3, 3, p.shade);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Cabeza ancha con grandes orejas y mechones crema en mejillas
+        const head = new PixelGrid48();
+        head.triangle(10 + dx, 20 + dy, 12 + dx, 8 + dy, 21 + dx, 15 + dy, p.base);
+        head.triangle(36 + dx, 20 + dy, 34 + dx, 8 + dy, 25 + dx, 15 + dy, p.base);
+        head.shadedEllipse(23 + dx, 23 + dy, 12.5, 9, p.base, p.shade, p.hi);
+        head.triangle(12 + dx, 18 + dy, 13 + dx, 11 + dy, 18 + dx, 15 + dy, p.cream);
+        head.triangle(34 + dx, 18 + dy, 33 + dx, 11 + dy, 28 + dx, 15 + dy, p.cream);
+        // Mechones esponjosos crema a ambos lados
+        head.ellipse(13 + dx, 26 + dy, 4.5, 3, p.cream);
+        head.ellipse(33 + dx, 26 + dy, 4.5, 3, p.cream);
+        head.ellipse(23 + dx, 27 + dy, 6, 3.5, p.cream);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        drawFace48(g, 23 + dx, 24 + dy, p, state, f, { spread: 6, closedIdle: true, noMouth: true });
+        g.rect(22 + dx, 26 + dy, 3, 2, p.eye);
+        break;
+      }
+
+      case 'pinguino': {
+        // Bolita-huevo con capucha azul, carita blanca en corazón, bufanda rosa y patitas naranjas
+        const wad = (state === 'walk') ? (f % 2 ? 1 : -1) : ((state === 'idle' && f % 2 === 1) ? 1 : 0);
+        const X = dx + wad;
+        const up = (state === 'drag' || state === 'done' || state === 'climb' || (state === 'permission' && f % 2 === 0));
+        const flap = up ? (f % 2) : 0;
+
+        // Aletitas (detrás del cuerpo): caídas o levantadas según el estado
+        const wings = new PixelGrid48();
+        if (up) {
+          wings.shadedEllipse(9.5 + X, 25 + dy - flap, 4, 2.4, p.base, p.shade, p.hi);
+          wings.shadedEllipse(37.5 + X, 25 + dy - flap, 4, 2.4, p.base, p.shade, p.hi);
+        } else {
+          const sw = (state === 'walk') ? f % 2 : 0;
+          wings.shadedEllipse(11.5 + X, 31 + dy + sw, 2.6, 5.5, p.base, p.shade, null);
+          wings.shadedEllipse(35.5 + X, 31 + dy + (1 - sw) * (state === 'walk' ? 1 : 0), 2.6, 5.5, p.base, p.shade, null);
+        }
+        wings.selOut(p.out, p.outTop);
+        g.merge(wings);
+
+        // Cuerpo único en forma de huevo + mechoncito
+        const body = new PixelGrid48();
+        body.ellipse(22.5 + X, 14 + dy, 1.2, 2, p.base);
+        body.ellipse(25 + X, 14.5 + dy, 1, 1.5, p.base);
+        body.shadedEllipse(23.5 + X, 28 + dy, 12.5, 13, p.base, p.shade, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Carita blanca en corazón + pancita
+        g.ellipse(19 + X, 23 + dy, 5.5, 5, p.white);
+        g.ellipse(28 + X, 23 + dy, 5.5, 5, p.white);
+        g.ellipse(23.5 + X, 26 + dy, 7.5, 3.5, p.white);
+        g.shadedEllipse(23.5 + X, 35 + dy, 8.5, 6, p.white, p.whiteShade, null);
+        // Brillito en la capucha
+        g.rect(15 + X, 17 + dy, 2, 1, p.hi); g.px(14 + X, 18 + dy, p.hi);
+
+        // Patitas palmeadas (delante) que se levantan al caminar
+        const feet = new PixelGrid48();
+        const lf = (state === 'walk' && f % 2 === 0) ? 1 : 0, rf = (state === 'walk' && f % 2 === 1) ? 1 : 0;
+        feet.ellipse(18.5 + X, 41.5 + dy - lf, 3, 1.3, p.feet);
+        feet.ellipse(28.5 + X, 41.5 + dy - rf, 3, 1.3, p.feet);
+        feet.selOut(p.feetOut, p.feetOut);
+        g.merge(feet);
+
+        // Mo�ito rosa bajo la carita (se ladea al caminar)
+        const bt = new PixelGrid48();
+        const tl = (state === 'walk' || state === 'drag') ? (f % 2) : 0;
+        bt.triangle(19 + X, 28 + dy + tl, 19 + X, 32 + dy - tl, 23 + X, 30 + dy, p.scarf);
+        bt.triangle(28 + X, 28 + dy - tl, 28 + X, 32 + dy + tl, 24 + X, 30 + dy, p.scarf);
+        bt.px(19 + X, 31 + dy, p.scarfShade); bt.px(28 + X, 31 + dy, p.scarfShade);
+        bt.rect(23 + X, 29 + dy, 2, 2, p.scarfShade);
+        bt.selOut(p.scarfOut, p.scarfOut);
+        g.merge(bt);
+        g.px(20 + X, 29 + dy + tl, mix(p.scarf, '#FFFFFF', 0.5));
+
+        drawFace48(g, 23.5 + X, 22 + dy, p, state, f, { spread: 5, noMouth: true });
+        // Piquito naranja en triángulo
+        const bo = (state === 'eat' && f % 2 === 0) || (state === 'done' && f >= 2 && f <= 6) || (state === 'error' && f === 0);
+        g.rect(22 + X, 24 + dy, 4, 1, p.beak);
+        if (bo) { g.rect(22 + X, 25 + dy, 4, 1, '#D96C75'); g.rect(22 + X, 26 + dy, 4, 1, p.beakShade); }
+        else g.rect(23 + X, 25 + dy, 2, 1, p.beakShade);
+        break;
+      }
+      case 'brote': {
+        const body = new PixelGrid48();
+        const tilt = (state === 'thinking') ? (f % 2) * 2 - 1 : 0;
+        // Tallito + 2 hojitas abiertas izq/der
+        body.rect(23 + dx, 14 + dy, 2, 7, p.leafShade);
+        body.shadedEllipse(18 + dx, 13 + dy + tilt, 5, 2.5, p.leaf, p.leafShade, p.hi);
+        body.shadedEllipse(29 + dx, 13 + dy - tilt, 5, 2.5, p.leaf, p.leafShade, p.hi);
+        // Cuerpo mochi verde menta
+        body.shadedEllipse(23.5 + dx, 30 + dy, 12.5, 10.5, p.base, p.shade, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Destello blanco especular arriba izquierda
+        g.rect(16 + dx, 24 + dy, 3, 2, '#FFFFFF');
+        g.px(15 + dx, 26 + dy, '#FFFFFF');
+
+        drawFace48(g, 23.5 + dx, 31 + dy, p, state, f, { spread: 6 });
+
+        if (state === 'idle') {
+          const wy = 9 + ((f * 4) % 12);
+          g.px(38, wy, '#7EBDF2'); g.rect(37, wy + 1, 3, 3, '#7EBDF2'); g.px(37, wy + 1, '#FFFFFF');
+        }
+        break;
+      }
+
+      case 'robot': {
+        const fl = (f % 2 === 0) ? 0 : -1;
+        const ry = dy + fl;
+
+        // Torso + bracitos + base lavanda
+        const body = new PixelGrid48();
+        body.shadedEllipse(23.5 + dx, 37 + ry, 7, 4.5, p.lav, p.lavShade, null);
+        body.shadedEllipse(23.5 + dx, 33 + ry, 8.5, 6, p.base, p.shade, p.hi);
+        body.shadedEllipse(13 + dx, 33 + ry, 2.5, 4, p.base, p.shade, null);
+        body.shadedEllipse(34 + dx, 33 + ry, 2.5, 4, p.base, p.shade, null);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Cabeza rectangular redondeada + antena + orejeras
+        const head = new PixelGrid48();
+        head.rect(23 + dx, 8 + ry, 2, 6, p.shade);
+        head.ellipse(23.5 + dx, 7 + ry, 2.5, 2.5, state === 'error' ? '#F43F5E' : (state === 'permission' ? '#F59E0B' : p.cyan));
+        head.roundRect(10 + dx, 18 + ry, 3, 7, 1, p.shade, p.out, null);
+        head.roundRect(35 + dx, 18 + ry, 3, 7, 1, p.shade, p.out, null);
+        head.roundRect(12 + dx, 13 + ry, 24, 15, 5, p.base, p.shade, p.hi);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        // Visor pantalla azul marino
+        g.roundRect(15 + dx, 16 + ry, 18, 9, 3, p.visor, p.visorDark, null);
+
+        // LEDs cian dentro del visor
+        const led = (state === 'error') ? '#F43F5E' : (state === 'done' ? '#4ADE80' : (state === 'permission' ? '#FBBF24' : p.cyan));
+        if (state === 'thinking' || (state === 'idle' && f >= 1)) {
+          // Carga del visor por tramos
+          const bars = (f % 4) + 1;
+          for (let b = 0; b < bars; b++) g.rect(17 + dx + b * 4, 19 + ry, 3, 3, led);
+        } else if (state === 'pet') {
+          // Corazones cian en el visor
+          g.px(18 + dx, 19 + ry, led); g.px(20 + dx, 19 + ry, led); g.rect(18 + dx, 20 + ry, 3, 1, led); g.px(19 + dx, 21 + ry, led);
+          g.px(27 + dx, 19 + ry, led); g.px(29 + dx, 19 + ry, led); g.rect(27 + dx, 20 + ry, 3, 1, led); g.px(28 + dx, 21 + ry, led);
+        } else if (state === 'error') {
+          g.px(18 + dx, 18 + ry, led); g.px(20 + dx, 20 + ry, led); g.px(20 + dx, 18 + ry, led); g.px(18 + dx, 20 + ry, led);
+          g.px(27 + dx, 18 + ry, led); g.px(29 + dx, 20 + ry, led); g.px(29 + dx, 18 + ry, led); g.px(27 + dx, 20 + ry, led);
+        } else {
+          // Ojos píldora cian + sonrisa
+          g.rect(18 + dx, 18 + ry, 3, 4, led);
+          g.rect(27 + dx, 18 + ry, 3, 4, led);
+          g.px(22 + dx, 22 + ry, led); g.rect(23 + dx, 23 + ry, 2, 1, led); g.px(25 + dx, 22 + ry, led);
+        }
+        break;
+      }
+
+      case 'perro': {
+        // Cachorrito sentado: orejas caídas, manchita en el ojo, collar con placa y colita que se menea
+        const wagFast = (state === 'pet' || state === 'done' || state === 'walk' || state === 'eat');
+        const wag = wagFast ? (f % 2 ? 2 : -1) : ((state === 'error') ? -2 : [0, 1, 0, -1][f % 4]);
+
+        // Colita (detrás)
+        const tail = new PixelGrid48();
+        if (state === 'error') {
+          tail.shadedEllipse(33.5 + dx, 39 + dy, 3.5, 1.6, p.base, p.shade, null);
+        } else {
+          tail.shadedEllipse(33.5 + dx + Math.round(wag / 2), 32 + dy, 1.8, 3.6, p.base, p.shade, null);
+          tail.ellipse(33.5 + dx + wag, 28.5 + dy, 1.6, 1.6, p.base);
+        }
+        tail.selOut(p.out, p.outTop);
+        g.merge(tail);
+
+        // Cuerpo sentado + patitas delanteras
+        const body = new PixelGrid48();
+        body.shadedEllipse(23.5 + dx, 35.5 + dy, 9, 6.5, p.base, p.shade, null);
+        const paw = (state === 'permission' && f % 2 === 0) ? 3 : 0;
+        body.shadedEllipse(19.5 + dx, 40.5 + dy - paw, 2.6, 1.8, p.hi, p.shade, null);
+        body.shadedEllipse(27.5 + dx, 40.5 + dy, 2.6, 1.8, p.hi, p.shade, null);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+        g.px(19 + dx, 41 + dy - paw, p.out); g.px(20 + dx, 41 + dy - paw, p.out);
+        g.px(27 + dx, 41 + dy, p.out); g.px(28 + dx, 41 + dy, p.out);
+
+        // Cabezota redonda
+        const head = new PixelGrid48();
+        head.shadedEllipse(23.5 + dx, 21 + dy, 11.5, 9.5, p.base, p.shade, p.hi);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+        // Manchita caramelo sobre el ojo derecho
+        g.ellipse(29.5 + dx, 18.5 + dy, 3.6, 3.2, p.ear);
+        g.px(31 + dx, 16 + dy, mix(p.ear, '#FFFFFF', 0.3));
+
+        // Collar rosa con placa dorada
+        const col = new PixelGrid48();
+        col.shadedEllipse(23.5 + dx, 30.5 + dy, 7.5, 1.6, p.collar, p.collarShade, null);
+        col.selOut(p.collarOut, p.collarOut);
+        g.merge(col);
+        const tag = new PixelGrid48();
+        const tsw = (state === 'walk' || state === 'pet') ? (f % 2) : 0;
+        tag.ellipse(23.5 + dx + tsw, 33 + dy, 1.4, 1.4, p.tag);
+        tag.selOut(p.tagOut, p.tagOut);
+        g.merge(tag);
+
+        // Orejas caídas por delante (se levantan al saltar, caen tristes en error)
+        const ears = new PixelGrid48();
+        let eY = 19.5, eRy = 6.5, eX = 11;
+        if (state === 'error') { eY = 22; eRy = 6; eX = 12; }
+        else if (state === 'drag' || (state === 'done' && f >= 2 && f <= 5) || (state === 'climb')) { eY = 15.5; eRy = 4.5; eX = 10; }
+        else if (state === 'permission') { eY = 18.5; }
+        const flop = (state === 'idle' || state === 'walk' || state === 'pet') ? (f % 2) : 0;
+        ears.shadedEllipse(eX + dx, eY + dy + flop, 3.4, eRy, p.ear, p.earShade, null);
+        ears.shadedEllipse(47 - eX + dx, eY + dy + (state === 'thinking' ? -1 : 1 - flop), 3.4, eRy, p.ear, p.earShade, null);
+        ears.selOut(p.earOut, p.earOut);
+        g.merge(ears);
+
+        // Hocico blanquito
+        g.ellipse(23.5 + dx, 25 + dy, 4, 2.4, p.muzzle);
+        drawFace48(g, 23.5 + dx, 20 + dy, p, state, f, { spread: 5, noMouth: true });
+        // Naricita con brillo + boca ω
+        g.rect(22 + dx, 23 + dy, 4, 2, p.nose); g.px(22 + dx, 23 + dy, '#8A6A5A');
+        const m = p.nose;
+        g.px(23 + dx, 25 + dy, m); g.px(24 + dx, 25 + dy, m); g.px(22 + dx, 26 + dy, m); g.px(25 + dx, 26 + dy, m);
+        g.px(21 + dx, 25 + dy, m); g.px(26 + dx, 25 + dy, m);
+        // Lengüita afuera
+        if (state === 'drag' || state === 'pet' || state === 'walk' || (state === 'done' && f >= 2) || (state === 'permission' && f % 2 === 1)) {
+          g.rect(23 + dx, 26 + dy, 2, 2, p.tongue); g.px(24 + dx, 27 + dy, '#E5607E');
+        }
+        break;
+      }
+      case 'pulpo': {
+        const body = new PixelGrid48();
+        // 6 tentáculos cortos y ondulados en abanico
+        for (let i = 0; i < 6; i++) {
+          const tx = 11 + i * 5;
+          const drum = ((f + i) % 3 === 0) ? -2 : 0;
+          body.shadedEllipse(tx + dx, 35 + dy + drum, 2.6, 4.5, p.base, p.shade, null);
+        }
+        // Cabeza redonda coral-rosa
+        body.shadedEllipse(23.5 + dx, 23 + dy, 12.5, 11, p.base, p.shade, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Brillo blanco arriba izquierda
+        g.rect(16 + dx, 16 + dy, 3, 2, '#FFFFFF');
+        g.px(15 + dx, 18 + dy, '#FFFFFF');
+        drawFace48(g, 23.5 + dx, 25 + dy, p, state, f, { spread: 6 });
+
+        if (state === 'error') g.ellipse(9, 34, 4, 3, p.ink);
+        break;
+      }
+
+      case 'estrella': {
+        // Estrella gordita de 5 puntas redondeadas que se mece, gira y brilla
+        const fl = (f % 2 === 0) ? 0 : -1;
+        const sy = dy + fl;
+        const cx = 23.5 + dx, cy = 25 + sy;
+        let th = 0;
+        if (state === 'idle') th = [0, 0.07, 0, -0.07][f % 4];
+        else if (state === 'walk') th = (f % 2 ? 0.1 : -0.1);
+        else if (state === 'pet') th = [0.09, 0, -0.09, 0][f % 4];
+        else if (state === 'thinking') th = Math.sin((f / 8) * Math.PI * 2) * 0.1;
+        else if (state === 'permission') th = (f % 2 ? 0.1 : 0.16);
+        else if (state === 'error') th = f < 3 ? [0, 0.18, -0.18][f] : (f % 2 ? 0.08 : -0.08);
+        else if (state === 'done') th = (f >= 2 && f <= 6) ? ((f - 2) / 5) * (Math.PI * 2 / 5) : 0;
+        else if (state === 'drag') th = (f % 4) * (Math.PI * 2 / 20);
+        const Rp = 12.6, rp = 7.6, rad = 2.6;
+        const V = [];
+        for (let k = 0; k < 10; k++) {
+          const a = -Math.PI / 2 + k * Math.PI / 5 + th, r = k % 2 ? rp : Rp;
+          V.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+        }
+        const inPoly = (x, y) => {
+          let c = false;
+          for (let i = 0, j = 9; i < 10; j = i++) {
+            const [xi, yi] = V[i], [xj, yj] = V[j];
+            if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+          }
+          return c;
+        };
+        const segD = (x, y) => {
+          let best = 1e9;
+          for (let i = 0, j = 9; i < 10; j = i++) {
+            const [x1, y1] = V[j], [x2, y2] = V[i];
+            const vx = x2 - x1, vy = y2 - y1;
+            const t = Math.max(0, Math.min(1, ((x - x1) * vx + (y - y1) * vy) / (vx * vx + vy * vy)));
+            best = Math.min(best, Math.hypot(x - x1 - t * vx, y - y1 - t * vy));
+          }
+          return best;
+        };
+        const inside = (x, y) => inPoly(x, y) || segD(x, y) <= rad;
+        const body = new PixelGrid48();
+        for (let y = 4; y < 46; y++) for (let x = 4; x < 44; x++) {
+          if (!inside(x, y)) continue;
+          let col = p.base;
+          if (!inside(x + 1, y + 1.6) || !inside(x + 1.8, y + 0.4)) col = p.shade;
+          else if (!inside(x - 1, y - 1.6) && !inside(x - 0.2, y - 2.2)) col = p.hi;
+          body.px(x, y, col);
+        }
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+        // Brillo especular arriba a la izquierda
+        g.rect(Math.round(cx - 6), Math.round(cy - 6), 2, 1, p.glow); g.px(Math.round(cx - 7), Math.round(cy - 5), p.glow);
+
+        // Enciende una punta en secuencia (destello en la punta)
+        if (state === 'idle' || state === 'thinking' || state === 'walk') {
+          const k = (f % 5) * 2;
+          const a = -Math.PI / 2 + k * Math.PI / 5 + th;
+          const tx = Math.round(cx + Math.cos(a) * (Rp - 0.5)), ty = Math.round(cy + Math.sin(a) * (Rp - 0.5));
+          g.rect(tx - 1, ty - 1, 2, 2, p.glow); g.px(tx, ty, '#FFFFFF');
+        }
+        // Chispitas titilantes alrededor
+        if (state === 'idle' || state === 'pet' || state === 'walk') {
+          const sp = [[6, 9], [41, 12], [40, 38], [7, 36]][f % 4];
+          const c = '#FFF1A8';
+          g.px(sp[0], sp[1] - 1, c); g.rect(sp[0] - 1, sp[1], 3, 1, c); g.px(sp[0], sp[1] + 1, c);
+          g.px(sp[0], sp[1], '#FFFFFF');
+        }
+        drawFace48(g, cx, cy + 1, p, state, f, { spread: 4 });
+        break;
+      }
+      case 'hongo': {
+        const duck = (state === 'error') ? 3 : ((state === 'idle' && f === 2) ? 1 : 0);
+        // Tallo crema
+        const stem = new PixelGrid48();
+        stem.shadedEllipse(23.5 + dx, 34 + dy, 8, 7, p.stem, p.stemShade, null);
+        stem.selOut(p.stemOut, p.stemOut);
+        g.merge(stem);
+
+        // Sombrero abombado rosa-lavanda con laminillas y 5 manchas crema
+        const cap = new PixelGrid48();
+        cap.ellipse(23.5 + dx, 26 + dy + duck, 13.5, 4, p.gill);
+        cap.shadedEllipse(23.5 + dx, 20 + dy + duck, 14.5, 9.5, p.base, p.shade, p.hi);
+        cap.selOut(p.out, p.outTop);
+        g.merge(cap);
+
+        // 5 manchas circulares crema-blanco
+        g.ellipse(15 + dx, 18 + dy + duck, 2.8, 2.5, p.spot);
+        g.ellipse(23.5 + dx, 14 + dy + duck, 3.2, 2.5, p.spot);
+        g.ellipse(32 + dx, 18 + dy + duck, 2.8, 2.5, p.spot);
+        g.ellipse(19 + dx, 23 + dy + duck, 2, 1.8, p.spot);
+        g.ellipse(28 + dx, 23 + dy + duck, 2, 1.8, p.spot);
+
+        drawFace48(g, 23.5 + dx, 34 + dy, p, state, f, { spread: 4 });
+        break;
+      }
+
+      case 'panda': {
+        // Cuerpo sentado gris carbón con pancita blanca
+        const body = new PixelGrid48();
+        body.shadedEllipse(23.5 + dx, 35 + dy, 9.5, 6.5, p.dark, p.out, p.darkHi);
+        body.ellipse(23.5 + dx, 35 + dy, 5, 4, p.base);
+        body.ellipse(16 + dx, 39 + dy, 3.5, 2.5, p.dark);
+        body.ellipse(31 + dx, 39 + dy, 3.5, 2.5, p.dark);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Cabeza blanca + orejas redondas carbón
+        const head = new PixelGrid48();
+        head.ellipse(13 + dx, 13 + dy, 4.2, 4.2, p.dark);
+        head.ellipse(34 + dx, 13 + dy, 4.2, 4.2, p.dark);
+        head.shadedEllipse(23.5 + dx, 23 + dy, 12, 9.5, p.base, p.shade, p.hi);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        // Parches ovalados inclinados oscuros
+        g.ellipse(17 + dx, 23 + dy, 3.5, 3, p.dark);
+        g.ellipse(30 + dx, 23 + dy, 3.5, 3, p.dark);
+        if (state !== 'idle' || f !== 2) {
+          g.rect(17 + dx, 22 + dy, 2, 2, '#FFFFFF');
+          g.rect(29 + dx, 22 + dy, 2, 2, '#FFFFFF');
+        }
+        g.rect(22 + dx, 25 + dy, 3, 2, p.dark);
+        g.px(21 + dx, 28 + dy, p.dark); g.px(22 + dx, 29 + dy, p.dark); g.px(23 + dx, 28 + dy, p.dark);
+        g.px(24 + dx, 29 + dy, p.dark); g.px(25 + dx, 28 + dy, p.dark);
+
+        if (state === 'idle' && f % 2 === 0) {
+          g.rect(37, 9, 4, 1, '#94A3B8'); g.px(39, 10, '#94A3B8'); g.px(38, 11, '#94A3B8'); g.rect(37, 12, 4, 1, '#94A3B8');
+        }
+        break;
+      }
+
+      case 'pato': {
+        // Patito de goma 3/4: cabezota, pico plano sonriente, mechón rizado, moñito azul y colita respingona
+        const peck = (state === 'idle' && f === 2) ? 2 : ((state === 'eat' && f % 2 === 0) ? 2 : 0);
+        const hy = dy + peck;
+        const lf = (state === 'walk' && f % 2 === 0) ? 1 : 0, rf = (state === 'walk' && f % 2 === 1) ? 1 : 0;
+
+        // Patitas naranjas palmeadas
+        const feet = new PixelGrid48();
+        feet.ellipse(20 + dx, 41.5 + dy - lf, 3, 1.3, p.bill);
+        feet.ellipse(29 + dx, 41.5 + dy - rf, 3, 1.3, p.bill);
+        feet.selOut(p.billOut, p.billOut);
+        g.merge(feet);
+
+        // Cuerpo regordete con colita levantada a la derecha
+        const body = new PixelGrid48();
+        const tw = (state === 'walk' || state === 'pet' || state === 'done') ? (f % 2) : 0;
+        body.ellipse(36 + dx, 30 + dy - tw, 3.2, 2.4, p.base);
+        body.ellipse(38.5 + dx, 27.5 + dy - tw, 1.8, 1.8, p.base);
+        body.shadedEllipse(25.5 + dx, 34 + dy, 11.5, 7.5, p.base, p.shade, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+
+        // Alita: plegada o aleteando
+        const wing = new PixelGrid48();
+        const flapping = (state === 'drag' || state === 'climb' || (state === 'done' && f >= 2 && f <= 6) || (state === 'error' && f < 3));
+        if (flapping) wing.shadedEllipse(33 + dx, 27 - (f % 2) * 2 + dy, 4.5, 2.6, p.base, p.shade, p.hi);
+        else wing.shadedEllipse(29 + dx, 34 + dy, 5, 3.2, p.base, p.shade, null);
+        wing.selOut(p.out, p.outTop);
+        g.merge(wing);
+
+        // Cabezota redonda + mechón rizado
+        const head = new PixelGrid48();
+        head.ellipse(21 + dx, 9.5 + hy, 1.4, 2.2, p.base);
+        head.ellipse(23 + dx, 8.5 + hy, 1.6, 1.2, p.base);
+        head.shadedEllipse(21 + dx, 20 + hy, 10.5, 9.5, p.base, p.shade, p.hi);
+        head.selOut(p.out, p.outTop);
+        g.merge(head);
+
+        // Moñito azul al costado del mechón
+        const bow = new PixelGrid48();
+        bow.triangle(25 + dx, 9 + hy, 25 + dx, 14 + hy, 28.5 + dx, 11.5 + hy, p.bow);
+        bow.triangle(32 + dx, 9 + hy, 32 + dx, 14 + hy, 28.5 + dx, 11.5 + hy, p.bow);
+        bow.px(25 + dx, 13 + hy, p.bowShade); bow.px(32 + dx, 13 + hy, p.bowShade);
+        bow.rect(28 + dx, 11 + hy, 2, 2, p.bowShade);
+        bow.selOut(p.bowOut, p.bowOut);
+        g.merge(bow);
+
+        drawFace48(g, 20 + dx, 18 + hy, p, state, f, { spread: 5, noMouth: true });
+        // Pico plano y ancho con sonrisita
+        const open = (state === 'eat' && f % 2 === 0) || (state === 'done' && f >= 2 && f <= 6) || (state === 'permission' && f % 2 === 0) || (state === 'error' && f === 0);
+        const bill = new PixelGrid48();
+        bill.shadedEllipse(20 + dx, 22.5 + hy, 4.5, 1.8, p.bill, p.billShade, null);
+        bill.shadedEllipse(20 + dx, 24.5 + hy + (open ? 1 : 0), 3.5, 1.3, p.billShade, p.billShade, null);
+        bill.selOut(p.billOut, p.billOut);
+        g.merge(bill);
+        if (open) g.rect(18 + dx, 24 + hy, 5, 1, '#D96C75');
+        g.px(18 + dx, 22 + hy, mix(p.bill, '#FFFFFF', 0.5));
+        break;
+      }
+      case 'foca': {
+        // Foquita bebé sentada de frente: bolita blanca, aletitas que aplauden, hocico con bigotes y pelota
+        const clap = (state === 'pet' || (state === 'done' && f >= 2) || state === 'permission');
+        const cl = clap ? (f % 2) : 0;
+
+        // Aletas traseras
+        const tailF = new PixelGrid48();
+        const tf = (state === 'walk') ? (f % 2) : 0;
+        tailF.shadedEllipse(15 + dx, 41 + dy - tf, 3.5, 1.6, p.base, p.shade, null);
+        tailF.shadedEllipse(32 + dx, 41 + dy - (1 - tf) * (state === 'walk' ? 1 : 0), 3.5, 1.6, p.base, p.shade, null);
+        tailF.selOut(p.out, p.outTop);
+        g.merge(tailF);
+
+        // Cuerpo en gota
+        const body = new PixelGrid48();
+        body.shadedEllipse(23.5 + dx, 30.5 + dy, 12.5, 11, p.base, p.shade, p.hi);
+        body.selOut(p.out, p.outTop);
+        g.merge(body);
+        // Manchitas grises suaves
+        g.ellipse(31 + dx, 37 + dy, 1.6, 1.2, p.spot); g.ellipse(15.5 + dx, 36 + dy, 1.2, 1, p.spot);
+
+        // Aletitas delanteras (aplauden delante del pecho)
+        const fl = new PixelGrid48();
+        if (clap) {
+          fl.shadedEllipse(18.5 - cl * 2 + dx, 33 + dy, 2.4, 3.4, p.spot, p.shade, null);
+          fl.shadedEllipse(28.5 + cl * 2 + dx, 33 + dy, 2.4, 3.4, p.spot, p.shade, null);
+        } else if (state === 'drag' || state === 'climb') {
+          fl.shadedEllipse(9.5 + dx, 27 + dy - (f % 2), 3.5, 2, p.base, p.shade, null);
+          fl.shadedEllipse(37.5 + dx, 27 + dy - (1 - f % 2), 3.5, 2, p.base, p.shade, null);
+        } else {
+          const w = (state === 'idle' && f % 2 === 1) || (state === 'walk' && f % 2) ? 1 : 0;
+          fl.shadedEllipse(11.5 + dx, 34 + dy - w, 2.2, 4, p.base, p.shade, null);
+          fl.shadedEllipse(35.5 + dx, 34 + dy - (state === 'walk' ? 1 - w : w), 2.2, 4, p.base, p.shade, null);
+        }
+        fl.selOut(p.out, p.outTop);
+        g.merge(fl);
+
+        // Hocico con bigotes, naricita y boca ω
+        g.ellipse(21.5 + dx, 28.5 + dy, 2.6, 2, p.muzzle);
+        g.ellipse(25.5 + dx, 28.5 + dy, 2.6, 2, p.muzzle);
+        g.px(20 + dx, 28 + dy, p.out); g.px(19 + dx, 29 + dy, p.out);
+        g.px(27 + dx, 28 + dy, p.out); g.px(28 + dx, 29 + dy, p.out);
+        drawFace48(g, 23.5 + dx, 24 + dy, p, state, f, { spread: 6, noMouth: true, closedIdle: false });
+        g.rect(22 + dx, 26 + dy, 4, 2, p.nose); g.px(22 + dx, 26 + dy, '#7A869E');
+        const mo = (state === 'eat' && f % 2 === 0) || (state === 'done' && f >= 2 && f <= 6);
+        if (mo) { g.rect(22 + dx, 29 + dy, 4, 2, '#D96C75'); }
+        else { g.px(23 + dx, 28 + dy, p.nose); g.px(24 + dx, 28 + dy, p.nose); g.px(22 + dx, 29 + dy, p.nose); g.px(25 + dx, 29 + dy, p.nose); }
+
+        // Pelota de playa rebotando sobre la cabeza
+        if (state === 'idle' || (state === 'done' && f >= 6)) {
+          const by = 12 + [0, -2, -3, -2][f % 4];
+          const ball = new PixelGrid48();
+          ball.ellipse(23.5 + dx, by + dy, 3.6, 3.6, '#FFFFFF');
+          ball.ellipse(21 + dx, by + dy, 1.4, 3, '#FF8585');
+          ball.ellipse(26 + dx, by + dy, 1.4, 3, '#7EBDF2');
+          ball.px(23 + dx, by - 3 + dy, '#FDE047'); ball.px(24 + dx, by - 3 + dy, '#FDE047');
+          ball.selOut('#7F92B3', '#97A8C7');
+          g.merge(ball);
+        }
+        break;
+      }
+    }
+
+    const out = transformGrid(g, pose);
+    drawStateProps48(out, char, state, f);
+    return out;
+  }
+
+  // =========================================================================
+  // 4. ESTILOS VISUALES (4 MODOS) Y CACHÉ 48×48
+  // =========================================================================
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function applyStyleColor(hex, styleId) {
+    if (!hex) return null;
+    if (styleId === 'kawaii') return hex;
+    const [r, g, b] = hexToRgb(hex);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    if (styleId === 'cockpit') {
+      const avg = (r + g + b) / 3;
+      const sr = Math.min(255, Math.max(0, Math.round(avg + (r - avg) * 1.18 + 4)));
+      const sg = Math.min(255, Math.max(0, Math.round(avg + (g - avg) * 1.18 + 4)));
+      const sb = Math.min(255, Math.max(0, Math.round(avg + (b - avg) * 1.18 + 6)));
+      return `rgb(${sr},${sg},${sb})`;
+    }
+    if (styleId === 'lcd') {
+      if (lum > 215) return '#D2E4B4';
+      if (lum > 160) return '#8BB06E';
+      if (lum > 95)  return '#426B46';
+      return '#173022';
+    }
+    if (styleId === 'mono') {
+      // Rampa monocromática de 6 tonos: conserva luces, sombras, contorno y ojos
+      if (lum > 232) return '#FFFFFF';
+      if (lum > 200) return '#E3E5EA';
+      if (lum > 165) return '#B9BDC7';
+      if (lum > 120) return '#868B98';
+      if (lum > 70)  return '#4F5462';
+      return '#1C1F27';
+    }
+    return hex;
+  }
+
+  const spriteCache = new Map();
+  function getSprite48(charId, styleId, state, f) {
+    if (monoMode) styleId = 'mono';
+    f = f % animOf(state).frames;
+    const key = `${charId}|${styleId}|${state}|${f}`;
+    if (spriteCache.has(key)) return spriteCache.get(key);
+    const char = CHARACTERS.find(c => c.id === charId);
+    const grid = renderCharacter48(char, state, f);
+    const c = document.createElement('canvas');
+    c.width = 48; c.height = 48;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    for (let y = 0; y < 48; y++) {
+      for (let x = 0; x < 48; x++) {
+        const col = grid.data[y * 48 + x];
+        if (!col) continue;
+        ctx.fillStyle = applyStyleColor(col, styleId);
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    spriteCache.set(key, c);
+    return c;
+  }
+
+  // =========================================================================
+  // 5. ESCENARIO INTERACTIVO 60FPS + FÍSICA SHIMEJI (PAREDES, TECHO, ARRASTRE)
+  // =========================================================================
+  const pgCanvas = document.getElementById('playgroundCanvas');
+  const pgCtx = pgCanvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+
+  function resizePg() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    pgCanvas.width = Math.floor(W * dpr);
+    pgCanvas.height = Math.floor(H * dpr);
+    pgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    pgCtx.imageSmoothingEnabled = false;
+  }
+  window.addEventListener('resize', resizePg);
+  resizePg();
+
+  let currentStyle = 'cockpit';
+  let monoMode = false;
+  try {
+    monoMode = new URLSearchParams(location.search).get('mono') === '1' || localStorage.getItem('cockpitPetsMono') === '1';
+  } catch (_) { /* file:// sin storage */ }
+  const effStyle = () => (monoMode ? 'mono' : currentStyle);
+  const sc = (hex) => applyStyleColor(hex, effStyle());
+  const pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  window.addEventListener('mousemove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; });
+  let petMode = false;
+  let petScale = 2.5;
+  let petSpeed = 1.0;
+  let selectedPetUid = null;
+  let inspectedCharId = 'gato';
+  let inspectedState = 'idle';
+  let inspPlaying = true;
+  let inspFrame = 0;
+  let inspGrid = false;
+  let lastInspTick = 0;
+
+  let pets = [];
+  let foods = [];
+  let particles = [];
+  let uidSeq = 1;
+
+  function spawnPet(charId, x, y) {
+    const char = CHARACTERS.find(c => c.id === charId);
+    const sz = Math.round(48 * petScale);
+    const pet = {
+      uid: uidSeq++,
+      charId: char.id,
+      char,
+      x: x !== undefined ? x : 70 + Math.random() * Math.max(120, W - 260),
+      y: y !== undefined ? y : (char.floats ? 140 + Math.random() * (H * 0.4) : H - sz - 12),
+      vx: (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 0.6),
+      vy: 0,
+      facing: 1,
+      state: 'idle',
+      stateTimer: 140 + Math.random() * 180,
+      frame: 0,
+      frameTimer: 0,
+      animState: 'idle',
+      attn: 60,
+      wallSide: null,
+      dragging: false,
+      happiness: 85 + Math.floor(Math.random() * 15),
+      energy: 80 + Math.floor(Math.random() * 20),
+      customMsg: null
+    };
+    pets.push(pet);
+    updateActiveBadge();
+    return pet;
+  }
+
+  function spawnParticles(x, y, type, n = 7) {
+    const map = {
+      pet: ['#FF5C8A', '#FFB3C6', '#FDE047'],
+      done: ['#34D399', '#FDE047', '#60A5FA', '#F472B6'],
+      error: ['#F43F5E', '#FB923C'],
+      eat: ['#FBBF24', '#FEF08A']
+    };
+    const cols = map[type] || ['#FFFFFF'];
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 3.2,
+        vy: -1.6 - Math.random() * 2.4,
+        life: 32 + Math.random() * 24,
+        color: cols[i % cols.length],
+        size: 4 + (i % 3)
+      });
+    }
+  }
+
+  function dropFood(x, y) {
+    foods.push({
+      x: x ?? (90 + Math.random() * Math.max(120, W - 220)),
+      y: y ?? 85,
+      vy: 0,
+      life: 640
+    });
+    showToast('🍱 Comida lanzada — ¡irán corriendo a comer!');
+  }
+
+  function setPetState(pet, st, msg = null, dur = 260) {
+    pet.state = st;
+    pet.animState = st;
+    pet.frame = 0;
+    pet.frameTimer = 0;
+    pet.customMsg = msg;
+    pet.stateTimer = dur;
+    pet.wallSide = (st === 'climb') ? (pet.x < W / 2 ? 'left' : 'right') : null;
+    if (st === 'error') {
+      // Retroceso por el susto
+      if (!pet.char.floats) { pet.vy = -4.2; pet.vx = -pet.facing * 2.4; }
+      else pet.vx = -pet.facing * 1.5;
+    } else if (st === 'permission') {
+      pet.attn = 30;
+    }
+    const sz = Math.round(48 * petScale);
+    if (st === 'pet') {
+      pet.happiness = Math.min(100, pet.happiness + 10);
+      spawnParticles(pet.x + sz / 2, pet.y + 18, 'pet', 7);
+    } else if (st === 'done') {
+      spawnParticles(pet.x + sz / 2, pet.y + 20, 'done', 10);
+    } else if (st === 'error') {
+      spawnParticles(pet.x + sz / 2, pet.y + 20, 'error', 6);
+    }
+    if (selectedPetUid === pet.uid) updateHudContent(pet);
+  }
+
+  function updatePhysics(dt) {
+    const floorY = H - 10;
+    const sz = Math.round(48 * petScale);
+
+    for (let i = foods.length - 1; i >= 0; i--) {
+      const fd = foods[i];
+      fd.vy += 0.35; fd.y += fd.vy;
+      if (fd.y > floorY - 12) { fd.y = floorY - 12; fd.vy = 0; }
+      if (--fd.life <= 0) foods.splice(i, 1);
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.08;
+      if (--pt.life <= 0) particles.splice(i, 1);
+    }
+
+    const now = performance.now();
+    for (const pet of pets) {
+      if (pet.animState !== pet.state) { pet.animState = pet.state; pet.frame = 0; pet.frameTimer = 0; }
+      pet.frameTimer += dt * petSpeed;
+      const A = animOf(pet.state);
+      const interval = A.ms * tempoOf(pet.char);
+      if (pet.frameTimer >= interval) {
+        pet.frameTimer = 0;
+        pet.frame = (pet.frame + 1 >= A.frames) ? A.loopFrom : pet.frame + 1;
+        // Salto real de celebración sincronizado con el frame de impulso
+        if (pet.state === 'done' && pet.frame === 2 && !pet.dragging && !pet.char.floats && pet.y >= floorY - sz - 1) {
+          pet.vy = -6.2 * ((pet.char.motion && pet.char.motion.amp) || 1);
+        }
+      }
+      if (pet.dragging) continue;
+
+      // Ir hacia la comida si está disponible
+      if (foods.length > 0 && !['thinking', 'permission', 'error', 'eat'].includes(pet.state)) {
+        const fd = foods[0];
+        const dx = fd.x - (pet.x + sz / 2);
+        const dy = fd.y - (pet.y + sz / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist < 42) {
+          foods.splice(0, 1);
+          pet.energy = Math.min(100, pet.energy + 15);
+          setPetState(pet, 'eat', null, 180);
+          spawnParticles(fd.x, fd.y, 'eat', 6);
+        } else if (dist < 460) {
+          pet.wallSide = null;
+          pet.state = 'walk';
+          pet.vx = Math.sign(dx) * 2.1 * petSpeed;
+          pet.facing = pet.vx >= 0 ? 1 : -1;
+          if (pet.char.floats) pet.vy = Math.sign(dy) * 1.4 * petSpeed;
+        }
+      }
+
+      pet.stateTimer -= petSpeed;
+      if (pet.stateTimer <= 0 && !['thinking', 'permission'].includes(pet.state)) {
+        const r = Math.random();
+        if (r < 0.36) {
+          pet.state = 'idle'; pet.vx = 0; pet.wallSide = null; pet.stateTimer = 150 + Math.random() * 180;
+        } else if (r < 0.80) {
+          pet.state = 'walk'; pet.wallSide = null;
+          pet.vx = (Math.random() < 0.5 ? -1 : 1) * (0.9 + Math.random() * 0.8) * petSpeed;
+          pet.facing = pet.vx >= 0 ? 1 : -1;
+          pet.stateTimer = 160 + Math.random() * 200;
+        } else {
+          pet.state = 'climb';
+          pet.wallSide = (pet.x < W / 2) ? 'left' : 'right';
+          pet.stateTimer = 180 + Math.random() * 160;
+        }
+        pet.customMsg = null;
+      }
+
+      // Comportamiento de mascota según estado de agente
+      const grounded = !pet.char.floats && pet.y >= floorY - sz - 1;
+      if (pet.state === 'thinking' && !pet.wallSide) {
+        // Camina despacito de un lado a otro mientras piensa
+        const dir = Math.sin(now * 0.0007 + pet.uid * 1.7) > 0 ? 1 : -1;
+        pet.vx = dir * 0.4 * petSpeed; pet.facing = dir;
+        if (pet.char.floats) pet.vy = Math.sin(now * 0.002 + pet.uid) * 0.3;
+      } else if (pet.state === 'permission') {
+        // Se queda quieto mirándote y da saltitos para llamar tu atención
+        pet.vx = 0;
+        pet.facing = (pointer.x >= pet.x + sz / 2) ? 1 : -1;
+        pet.attn -= petSpeed;
+        if (pet.attn <= 0) { pet.attn = 110 + Math.random() * 60; if (grounded) pet.vy = -4; }
+        if (pet.char.floats) pet.vy = Math.sin(now * 0.004 + pet.uid) * 0.5;
+      } else if (pet.state === 'error') {
+        if (pet.char.floats) { pet.vx *= 0.93; pet.vy = 0.15; }
+      } else if (pet.state === 'done') {
+        if (pet.char.floats) { pet.vx *= 0.95; pet.vy = Math.sin(now * 0.006 + pet.uid) * 1.2; }
+      }
+      if (pet.state === 'climb' && pet.wallSide) {
+        if (pet.wallSide === 'left') {
+          pet.x += (4 - pet.x) * 0.16;
+          pet.y -= 1.05 * petSpeed;
+          pet.facing = 1;
+          if (pet.y < 76) pet.wallSide = 'top';
+        } else if (pet.wallSide === 'right') {
+          pet.x += (W - sz - 4 - pet.x) * 0.16;
+          pet.y -= 1.05 * petSpeed;
+          pet.facing = -1;
+          if (pet.y < 76) pet.wallSide = 'top';
+        } else if (pet.wallSide === 'top') {
+          pet.y += (72 - pet.y) * 0.16;
+          pet.x += pet.facing * 1.15 * petSpeed;
+          if (pet.x < 10 || pet.x > W - sz - 10) { pet.wallSide = null; pet.state = 'walk'; }
+        }
+      } else if (pet.char.floats) {
+        pet.x += pet.vx * petSpeed;
+        pet.y += pet.vy + Math.sin(performance.now() * 0.003 + pet.uid) * 0.38;
+        if (pet.x < 10) { pet.x = 10; pet.vx = Math.abs(pet.vx); pet.facing = 1; }
+        if (pet.x > W - sz - 10) { pet.x = W - sz - 10; pet.vx = -Math.abs(pet.vx); pet.facing = -1; }
+        if (pet.y < 82) { pet.y = 82; pet.vy = Math.abs(pet.vy) * 0.5; }
+        if (pet.y > floorY - sz) { pet.y = floorY - sz; pet.vy = -Math.abs(pet.vy) * 0.5; }
+      } else {
+        pet.vy += 0.42;
+        pet.x += (pet.state === 'walk' ? pet.vx : pet.vx * 0.82);
+        pet.y += pet.vy;
+        if (pet.y >= floorY - sz) {
+          pet.y = floorY - sz;
+          pet.vy = (Math.abs(pet.vy) > 4) ? -pet.vy * 0.22 : 0;
+          if (pet.state !== 'walk') pet.vx *= 0.8;
+        }
+        if (pet.x < 8) { pet.x = 8; pet.vx = Math.abs(pet.vx); pet.facing = 1; }
+        else if (pet.x > W - sz - 8) { pet.x = W - sz - 8; pet.vx = -Math.abs(pet.vx); pet.facing = -1; }
+      }
+    }
+  }
+
+  function drawPlayground() {
+    pgCtx.clearRect(0, 0, W, H);
+    const sz = Math.round(48 * petScale);
+
+    for (const fd of foods) {
+      pgCtx.fillStyle = sc('#F59E0B');
+      pgCtx.fillRect(Math.round(fd.x - 8), Math.round(fd.y - 6), 16, 12);
+      pgCtx.fillStyle = sc('#FEF08A');
+      pgCtx.fillRect(Math.round(fd.x - 6), Math.round(fd.y - 4), 12, 4);
+      pgCtx.fillStyle = sc('#F43F5E');
+      pgCtx.fillRect(Math.round(fd.x - 2), Math.round(fd.y - 8), 4, 4);
+    }
+
+    for (const pet of pets) {
+      const sp = getSprite48(pet.charId, currentStyle, pet.state, pet.frame);
+      if (!pet.wallSide && !pet.dragging) {
+        const dist = Math.max(0, (H - 10) - (pet.y + sz));
+        const sc = Math.max(0.35, 1 - dist / 300);
+        pgCtx.fillStyle = 'rgba(0,0,0,0.18)';
+        pgCtx.beginPath();
+        pgCtx.ellipse(pet.x + sz / 2, H - 12, (sz * 0.28) * sc, 6 * sc, 0, 0, Math.PI * 2);
+        pgCtx.fill();
+      }
+
+      pgCtx.save();
+      pgCtx.translate(Math.round(pet.x + sz / 2), Math.round(pet.y + sz / 2));
+      if (pet.wallSide === 'left') pgCtx.rotate(Math.PI / 2);
+      else if (pet.wallSide === 'right') pgCtx.rotate(-Math.PI / 2);
+      else if (pet.wallSide === 'top') pgCtx.scale(1, -1);
+      else if (pet.facing < 0) pgCtx.scale(-1, 1);
+      pgCtx.drawImage(sp, -sz / 2, -sz / 2, sz, sz);
+      pgCtx.restore();
+
+      if (selectedPetUid === pet.uid) positionHud(pet);
+    }
+
+    for (const pt of particles) {
+      pgCtx.fillStyle = sc(pt.color);
+      pgCtx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+    }
+  }
+
+  // =========================================================================
+  // 6. INTERACCIÓN RATÓN/TÁCTIL Y HUD FLOTANTE
+  // =========================================================================
+  let draggedPet = null, dragOffX = 0, dragOffY = 0, moved = false;
+
+  function ptrPos(e) {
+    return (e.touches && e.touches.length) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : { x: e.clientX, y: e.clientY };
+  }
+  function hitPet(x, y) {
+    const sz = Math.round(48 * petScale);
+    for (let i = pets.length - 1; i >= 0; i--) {
+      const p = pets[i];
+      if (x >= p.x && x <= p.x + sz && y >= p.y && y <= p.y + sz) return p;
+    }
+    return null;
+  }
+
+  function onDown(e) {
+    const { x, y } = ptrPos(e);
+    const hit = hitPet(x, y);
+    moved = false;
+    if (hit) {
+      if (petMode) { setPetState(hit, 'pet', null, 180); openHud(hit); return; }
+      draggedPet = hit; hit.dragging = true; hit.wallSide = null; hit.state = 'drag';
+      dragOffX = x - hit.x; dragOffY = y - hit.y;
+      openHud(hit);
+    } else {
+      closeHud();
+    }
+  }
+  function onMove(e) {
+    if (!draggedPet) return;
+    const { x, y } = ptrPos(e);
+    moved = true;
+    const nx = x - dragOffX, ny = y - dragOffY;
+    draggedPet.vx = (nx - draggedPet.x) * 0.45;
+    draggedPet.vy = (ny - draggedPet.y) * 0.45;
+    draggedPet.x = nx; draggedPet.y = ny;
+    positionHud(draggedPet);
+  }
+  function onUp() {
+    if (!draggedPet) return;
+    const p = draggedPet, sz = Math.round(48 * petScale);
+    p.dragging = false;
+    if (p.x < 24) { p.state = 'climb'; p.wallSide = 'left'; p.stateTimer = 220; }
+    else if (p.x > W - sz - 24) { p.state = 'climb'; p.wallSide = 'right'; p.stateTimer = 220; }
+    else { p.state = moved ? 'walk' : 'idle'; p.stateTimer = 160; }
+    draggedPet = null;
+    updateHudContent(p);
+  }
+
+  pgCanvas.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  pgCanvas.addEventListener('touchstart', onDown, { passive: true });
+  window.addEventListener('touchmove', (e) => { if (draggedPet) onMove(e); }, { passive: true });
+  window.addEventListener('touchend', onUp);
+
+  const petHud = document.getElementById('petHud');
+  function openHud(pet) { selectedPetUid = pet.uid; petHud.classList.remove('hidden'); updateHudContent(pet); positionHud(pet); }
+  function closeHud() { selectedPetUid = null; petHud.classList.add('hidden'); }
+  function positionHud(pet) {
+    const sz = Math.round(48 * petScale);
+    petHud.style.left = `${Math.min(Math.max(140, pet.x + sz / 2), W - 140)}px`;
+    petHud.style.top = `${Math.max(190, pet.y - 6)}px`;
+  }
+  function updateHudContent(pet) {
+    const st = STATES.find(s => s.id === pet.state) || STATES[0];
+    document.getElementById('hudName').textContent = pet.char.name;
+    document.getElementById('hudSubtitle').textContent = pet.char.subtitle;
+    const b = document.getElementById('hudStateBadge');
+    b.textContent = st.badge; b.style.color = st.color;
+    document.getElementById('hudMessage').textContent = pet.customMsg || pet.char.phrases[pet.state] || pet.char.subtitle;
+    document.getElementById('hudHappyVal').textContent = `${pet.happiness}%`;
+    document.getElementById('hudHappyBar').style.width = `${pet.happiness}%`;
+    document.getElementById('hudEnergyVal').textContent = `${pet.energy}%`;
+    document.getElementById('hudEnergyBar').style.width = `${pet.energy}%`;
+    document.getElementById('hudPermissionRow').classList.toggle('hidden', pet.state !== 'permission');
+  }
+
+  document.getElementById('hudCloseBtn').addEventListener('click', closeHud);
+  document.getElementById('hudApproveBtn').addEventListener('click', () => {
+    const p = pets.find(x => x.uid === selectedPetUid);
+    if (p) { setPetState(p, 'done', '¡Permiso aprobado! Tarea completada.', 240); showToast(`✅ Aprobado para ${p.char.name}`); }
+  });
+  document.getElementById('hudRejectBtn').addEventListener('click', () => {
+    const p = pets.find(x => x.uid === selectedPetUid);
+    if (p) { setPetState(p, 'error', 'Permiso rechazado. Acción detenida.', 220); showToast(`⛔ Rechazado para ${p.char.name}`); }
+  });
+  document.querySelectorAll('[data-hud-act]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = pets.find(x => x.uid === selectedPetUid);
+      if (!p) return;
+      const act = btn.dataset.hudAct;
+      if (act === 'pet') setPetState(p, 'pet', null, 180);
+      else if (act === 'eat') dropFood(p.x + 48, Math.max(90, p.y - 80));
+      else if (act === 'climb') setPetState(p, 'climb', null, 240);
+      else if (act === 'inspect') {
+        inspectedCharId = p.charId;
+        document.getElementById('inspCharSelect').value = p.charId;
+        switchTab('inspector');
+        openDrawer();
+        renderInspector();
+      }
+    });
+  });
+
+  // =========================================================================
+  // 7. UI DEL PANEL STUDIO (4 PESTAÑAS)
+  // =========================================================================
+  function updateActiveBadge() {
+    document.getElementById('activeCountBadge').textContent = `${pets.length} activos`;
+  }
+  let toastT;
+  function showToast(txt) {
+    const el = document.getElementById('toastBanner');
+    document.getElementById('toastText').textContent = txt;
+    el.style.opacity = '1';
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { el.style.opacity = '0'; }, 2400);
+  }
+
+  const galleryGrid = document.getElementById('galleryGrid');
+  const inspCharSelect = document.getElementById('inspCharSelect');
+  const expCharSelect = document.getElementById('expCharSelect');
+  const galleryCanvases = [];
+
+  CHARACTERS.forEach(char => {
+    inspCharSelect.add(new Option(`${char.name} — ${char.subtitle}`, char.id));
+    expCharSelect.add(new Option(char.name, char.id));
+
+    const card = document.createElement('button');
+    card.className = 'relative group rounded-2xl bg-[#1D1E24] hover:bg-[#262832] border border-white/10 p-2.5 flex flex-col items-center text-center transition';
+    card.innerHTML = `
+      <span class="absolute top-2 right-2 w-4 h-4 rounded-full bg-amber-400/20 text-amber-300 text-[9px] flex items-center justify-center font-bold" title="Pendiente">◷</span>
+      <canvas width="96" height="96" class="pixelated w-16 h-16 mb-1.5 group-hover:scale-110 transition-transform"></canvas>
+      <div class="font-bold text-xs text-white leading-tight">${char.name}</div>
+      <div class="text-[10px] text-slate-400 leading-tight mt-0.5 line-clamp-2">${char.subtitle}</div>
+    `;
+    galleryCanvases.push({ charId: char.id, ctx: card.querySelector('canvas').getContext('2d') });
+    card.addEventListener('click', () => {
+      const p = spawnPet(char.id);
+      openHud(p);
+      showToast(`✨ ${char.name} invocado al escenario`);
+    });
+    galleryGrid.appendChild(card);
+  });
+
+  // Botones de estado en Pestaña 2 y Pestaña 3
+  const actionsStateGrid = document.getElementById('actionsStateGrid');
+  const inspStateGrid = document.getElementById('inspStateGrid');
+  STATES.forEach(st => {
+    const b1 = document.createElement('button');
+    b1.className = 'px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs font-semibold text-left text-slate-200 transition';
+    b1.textContent = st.label;
+    b1.addEventListener('click', () => applyStateAction(st.id));
+    actionsStateGrid.appendChild(b1);
+
+    const b2 = document.createElement('button');
+    b2.dataset.inspSt = st.id;
+    b2.className = 'insp-st-btn px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-left text-slate-200 transition';
+    b2.textContent = st.label;
+    b2.addEventListener('click', () => { inspectedState = st.id; inspFrame = 0; renderInspector(); });
+    inspStateGrid.appendChild(b2);
+  });
+
+  function applyStateAction(stId) {
+    const all = document.getElementById('applyAllToggle').checked;
+    if (pets.length === 0) spawnPet('gato');
+    if (all) pets.forEach(p => setPetState(p, stId, null, 280));
+    else {
+      const target = pets.find(p => p.uid === selectedPetUid) || pets[0];
+      if (target) setPetState(target, stId, null, 280);
+    }
+    showToast(`Estado aplicado: ${STATES.find(s => s.id === stId).label}`);
+  }
+
+  // Lupa Inspector 48×48
+  function drawLoupe() {
+    const cv = document.getElementById('loupeCanvas');
+    const ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const sp = getSprite48(inspectedCharId, currentStyle, inspectedState, inspFrame);
+    ctx.drawImage(sp, 0, 0, cv.width, cv.height);
+
+    if (inspGrid) {
+      const step = cv.width / 48;
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 48; i++) {
+        ctx.beginPath(); ctx.moveTo(i * step, 0); ctx.lineTo(i * step, cv.height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i * step); ctx.lineTo(cv.width, i * step); ctx.stroke();
+      }
+    }
+  }
+
+  function renderInspector() {
+    const ch = CHARACTERS.find(c => c.id === inspectedCharId);
+    const A = animOf(inspectedState);
+    const N = A.frames;
+    inspFrame = inspFrame % N;
+    document.getElementById('inspName').textContent = ch.name;
+    document.getElementById('inspSub').textContent = ch.subtitle;
+    document.getElementById('inspStateLabel').textContent = `${STATES.find(s => s.id === inspectedState).label} · ${N} frames · ${Math.round(A.ms * tempoOf(ch))}ms`;
+    document.getElementById('inspVariantLabel').textContent = `pensar:${ch.think} · listo:${ch.done} · problema:${ch.error} · permiso:${ch.perm} · ritmo ${tempoOf(ch)}×`;
+
+    document.querySelectorAll('.insp-st-btn').forEach(b => {
+      const act = b.dataset.inspSt === inspectedState;
+      b.classList.toggle('bg-indigo-500', act);
+      b.classList.toggle('text-white', act);
+      b.classList.toggle('bg-white/5', !act);
+    });
+
+    const strip = document.getElementById('inspFrameStrip');
+    strip.innerHTML = '';
+    for (let f = 0; f < N; f++) {
+      const box = document.createElement('button');
+      box.className = 'rounded-xl bg-black/35 border border-white/10 hover:border-indigo-400 p-1 flex flex-col items-center transition';
+      const c = document.createElement('canvas');
+      c.width = 96; c.height = 96; c.className = 'pixelated w-12 h-12';
+      const cctx = c.getContext('2d');
+      cctx.imageSmoothingEnabled = false;
+      cctx.drawImage(getSprite48(inspectedCharId, currentStyle, inspectedState, f), 0, 0, 96, 96);
+      const lbl = document.createElement('span');
+      lbl.className = 'mono text-[10px] text-slate-400 mt-1'; lbl.textContent = `F${f + 1}`;
+      box.append(c, lbl);
+      box.addEventListener('click', () => { inspFrame = f; inspPlaying = false; updatePlayBtn(); drawLoupe(); });
+      strip.appendChild(box);
+    }
+    drawLoupe();
+  }
+
+  function updatePlayBtn() {
+    document.getElementById('inspPlayBtn').textContent = inspPlaying ? '⏸ Pausa' : '▶ Play';
+  }
+  document.getElementById('inspPlayBtn').addEventListener('click', () => { inspPlaying = !inspPlaying; updatePlayBtn(); });
+  document.getElementById('inspStepBtn').addEventListener('click', () => { inspPlaying = false; updatePlayBtn(); inspFrame = (inspFrame + 1) % animOf(inspectedState).frames; drawLoupe(); });
+  document.getElementById('inspGridToggle').addEventListener('change', (e) => { inspGrid = e.target.checked; drawLoupe(); });
+  inspCharSelect.addEventListener('change', (e) => { inspectedCharId = e.target.value; renderInspector(); });
+
+  // Controles barra superior y pestañas
+  document.querySelectorAll('[data-quick-state]').forEach(b => b.addEventListener('click', () => {
+    if (pets.length === 0) spawnPet('gato');
+    pets.forEach(p => setPetState(p, b.dataset.quickState, null, 280));
+    showToast(`Estado global: ${STATES.find(s => s.id === b.dataset.quickState).label}`);
+  }));
+  document.getElementById('topDropFood').addEventListener('click', () => dropFood());
+  document.getElementById('btnActFood').addEventListener('click', () => dropFood());
+  document.getElementById('btnActClimb').addEventListener('click', () => applyStateAction('climb'));
+  document.getElementById('topPetMode').addEventListener('click', (e) => {
+    petMode = !petMode;
+    e.currentTarget.classList.toggle('bg-pink-500', petMode);
+    e.currentTarget.classList.toggle('text-white', petMode);
+    showToast(petMode ? '💖 Modo Cariño activado: toca a tus personajes' : 'Modo Cariño desactivado');
+  });
+
+  const STYLE_NAMES = { cockpit: 'Cockpit Color', kawaii: 'Kawaii Base', lcd: 'Tamagotchi LCD', mono: 'Pixel Mono' };
+  function applyTheme() {
+    if (monoMode) document.body.className = (currentStyle === 'cockpit') ? 'theme-mono-dark' : 'theme-mono';
+    else document.body.className = `theme-${currentStyle}`;
+    const btn = document.getElementById('monoToggle');
+    btn.classList.toggle('bg-white', monoMode);
+    btn.classList.toggle('text-slate-900', monoMode);
+    btn.classList.toggle('text-white', !monoMode);
+    btn.classList.toggle('bg-white/10', !monoMode);
+    document.getElementById('expStyleLabel').textContent = monoMode ? `${STYLE_NAMES[currentStyle]} + Monocromo` : STYLE_NAMES[currentStyle];
+  }
+  function setMono(on) {
+    monoMode = !!on;
+    try { localStorage.setItem('cockpitPetsMono', monoMode ? '1' : '0'); } catch (_) {}
+    applyTheme();
+    renderInspector();
+  }
+  document.getElementById('monoToggle').addEventListener('click', () => {
+    setMono(!monoMode);
+    showToast(monoMode ? '◐ Versión monocromática activada' : '🎨 Color restaurado');
+  });
+
+  document.getElementById('styleSelect').addEventListener('change', (e) => {
+    currentStyle = e.target.value;
+    applyTheme();
+    renderInspector();
+    showToast(`🎨 Estilo: ${STYLE_NAMES[currentStyle]}`);
+  });
+
+  // API para incrustar en Cockpit (webview/iframe): CockpitPets.setMono(true), CockpitPets.setState('thinking')
+  window.CockpitPets = {
+    setMono,
+    toggleMono: () => setMono(!monoMode),
+    isMono: () => monoMode,
+    setState: (stId, charId) => {
+      if (!STATE_ANIM[stId]) return;
+      if (pets.length === 0) spawnPet(charId || 'gato');
+      pets.filter(p => !charId || p.charId === charId).forEach(p => setPetState(p, stId, null, 280));
+    },
+    spawn: (charId) => spawnPet(charId),
+    animations: STATE_ANIM
+  };
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.type !== 'cockpit-pets') return;
+    if ('mono' in d) setMono(d.mono);
+    if (d.state) window.CockpitPets.setState(d.state, d.charId);
+  });
+
+  const studioDrawer = document.getElementById('studioDrawer');
+  let drawerOpen = true;
+  function openDrawer() { drawerOpen = true; studioDrawer.classList.remove('translate-x-[112%]'); document.getElementById('drawerArrow').textContent = '▸'; }
+  document.getElementById('toggleDrawerBtn').addEventListener('click', () => {
+    drawerOpen = !drawerOpen;
+    studioDrawer.classList.toggle('translate-x-[112%]', !drawerOpen);
+    document.getElementById('drawerArrow').textContent = drawerOpen ? '▸' : '◂';
+  });
+
+  function switchTab(id) {
+    document.querySelectorAll('.drawer-tab').forEach(t => {
+      const a = t.dataset.tab === id;
+      t.classList.toggle('bg-white/15', a); t.classList.toggle('text-white', a); t.classList.toggle('text-slate-400', !a);
+    });
+    document.querySelectorAll('.drawer-pane').forEach(p => p.classList.toggle('hidden', p.id !== `tab-${id}`));
+    if (id === 'inspector') renderInspector();
+  }
+  document.querySelectorAll('.drawer-tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+  document.getElementById('btnSpawnAll').addEventListener('click', () => {
+    pets = [];
+    CHARACTERS.forEach((c, i) => spawnPet(c.id, 50 + (i % 8) * Math.min(125, (W - 140) / 8)));
+    showToast('🎉 ¡Los 16 personajes están en pantalla!');
+  });
+  document.getElementById('btnSoloSelected').addEventListener('click', () => {
+    pets = [];
+    const p = spawnPet(inspectedCharId, W * 0.35);
+    openHud(p);
+  });
+  document.getElementById('btnClearStage').addEventListener('click', () => { pets = []; closeHud(); updateActiveBadge(); });
+
+  document.getElementById('btnRunAgent').addEventListener('click', () => {
+    const task = document.getElementById('taskInput').value.trim() || 'Compilar proyecto Cockpit';
+    if (pets.length === 0) spawnPet('robot', W * 0.35);
+    pets.forEach(p => setPetState(p, 'thinking', `Ejecutando: "${task}"`, 220));
+    showToast(`🧠 Agente pensando: "${task}"`);
+    setTimeout(() => {
+      if (pets.length > 0) {
+        const target = pets[0];
+        setPetState(target, 'permission', `¿Autorizas completar "${task}"?`, 420);
+        openHud(target);
+      }
+    }, 2600);
+  });
+
+  document.getElementById('petScaleSlider').addEventListener('input', (e) => {
+    petScale = parseFloat(e.target.value);
+    document.getElementById('scaleVal').textContent = `${petScale.toFixed(1)}×`;
+  });
+  document.getElementById('petSpeedSlider').addEventListener('input', (e) => {
+    petSpeed = parseFloat(e.target.value);
+    document.getElementById('speedVal').textContent = `${petSpeed.toFixed(2)}×`;
+  });
+
+  // =========================================================================
+  // 8. EXPORTACIONES (PNG 48×48, JSON, ATLAS MAESTRO 4×4, WIDGET HTML)
+  // =========================================================================
+  function dl(name, data) {
+    const a = document.createElement('a');
+    a.download = name;
+    if (data instanceof Blob) {
+      const u = URL.createObjectURL(data); a.href = u; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
+    } else { a.href = data; a.click(); }
+  }
+
+  document.getElementById('btnExpSheet').addEventListener('click', () => {
+    const cid = expCharSelect.value, sc = parseInt(document.getElementById('expScaleSelect').value, 10);
+    const cell = 48 * sc;
+    const c = document.createElement('canvas');
+    c.width = cell * MAX_FRAMES; c.height = cell * STATES.length;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+    STATES.forEach((st, row) => {
+      for (let f = 0; f < animOf(st.id).frames; f++) ctx.drawImage(getSprite48(cid, currentStyle, st.id, f), f * cell, row * cell, cell, cell);
+    });
+    dl(`cockpit-pet-${cid}-48px-${effStyle()}-${sc}x.png`, c.toDataURL('image/png'));
+    showToast(`🖼️ Sprite Sheet PNG de ${cid} descargado`);
+  });
+
+  document.getElementById('btnExpJson').addEventListener('click', () => {
+    const cid = expCharSelect.value, sc = parseInt(document.getElementById('expScaleSelect').value, 10);
+    const ch = CHARACTERS.find(x => x.id === cid), cell = 48 * sc;
+    const meta = {
+      studio: 'Cockpit Pets Studio v3',
+      resolution: '48x48',
+      style: effStyle(),
+      monochrome: monoMode,
+      character: { id: ch.id, name: ch.name, subtitle: ch.subtitle, floats: ch.floats, palette: ch.p, motion: ch.motion,
+                   variants: { thinking: ch.think, done: ch.done, error: ch.error, permission: ch.perm } },
+      frameSize: { width: cell, height: cell },
+      states: STATES.map((st, row) => {
+        const A = animOf(st.id);
+        const ms = Math.round(A.ms * tempoOf(ch));
+        return {
+          id: st.id, label: st.label, badge: st.badge, row,
+          frameCount: A.frames, frameMs: ms, fps: +(1000 / ms).toFixed(2), loopFrom: A.loopFrom,
+          frames: Array.from({ length: A.frames }, (_, col) => ({ x: col * cell, y: row * cell, w: cell, h: cell }))
+        };
+      })
+    };
+    dl(`cockpit-pet-${cid}-48px.json`, new Blob([JSON.stringify(meta, null, 2)], { type: 'application/json' }));
+    showToast(`📦 Metadatos JSON de ${cid} descargados`);
+  });
+
+  document.getElementById('btnExpAtlas').addEventListener('click', () => {
+    const sc = parseInt(document.getElementById('expScaleSelect').value, 10);
+    const cell = 48 * sc;
+    const c = document.createElement('canvas');
+    c.width = cell * 4; c.height = cell * 4;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+    CHARACTERS.forEach((ch, i) => {
+      ctx.drawImage(getSprite48(ch.id, currentStyle, 'idle', 0), (i % 4) * cell, Math.floor(i / 4) * cell, cell, cell);
+    });
+    dl(`cockpit-pets-atlas-16-48px-${effStyle()}-${sc}x.png`, c.toDataURL('image/png'));
+    showToast('🧩 Atlas Maestro 4×4 descargado');
+  });
+
+  document.getElementById('btnExpWidget').addEventListener('click', () => {
+    const cid = expCharSelect.value, ch = CHARACTERS.find(x => x.id === cid);
+    const frames = {}, msMap = {}, loopMap = {};
+    STATES.forEach(st => {
+      const A = animOf(st.id);
+      frames[st.id] = Array.from({ length: A.frames }, (_, f) => getSprite48(cid, currentStyle, st.id, f).toDataURL('image/png'));
+      msMap[st.id] = Math.round(A.ms * tempoOf(ch));
+      loopMap[st.id] = A.loopFrom;
+    });
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${ch.name} — Cockpit Pet 48×48</title>
+<style>body{margin:0;background:#141519;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:16px}
+img{width:192px;height:192px;image-rendering:pixelated}button{padding:8px 14px;border-radius:10px;border:none;background:#262832;color:#fff;cursor:pointer;font-weight:600}button:hover{background:#4f46e5}</style>
+</head><body><h2>${ch.name} — ${ch.subtitle}</h2><img id="pet" alt="${ch.name}" /><div id="btns" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"></div>
+<script>const FRAMES=${JSON.stringify(frames)};const MS=${JSON.stringify(msMap)};const LOOP=${JSON.stringify(loopMap)};let st='idle',f=0;const img=document.getElementById('pet');
+Object.keys(FRAMES).forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{st=s;f=0;};document.getElementById('btns').appendChild(b);});
+(function tick(){img.src=FRAMES[st][f];f=f+1>=FRAMES[st].length?LOOP[st]:f+1;setTimeout(tick,MS[st]);})();<\/script></body></html>`;
+    dl(`cockpit-pet-${cid}-widget.html`, new Blob([html], { type: 'text/html' }));
+    showToast(`💻 Widget Standalone de ${ch.name} descargado`);
+  });
+
+  // =========================================================================
+  // 9. BUCLE PRINCIPAL 60FPS
+  // =========================================================================
+  let lastT = performance.now(), galF = 0, galT = 0;
+  function loop(now) {
+    const dt = Math.min(50, now - lastT);
+    lastT = now;
+
+    updatePhysics(dt);
+    drawPlayground();
+
+    galT += dt;
+    if (galT >= 220) {
+      galT = 0; galF = (galF + 1) % 4;
+      for (const item of galleryCanvases) {
+        item.ctx.imageSmoothingEnabled = false;
+        item.ctx.clearRect(0, 0, 96, 96);
+        item.ctx.drawImage(getSprite48(item.charId, currentStyle, 'idle', galF), 0, 0, 96, 96);
+      }
+    }
+
+    const inspCh = CHARACTERS.find(c => c.id === inspectedCharId);
+    if (inspPlaying && now - lastInspTick >= animOf(inspectedState).ms * tempoOf(inspCh)) {
+      lastInspTick = now;
+      inspFrame = (inspFrame + 1) % animOf(inspectedState).frames;
+      drawLoupe();
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  window.onload = () => {
+    ['gato', 'robot', 'rana', 'pato', 'foca'].forEach((id, i) => spawnPet(id, 80 + i * 135));
+    applyTheme();
+    renderInspector();
+    requestAnimationFrame(loop);
+  };
+})();
+</script>
+</body>
+</html>

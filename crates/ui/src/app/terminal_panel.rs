@@ -11,17 +11,7 @@ impl AgentCockpitApp {
             cx.notify();
             return;
         }
-        self.subagent_view = None;
-        self.right_panel_changes_open = false;
-        self.right_panel_media_open = false;
-        self.right_panel_roblox_open = false;
-        self.right_panel_preview_open = false;
-        self.right_panel_terminal_open = true;
-        self.right_panel_open = true;
-        self.ensure_embedded_terminal_started();
-        self.start_terminal_poll(cx);
-        self.refresh_terminal_processes_now(cx);
-        cx.notify();
+        self.focus_terminal_panel(None, cx);
     }
 
     pub(in crate::app) fn refresh_terminal_processes_now(&self, cx: &mut Context<Self>) {
@@ -67,25 +57,8 @@ impl AgentCockpitApp {
         self.native_browser.hide_all();
         self.right_panel_terminal_open = true;
         self.right_panel_open = true;
-        if let Some(dir) = preferred_dir.filter(|p| p.is_dir()) {
-            let needs_respawn = self
-                .embedded_terminal
-                .as_ref()
-                .is_none_or(|t| !t.snapshot(5).running || t.working_dir() != dir.as_path());
-            if needs_respawn {
-                match orchestrator_runtime::embedded_terminal::EmbeddedTerminal::spawn(&dir) {
-                    Ok(term) => {
-                        self.embedded_terminal = Some(std::sync::Arc::new(term));
-                        self.terminal_notice = None;
-                    }
-                    Err(e) => {
-                        self.terminal_notice = Some(e);
-                    }
-                }
-            }
-        } else {
-            self.ensure_embedded_terminal_started();
-        }
+        let dir = preferred_dir.unwrap_or_else(|| self.terminal_project_dir());
+        self.ensure_embedded_terminal_started(dir);
         self.start_terminal_poll(cx);
         self.refresh_terminal_processes_now(cx);
         cx.notify();
@@ -126,11 +99,19 @@ impl AgentCockpitApp {
         self.terminal_poll_task = Some(task);
     }
 
-    pub(in crate::app) fn ensure_embedded_terminal_started(&mut self) {
-        let target_dir = self
-            .active_thread_ref()
+    fn terminal_project_dir(&self) -> PathBuf {
+        self.active_thread_ref()
             .map(|t| t.working_dir.clone())
-            .unwrap_or_else(|| self.working_dir.clone());
+            .unwrap_or_else(|| self.working_dir.clone())
+    }
+
+    fn terminal_dir(&self) -> PathBuf {
+        self.embedded_terminal.as_ref()
+            .map(|t| t.working_dir().to_path_buf())
+            .unwrap_or_else(|| self.terminal_project_dir())
+    }
+
+    fn ensure_embedded_terminal_started(&mut self, target_dir: PathBuf) {
         let needs_spawn = self
             .embedded_terminal
             .as_ref()
@@ -142,6 +123,7 @@ impl AgentCockpitApp {
                     self.terminal_notice = None;
                 }
                 Err(e) => {
+                    self.embedded_terminal = None;
                     self.terminal_notice = Some(e);
                 }
             }
@@ -149,11 +131,27 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn send_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cmd = self.terminal_input.read(cx).value().trim().to_string();
-        if cmd.is_empty() {
+        let cmd = self.terminal_input.read(cx).value().to_string();
+        // Send to the visible session, including one opened from a process's cwd.
+        // Empty Enter is meaningful for interactive prompts.
+        let Some(term) = self.embedded_terminal.as_ref() else {
+            return;
+        };
+        if !term.snapshot(1).running {
+            self.terminal_notice = Some(crate::i18n::t(
+                "Session ended. Restart the terminal to continue.",
+                "Sesión finalizada. Reinicia la terminal para continuar.",
+            ).into());
+            cx.notify();
             return;
         }
-        if self.terminal_history.last().map(String::as_str) != Some(cmd.as_str()) {
+        if let Err(e) = term.send_command(&cmd) {
+            self.terminal_notice = Some(e);
+            cx.notify();
+            return;
+        }
+        self.terminal_notice = None;
+        if !cmd.trim().is_empty() && self.terminal_history.last().map(String::as_str) != Some(cmd.as_str()) {
             self.terminal_history.push(cmd.clone());
             if self.terminal_history.len() > 100 {
                 let drop_n = self.terminal_history.len() - 100;
@@ -161,15 +159,7 @@ impl AgentCockpitApp {
             }
         }
         self.terminal_history_idx = None;
-        self.ensure_embedded_terminal_started();
         self.start_terminal_poll(cx);
-        if let Some(ref term) = self.embedded_terminal {
-            if let Err(e) = term.send_command(&cmd) {
-                self.terminal_notice = Some(e);
-            } else {
-                self.terminal_notice = None;
-            }
-        }
         self.terminal_input.update(cx, |inp, cx| inp.set_value("", window, cx));
         self.terminal_scroll.scroll_to_bottom();
         cx.notify();
@@ -208,26 +198,23 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn open_native_terminal(&mut self, cx: &mut Context<Self>) {
-        let dir = self
-            .active_thread_ref()
-            .map(|t| t.working_dir.clone())
-            .unwrap_or_else(|| self.working_dir.clone());
+        let dir = self.terminal_dir();
         #[cfg(target_os = "windows")]
         let res = {
+            use std::os::windows::process::CommandExt;
             let dir_s = dir.to_string_lossy().to_string();
             let wt = std::process::Command::new("wt.exe")
                 .args(["-d", &dir_s])
+                .creation_flags(0x0800_0000)
                 .spawn();
             if wt.is_ok() {
                 Ok(())
             } else {
-                let escaped = dir_s.replace('\'', "''");
+                // Explicit "External" action requests a visible PowerShell console.
                 std::process::Command::new("powershell.exe")
-                    .args([
-                        "-NoExit",
-                        "-Command",
-                        &format!("Set-Location -LiteralPath '{escaped}'"),
-                    ])
+                    .current_dir(&dir)
+                    .args(["-NoProfile", "-Command", "Start-Process powershell.exe -ArgumentList '-NoExit' -WorkingDirectory $PWD.Path"])
+                    .creation_flags(0x0800_0000)
                     .spawn()
                     .map(|_| ())
                     .map_err(|e| format!("{}: {e}", crate::i18n::t("Could not open native terminal", "No se pudo abrir terminal nativa")))
@@ -360,8 +347,8 @@ impl AgentCockpitApp {
                                             "Reiniciar shell interactiva en esta carpeta",
                                         ))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.embedded_terminal = None;
-                                            this.ensure_embedded_terminal_started();
+                                            let dir = this.terminal_dir();
+                                            this.ensure_embedded_terminal_started(dir);
                                             this.start_terminal_poll(cx);
                                             cx.notify();
                                         })),
@@ -391,7 +378,7 @@ impl AgentCockpitApp {
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(ref t) = this.embedded_terminal {
-                                            let _ = t.send_ctrl_c();
+                                            this.terminal_notice = t.send_ctrl_c().err();
                                         }
                                         cx.notify();
                                     })),
@@ -663,7 +650,11 @@ impl AgentCockpitApp {
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(10.5))
                             .text_color(fg)
-                            .child(if snap.styled_lines.is_empty() {
+                            .child(if snap.styled_lines.is_empty() && !snap.running {
+                                div().text_color(muted).child(crate::i18n::t(
+                                    "Terminal offline", "Terminal desconectada",
+                                )).into_any_element()
+                            } else if snap.styled_lines.is_empty() {
                                 div()
                                     .text_color(muted)
                                     .child(crate::i18n::t(
@@ -708,7 +699,7 @@ impl AgentCockpitApp {
                             cx.notify();
                         } else if ctrl && k.eq_ignore_ascii_case("c") {
                             if let Some(ref t) = this.embedded_terminal {
-                                let _ = t.send_ctrl_c();
+                                this.terminal_notice = t.send_ctrl_c().err();
                             }
                             cx.notify();
                         } else if k == "up" {

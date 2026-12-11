@@ -467,6 +467,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) bot_tagline_input: Entity<InputState>,
     pub(in crate::app) bot_persona_input: Entity<TextareaState>,
     pub(in crate::app) bot_notice: Option<String>,
+    pub(in crate::app) bot_draft: orchestrator_runtime::assistant_bot::PersonalBotConfig,
+    pub(in crate::app) desktop_pets: HashMap<ThreadId, desktop_pet::Binding>,
     pub(in crate::app) roblox_explorer: roblox_explorer_view::RobloxExplorerState,
     pub(in crate::app) colab_status: orchestrator_runtime::colab_runner::ColabStatusSnapshot,
     pub(in crate::app) colab_busy: bool,

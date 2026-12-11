@@ -2,7 +2,7 @@
 //! permite editar nombre, icono/emoji, color de acento, rol, personaje e iniciar chats dedicados.
 
 use orchestrator_runtime::assistant_bot::{
-    BOT_ACCENT_CHOICES, BOT_EMOJI_CHOICES, BOT_PERSONA_PRESETS, save_personal_bot,
+    BOT_ACCENT_CHOICES, BOT_EMOJI_CHOICES, BOT_PERSONA_PRESETS, BOT_PET_PRESETS, save_personal_bot,
 };
 
 use super::*;
@@ -15,6 +15,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let cfg = self.assistant_bot.clone();
+        self.bot_draft = cfg.clone();
         self.bot_name_input.update(cx, |i, cx| i.set_value(&cfg.name, window, cx));
         self.bot_emoji_input.update(cx, |i, cx| i.set_value(&cfg.avatar_emoji, window, cx));
         self.bot_tagline_input.update(cx, |i, cx| i.set_value(&cfg.role_tagline, window, cx));
@@ -37,6 +38,9 @@ impl AgentCockpitApp {
 
     /// Guarda los campos del formulario del bot en disco y actualiza el título del hilo dedicado si existe.
     pub(in crate::app) fn save_assistant_bot_form(&mut self, cx: &mut Context<Self>) {
+        self.assistant_bot.pet_id = self.bot_draft.pet_id.clone();
+        self.assistant_bot.accent_hex = self.bot_draft.accent_hex.clone();
+        self.assistant_bot.enabled = self.bot_draft.enabled;
         let name = self.bot_name_input.read(cx).value().trim().to_string();
         let emoji = self.bot_emoji_input.read(cx).value().trim().to_string();
         let tagline = self.bot_tagline_input.read(cx).value().trim().to_string();
@@ -237,8 +241,8 @@ impl AgentCockpitApp {
             }
         };
         let preview_tagline = self.bot_tagline_input.read(cx).value().trim().to_string();
-        let bot_accent = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
-        let enabled = self.assistant_bot.enabled;
+        let bot_accent = if self.theme_monochrome_accent { muted } else { gpui::rgb_to_hsla(rgb(self.bot_draft.accent_rgb_u32())) };
+        let enabled = self.bot_draft.enabled;
 
         v_flex()
             .gap_3()
@@ -260,6 +264,10 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_3()
                             .child(
+                                if let Some(id) = self.bot_draft.pet_id.as_deref() {
+                                    div().flex_shrink_0().rounded_lg().overflow_hidden()
+                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 144.))
+                                } else {
                                 div()
                                     .flex_shrink_0()
                                     .size(px(44.))
@@ -272,7 +280,8 @@ impl AgentCockpitApp {
                                     .justify_center()
                                     .text_size(px(20.))
                                     .text_color(bot_accent)
-                                    .child(preview_emoji),
+                                    .child(desktop_pet::avatar(self.bot_draft.pet_id.as_deref(), preview_emoji, "idle", self.theme_monochrome_accent, 40.))
+                                },
                             )
                             .child(
                                 v_flex()
@@ -310,7 +319,8 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(lang, "Persona OFF", "Personaje pausado")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.assistant_bot.enabled = !this.assistant_bot.enabled;
+                                this.bot_draft.enabled = !this.bot_draft.enabled;
+                                this.assistant_bot.enabled = this.bot_draft.enabled;
                                 let _ = save_personal_bot(&this.assistant_bot);
                                 cx.notify();
                             })),
@@ -335,16 +345,18 @@ impl AgentCockpitApp {
                         h_flex()
                             .gap_1p5()
                             .flex_wrap()
-                            .children(BOT_PERSONA_PRESETS.iter().enumerate().map(|(ix, preset)| {
+                            .children(BOT_PERSONA_PRESETS.iter().chain(BOT_PET_PRESETS).enumerate().map(|(ix, preset)| {
                                 let p_accent = gpui::rgb_to_hsla(rgb(
                                     u32::from_str_radix(preset.accent_hex.trim_start_matches('#'), 16)
                                         .unwrap_or(0x6366f1),
                                 ));
-                                let is_sel = self.assistant_bot.name.eq_ignore_ascii_case(preset.name);
+                                let p_accent = if self.theme_monochrome_accent { muted } else { p_accent };
+                                let is_sel = self.bot_draft.pet_id.as_deref() == preset.pet
+                                    && (preset.pet.is_some() || self.bot_draft.name.eq_ignore_ascii_case(preset.name));
                                 h_flex()
                                     .id(("bot-preset-chip", ix))
-                                    .px_2p5()
-                                    .py_1()
+                                    .when(preset.pet.is_some(), |d| d.flex_col().overflow_hidden().pb_1())
+                                    .when(preset.pet.is_none(), |d| d.px_2p5().py_1())
                                     .rounded(crate::theme::radius::control())
                                     .border_1()
                                     .when(is_sel, |d| d.border_color(p_accent).bg(p_accent.opacity(0.14)))
@@ -353,7 +365,7 @@ impl AgentCockpitApp {
                                     .gap_1p5()
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.assistant_bot.apply_preset(preset);
+                                        this.bot_draft.apply_preset(preset);
                                         this.bot_name_input.update(cx, |i, cx| i.set_value(preset.name, window, cx));
                                         this.bot_emoji_input.update(cx, |i, cx| i.set_value(preset.avatar_emoji, window, cx));
                                         this.bot_tagline_input.update(cx, |i, cx| i.set_value(preset.role_tagline, window, cx));
@@ -361,7 +373,11 @@ impl AgentCockpitApp {
                                         this.bot_notice = Some(format!("Plantilla {} aplicada · pulsa Guardar.", preset.name));
                                         cx.notify();
                                     }))
-                                    .child(div().text_xs().text_color(p_accent).child(preset.avatar_emoji))
+                                    .child(if let Some(id) = preset.pet {
+                                        desktop_pet::portrait(id, self.theme_monochrome_accent, 108.)
+                                    } else {
+                                        div().text_xs().text_color(p_accent).child(preset.avatar_emoji).into_any_element()
+                                    })
                                     .child(
                                         div()
                                             .text_xs()
@@ -372,6 +388,11 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
+            .when(self.bot_draft.pet_id.is_some(), |col| {
+                col.child(Button::new("bot-desktop").small().outline()
+                    .label("Mascota de escritorio · vincular al chat actual")
+                    .on_click(cx.listener(|this, _, window, cx| this.launch_pet(window, cx))))
+            })
             // Name + Emoji + Tagline inputs
             .child(
                 h_flex()
@@ -429,7 +450,8 @@ impl AgentCockpitApp {
                                     .cursor_pointer()
                                     .text_xs()
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.assistant_bot.avatar_emoji = em_s.clone();
+                                        this.bot_draft.pet_id = None;
+                                        this.bot_draft.avatar_emoji = em_s.clone();
                                         this.bot_emoji_input.update(cx, |i, cx| i.set_value(&em_s, window, cx));
                                         cx.notify();
                                     }))
@@ -443,7 +465,7 @@ impl AgentCockpitApp {
                             .children(BOT_ACCENT_CHOICES.iter().enumerate().map(|(ix, (label, hex))| {
                                 let rgb_val = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0x6366f1);
                                 let swatch = gpui::rgb_to_hsla(rgb(rgb_val));
-                                let active = self.assistant_bot.accent_hex.eq_ignore_ascii_case(hex);
+                                let active = self.bot_draft.accent_hex.eq_ignore_ascii_case(hex);
                                 let hex_s = (*hex).to_string();
                                 let tip = (*label).to_string();
                                 div()
@@ -460,7 +482,7 @@ impl AgentCockpitApp {
                                     .cursor_pointer()
                                     .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.assistant_bot.accent_hex = hex_s.clone();
+                                        this.bot_draft.accent_hex = hex_s.clone();
                                         cx.notify();
                                     }))
                             })),

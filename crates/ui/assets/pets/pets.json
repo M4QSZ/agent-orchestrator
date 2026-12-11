@@ -1,0 +1,437 @@
+{
+  "frame": 48,
+  "cols": 10,
+  "states": [
+    {
+      "id": "idle",
+      "frames": 4,
+      "ms": 185,
+      "loopFrom": 0
+    },
+    {
+      "id": "walk",
+      "frames": 4,
+      "ms": 185,
+      "loopFrom": 0
+    },
+    {
+      "id": "climb",
+      "frames": 4,
+      "ms": 185,
+      "loopFrom": 0
+    },
+    {
+      "id": "drag",
+      "frames": 4,
+      "ms": 115,
+      "loopFrom": 0
+    },
+    {
+      "id": "eat",
+      "frames": 4,
+      "ms": 185,
+      "loopFrom": 0
+    },
+    {
+      "id": "pet",
+      "frames": 4,
+      "ms": 185,
+      "loopFrom": 0
+    },
+    {
+      "id": "thinking",
+      "frames": 8,
+      "ms": 150,
+      "loopFrom": 0
+    },
+    {
+      "id": "permission",
+      "frames": 6,
+      "ms": 170,
+      "loopFrom": 0
+    },
+    {
+      "id": "error",
+      "frames": 8,
+      "ms": 85,
+      "loopFrom": 3
+    },
+    {
+      "id": "done",
+      "frames": 10,
+      "ms": 90,
+      "loopFrom": 0
+    }
+  ],
+  "pets": [
+    {
+      "id": "gato",
+      "name": "Gato",
+      "subtitle": "Acecha un destello",
+      "phrases": {
+        "idle": "¡Casi atrapo ese destello!",
+        "walk": "Patrullando el borde...",
+        "climb": "Clavando garritas en la pared.",
+        "drag": "¡Miau! Me llevas colgando.",
+        "eat": "¡Ñam! Pescadito fresco.",
+        "pet": "Prrrrr... qué suavito.",
+        "thinking": "Analizando con bigotes atentos...",
+        "permission": "Levanto mi patita, ¿apruebas?",
+        "error": "¡Miau! Algo salió mal.",
+        "done": "¡Purr-fecto! Misión lista."
+      },
+      "motion": {
+        "tempo": 1,
+        "squish": 1,
+        "amp": 1,
+        "side": 1
+      }
+    },
+    {
+      "id": "oso",
+      "name": "Oso",
+      "subtitle": "Bosteza despacio",
+      "phrases": {
+        "idle": "Bostezo... qué tranquilo todo.",
+        "walk": "Caminando pasito a pasito.",
+        "climb": "Subiendo despacito el muro.",
+        "drag": "Cargado como peluchito.",
+        "eat": "¡Miel dorada! Deliciosa.",
+        "pet": "¡Abrazo de oso calentito!",
+        "thinking": "Procesando con calma...",
+        "permission": "¿Me das permiso para seguir?",
+        "error": "Uy... veo estrellitas.",
+        "done": "¡Todo listo y ordenado!"
+      },
+      "motion": {
+        "tempo": 1.25,
+        "squish": 0.8,
+        "amp": 0.7,
+        "side": -1
+      }
+    },
+    {
+      "id": "rana",
+      "name": "Rana",
+      "subtitle": "Infla la papada",
+      "phrases": {
+        "idle": "Croac... inflando la papada.",
+        "walk": "¡Boing! Saltito verde.",
+        "climb": "Pegada al cristal con ventosas.",
+        "drag": "¡Croac! Pataleando en el aire.",
+        "eat": "¡Zas! Atrapado al vuelo.",
+        "pet": "¡Croac de pura felicidad!",
+        "thinking": "Burbujas de ideas subiendo...",
+        "permission": "Ojitos brillantes... ¿ok?",
+        "error": "¡Puf! Me puse roja.",
+        "done": "¡Salto de victoria!"
+      },
+      "motion": {
+        "tempo": 0.9,
+        "squish": 1.35,
+        "amp": 1.2,
+        "side": 1
+      }
+    },
+    {
+      "id": "pollito",
+      "name": "Pollito",
+      "subtitle": "Escucha y pía bajito",
+      "phrases": {
+        "idle": "Pío, pío... cantando bajito.",
+        "walk": "Pasitos rápidos y alegres.",
+        "climb": "¡Aleteando fuerte hacia arriba!",
+        "drag": "¡Pío! ¡Mis alitas!",
+        "eat": "Picoteando semillitas ricas.",
+        "pet": "¡Pío feliz! Qué cálido.",
+        "thinking": "Escuchando cada detalle...",
+        "permission": "¿Puedo continuar? Pío...",
+        "error": "¡Ups! Algo falló.",
+        "done": "¡Melodía de éxito!"
+      },
+      "motion": {
+        "tempo": 0.8,
+        "squish": 1.2,
+        "amp": 1.1,
+        "side": -1
+      }
+    },
+    {
+      "id": "fantasma",
+      "name": "Fantasma",
+      "subtitle": "Flota tras una voluta",
+      "phrases": {
+        "idle": "Flotando tras una voluta...",
+        "walk": "Deslizándome sin gravedad.",
+        "climb": "Flotando junto al borde.",
+        "drag": "¡Me estiro como nubecita!",
+        "eat": "Absorbiendo un dulce etéreo.",
+        "pet": "¡Booo de amor suave!",
+        "thinking": "Orbitando ideas en el éter...",
+        "permission": "¿Autorizas abrir esta puerta?",
+        "error": "¡Bzzzt! Fallo espectral.",
+        "done": "¡Giro estelar completado!"
+      },
+      "motion": {
+        "tempo": 1.1,
+        "squish": 0.9,
+        "amp": 1,
+        "side": 1
+      }
+    },
+    {
+      "id": "zorro",
+      "name": "Zorro",
+      "subtitle": "Olfatea a ambos lados",
+      "phrases": {
+        "idle": "Snif, snif... olfateando el aire.",
+        "walk": "Trote ágil y silencioso.",
+        "climb": "Salto ágil por la pared.",
+        "drag": "Colita esponjosa en el aire.",
+        "eat": "Mordisqueando una baya dulce.",
+        "pet": "Orejitas felices de cariño.",
+        "thinking": "Rastreando la mejor ruta...",
+        "permission": "Orejas arriba... ¿puedo?",
+        "error": "¡Me escondo tras mi cola!",
+        "done": "¡Éxito con estilo!"
+      },
+      "motion": {
+        "tempo": 0.9,
+        "squish": 1,
+        "amp": 1.1,
+        "side": -1
+      }
+    },
+    {
+      "id": "pinguino",
+      "name": "Pingüino",
+      "subtitle": "Se balancea en frío",
+      "phrases": {
+        "idle": "Balanceándome en el hielo.",
+        "walk": "Caminata pingüino izq-der.",
+        "climb": "Escalando con aletitas.",
+        "drag": "¡Aleteando súper rápido!",
+        "eat": "¡Glup! Sardina fresca.",
+        "pet": "¡Abrazote helado pero tierno!",
+        "thinking": "Enfriando los servidores...",
+        "permission": "Te ofrezco esta piedrita, ¿ok?",
+        "error": "¡Plaf! Me resbalé.",
+        "done": "¡Deslizamiento triunfal!"
+      },
+      "motion": {
+        "tempo": 1,
+        "squish": 1.1,
+        "amp": 0.8,
+        "side": 1
+      }
+    },
+    {
+      "id": "brote",
+      "name": "Brote",
+      "subtitle": "Sigue una gota",
+      "phrases": {
+        "idle": "Siguiendo una gotita de agua...",
+        "walk": "Rebotando como mochi verde.",
+        "climb": "Subiendo pegajoso por el muro.",
+        "drag": "¡Blandito y elástico!",
+        "eat": "¡Agua fresca! Creciendo feliz.",
+        "pet": "¡Fotosíntesis de cariño!",
+        "thinking": "Hojitas girando como radar...",
+        "permission": "Brotó una duda... ¿apruebas?",
+        "error": "Mis hojitas se doblaron...",
+        "done": "¡Florecí! Tarea completa."
+      },
+      "motion": {
+        "tempo": 1,
+        "squish": 1.4,
+        "amp": 1,
+        "side": -1
+      }
+    },
+    {
+      "id": "robot",
+      "name": "Robot",
+      "subtitle": "Carga el visor por tramos",
+      "phrases": {
+        "idle": "Cargando visor por tramos...",
+        "walk": "Propulsores en crucero.",
+        "climb": "Imanes de pared activados.",
+        "drag": "¡Alerta O_O! Sin tracción.",
+        "eat": "Batería al 100%. ¡Bip bop!",
+        "pet": "Corazones cian en el visor.",
+        "thinking": "Compilando hilos en paralelo...",
+        "permission": "Requiere autorización humana.",
+        "error": "ERROR X_X Cortocircuito.",
+        "done": "¡Compilado sin errores!"
+      },
+      "motion": {
+        "tempo": 1,
+        "squish": 0.15,
+        "amp": 0.8,
+        "side": 1,
+        "stiff": true
+      }
+    },
+    {
+      "id": "perro",
+      "name": "Perro",
+      "subtitle": "Escucha y ladea la cabeza",
+      "phrases": {
+        "idle": "¿Guau? Ladeando la cabecita...",
+        "walk": "Trotando súper feliz.",
+        "climb": "Rascando el borde para subir.",
+        "drag": "¡Lengüita fuera! Qué divertido.",
+        "eat": "¡Crunch! Huesito sabroso.",
+        "pet": "¡Cola moviéndose a mil!",
+        "thinking": "Olfateando la solución...",
+        "permission": "Ojitos tiernos... ¿me dejas?",
+        "error": "Orejitas caídas... ups.",
+        "done": "¡Guau! ¡Lo logramos!"
+      },
+      "motion": {
+        "tempo": 0.85,
+        "squish": 1.1,
+        "amp": 1.1,
+        "side": -1
+      }
+    },
+    {
+      "id": "pulpo",
+      "name": "Pulpo",
+      "subtitle": "Tamborilea con tentáculos",
+      "phrases": {
+        "idle": "Tamborileando los 6 tentáculos...",
+        "walk": "Caminata rítmica marina.",
+        "climb": "¡Ventosas pegadas al techo!",
+        "drag": "¡Todos los tentáculos agitados!",
+        "eat": "¡Ñam! Camaroncito rico.",
+        "pet": "¡Abrazo séxtuple!",
+        "thinking": "Malabares con datos...",
+        "permission": "Sostengo el permiso, ¿firmas?",
+        "error": "¡Puf! Nube de tinta.",
+        "done": "¡Ola de tentáculos!"
+      },
+      "motion": {
+        "tempo": 1,
+        "squish": 1.3,
+        "amp": 0.9,
+        "side": 1
+      }
+    },
+    {
+      "id": "estrella",
+      "name": "Estrella",
+      "subtitle": "Enciende una punta",
+      "phrases": {
+        "idle": "Encendiendo cada punta...",
+        "walk": "Flotando con brillo dorado.",
+        "climb": "Rebotando por los bordes.",
+        "drag": "¡Girando con chispitas!",
+        "eat": "Absorbiendo polvo estelar.",
+        "pet": "¡Brillo al 100% de amor!",
+        "thinking": "Conectando constelaciones...",
+        "permission": "Faro ámbar pidiendo paso.",
+        "error": "Me apagué un poquito...",
+        "done": "¡Estallido dorado!"
+      },
+      "motion": {
+        "tempo": 0.9,
+        "squish": 0.8,
+        "amp": 1,
+        "side": -1
+      }
+    },
+    {
+      "id": "hongo",
+      "name": "Hongo",
+      "subtitle": "Se mece bajo el sombrero",
+      "phrases": {
+        "idle": "Meciéndome bajo el sombrero.",
+        "walk": "Pasitos rebotadores.",
+        "climb": "Saltitos por la pared.",
+        "drag": "Me escondo un poquito...",
+        "eat": "Rocío brillante absorbido.",
+        "pet": "¡Sombrerito feliz!",
+        "thinking": "Soltando esporas de ideas...",
+        "permission": "Asomo una duda... ¿apruebas?",
+        "error": "¡Sombrero aplastado!",
+        "done": "¡Esporas doradas de éxito!"
+      },
+      "motion": {
+        "tempo": 1.1,
+        "squish": 1.2,
+        "amp": 0.8,
+        "side": 1
+      }
+    },
+    {
+      "id": "panda",
+      "name": "Panda",
+      "subtitle": "Cabecea de sueño",
+      "phrases": {
+        "idle": "Cabeceando... zZz...",
+        "walk": "Caminando tranquilito.",
+        "climb": "Abrazo perezoso al borde.",
+        "drag": "Modo siesta aérea.",
+        "eat": "¡Crunch! Bambú crujiente.",
+        "pet": "¡Qué gustito da!",
+        "thinking": "Meditación zen profunda...",
+        "permission": "Cartel de bambú: ¿ok?",
+        "error": "¡Rodé patas arriba!",
+        "done": "¡Voltereta de victoria!"
+      },
+      "motion": {
+        "tempo": 1.3,
+        "squish": 0.8,
+        "amp": 0.6,
+        "side": -1
+      }
+    },
+    {
+      "id": "pato",
+      "name": "Pato",
+      "subtitle": "Picotea el suelo",
+      "phrases": {
+        "idle": "Cuac, picoteando el suelo...",
+        "walk": "Caminata pato elegante.",
+        "climb": "¡Salpicando al subir!",
+        "drag": "¡Cuac! Patitas al aire.",
+        "eat": "¡Miguitas deliciosas!",
+        "pet": "¡Cuac de pura ternura!",
+        "thinking": "Pensando en mi charquito...",
+        "permission": "¡CUAC! Necesito tu ok.",
+        "error": "¡Me volteé al revés!",
+        "done": "¡Orgullo de patito!"
+      },
+      "motion": {
+        "tempo": 0.95,
+        "squish": 1,
+        "amp": 0.9,
+        "side": 1
+      }
+    },
+    {
+      "id": "foca",
+      "name": "Foca",
+      "subtitle": "Sigue la pelota con el hocico",
+      "phrases": {
+        "idle": "Siguiendo la pelota con el hocico.",
+        "walk": "Deslizándome sobre mi pancita.",
+        "climb": "Rebotando por el borde.",
+        "drag": "¡Foca plátano en el aire!",
+        "eat": "¡Pescadito al vuelo!",
+        "pet": "¡Aplausos de aletas!",
+        "thinking": "Equilibrando un orbe de datos...",
+        "permission": "Aplauso educado, ¿puedo?",
+        "error": "¡Bonk! Se cayó la pelota.",
+        "done": "¡Estrella en el hocico!"
+      },
+      "motion": {
+        "tempo": 1.05,
+        "squish": 1.2,
+        "amp": 0.7,
+        "side": -1
+      }
+    }
+  ]
+}
