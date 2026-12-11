@@ -425,7 +425,7 @@ impl AgentCockpitApp {
                         }
                     }
                     self.quota_dirty = true;
-                    self.refresh_account_telemetry(turn_kind, cx);
+                    self.refresh_account_telemetry_after_turn(turn_kind, cx);
                     if err_hint.as_deref().is_some_and(|e| {
                         let low = e.to_ascii_lowercase();
                         low.contains("model unavailable")

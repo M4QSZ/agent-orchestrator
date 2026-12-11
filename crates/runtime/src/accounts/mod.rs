@@ -43,7 +43,9 @@ pub use auth::{
     account_status, disconnect_opencode_provider, extract_device_code, inspect_github_user,
     logout_account, open_login, open_login_with_switch, setup_free_opencode_zero_config,
 };
-pub use claude::claude_quota_windows_for_model;
+pub use claude::{
+    claude_quota_windows_for_model, record_claude_quota_summary, upsert_claude_quota_window,
+};
 pub use codex::{read_codex_quota_and_models_from_dir, read_codex_quota_from_dir};
 pub use health::{preflight_engine_health, sanitize_legacy_usage_stats_from_events};
 pub use inspect::inspect_account_and_plan;
@@ -59,6 +61,6 @@ pub use profiles::{
 pub use types::{
     AccountTelemetry, EnginePreflight, ModelTokenStat, PeerStatsSnapshot, PersistedModelUsage,
     PlanQuotaWindow, UsageCategoryRow, UsageEvent, UsagePeriod, UsagePeriodModelRow,
-    UsagePeriodSummary, UsageProjectRow,
+    UsagePeriodSummary, UsageProjectRow, normalize_expired_quota_windows,
 };
 pub use usage_summary::summarize_usage_period;

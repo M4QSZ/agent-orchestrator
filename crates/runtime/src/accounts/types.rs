@@ -1,13 +1,27 @@
 //! Tipos de datos de cuentas, cuotas por ventana, eventos de uso y resúmenes de telemetría.
 
 /// Ventana de cuota de un plan (p. ej. 5 horas, 7 días o cuota mensual de Copilot).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlanQuotaWindow {
     pub label: String,
     pub used_percent: f32,
     pub reset_label: Option<String>,
     pub reset_at_epoch: Option<i64>,
     pub window_minutes: Option<u32>,
+}
+
+/// Normaliza ventanas cuya fecha de reinicio (`reset_at_epoch`) ya venció respecto a `now_utc`.
+/// Evita mostrar cuotas agotadas o desactualizadas tras haberse reiniciado el periodo.
+pub fn normalize_expired_quota_windows(windows: &mut [PlanQuotaWindow], now_utc: i64) {
+    for w in windows.iter_mut() {
+        if let Some(reset_at) = w.reset_at_epoch
+            && reset_at <= now_utc
+        {
+            w.used_percent = 0.0;
+            w.reset_label = None;
+            w.reset_at_epoch = None;
+        }
+    }
 }
 
 /// Estadísticas agregadas de tokens y costo para un modelo concreto.

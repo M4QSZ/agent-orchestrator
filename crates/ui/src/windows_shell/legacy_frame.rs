@@ -14,7 +14,10 @@ const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCLBUTTONDOWN: u32 = 0x00a1;
 const WM_DPICHANGED: u32 = 0x02e0;
 const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031e;
+const WM_APP_REAPPLY_BACKDROP: u32 = 0x8041;
+const SIZE_RESTORED: usize = 0;
 const SIZE_MINIMIZED: usize = 1;
+const SIZE_MAXIMIZED: usize = 2;
 const GWL_STYLE: i32 = -16;
 const WS_THICKFRAME: i32 = 0x0004_0000;
 const SWP_NOSIZE: u32 = 0x0001;
@@ -74,6 +77,7 @@ struct FrameState {
     win11_corners: Cell<bool>,
     last_zoomed: Cell<bool>,
     was_minimized: Cell<bool>,
+    reapply_pending: Cell<bool>,
 }
 
 type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
@@ -109,6 +113,7 @@ unsafe extern "system" {
     ) -> i32;
     fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
     fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfo) -> i32;
+    fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -136,6 +141,7 @@ pub(super) fn install_and_sync(
                 win11_corners: Cell::new(win11_corners),
                 last_zoomed: Cell::new(IsZoomed(hwnd) != 0),
                 was_minimized: Cell::new(IsIconic(hwnd) != 0),
+                reapply_pending: Cell::new(false),
             }));
             data = state as usize;
             if SetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, data) == 0 {
@@ -189,6 +195,14 @@ unsafe extern "system" fn frame_proc(
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
 
+        if msg == WM_APP_REAPPLY_BACKDROP {
+            (*state).reapply_pending.set(false);
+            if IsIconic(hwnd) == 0 {
+                super::reapply_windows_backdrop_for_hwnd(hwnd);
+            }
+            return 0;
+        }
+
         // Remove the invisible 7–8px Win32 WS_THICKFRAME non-client margin on left/right/bottom
         // so GPUI's DirectComposition swapchain fills 100% of WindowRect with ZERO translucent
         // outer halo on launch, drag, maximize, minimize, or restore.
@@ -203,8 +217,16 @@ unsafe extern "system" fn frame_proc(
                         dw_flags: 0,
                     };
                     if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                        let mut rect = mi.rc_work;
+                        // When the Windows taskbar is set to auto-hide, `rc_work == rc_monitor`.
+                        // Inset bottom by 1px so DWM never promotes a maximized window into
+                        // exclusive fullscreen optimization (which disables Acrylic backdrop blur
+                        // and blocks the auto-hide taskbar from sliding up).
+                        if rect == mi.rc_monitor && rect.bottom > rect.top + 1 {
+                            rect.bottom -= 1;
+                        }
                         let params = &mut *(lparam as *mut NcCalcSizeParams);
-                        params.rgrc[0] = mi.rc_work;
+                        params.rgrc[0] = rect;
                         return 0;
                     }
                 }
@@ -250,14 +272,24 @@ unsafe extern "system" fn frame_proc(
                     } else {
                         update_win10_region(hwnd, st);
                     }
-                    if zoomed_changed || restored_from_min {
+                    let size_state_transition =
+                        msg == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED);
+                    if zoomed_changed || restored_from_min || size_state_transition {
                         super::reapply_windows_backdrop_for_hwnd(hwnd);
+                        // Also schedule a coalesced post-layout reapply so DWM backdrop stays
+                        // active AFTER GPUI finishes resizing its DirectComposition swapchain.
+                        if !st.reapply_pending.replace(true) {
+                            let _ = PostMessageW(hwnd, WM_APP_REAPPLY_BACKDROP, 0, 0);
+                        }
                     }
                 }
             }
         } else if msg == WM_DWMCOMPOSITIONCHANGED || (msg == WM_ACTIVATE && (wparam & 0xffff) != 0)
         {
             super::reapply_windows_backdrop_for_hwnd(hwnd);
+            if !(*state).reapply_pending.replace(true) {
+                let _ = PostMessageW(hwnd, WM_APP_REAPPLY_BACKDROP, 0, 0);
+            }
         }
 
         result

@@ -253,7 +253,10 @@ impl AgentCockpitApp {
                 tel.windows
                     .iter()
                     .take(2)
-                    .map(|w| format!("{} {:.0}%", w.label, w.used_percent))
+                    .map(|w| {
+                        let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
+                        format!("{} {:.0}% libre", w.label, rem)
+                    })
                     .collect::<Vec<_>>()
                     .join(" · ")
             } else {

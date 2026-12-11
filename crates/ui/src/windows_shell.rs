@@ -190,13 +190,13 @@ fn set_win11_corner_pref(hwnd: isize, flat: bool) -> bool {
 /// Applies native Windows 10 & Windows 11 full-window Liquid Glass:
 /// - Eliminates the invisible 7–8px `WS_THICKFRAME` non-client border halo on BOTH Win10 and Win11
 ///   via our `WM_NCCALCSIZE` subclass (`ClientRect == WindowRect` windowed, exact `rcWork` maximized).
-/// - Uses `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` with sheer `alpha=1`
-///   and `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_NONE` so live Gaussian Acrylic blur stays active across
-///   windowed, maximized, fullscreen, and unfocused states (never dropping blur like Win11's
-///   `DWMSBT_TRANSIENTWINDOW` does on maximize/unfocus!).
+/// - **Windows 11 (`build >= 22621`)**: official `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`
+///   Acrylic backdrop (hardware-composited across windowed, maximized, and restore transitions) with
+///   legacy WCA explicitly cleared (`ACCENT_DISABLED`) so GPUI's `Transparent` WCA never conflicts.
+/// - **Windows 10 / Win11 21H2 (`build < 22621`)**: `SetWindowCompositionAttribute` Acrylic (`alpha=1`)
+///   + GDI `CreateRoundRectRgn` (`10pt`) clipped to `ClientRect`.
 /// - **Windows 11 (`build >= 22000`)**: hardware-composited `DWMWCP_ROUND` (`8pt`) without
 ///   `SetWindowRgn` (zero corner jump on drag, native Win11 drop shadow).
-/// - **Windows 10 (`build < 22000`)**: GDI `CreateRoundRectRgn` (`10pt`) clipped to `ClientRect`.
 pub(crate) fn apply_windows_liquid_glass(
     glass: bool,
     glass_opacity_pct: u8,
@@ -275,13 +275,18 @@ fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex:
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMSBT_NONE: u32 = 1;
+    const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Official Win11 22621+ Desktop Acrylic backdrop
     const WCA_ACCENT_POLICY: u32 = 19;
     const ACCENT_DISABLED: u32 = 0;
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
     let dark_val: u32 = u32::from(is_dark);
     let border_none: u32 = DWMWA_COLOR_NONE;
-    let backdrop_none: u32 = DWMSBT_NONE;
+    let backdrop_type: u32 = if glass {
+        DWMSBT_TRANSIENTWINDOW
+    } else {
+        DWMSBT_NONE
+    };
     let r = (bg_hex >> 16) & 0xff;
     let g = (bg_hex >> 8) & 0xff;
     let b = bg_hex & 0xff;
@@ -333,6 +338,7 @@ fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex:
             (&dark_val as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
+        let mut native_dwm_backdrop_ok = false;
         if win11_corners {
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -340,20 +346,24 @@ fn apply_windows_backdrop_inner(hwnd: isize, glass: bool, is_dark: bool, bg_hex:
                 (&border_none as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
-            // Disable Win11's transient backdrop so DWM never drops Acrylic blur on maximize
-            // or focus loss; WCA ACCENT_ENABLE_ACRYLICBLURBEHIND drives continuous blur.
-            let _ = DwmSetWindowAttribute(
+            // On Windows 11 22621+, official DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW)
+            // stays hardware-composited across windowed, maximized, and restore transitions —
+            // whereas legacy WCA ACCENT_ENABLE_ACRYLICBLURBEHIND drops blur when maximized!
+            let hr = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,
-                (&backdrop_none as *const u32).cast(),
+                (&backdrop_type as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            native_dwm_backdrop_ok = hr == 0;
         }
 
-        if glass {
-            // Alpha = 1 enables pure hardware Acrylic Gaussian blur on both Win10 and Win11
-            // (stays active in maximized, fullscreen, and unfocused states) while letting GPUI
-            // paint the exact macOS-matched frosted center chat and floating Liquid Glass cards.
+        if native_dwm_backdrop_ok {
+            // Clear GPUI's ACCENT_ENABLE_TRANSPARENTGRADIENT (set by WindowBackgroundAppearance::Transparent)
+            // so legacy WCA never conflicts with Win11's native DWMWA_SYSTEMBACKDROP_TYPE compositor.
+            apply_wca(ACCENT_DISABLED, 0, 0);
+        } else if glass {
+            // Windows 10 & Windows 11 21H2 (< 22621): use WCA Acrylic Gaussian blur with sheer alpha=1.
             let abgr = (0x01_u32 << 24) | (b << 16) | (g << 8) | r;
             apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
         } else {
@@ -403,8 +413,13 @@ pub(crate) fn sync_windows_rounded_region(
         return (if is_fullscreen { 0.0 } else { WIN11_CORNER_RADIUS }, false);
     }
     let flat = is_fullscreen || unsafe { IsZoomed(hwnd) != 0 };
+    let prev_pref = LAST_WIN11_CORNER_PREF.load(std::sync::atomic::Ordering::Relaxed);
     let win11_corners = set_win11_corner_pref(hwnd, flat);
+    let next_pref = LAST_WIN11_CORNER_PREF.load(std::sync::atomic::Ordering::Relaxed);
     let clipped = legacy_frame::install_and_sync(hwnd, Some(is_fullscreen), win11_corners);
+    if win11_corners && prev_pref != 0 && prev_pref != next_pref {
+        reapply_windows_backdrop_for_hwnd(hwnd);
+    }
     if win11_corners {
         (if flat { 0.0 } else { WIN11_CORNER_RADIUS }, false)
     } else {

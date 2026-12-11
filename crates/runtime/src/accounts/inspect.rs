@@ -3,7 +3,10 @@
 use orchestrator_core::AgentKind;
 
 use super::agy::{read_agy_available_models, read_agy_quota};
-use super::claude::{claude_home_dir, read_claude_local_meta, read_claude_recent_model_usage};
+use super::claude::{
+    claude_home_dir, read_claude_local_meta, read_claude_quota_windows,
+    read_claude_recent_model_usage,
+};
 use super::codex::{codex_home_dir, read_codex_auth_meta, read_codex_quota_and_models_from_dir};
 use super::opencode::read_opencode_stats_7d;
 use super::profiles::run_hidden_status;
@@ -33,11 +36,13 @@ fn inspect_claude(kind: AgentKind, profile: Option<&str>, proxy: Option<&str>) -
         .as_deref()
         .map(read_claude_recent_model_usage)
         .unwrap_or_default();
+    let windows = read_claude_quota_windows(home.as_deref(), profile);
     let Ok(raw) = run_hidden_status(kind, profile, proxy) else {
         return AccountTelemetry {
             account_label: "Claude CLI no responde".into(),
             email: meta_email,
             plan_label: meta_plan,
+            windows,
             models_usage,
             ..Default::default()
         };
@@ -103,7 +108,7 @@ fn inspect_claude(kind: AgentKind, profile: Option<&str>, proxy: Option<&str>) -
             email,
             plan_label: resolved_plan,
             providers: Vec::new(),
-            windows: Vec::new(),
+            windows,
             models_usage,
             note,
         };
@@ -117,6 +122,7 @@ fn inspect_claude(kind: AgentKind, profile: Option<&str>, proxy: Option<&str>) -
         account_label: first.to_string(),
         email: meta_email,
         plan_label: meta_plan,
+        windows,
         models_usage,
         ..Default::default()
     }
@@ -189,7 +195,7 @@ fn inspect_antigravity(profile: Option<&str>, proxy: Option<&str>) -> AccountTel
         providers: Vec::new(),
         note: windows
             .is_empty()
-            .then(|| "Antigravity no devolvió cuotas en agy -p /usage.".into()),
+            .then(|| "Antigravity no devolvió cuotas en agy usage.".into()),
         windows,
         models_usage: agy_models,
     }

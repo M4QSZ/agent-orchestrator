@@ -31,7 +31,23 @@ fn format_window_label(window_minutes: u64, fallback: &str) -> String {
     }
 }
 
-fn parse_rate_limit_window(val: &serde_json::Value, fallback: &str) -> Option<PlanQuotaWindow> {
+fn is_primary_codex_limit(rl: &serde_json::Value) -> bool {
+    match rl.get("limit_id").and_then(|v| v.as_str()) {
+        None | Some("") | Some("codex") => true,
+        Some(_) => false,
+    }
+}
+
+fn rate_limits_has_windows(rl: &serde_json::Value) -> bool {
+    rl.get("primary").is_some_and(|v| !v.is_null())
+        || rl.get("secondary").is_some_and(|v| !v.is_null())
+}
+
+fn parse_rate_limit_window(
+    val: &serde_json::Value,
+    fallback: &str,
+    now_utc: i64,
+) -> Option<PlanQuotaWindow> {
     if val.is_null() {
         return None;
     }
@@ -41,12 +57,21 @@ fn parse_rate_limit_window(val: &serde_json::Value, fallback: &str) -> Option<Pl
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     let reset_epoch = val.get("resets_at").and_then(|v| v.as_i64());
-    let reset = reset_epoch.and_then(format_reset_epoch);
+    let expired = reset_epoch.is_some_and(|epoch| epoch <= now_utc);
+    let (used_percent, reset_label, reset_at_epoch) = if expired {
+        (0.0, None, None)
+    } else {
+        (
+            used.clamp(0.0, 100.0),
+            reset_epoch.and_then(format_reset_epoch),
+            reset_epoch,
+        )
+    };
     Some(PlanQuotaWindow {
         label: format_window_label(mins, fallback),
-        used_percent: used.clamp(0.0, 100.0),
-        reset_label: reset,
-        reset_at_epoch: reset_epoch,
+        used_percent,
+        reset_label,
+        reset_at_epoch,
         window_minutes: (mins > 0).then(|| mins.min(u32::MAX as u64) as u32),
     })
 }
@@ -97,6 +122,18 @@ pub fn read_codex_quota_and_models_from_dir(
     Option<String>,
     Vec<ModelTokenStat>,
 ) {
+    read_codex_quota_and_models_from_dir_at(codex_home, Utc::now().timestamp())
+}
+
+pub(super) fn read_codex_quota_and_models_from_dir_at(
+    codex_home: &Path,
+    now_utc: i64,
+) -> (
+    Option<String>,
+    Vec<PlanQuotaWindow>,
+    Option<String>,
+    Vec<ModelTokenStat>,
+) {
     let mut files = Vec::new();
     collect_recent_jsonl(&codex_home.join("sessions"), &mut files);
     files.sort_by(|a, b| b.0.cmp(&a.0));
@@ -107,19 +144,25 @@ pub fn read_codex_quota_and_models_from_dir(
     let mut by_model: std::collections::BTreeMap<String, ModelTokenStat> =
         std::collections::BTreeMap::new();
 
-    for (_, path) in files.into_iter().take(12) {
+    for (file_idx, (_, path)) in files.into_iter().take(32).enumerate() {
+        let count_tokens = file_idx < 12;
+        if !count_tokens && !latest_windows.is_empty() && latest_plan.is_some() {
+            break;
+        }
         let Ok(file) = File::open(&path) else {
             continue;
         };
-        let mut last_rl: Option<serde_json::Value> = None;
+        let mut last_primary_rl: Option<serde_json::Value> = None;
+        let mut last_fallback_rl: Option<serde_json::Value> = None;
         let mut current_model = String::new();
         let mut prev_tot = (0u64, 0u64, 0u64);
 
         for line in BufReader::new(file).lines().map_while(Result::ok) {
             if line.len() > 200_000
                 || (!line.contains("\"rate_limits\"")
-                    && !line.contains("\"turn_context\"")
-                    && !line.contains("\"token_count\""))
+                    && (!count_tokens
+                        || (!line.contains("\"turn_context\"")
+                            && !line.contains("\"token_count\""))))
             {
                 continue;
             }
@@ -128,11 +171,12 @@ pub fn read_codex_quota_and_models_from_dir(
             };
             let typ = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
             if typ == "turn_context" {
-                if let Some(m) = v
-                    .get("payload")
-                    .and_then(|p| p.get("model"))
-                    .and_then(|s| s.as_str())
-                    .filter(|s| !s.is_empty())
+                if count_tokens
+                    && let Some(m) = v
+                        .get("payload")
+                        .and_then(|p| p.get("model"))
+                        .and_then(|s| s.as_str())
+                        .filter(|s| !s.is_empty())
                 {
                     current_model = m.to_string();
                 }
@@ -148,9 +192,18 @@ pub fn read_codex_quota_and_models_from_dir(
                 continue;
             }
             if let Some(rl) = payload.get("rate_limits").filter(|r| !r.is_null()) {
-                last_rl = Some(rl.clone());
+                let has_wins = rate_limits_has_windows(rl);
+                if is_primary_codex_limit(rl) {
+                    if has_wins || last_primary_rl.is_none() {
+                        last_primary_rl = Some(rl.clone());
+                    }
+                } else if has_wins || last_fallback_rl.is_none() {
+                    last_fallback_rl = Some(rl.clone());
+                }
             }
-            if let Some(tot) = payload.get("info").and_then(|i| i.get("total_token_usage")) {
+            if count_tokens
+                && let Some(tot) = payload.get("info").and_then(|i| i.get("total_token_usage"))
+            {
                 let tot_in = tot
                     .get("input_tokens")
                     .and_then(|x| x.as_u64())
@@ -191,46 +244,58 @@ pub fn read_codex_quota_and_models_from_dir(
             }
         }
 
-        if latest_windows.is_empty()
-            && latest_plan.is_none()
-            && let Some(rl) = last_rl
-        {
-            let plan = rl
-                .get("plan_type")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| {
-                    let mut chars = s.chars();
-                    match chars.next() {
-                        Some(c) => format!("ChatGPT {}{}", c.to_uppercase(), chars.as_str()),
-                        None => s.to_string(),
-                    }
+        let chosen_rl = last_primary_rl
+            .as_ref()
+            .filter(|rl| rate_limits_has_windows(rl))
+            .or_else(|| {
+                last_fallback_rl
+                    .as_ref()
+                    .filter(|rl| rate_limits_has_windows(rl))
+            })
+            .or(last_primary_rl.as_ref())
+            .or(last_fallback_rl.as_ref());
+
+        if let Some(rl) = chosen_rl {
+            if latest_plan.is_none() {
+                latest_plan = rl
+                    .get("plan_type")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| {
+                        let mut chars = s.chars();
+                        match chars.next() {
+                            Some(c) => format!("ChatGPT {}{}", c.to_uppercase(), chars.as_str()),
+                            None => s.to_string(),
+                        }
+                    });
+            }
+            if latest_windows.is_empty() {
+                let mut windows = Vec::new();
+                if let Some(w) = rl
+                    .get("primary")
+                    .and_then(|v| parse_rate_limit_window(v, "Ventana 5h", now_utc))
+                {
+                    windows.push(w);
+                }
+                if let Some(w) = rl
+                    .get("secondary")
+                    .and_then(|v| parse_rate_limit_window(v, "Límite 7d", now_utc))
+                {
+                    windows.push(w);
+                }
+                if !windows.is_empty() {
+                    latest_windows = windows;
+                }
+            }
+            if latest_note.is_none() {
+                latest_note = rl.get("credits").and_then(|c| {
+                    let has = c
+                        .get("has_credits")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let bal = c.get("balance").and_then(|v| v.as_str()).unwrap_or("0");
+                    has.then(|| format!("Créditos extra: ${bal}"))
                 });
-            let mut windows = Vec::new();
-            if let Some(w) = rl
-                .get("primary")
-                .and_then(|v| parse_rate_limit_window(v, "Ventana 5h"))
-            {
-                windows.push(w);
-            }
-            if let Some(w) = rl
-                .get("secondary")
-                .and_then(|v| parse_rate_limit_window(v, "Límite 7d"))
-            {
-                windows.push(w);
-            }
-            let note = rl.get("credits").and_then(|c| {
-                let has = c
-                    .get("has_credits")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let bal = c.get("balance").and_then(|v| v.as_str()).unwrap_or("0");
-                has.then(|| format!("Créditos extra: ${bal}"))
-            });
-            if !windows.is_empty() || plan.is_some() {
-                latest_plan = plan;
-                latest_windows = windows;
-                latest_note = note;
             }
         }
     }

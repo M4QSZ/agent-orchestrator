@@ -11,14 +11,15 @@ use orchestrator_core::AgentKind;
 use super::profiles::env_for;
 use super::types::{ModelTokenStat, PlanQuotaWindow};
 
-/// Caché en memoria con singleflight para evitar que `agy -p /usage` arranque todos los servidores
-/// MCP en cada tick/clic cuando los datos de cuota o modelos siguen frescos.
+/// Caché en memoria con singleflight para evitar invocar `agy` en cada tick/clic
+/// cuando los datos de cuota o modelos siguen frescos.
 const AGY_MODELS_TTL: Duration = Duration::from_secs(900);
-const AGY_QUOTA_TTL: Duration = Duration::from_secs(180);
+const AGY_QUOTA_TTL: Duration = Duration::from_secs(45);
+const AGY_QUOTA_RETRY_TTL: Duration = Duration::from_secs(15);
 
 static AGY_MODELS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<ModelTokenStat>)>>> =
     OnceLock::new();
-static AGY_QUOTA_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<PlanQuotaWindow>)>>> =
+static AGY_QUOTA_CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool, Vec<PlanQuotaWindow>)>>> =
     OnceLock::new();
 
 fn cache_key(profile: Option<&str>) -> String {
@@ -144,10 +145,21 @@ fn parse_window_minutes_hint(label: &str) -> Option<u32> {
     {
         return (m > 0).then_some(m);
     }
-    if lower.contains("daily") || lower.contains("24h") {
+    if lower.contains("five hour")
+        || lower.contains("5 hour")
+        || lower.contains("5-hour")
+        || lower.contains("5h")
+    {
+        return Some(5 * 60);
+    }
+    if lower.contains("daily") || lower.contains("24h") || lower.contains("1d") {
         return Some(24 * 60);
     }
-    if lower.contains("weekly") || lower.contains("7d") {
+    if lower.contains("weekly")
+        || lower.contains("7d")
+        || lower.contains("7 day")
+        || lower.contains("seven day")
+    {
         return Some(7 * 24 * 60);
     }
     None
@@ -159,6 +171,45 @@ pub(super) fn format_iso_reset_local(iso: &str) -> Option<String> {
     Some(dt_local.format("%d/%m %H:%M").to_string())
 }
 
+fn format_reset_field(raw: &str) -> (Option<String>, Option<i64>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if let Some(epoch) = parse_iso_reset_epoch(trimmed) {
+        return (format_iso_reset_local(trimmed), Some(epoch));
+    }
+    // Text/TTY format fallback e.g. `2026-12-15 23:14 PST` -> `15/12 23:14`
+    let mut parts = trimmed.split_whitespace();
+    if let (Some(date), Some(time)) = (parts.next(), parts.next()) {
+        let date_parts: Vec<&str> = date.split('-').collect();
+        if date_parts.len() == 3 && time.contains(':') {
+            return (
+                Some(format!("{}/{} {}", date_parts[2], date_parts[1], time)),
+                None,
+            );
+        }
+    }
+    (Some(trimmed.to_string()), None)
+}
+
+fn run_agy_usage_query(
+    args: &[&str],
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) -> Vec<PlanQuotaWindow> {
+    let mut cmd = direct_agy_command(args, profile, proxy);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    cmd.output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map_or_else(Vec::new, |out| {
+            parse_agy_quota(&String::from_utf8_lossy(&out.stdout))
+        })
+}
+
 pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<PlanQuotaWindow> {
     let key = cache_key(profile);
     let cache = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -166,48 +217,175 @@ pub(super) fn read_agy_quota(profile: Option<&str>, proxy: Option<&str>) -> Vec<
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    if let Some((at, cached)) = guard.get(&key)
-        && at.elapsed() < AGY_QUOTA_TTL
-    {
-        return cached.clone();
+    if let Some((at, ok, cached)) = guard.get(&key) {
+        let ttl = if *ok { AGY_QUOTA_TTL } else { AGY_QUOTA_RETRY_TTL };
+        if at.elapsed() < ttl {
+            let mut copy = cached.clone();
+            super::types::normalize_expired_quota_windows(&mut copy, chrono::Utc::now().timestamp());
+            return copy;
+        }
     }
-    let mut cmd = direct_agy_command(
-        &[
-            "-p",
-            "/usage",
-            "--output-format",
-            "text",
-            "--print-timeout",
-            "15s",
-        ],
-        profile,
-        proxy,
-    );
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    let parsed = cmd
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map_or_else(Vec::new, |out| {
-            parse_agy_quota(&String::from_utf8_lossy(&out.stdout))
-        });
+    // Fast dedicated subcommand first (no MCP startup, exact float remaining_fraction JSON).
+    let mut parsed = run_agy_usage_query(&["usage", "--json"], profile, proxy);
+    if parsed.is_empty() {
+        // Fallback for older `agy` CLIs without the `usage` subcommand.
+        parsed = run_agy_usage_query(
+            &[
+                "-p",
+                "/usage",
+                "--output-format",
+                "json",
+                "--print-timeout",
+                "15s",
+            ],
+            profile,
+            proxy,
+        );
+    }
+    if parsed.is_empty() {
+        parsed = run_agy_usage_query(
+            &[
+                "-p",
+                "/usage",
+                "--output-format",
+                "text",
+                "--print-timeout",
+                "15s",
+            ],
+            profile,
+            proxy,
+        );
+    }
     if !parsed.is_empty() {
-        guard.insert(key, (Instant::now(), parsed.clone()));
+        super::types::normalize_expired_quota_windows(&mut parsed, chrono::Utc::now().timestamp());
+        guard.insert(key, (Instant::now(), true, parsed.clone()));
         return parsed;
     }
-    // Si falló temporalmente pero teníamos una lectura previa, devolverla y aplicar backoff breve.
-    if let Some((at, prev)) = guard.get_mut(&key) {
+    // Si falló temporalmente pero teníamos una lectura previa, devolverla con backoff corto (15s).
+    if let Some((at, ok, prev)) = guard.get_mut(&key) {
         *at = Instant::now();
-        return prev.clone();
+        *ok = false;
+        let mut copy = prev.clone();
+        super::types::normalize_expired_quota_windows(&mut copy, chrono::Utc::now().timestamp());
+        return copy;
     }
-    guard.insert(key, (Instant::now(), Vec::new()));
+    guard.insert(key, (Instant::now(), false, Vec::new()));
     Vec::new()
 }
 
-pub(super) fn parse_agy_quota(raw: &str) -> Vec<PlanQuotaWindow> {
-    raw.lines()
+fn parse_agy_quota_json(raw: &str) -> Option<Vec<PlanQuotaWindow>> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let groups = val
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.get("groups"))
+        .or_else(|| val.get("data").and_then(|d| d.get("groups")))
+        .or_else(|| val.get("groups"))
+        .and_then(|g| g.as_array());
+    if let Some(groups) = groups {
+        let mut out = Vec::new();
+        for group in groups {
+            let Some(group_name) = group
+                .get("name")
+                .and_then(|s| s.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(buckets) = group.get("buckets").and_then(|b| b.as_array()) else {
+                continue;
+            };
+            for bucket in buckets {
+                let Some(rem_frac) = bucket.get("remaining_fraction").and_then(|v| v.as_f64()) else {
+                    continue;
+                };
+                if !(0.0..=1.0).contains(&rem_frac) {
+                    continue;
+                }
+                let bucket_name = bucket
+                    .get("name")
+                    .and_then(|s| s.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| bucket.get("window").and_then(|s| s.as_str()).map(str::trim))
+                    .unwrap_or("Limit");
+                let window_hint = bucket
+                    .get("window")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or(bucket_name);
+                let reset_raw = bucket
+                    .get("reset_time")
+                    .or_else(|| bucket.get("resets_at"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("");
+                let (reset_label, reset_at_epoch) = format_reset_field(reset_raw);
+                let used_percent = (((1.0 - rem_frac) * 100.0) as f32).clamp(0.0, 100.0);
+                out.push(PlanQuotaWindow {
+                    label: format!("{group_name} · {bucket_name}"),
+                    used_percent,
+                    reset_label,
+                    reset_at_epoch,
+                    window_minutes: parse_window_minutes_hint(window_hint)
+                        .or_else(|| parse_window_minutes_hint(bucket_name)),
+                });
+            }
+        }
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+    // Some JSON envelopes embed the TSV table in `response`.
+    if let Some(resp) = val.get("response").and_then(|s| s.as_str()) {
+        let parsed = parse_agy_quota_text(resp);
+        if !parsed.is_empty() {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+fn split_agy_table_columns(line: &str) -> Vec<&str> {
+    if line.contains('\t') {
+        return line.split('\t').map(str::trim).collect();
+    }
+    // Space-aligned table fallback (TTY/ConPTY output): split on runs of 2+ spaces.
+    let mut cols = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let len = bytes.len();
+    while i < len {
+        while i < len && bytes[i] == b' ' {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        let start = i;
+        while i < len {
+            if bytes[i] == b' ' && i + 1 < len && bytes[i + 1] == b' ' {
+                break;
+            }
+            i += 1;
+        }
+        let seg = line[start..i].trim();
+        if !seg.is_empty() {
+            cols.push(seg);
+        }
+    }
+    cols
+}
+
+fn parse_agy_quota_text(raw: &str) -> Vec<PlanQuotaWindow> {
+    let clean = orchestrator_core::AnsiParser::strip_ansi(raw);
+    clean
+        .lines()
         .filter_map(|line| {
-            let parts: Vec<&str> = line.split('\t').map(str::trim).collect();
+            let parts = split_agy_table_columns(line);
             if parts.len() < 3 {
                 return None;
             }
@@ -225,23 +403,20 @@ pub(super) fn parse_agy_quota(raw: &str) -> Vec<PlanQuotaWindow> {
             if !(0.0..=100.0).contains(&remaining) {
                 return None;
             }
+            let (reset_label, reset_at_epoch) = format_reset_field(reset);
             Some(PlanQuotaWindow {
                 label: format!("{group} · {window}"),
-                used_percent: 100.0 - remaining,
-                reset_label: if reset.is_empty() {
-                    None
-                } else {
-                    format_iso_reset_local(reset)
-                },
-                reset_at_epoch: if reset.is_empty() {
-                    None
-                } else {
-                    parse_iso_reset_epoch(reset)
-                },
+                used_percent: (100.0 - remaining).clamp(0.0, 100.0),
+                reset_label,
+                reset_at_epoch,
                 window_minutes: parse_window_minutes_hint(window),
             })
         })
         .collect()
+}
+
+pub(super) fn parse_agy_quota(raw: &str) -> Vec<PlanQuotaWindow> {
+    parse_agy_quota_json(raw).unwrap_or_else(|| parse_agy_quota_text(raw))
 }
 
 /// Filtra las ventanas de cuota de Antigravity aplicables a un modelo concreto (o todas si `""`).
@@ -251,9 +426,15 @@ pub fn agy_quota_windows_for_model<'a>(
 ) -> impl Iterator<Item = &'a PlanQuotaWindow> {
     let lower = model.trim().to_ascii_lowercase();
     let is_auto = lower.is_empty();
+    let has_dedicated_argon = windows.iter().any(|w| {
+        w.label
+            .split_once(" · ")
+            .is_some_and(|(g, _)| g.to_ascii_lowercase().contains("argon"))
+    });
     let is_argon =
         lower.starts_with("gemini-4-argon") || lower.contains("argon") || lower.contains("g1-pro");
-    let is_gemini = lower.starts_with("gemini-") && !is_argon;
+    let is_gemini = (lower.starts_with("gemini-") || lower.contains("orchestrator"))
+        && (!is_argon || !has_dedicated_argon);
     let is_claude_or_gpt = lower.starts_with("claude-")
         || lower.starts_with("gpt-")
         || lower.contains("opus")
@@ -313,7 +494,10 @@ mod tests {
         let key = "invalidate-agy-cache-test";
         let quota = AGY_QUOTA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let models = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        quota.lock().unwrap().insert(key.into(), (Instant::now(), Vec::new()));
+        quota
+            .lock()
+            .unwrap()
+            .insert(key.into(), (Instant::now(), true, Vec::new()));
         models
             .lock()
             .unwrap()

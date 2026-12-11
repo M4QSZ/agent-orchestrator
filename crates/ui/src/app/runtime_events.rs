@@ -421,8 +421,29 @@ impl AgentCockpitApp {
             AgentEvent::Quota {
                 agent_id, summary, ..
             } => {
-                if let Some((thread, _)) = self.find_turn_mut(agent_id) {
-                    thread.quota = Some(summary);
+                let mut turn_kind = None;
+                if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
+                    turn_kind = Some(thread.turns[turn_ix].kind);
+                    thread.quota = Some(summary.clone());
+                }
+                if turn_kind == Some(AgentKind::ClaudeCode) {
+                    let slot = kind_slot(AgentKind::ClaudeCode);
+                    let profile = self.account_choice[slot].as_deref();
+                    if let Some(win) = accounts::record_claude_quota_summary(profile, &summary) {
+                        let tel = self.account_telemetry[slot].get_or_insert_with(|| {
+                            accounts::AccountTelemetry {
+                                logged_in: true,
+                                account_label: "Claude".into(),
+                                ..Default::default()
+                            }
+                        });
+                        accounts::upsert_claude_quota_window(&mut tel.windows, win);
+                        accounts::normalize_expired_quota_windows(
+                            &mut tel.windows,
+                            chrono::Utc::now().timestamp(),
+                        );
+                        return true;
+                    }
                 }
                 false
             }

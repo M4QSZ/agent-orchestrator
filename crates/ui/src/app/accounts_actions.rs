@@ -177,11 +177,14 @@ impl AgentCockpitApp {
         prev: Option<accounts::AccountTelemetry>,
         mut next: accounts::AccountTelemetry,
     ) -> accounts::AccountTelemetry {
+        let now_utc = chrono::Utc::now().timestamp();
+        accounts::normalize_expired_quota_windows(&mut next.windows, now_utc);
         if next.windows.is_empty()
             && next.logged_in
-            && let Some(prev) = prev
+            && let Some(mut prev) = prev
             && !prev.windows.is_empty()
         {
+            accounts::normalize_expired_quota_windows(&mut prev.windows, now_utc);
             next.windows = prev.windows;
             if next
                 .note
@@ -196,7 +199,8 @@ impl AgentCockpitApp {
 
     // --- Accounts & Quota Telemetry ---
     pub(in crate::app) fn refresh_all_accounts_telemetry(&mut self, cx: &mut Context<Self>) {
-        self.refresh_all_accounts_telemetry_inner(false, cx);
+        let force = self.quota_dirty;
+        self.refresh_all_accounts_telemetry_inner(force, cx);
     }
 
     pub(in crate::app) fn refresh_all_accounts_telemetry_force(&mut self, cx: &mut Context<Self>) {
@@ -286,10 +290,23 @@ impl AgentCockpitApp {
         .detach();
     }
 
-    pub(in crate::app) fn refresh_account_telemetry(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
-        if self.account_busy != Some(kind) {
-            self.refresh_account_telemetry_inner(kind, false, true, false, cx);
+    /// Refresca las cuotas inmediatamente tras finalizar un turno (debounce breve de 10s
+    /// en lugar del enfriamiento normal de 60–180s) para reflejar el consumo real sin demora.
+    pub(in crate::app) fn refresh_account_telemetry_after_turn(
+        &mut self,
+        kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account_busy == Some(kind) {
+            return;
         }
+        let slot = kind_slot(kind);
+        if self.last_accounts_refresh_at[slot]
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10))
+        {
+            return;
+        }
+        self.refresh_account_telemetry_inner(kind, true, true, false, cx);
     }
 
     pub(in crate::app) fn refresh_account_telemetry_inner(

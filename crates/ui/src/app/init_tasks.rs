@@ -241,7 +241,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
                 let should_refresh_quotas = !crate::showcase_mode() && !bg_throttled
                     && wants_quota_tick
-                    && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(600);
+                    && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(60);
                 if should_refresh_quotas {
                     last_quota_refresh = std::time::Instant::now();
                 }
