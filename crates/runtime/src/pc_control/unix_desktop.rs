@@ -641,26 +641,34 @@ fn parse_wlr_randr_bounds(stdout: &str) -> Option<(i32, i32, i32, i32)> {
 // Usar la misma ventana para leer y actuar. Una consulta explícita nunca
 // debe pasar a la app frontal si el proceso desaparece durante una actualización.
 const MAC_AX_WINDOW: &str = r#"
+function windowAccessError(e) {
+  if (e.errorNumber === -25211)
+    return { error: "macOS denegó Accesibilidad (-25211). Revisa el permiso de la app que ejecuta osascript en Ajustes del Sistema > Privacidad y seguridad > Accesibilidad." };
+  if (e.errorNumber === -1743)
+    return { error: "macOS denegó la automatización de System Events (-1743). Revisa Privacidad y seguridad > Automatización." };
+  return null;
+}
+function firstWindow(p) {
+  try {
+    var wins = p.windows();
+    return wins.length ? { name: String(p.name()), win: wins[0] } : null;
+  } catch (e) { return windowAccessError(e); }
+}
 function resolveWindow(procs, query) {
   var partial = null;
   for (var i = 0; i < procs.length; i++) {
     try {
       var p = procs[i], name = String(p.name() || ""), lower = name.toLowerCase();
       if (!query && (!p.frontmost() || lower === "cockpit" || lower === "orchestrator-ui")) continue;
-      if (!query || lower === query) {
-        var first = p.windows();
-        return first.length ? { name: name, win: first[0] } : null;
-      }
+      if (!query || lower === query) return firstWindow(p);
       if (!partial && lower.indexOf(query) !== -1) partial = p;
-    } catch (e) {}
+    } catch (e) {
+      var denied = windowAccessError(e);
+      if (denied) return denied;
+    }
   }
   if (!query) return null;
-  if (partial) {
-    try {
-      var windows = partial.windows();
-      return windows.length ? { name: String(partial.name()), win: windows[0] } : null;
-    } catch (e) { return null; }
-  }
+  if (partial) return firstWindow(partial);
   for (var j = 0; j < procs.length; j++) {
     try {
       var wins = procs[j].windows();
@@ -668,9 +676,16 @@ function resolveWindow(procs, query) {
         if (String(wins[w].name() || "").toLowerCase().indexOf(query) !== -1)
           return { name: String(procs[j].name()), win: wins[w] };
       }
-    } catch (e) {}
+    } catch (e) {
+      var denied = windowAccessError(e);
+      if (denied) return denied;
+    }
   }
   return null;
+}
+function currentWindow(se, query) {
+  try { return resolveWindow(se.applicationProcesses.whose({ visible: true })(), query); }
+  catch (e) { return windowAccessError(e); }
 }
 "#;
 
@@ -688,6 +703,12 @@ if (resolveWindow(procs, "demo").win.name() !== "Work") throw Error("exact proce
 if (resolveWindow(procs, "notes").win.name() !== "Notes") throw Error("second window");
 if (resolveWindow(procs, "").name !== "Editor") throw Error("frontmost");
 if (resolveWindow([proc("Demo", [], true)], "demo") !== null) throw Error("no window");
+procs[1].windows = function() { throw { errorNumber: -25211 }; };
+if (resolveWindow(procs, "demo").error.indexOf("-25211") < 0) throw Error("access denied");
+procs[1].windows = function() { throw { errorNumber: -600 }; };
+if (resolveWindow(procs, "demo") !== null) throw Error("stale process matched another app title");
+var denied = { applicationProcesses: { whose: function() { throw { errorNumber: -1743 }; } } };
+if (currentWindow(denied, "demo").error.indexOf("-1743") < 0) throw Error("automation denied");
 "#;
     let output = Command::new("osascript")
         .args(["-l", "JavaScript", "-e", &format!("{MAC_AX_WINDOW}{cases}")])
@@ -726,8 +747,10 @@ var typeFilter = {ct_json}.toLowerCase();
 var act = {act_json};
 var inputText = {text_json};
 {MAC_AX_WINDOW}
-var selected = resolveWindow(se.applicationProcesses.whose({{ visible: true }})(), query);
-if (!selected) {{
+var selected = currentWindow(se, query);
+if (selected && selected.error) {{
+  JSON.stringify(selected);
+}} else if (!selected) {{
   JSON.stringify({{ error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." }});
 }} else {{
   var winTitle = selected.name;
@@ -1009,8 +1032,10 @@ var se = Application("System Events");
 var query = {q_json}.toLowerCase();
 var limit = {limit};
 {MAC_AX_WINDOW}
-var selected = resolveWindow(se.applicationProcesses.whose({{ visible: true }})(), query);
-if (!selected) {{
+var selected = currentWindow(se, query);
+if (selected && selected.error) {{
+  JSON.stringify(selected);
+}} else if (!selected) {{
   JSON.stringify({{ error: "No se encontró la ventana solicitada. Actualiza pc_list_windows y pc_ui_tree." }});
 }} else {{
   var winTitle = selected.name;

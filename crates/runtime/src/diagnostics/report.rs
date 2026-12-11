@@ -159,6 +159,16 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     let tool = entry.tool.as_deref().unwrap_or_default().to_ascii_lowercase();
+    if matches!(tool.as_str(), "cockpit/pc_ui_tree" | "cockpit/pc_act")
+        && msg_low.starts_with("macos denegó")
+        && (msg_low.contains("(-25211)") || msg_low.contains("(-1743)"))
+    {
+        return HumanSummary {
+            tag: "macOS · Permisos",
+            title: "macOS bloqueó el acceso a la ventana".into(),
+            hint: "Revisa Privacidad y seguridad en Ajustes del Sistema. El código -25211 indica Accesibilidad y -1743 indica Automatización de System Events.",
+        };
+    }
     if tool == "cua_repl/js" {
         if msg_low.contains("js execution timed out; kernel reset") {
             return HumanSummary {

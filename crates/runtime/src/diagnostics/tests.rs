@@ -81,6 +81,8 @@ fn agent_errors_distinguish_browser_and_account_failures_from_network() {
     let mut entry = sample_entry();
     entry.category = Category::Agent;
     for (tool, message, tag) in [
+        ("cockpit/pc_ui_tree", "macOS denegó Accesibilidad (-25211).", "macOS · Permisos"),
+        ("cockpit/pc_act", "macOS denegó la automatización de System Events (-1743).", "macOS · Permisos"),
         ("chrome_devtools/fill", "Element did not become interactive within the configured timeout", "Navegador · Elemento"),
         ("chrome-devtools/click", "Element uid 1_101 not found on page 1", "Navegador · Elemento"),
         ("chrome-devtools/wait_for", "Timed out after waiting 20000ms. Text matching is case-sensitive", "Navegador · Elemento"),
