@@ -1,15 +1,33 @@
-//! Clips the legacy Acrylic frame to the client area while keeping native resize hit tests.
+//! Eliminates the invisible 7–8px Win32 `WS_THICKFRAME` non-client border halo on both
+//! Windows 10 and Windows 11 while preserving native resize hit-tests, Aero Snap,
+//! hardware-antialiased Win11 rounded corners (`DWMWCP_ROUND`), Win10 rounded clipping,
+//! and continuous Acrylic blur across maximize, minimize, restore, and focus transitions.
 
 use std::cell::Cell;
 
+const WM_SIZE: u32 = 0x0005;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCDESTROY: u32 = 0x0082;
+const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCLBUTTONDOWN: u32 = 0x00a1;
-const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_DPICHANGED: u32 = 0x02e0;
+const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031e;
+const SIZE_MINIMIZED: usize = 1;
 const GWL_STYLE: i32 = -16;
 const WS_THICKFRAME: i32 = 0x0004_0000;
-const RESIZE_BAND_DIP: u32 = 6;
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+const MONITOR_DEFAULTTONEAREST: u32 = 2;
+const HTMINBUTTON: isize = 8;
+const HTMAXBUTTON: isize = 9;
+const HTCLOSE: isize = 20;
+const RESIZE_BAND_DIP: u32 = 5;
+const BUTTON_EDGE_BAND_DIP: u32 = 2;
 const SUBCLASS_ID: usize = 1;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -28,6 +46,22 @@ struct Point {
     y: i32,
 }
 
+#[allow(dead_code)]
+#[repr(C)]
+struct NcCalcSizeParams {
+    rgrc: [Rect; 3],
+    lppos: *mut std::ffi::c_void,
+}
+
+#[allow(dead_code)]
+#[repr(C)]
+struct MonitorInfo {
+    cb_size: u32,
+    rc_monitor: Rect,
+    rc_work: Rect,
+    dw_flags: u32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Region {
     rect: Rect,
@@ -37,6 +71,9 @@ struct Region {
 struct FrameState {
     applied: Cell<Option<Region>>,
     fullscreen: Cell<bool>,
+    win11_corners: Cell<bool>,
+    last_zoomed: Cell<bool>,
+    was_minimized: Cell<bool>,
 }
 
 type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
@@ -61,6 +98,17 @@ unsafe extern "system" {
     fn IsZoomed(hwnd: isize) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
     fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
+    fn SetWindowPos(
+        hwnd: isize,
+        hwnd_insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        uflags: u32,
+    ) -> i32;
+    fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+    fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfo) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -69,14 +117,25 @@ unsafe extern "system" {
     fn DeleteObject(object: isize) -> i32;
 }
 
-pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: Option<bool>) -> bool {
+/// Installs the borderless zero-halo frame subclass on `hwnd` (Windows 10 and Windows 11)
+/// and syncs corner clipping (`DWMWCP_ROUND` on Win11, `SetWindowRgn` on Win10).
+/// Returns `true` when Win10 GDI rounded clipping is currently active.
+pub(super) fn install_and_sync(
+    hwnd: isize,
+    is_fullscreen: Option<bool>,
+    win11_corners: bool,
+) -> bool {
     // The subclass and its state are owned by the GPUI window's UI thread.
     unsafe {
         let mut data = 0;
+        let mut freshly_installed = false;
         if GetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, &mut data) == 0 {
             let state = Box::into_raw(Box::new(FrameState {
                 applied: Cell::new(None),
                 fullscreen: Cell::new(is_fullscreen.unwrap_or(false)),
+                win11_corners: Cell::new(win11_corners),
+                last_zoomed: Cell::new(IsZoomed(hwnd) != 0),
+                was_minimized: Cell::new(IsIconic(hwnd) != 0),
             }));
             data = state as usize;
             if SetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, data) == 0 {
@@ -84,13 +143,32 @@ pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: Option<bool>) -> bool
                 tracing::warn!("Could not install Windows window frame");
                 return false;
             }
+            freshly_installed = true;
         }
         let state = &*(data as *const FrameState);
+        state.win11_corners.set(win11_corners);
         if let Some(fs) = is_fullscreen {
             state.fullscreen.set(fs);
         }
-        update_region(hwnd, state);
-        state.applied.get().is_some()
+        if freshly_installed {
+            // Trigger an immediate WM_NCCALCSIZE pass so GPUI's client rect expands to
+            // fill 100% of WindowRect from frame 1 (zero 7px non-client Acrylic halo).
+            let _ = SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        if !win11_corners {
+            update_win10_region(hwnd, state);
+            state.applied.get().is_some()
+        } else {
+            false
+        }
     }
 }
 
@@ -110,28 +188,83 @@ unsafe extern "system" fn frame_proc(
             drop(Box::from_raw(state));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
-        let region = (*state).applied.get();
-        if msg == WM_NCLBUTTONDOWN && region.is_some() && (10..=17).contains(&wparam) {
+
+        // Remove the invisible 7–8px Win32 WS_THICKFRAME non-client margin on left/right/bottom
+        // so GPUI's DirectComposition swapchain fills 100% of WindowRect with ZERO translucent
+        // outer halo on launch, drag, maximize, minimize, or restore.
+        if msg == WM_NCCALCSIZE && wparam != 0 && lparam != 0 && !(*state).fullscreen.get() {
+            if IsZoomed(hwnd) != 0 {
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if hmon != 0 {
+                    let mut mi = MonitorInfo {
+                        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                        rc_monitor: Rect::default(),
+                        rc_work: Rect::default(),
+                        dw_flags: 0,
+                    };
+                    if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                        let params = &mut *(lparam as *mut NcCalcSizeParams);
+                        params.rgrc[0] = mi.rc_work;
+                        return 0;
+                    }
+                }
+            }
+            // Windowed: keep rgrc[0] identical to WindowRect (0px non-client margin).
+            return 0;
+        }
+
+        if msg == WM_NCLBUTTONDOWN && (10..=17).contains(&wparam) {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
+
         let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-        if msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED {
+
+        if msg == WM_NCHITTEST
+            && !(*state).fullscreen.get()
+            && IsZoomed(hwnd) == 0
+            && (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0
+        {
+            let dpi = match GetDpiForWindow(hwnd) {
+                0 => 96,
+                d => d,
+            };
+            return resize_hit(hwnd, lparam, dpi, result);
+        }
+
+        if msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED {
             let mut current_data = 0;
             if GetWindowSubclass(hwnd, frame_proc, id, &mut current_data) != 0
                 && current_data == data
             {
-                update_region(hwnd, &*state);
+                let st = &*state;
+                let iconic = IsIconic(hwnd) != 0 || (msg == WM_SIZE && wparam == SIZE_MINIMIZED);
+                if iconic {
+                    st.was_minimized.set(true);
+                } else {
+                    let zoomed = IsZoomed(hwnd) != 0;
+                    let zoomed_changed = st.last_zoomed.replace(zoomed) != zoomed;
+                    let restored_from_min = st.was_minimized.replace(false);
+                    if st.win11_corners.get() {
+                        let flat = st.fullscreen.get() || zoomed;
+                        let _ = super::set_win11_corner_pref(hwnd, flat);
+                    } else {
+                        update_win10_region(hwnd, st);
+                    }
+                    if zoomed_changed || restored_from_min {
+                        super::reapply_windows_backdrop_for_hwnd(hwnd);
+                    }
+                }
             }
-        } else if msg == WM_NCHITTEST
-            && let Some(region) = region
+        } else if msg == WM_DWMCOMPOSITIONCHANGED || (msg == WM_ACTIVATE && (wparam & 0xffff) != 0)
         {
-            return resize_hit(hwnd, lparam, region.dpi, result);
+            super::reapply_windows_backdrop_for_hwnd(hwnd);
         }
+
         result
     }
 }
 
-fn update_region(hwnd: isize, state: &FrameState) {
+fn update_win10_region(hwnd: isize, state: &FrameState) {
     let desired = unsafe {
         if IsIconic(hwnd) != 0 {
             return;
@@ -213,7 +346,13 @@ fn resize_hit(hwnd: isize, lparam: isize, dpi: u32, native: isize) -> isize {
     if unsafe { ScreenToClient(hwnd, &mut cursor) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
         return native;
     }
-    let band = (RESIZE_BAND_DIP * dpi).div_ceil(96) as i32;
+    let over_sys_btn = matches!(native, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
+    let band_dip = if over_sys_btn {
+        BUTTON_EDGE_BAND_DIP
+    } else {
+        RESIZE_BAND_DIP
+    };
+    let band = (band_dip * dpi).div_ceil(96) as i32;
     let left = cursor.x < band;
     let right = cursor.x >= client.right - band;
     let top = cursor.y < band;

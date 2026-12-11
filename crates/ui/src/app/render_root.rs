@@ -68,6 +68,17 @@ pub(in crate::app) fn compute_responsive_layout(
     }
 }
 
+impl AgentCockpitApp {
+    /// Right padding reserved inside top-right panel headers for native Windows/Linux-CSD
+    /// `— □ ×` window controls when the floating right panel is aligned full-height (`top: 8px`).
+    pub(in crate::app) fn right_panel_win_ctrl_pad(&self) -> f32 {
+        let is_fullscreen = self.applied_glass_fullscreen.unwrap_or(false);
+        let has_right_ctrls =
+            !cfg!(target_os = "macos") && !prefers_left_window_controls() && !is_fullscreen;
+        if has_right_ctrls { 108.0 } else { 0.0 }
+    }
+}
+
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
@@ -252,37 +263,33 @@ impl Render for AgentCockpitApp {
         let right_panel_w = layout.right_panel_w;
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
-        // On Windows, DWM Acrylic natively dims/transitions when unfocused, so keep the
-        // unified sheer glass canvas consistent instead of snapping panels opaque on blur.
+        // On Windows, WCA Acrylic blur stays active across maximized, fullscreen, and unfocused
+        // states (matching the user's expectation that transparency never vanishes in fullscreen).
         let chat_translucent = glass_panels_floating
-            && !is_fullscreen
+            && (!is_fullscreen || cfg!(target_os = "windows"))
             && (is_window_active || cfg!(target_os = "windows"));
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
-        // On Windows 10/11 & Linux in Liquid Glass mode, paint one continuous sheer glass
-        // tint across 100% of the window (top bar, margins, left sidebar, chat, right panel).
-        // Windows DWM Acrylic already applies frosted dark/light tinting underneath, so keep
-        // GPUI's overlay sheer so live Liquid Glass shines cleanly across every region.
+        // Match macOS Tahoe's exact 2-depth Liquid Glass hierarchy on Windows & Linux:
+        // - Center chat + 8px outer gutters: deep, highly readable frosted theme canvas (0.74..0.92).
+        // - Floating left sidebar & right panel: punched cleanly out of `body` (just like macOS's
+        //   `CAShapeLayer` mask) so live blurred Acrylic shines softly through their frosted cards.
         let full_glass_t = (f32::from(eff_glass_pct.saturating_sub(20)) / 70.0).clamp(0.0, 1.0);
-        let full_glass_alpha = if cfg!(target_os = "windows") {
-            if is_dark {
-                (0.10 + 0.30 * full_glass_t).clamp(0.10, 0.40)
-            } else {
-                (0.18 + 0.32 * full_glass_t).clamp(0.18, 0.50)
-            }
-        } else if is_dark {
-            (0.24 + 0.36 * full_glass_t).clamp(0.24, 0.60)
+        let full_glass_alpha = if is_dark {
+            (0.74 + 0.18 * full_glass_t).clamp(0.74, 0.92)
         } else {
-            (0.30 + 0.34 * full_glass_t).clamp(0.30, 0.64)
+            (0.78 + 0.16 * full_glass_t).clamp(0.78, 0.94)
         };
         let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
-        // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
-        // so scope the floating header strictly to the chat pane and keep the header aligned
-        // with the floating 8px-inset sidebar & right panel in BOTH windowed and fullscreen.
-        let right_panel_full_height = left_traffic_inset || is_fullscreen;
-        let right_panel_top_pad = if right_panel_full_height { 8.0 } else { 38.0 };
-        let header_top_inset = if right_panel_full_height { px(8.) } else { px(0.) };
-        let header_scrim_solid_h: f32 = if right_panel_full_height { 44.0 } else { 36.0 };
+        // Keep left sidebar, center chat header, and right panel 100% flush at `top = 8px`
+        // across macOS, Windows, and Linux (1:1 symmetry with macOS Tahoe). On Windows/Linux-CSD
+        // with right-side `— □ ×` controls, those controls stay cleanly pinned at top-right.
+        let has_right_win_controls = !left_traffic_inset
+            && !is_fullscreen
+            && (cfg!(target_os = "windows") || is_csd);
+        let right_panel_top_pad = 8.0_f32;
+        let header_top_inset = px(8.);
+        let header_scrim_solid_h: f32 = 44.0;
         // Two-stage eased top scrim (shoulder + feathered tail) so scrolled chat text
         // dissolves softly beneath the floating project/chat breadcrumb without a hard seam.
         let top_fade_mid = gpui::Hsla { alpha: 0.36, ..bg_opaque };
@@ -308,11 +315,10 @@ impl Render for AgentCockpitApp {
             (36.0_f32, 18.0_f32, 18.0_f32, 0.78_f32, 0.28_f32)
         };
         let (glass_top_c0, glass_top_c1, glass_top_c2) = if !native_glass && chat_translucent {
-            let top_max = (full_glass_alpha * 0.72).clamp(0.12, 0.32);
             (
-                gpui::Hsla { alpha: top_max, ..bg_opaque },
-                gpui::Hsla { alpha: top_max * 0.48, ..bg_opaque },
-                gpui::Hsla { alpha: top_max * 0.16, ..bg_opaque },
+                gpui::Hsla { alpha: 0.88, ..bg_opaque },
+                gpui::Hsla { alpha: glass_top_a1 * 0.90, ..bg_opaque },
+                gpui::Hsla { alpha: glass_top_a2 * 0.88, ..bg_opaque },
             )
         } else {
             (
@@ -412,97 +418,98 @@ impl Render for AgentCockpitApp {
             self.render_main_chat(chat_area_w, cx).into_any_element()
         };
 
+        let chat_header_suppress_controls = draw_custom_traffic_lights
+            || (has_right_win_controls && self.right_panel_open);
         let chat_pane = v_flex()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
             .child(main_chat_el)
-            .when(right_panel_full_height, |pane| {
-                pane
-                    .when(!chat_translucent, |p| {
-                        // Opaque / Fullscreen: solid titlebar safe band + 2-stage eased fade so
-                        // scrolled chat prose dissolves seamlessly beneath the header.
-                        p.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(header_scrim_solid_h))
-                                .bg(bg_opaque),
-                        )
-                        .when(!split_active, |p| {
-                            p.child(
-                                div()
-                                    .absolute()
-                                    .top(px(header_scrim_solid_h))
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(8.))
-                                    .bg(top_fade_upper),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(header_scrim_solid_h + 8.))
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(12.))
-                                    .bg(top_fade_lower),
-                            )
-                        })
-                    })
-                    .when(chat_translucent, |p| {
-                        // Translucent Glass/Blur (windowed): dark frosted progressive top fade
-                        // so scrolled text softens behind borderless header controls with zero seam.
-                        p.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(glass_top_h1))
-                                .bg(glass_top_fade_1),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(glass_top_h1))
-                                .left_0()
-                                .right_0()
-                                .h(px(glass_top_h2))
-                                .bg(glass_top_fade_2),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(glass_top_h1 + glass_top_h2))
-                                .left_0()
-                                .right_0()
-                                .h(px(glass_top_h3))
-                                .bg(glass_top_fade_3),
-                        )
-                    })
-                    // Floating transparent titlebar overlay scoped to the chat column.
+            .when(!chat_translucent, |p| {
+                // Opaque / Fullscreen: solid titlebar safe band + 2-stage eased fade so
+                // scrolled chat prose dissolves seamlessly beneath the header.
+                p.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(header_scrim_solid_h))
+                        .bg(bg_opaque),
+                )
+                .when(!split_active, |p| {
+                    p.child(
+                        div()
+                            .absolute()
+                            .top(px(header_scrim_solid_h))
+                            .left_0()
+                            .right_0()
+                            .h(px(8.))
+                            .bg(top_fade_upper),
+                    )
                     .child(
                         div()
                             .absolute()
-                            .top_0()
+                            .top(px(header_scrim_solid_h + 8.))
                             .left_0()
                             .right_0()
-                            .pt(header_top_inset)
-                            .window_control_area(gpui::WindowControlArea::Drag)
-                            .child(self.render_header(
-                                is_fullscreen,
-                                left_traffic_inset,
-                                draw_custom_traffic_lights,
-                                docked_sidebar_open,
-                                chat_area_w,
-                                cx,
-                            )),
+                            .h(px(12.))
+                            .bg(top_fade_lower),
                     )
+                })
             })
+            .when(chat_translucent, |p| {
+                // Translucent Glass/Blur: dark frosted progressive top fade strictly scoped to
+                // the center chat column so scrolled text softens behind header controls without
+                // ever slicing across the floating right panel.
+                p.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(glass_top_h1))
+                        .bg(glass_top_fade_1),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(glass_top_h1))
+                        .left_0()
+                        .right_0()
+                        .h(px(glass_top_h2))
+                        .bg(glass_top_fade_2),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(glass_top_h1 + glass_top_h2))
+                        .left_0()
+                        .right_0()
+                        .h(px(glass_top_h3))
+                        .bg(glass_top_fade_3),
+                )
+            })
+            // Floating transparent titlebar overlay strictly scoped to the chat column.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .pt(header_top_inset)
+                    .when(has_right_win_controls && !self.right_panel_open, |d| d.pr(px(8.)))
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .child(self.render_header(
+                        is_fullscreen,
+                        left_traffic_inset,
+                        chat_header_suppress_controls,
+                        docked_sidebar_open,
+                        chat_area_w,
+                        cx,
+                    )),
+            )
             .into_any_element();
 
         let right_panel_target = if self.right_panel_open { 1.0_f32 } else { 0.0_f32 };
@@ -640,83 +647,22 @@ impl Render for AgentCockpitApp {
                     })
                     .child(right_panel_slot),
             )
-            .when(!right_panel_full_height, |ws| {
-                ws.when(!chat_translucent, |w| {
-                    w.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(header_scrim_solid_h))
-                            .bg(bg_opaque),
-                    )
-                    .when(!split_active, |w| {
-                        w.child(
-                            div()
-                                .absolute()
-                                .top(px(header_scrim_solid_h))
-                                .left_0()
-                                .right_0()
-                                .h(px(8.))
-                                .bg(top_fade_upper),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(header_scrim_solid_h + 8.))
-                                .left_0()
-                                .right_0()
-                                .h(px(12.))
-                                .bg(top_fade_lower),
-                        )
-                    })
-                })
-                .when(chat_translucent, |w| {
-                    w.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(glass_top_h1))
-                            .bg(glass_top_fade_1),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(glass_top_h1))
-                            .left_0()
-                            .right_0()
-                            .h(px(glass_top_h2))
-                            .bg(glass_top_fade_2),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(glass_top_h1 + glass_top_h2))
-                            .left_0()
-                            .right_0()
-                            .h(px(glass_top_h3))
-                            .bg(glass_top_fade_3),
-                    )
-                })
-                .child(
+            .when(has_right_win_controls && self.right_panel_open, |ws| {
+                // Keep native Windows/Linux-CSD `— □ ×` controls anchored in the top-right corner
+                // of the full-height floating right panel card (`top: 8px, right: 8px`), matching
+                // the exact vertical row of the sidebar & chat header with zero 38px drop.
+                ws.child(
                     div()
                         .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .pt(header_top_inset)
-                        .window_control_area(gpui::WindowControlArea::Drag)
-                        .child(self.render_header(
-                            is_fullscreen,
-                            left_traffic_inset,
-                            draw_custom_traffic_lights,
-                            docked_sidebar_open,
-                            chat_area_w,
-                            cx,
-                        )),
+                        .top(px(8.))
+                        .right(px(8.))
+                        .child(
+                            TitleBar::new()
+                                .h(px(36.))
+                                .bg(rgba(0x00000000))
+                                .border_b_0()
+                                .pl_0(),
+                        ),
                 )
             });
 
@@ -815,18 +761,48 @@ impl Render for AgentCockpitApp {
         } else {
             rgba(0x00000022)
         };
+        let sidebar_sliding = self
+            .sidebar_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
+        let right_panel_sliding = self
+            .right_panel_anim_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(280));
+        let glass_panel_r = if cfg!(target_os = "windows") {
+            16.0_f32
+        } else {
+            crate::theme::radius::PANEL
+        };
         let body = div()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
             .when(!native_glass, |d| {
-                let body_bg: gpui::Background = if chat_translucent {
-                    bg_full_glass.into()
+                if chat_translucent {
+                    // Punch GPU-antialiased rounded holes in the frosted center-chat backdrop
+                    // strictly behind the floating left sidebar & right panel cards (1:1 parity
+                    // with macOS Tahoe's `CAShapeLayer` mask) so those cards reveal live blurred
+                    // desktop colors without double-compositing the center chat's deeper tint.
+                    let mut panel_holes: Vec<(f32, f32, f32, f32, f32)> = Vec::with_capacity(2);
+                    if docked_sidebar_open && !sidebar_sliding {
+                        let hw = (sidebar_w - 12.0).max(0.0);
+                        let hh = (vp_h - 16.0).max(0.0);
+                        if hw >= 2.0 && hh >= 2.0 {
+                            panel_holes.push((8.0, 8.0, hw, hh, glass_panel_r));
+                        }
+                    }
+                    if self.right_panel_open && !right_panel_sliding {
+                        let hx = (vp_w - right_panel_w) + 4.0;
+                        let hw = (right_panel_w - 12.0).max(0.0);
+                        let hh = (vp_h - right_panel_top_pad - 8.0).max(0.0);
+                        if hw >= 2.0 && hh >= 2.0 {
+                            panel_holes.push((hx, right_panel_top_pad, hw, hh, glass_panel_r));
+                        }
+                    }
+                    self.with_glass_cutout_backdrop(d, bg_full_glass.into(), outer_r, panel_holes)
                 } else {
-                    bg_opaque.into()
-                };
-                self.with_browser_backdrop(d, body_bg, outer_r)
+                    self.with_browser_backdrop(d, bg_opaque.into(), outer_r)
+                }
             })
             .child(
                 h_flex()

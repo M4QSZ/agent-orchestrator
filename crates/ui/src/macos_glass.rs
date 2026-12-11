@@ -142,7 +142,12 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
             if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 },
         );
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window;
+        crate::windows_shell::sync_windows_liquid_glass_fullscreen(is_fullscreen);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = (window, is_fullscreen);
     }

@@ -42,6 +42,8 @@ impl AgentCockpitApp {
             muted
         };
 
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
+
         v_flex()
             .w_full()
             .px_3()
@@ -52,6 +54,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .items_center()
                     .justify_between()
                     .gap_2()

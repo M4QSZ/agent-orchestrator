@@ -89,7 +89,10 @@ impl AgentCockpitApp {
             && pal.glass
             && !pal.high_contrast
             && crate::macos_glass::has_native_liquid_glass();
-        let solid_fallback = is_fullscreen || (!self.window_active && !cfg!(target_os = "windows"));
+        let solid_fallback = (is_fullscreen && !cfg!(target_os = "windows"))
+            || (!self.window_active && !cfg!(target_os = "windows"));
+        let simulated_liquid_glass =
+            !is_overlay && !native_glass && !solid_fallback && pal.glass && !pal.high_contrast;
         let effective_bg: gpui::Background = if is_overlay {
             pal.glass_surface(pal.popover, 0.94).into()
         } else if solid_fallback {
@@ -103,9 +106,14 @@ impl AgentCockpitApp {
             sidebar_card_border
         };
         let panel_radius = if cfg!(target_os = "windows") {
-            px(12.)
+            px(16.)
         } else {
             crate::theme::radius::panel()
+        };
+        let top_sheen_color = if is_dark {
+            rgba(0xffffff28)
+        } else {
+            rgba(0xffffffb8)
         };
         v_flex()
             .relative()
@@ -116,10 +124,25 @@ impl AgentCockpitApp {
             .when(!native_glass, |card| {
                 card.border_1().border_color(effective_border)
             })
+            .when(simulated_liquid_glass, |card| {
+                card.shadow(floating_card_shadow(is_dark, false))
+            })
             .when(is_overlay, |card| {
                 card.shadow(floating_card_shadow(is_dark, true))
             })
             .overflow_hidden()
+            .when(simulated_liquid_glass, |card| {
+                // Subtle top specular bevel highlight replicating macOS Tahoe's optical glass rim.
+                card.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(14.))
+                        .right(px(14.))
+                        .h(px(1.))
+                        .bg(top_sheen_color),
+                )
+            })
             .child(
                 // Top utility row inside the floating card: in windowed macOS, traffic lights
                 // sit at x=20..72 inside this 36px row; in fullscreen / no-left-lights, place

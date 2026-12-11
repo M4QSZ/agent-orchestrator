@@ -36,6 +36,7 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let rp_card_bg = pal.glass_card_bg();
         let rp_card_border = pal.glass_border();
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
             .size_full()
@@ -46,6 +47,7 @@ impl AgentCockpitApp {
                     .h(px(36.))
                     .flex_shrink_0()
                     .px_3()
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .items_center()
                     .justify_between()
                     .border_b_1()

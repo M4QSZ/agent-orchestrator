@@ -68,6 +68,7 @@ impl AgentCockpitApp {
         let status_note = self.diff_status_note.clone();
 
         let pal = floating_palette(is_dark);
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
             .size_full()
@@ -79,6 +80,7 @@ impl AgentCockpitApp {
                     .h(px(36.))
                     .flex_shrink_0()
                     .px_3()
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .border_b_1()
                     .border_color(pal.hairline)
                     .items_center()

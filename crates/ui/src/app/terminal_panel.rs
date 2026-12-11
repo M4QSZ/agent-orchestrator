@@ -274,6 +274,8 @@ impl AgentCockpitApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "worktree".into());
 
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
+
         v_flex()
             .size_full()
             .min_w_0()
@@ -284,6 +286,7 @@ impl AgentCockpitApp {
                     .h(px(36.))
                     .flex_shrink_0()
                     .px_3()
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .border_b_1()
                     .border_color(pal.hairline)
                     .items_center()

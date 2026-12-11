@@ -158,10 +158,24 @@ impl AgentCockpitApp {
         background: gpui::Background,
         outer_radius: f32,
     ) -> gpui::Div {
-        if !cfg!(target_os = "windows")
-            || !self.native_browser_should_be_visible()
-            || !self.native_browser.has_tabs()
-        {
+        self.with_glass_cutout_backdrop(surface, background, outer_radius, Vec::new())
+    }
+
+    /// Paints `background` across `surface` while punching GPU-antialiased rounded cutouts for
+    /// floating Liquid Glass panels (1:1 parity with macOS Tahoe's `CAShapeLayer` mask) AND for
+    /// the native WebView2 viewport on Windows when visible. Automatically deduplicates any inner
+    /// hole already enclosed by an outer panel cutout so opposite-winding fill never inverts.
+    pub(in crate::app) fn with_glass_cutout_backdrop(
+        &self,
+        surface: gpui::Div,
+        background: gpui::Background,
+        outer_radius: f32,
+        panel_holes: Vec<(f32, f32, f32, f32, f32)>,
+    ) -> gpui::Div {
+        let needs_browser_hole = cfg!(target_os = "windows")
+            && self.native_browser_should_be_visible()
+            && self.native_browser.has_tabs();
+        if panel_holes.is_empty() && !needs_browser_hole {
             return surface.bg(background);
         }
         let viewport = Arc::clone(&self.native_browser_bounds);
@@ -169,27 +183,44 @@ impl AgentCockpitApp {
             gpui::canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    let hole = viewport.lock().ok().and_then(|g| *g).map(|(x, y, w, h)| {
-                        bounds.intersect(&gpui::Bounds::new(
-                            gpui::point(px(x.round()), px(y.round())),
-                            gpui::size(px(w.round()), px(h.round())),
-                        ))
-                    });
-                    let Some(hole) = hole.filter(|b| !b.is_empty()) else {
+                    let mut holes: Vec<(gpui::Bounds<gpui::Pixels>, f32)> =
+                        Vec::with_capacity(panel_holes.len() + 1);
+                    for &(hx, hy, hw, hh, hr) in &panel_holes {
+                        if hw >= 2.0 && hh >= 2.0 {
+                            let clipped = bounds.intersect(&gpui::Bounds::new(
+                                gpui::point(px(hx.round()), px(hy.round())),
+                                gpui::size(px(hw.round()), px(hh.round())),
+                            ));
+                            if !clipped.is_empty() {
+                                holes.push((clipped, hr));
+                            }
+                        }
+                    }
+                    if needs_browser_hole
+                        && let Some((bx, by, bw, bh)) = viewport.lock().ok().and_then(|g| *g)
+                    {
+                        let clipped = bounds.intersect(&gpui::Bounds::new(
+                            gpui::point(px(bx.round()), px(by.round())),
+                            gpui::size(px(bw.round()), px(bh.round())),
+                        ));
+                        if !clipped.is_empty()
+                            && !holes.iter().any(|(outer_h, _)| bounds_contains(*outer_h, clipped))
+                        {
+                            holes.push((clipped, crate::theme::radius::SURFACE_INNER));
+                        }
+                    }
+                    if holes.is_empty() {
                         let quad = gpui::PaintQuad::new(bounds)
                             .corner_radii(px(outer_radius.max(0.0)))
                             .background(background);
                         window.paint_quad(quad);
                         return;
-                    };
-                    if let Some(path) = build_rounded_cutout_path(
-                        bounds,
-                        outer_radius,
-                        hole,
-                        crate::theme::radius::SURFACE_INNER,
-                    ) {
+                    }
+                    if let Some(path) = build_multi_rounded_cutout_path(bounds, outer_radius, &holes)
+                    {
                         window.paint_path(path, background);
-                    } else {
+                    } else if holes.len() == 1 {
+                        let hole = holes[0].0;
                         let end = bounds.bottom_right();
                         let inner_end = hole.bottom_right();
                         let widths = gpui::Edges {
@@ -967,6 +998,7 @@ impl AgentCockpitApp {
             .collect();
 
         let ext_url = active_url.clone();
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
             .flex_1()
@@ -981,6 +1013,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .w_full()
                     .h(px(28.))
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .items_center()
                     .justify_between()
                     .gap_1()
@@ -1937,21 +1970,48 @@ fn append_rounded_rect_subpath(
     builder.close();
 }
 
+fn bounds_contains(outer: gpui::Bounds<gpui::Pixels>, inner: gpui::Bounds<gpui::Pixels>) -> bool {
+    let ox0 = f32::from(outer.origin.x);
+    let oy0 = f32::from(outer.origin.y);
+    let ox1 = ox0 + f32::from(outer.size.width);
+    let oy1 = oy0 + f32::from(outer.size.height);
+    let ix0 = f32::from(inner.origin.x);
+    let iy0 = f32::from(inner.origin.y);
+    let ix1 = ix0 + f32::from(inner.size.width);
+    let iy1 = iy0 + f32::from(inner.size.height);
+    ix0 >= ox0 - 1.0 && iy0 >= oy0 - 1.0 && ix1 <= ox1 + 1.0 && iy1 <= oy1 + 1.0
+}
+
+/// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with smoothly
+/// anti-aliased rounded cutouts at every non-empty `holes` entry via opposite winding.
+fn build_multi_rounded_cutout_path(
+    outer: gpui::Bounds<gpui::Pixels>,
+    outer_radius: f32,
+    holes: &[(gpui::Bounds<gpui::Pixels>, f32)],
+) -> Option<gpui::Path<gpui::Pixels>> {
+    if outer.is_empty() || holes.iter().all(|(h, _)| h.is_empty()) {
+        return None;
+    }
+    let mut builder = gpui::PathBuilder::fill();
+    append_rounded_rect_subpath(&mut builder, outer, outer_radius, true);
+    for &(hole, hole_radius) in holes {
+        if !hole.is_empty() {
+            append_rounded_rect_subpath(&mut builder, hole, hole_radius, false);
+        }
+    }
+    builder.build().ok()
+}
+
 /// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with a smoothly
 /// anti-aliased rounded cutout at `hole` (rounded by `hole_radius`) via opposite winding.
+#[cfg(test)]
 fn build_rounded_cutout_path(
     outer: gpui::Bounds<gpui::Pixels>,
     outer_radius: f32,
     hole: gpui::Bounds<gpui::Pixels>,
     hole_radius: f32,
 ) -> Option<gpui::Path<gpui::Pixels>> {
-    if outer.is_empty() || hole.is_empty() {
-        return None;
-    }
-    let mut builder = gpui::PathBuilder::fill();
-    append_rounded_rect_subpath(&mut builder, outer, outer_radius, true);
-    append_rounded_rect_subpath(&mut builder, hole, hole_radius, false);
-    builder.build().ok()
+    build_multi_rounded_cutout_path(outer, outer_radius, &[(hole, hole_radius)])
 }
 
 #[cfg(test)]
@@ -1960,8 +2020,8 @@ mod preview_backdrop_tests {
 
     #[test]
     fn rounded_cutout_path_builds_for_window_and_panel_geometries() {
-        let panel = gpui::Bounds::new(gpui::point(px(800.), px(38.)), gpui::size(px(460.), px(760.)));
-        let hole = gpui::Bounds::new(gpui::point(px(811.), px(120.)), gpui::size(px(438.), px(667.)));
+        let panel = gpui::Bounds::new(gpui::point(px(800.), px(8.)), gpui::size(px(460.), px(804.)));
+        let hole = gpui::Bounds::new(gpui::point(px(811.), px(90.)), gpui::size(px(438.), px(710.)));
         let p = build_rounded_cutout_path(
             panel,
             crate::theme::radius::PANEL,
@@ -1971,13 +2031,15 @@ mod preview_backdrop_tests {
         assert!(p.is_some(), "expected rounded cutout path for right panel");
 
         let full = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1280.), px(820.)));
-        let p_full = build_rounded_cutout_path(
+        let sidebar = gpui::Bounds::new(gpui::point(px(8.), px(8.)), gpui::size(px(268.), px(804.)));
+        let p_multi = build_multi_rounded_cutout_path(
             full,
-            0.0,
-            hole,
-            crate::theme::radius::SURFACE_INNER,
+            8.0,
+            &[(sidebar, 16.0), (panel, 16.0)],
         );
-        assert!(p_full.is_some(), "expected rounded cutout path for fullscreen/maximized body");
+        assert!(p_multi.is_some(), "expected multi-hole cutout path for Liquid Glass sidebars");
+        assert!(bounds_contains(panel, hole), "browser viewport should be contained inside right panel");
+        assert!(!bounds_contains(sidebar, hole), "browser viewport must not be contained inside sidebar");
 
         let empty = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(0.), px(0.)));
         assert!(build_rounded_cutout_path(panel, 18.0, empty, 13.0).is_none());

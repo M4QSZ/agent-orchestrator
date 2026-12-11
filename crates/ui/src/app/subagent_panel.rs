@@ -313,6 +313,7 @@ impl AgentCockpitApp {
         });
 
         let pal = floating_palette(is_dark);
+        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
         v_flex()
             .size_full()
@@ -322,6 +323,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .flex_shrink_0()
                     .px_3()
+                    .when(win_ctrl_pad > 0.0, |row| row.pr(px(win_ctrl_pad)))
                     .py_2p5()
                     .items_center()
                     .justify_between()

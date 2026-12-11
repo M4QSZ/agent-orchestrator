@@ -204,21 +204,23 @@ impl ActivePalette {
     /// Marco fino y afilado para paneles flotantes principales (sidebar, panel derecho).
     /// En macOS 26 Tahoe deja 100% libre el bisel óptico reactivo al color de `NSGlassEffectView`
     /// para no tapar el reflejo del fondo de pantalla con un borde gris plano.
+    /// En Windows/Linux pinta un bisel especular nítido 1:1 con las tarjetas flotantes de macOS.
     pub(crate) fn glass_panel_border(&self) -> Rgba {
         if self.glass && !self.high_contrast {
             let native = crate::macos_glass::has_native_liquid_glass();
             match (self.is_dark, native) {
                 (true, true) | (false, true) => rgba(0x00000000),
-                (true, false) => rgba(0xffffff30),
-                (false, false) => rgba(0xffffffc8),
+                (true, false) => rgba(0xffffff38),
+                (false, false) => rgba(0xffffffd8),
             }
         } else {
             self.border
         }
     }
 
-    /// Material ultra-translúcido para la barra lateral izquierda en Liquid Glass:
-    /// deja reflejar intensamente los colores del escritorio/pantalla detrás de la ventana.
+    /// Material Liquid Glass para la barra lateral izquierda flotante:
+    /// sobre el recorte troquelado del fondo (macOS `CAShapeLayer` / Windows & Linux `PathBuilder`),
+    /// deja brillar suavemente el escritorio desenfocado con tinte rico del tema y brillo superior.
     pub(crate) fn glass_sidebar_bg(&self) -> Background {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
@@ -235,25 +237,25 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                // Over the unified full-window Acrylic/Blur canvas on Windows/Linux, keep the
-                // floating sidebar whisper-sheer so the exact same continuous Liquid Glass
-                // background flows uninterruptedly into the left menu with only a subtle sheen.
-                let top_a = 0.05 + 0.07 * t;
-                let bot_a = 0.01 + 0.04 * t;
+                // Painted directly inside the punched-out sidebar cutout over live Windows/Linux
+                // Acrylic blur: rich dark-tinted Liquid Glass matching macOS Tahoe 1:1 (translucent
+                // enough for live blurred desktop colors to glow through, never washed-out or raw).
+                let top_a = (0.34 + 0.28 * t).clamp(0.34, 0.62);
+                let bot_a = (0.24 + 0.28 * t).clamp(0.24, 0.52);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.22) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.10) },
+                    Rgba { alpha: bot_a, ..self.card },
                 )
             } else {
-                let top_a = 0.12 + 0.12 * t;
-                let bot_a = 0.04 + 0.08 * t;
+                let top_a = (0.48 + 0.26 * t).clamp(0.48, 0.74);
+                let bot_a = (0.36 + 0.26 * t).clamp(0.36, 0.62);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.88) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.72) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.35) },
                 )
             };
             linear_gradient(
-                168.,
+                165.,
                 linear_color_stop(top, 0.0),
                 linear_color_stop(bot, 1.0),
             )
@@ -262,8 +264,8 @@ impl ActivePalette {
         }
     }
 
-    /// Material translúcido para el panel lateral derecho en Liquid Glass:
-    /// más transparente que el chat/hubs para reflejar el color ambiental del escritorio.
+    /// Material Liquid Glass para el panel lateral derecho flotante:
+    /// idéntico en densidad óptica y reflejo al sidebar izquierdo (1:1 con macOS Tahoe).
     pub(crate) fn glass_panel_bg(&self) -> Background {
         if self.glass && !self.high_contrast {
             let t = self.glass_t();
@@ -277,24 +279,22 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                // Match the sidebar's whisper-sheer Liquid Glass sheen so the continuous
-                // Acrylic/Blur canvas never cuts abruptly at the right panel edge.
-                let top_a = 0.06 + 0.08 * t;
-                let bot_a = 0.02 + 0.04 * t;
+                let top_a = (0.36 + 0.28 * t).clamp(0.36, 0.64);
+                let bot_a = (0.26 + 0.28 * t).clamp(0.26, 0.54);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.20) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.10) },
+                    Rgba { alpha: bot_a, ..self.card },
                 )
             } else {
-                let top_a = 0.14 + 0.12 * t;
-                let bot_a = 0.05 + 0.08 * t;
+                let top_a = (0.50 + 0.26 * t).clamp(0.50, 0.76);
+                let bot_a = (0.38 + 0.26 * t).clamp(0.38, 0.64);
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.84) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.38) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.70) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.34) },
                 )
             };
             linear_gradient(
-                168.,
+                165.,
                 linear_color_stop(top, 0.0),
                 linear_color_stop(bot, 1.0),
             )
