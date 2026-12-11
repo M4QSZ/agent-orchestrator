@@ -265,7 +265,7 @@ struct SidebarDrawerView: View {
                         CockpitDuotoneIcon(
                             glyph: .trash,
                             size: 14,
-                            color: store.monochromeAccent ? CockpitTheme.dim : CockpitIconPalette.coral
+                            color: CockpitIconStyle.color(for: .trash, active: false)
                         )
                         .frame(width: 28, height: 28)
                     }
@@ -339,7 +339,7 @@ struct SidebarDrawerView: View {
                         CockpitDuotoneIcon(
                             glyph: .folder,
                             size: 14.5,
-                            color: store.monochromeAccent ? CockpitTheme.muted : CockpitIconPalette.violet,
+                            color: CockpitIconStyle.color(for: .folder, active: isExpanded),
                             filled: isExpanded
                         )
                         Text(item.name)

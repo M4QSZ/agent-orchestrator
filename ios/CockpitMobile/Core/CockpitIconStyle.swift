@@ -1,13 +1,33 @@
 import SwiftUI
 
-/// Paleta semántica compartida "Cockpit Soft Duotone" en paridad 1:1 con Desktop (macOS/Windows/Linux),
-/// Cockpit Tasks y Android.
-enum CockpitIconPalette {
-    static let emerald = Color(hex: 0x10C697)
-    static let amber = Color(hex: 0xFF9F0A)
-    static let blue = Color(hex: 0x0D7BFF)
-    static let coral = Color(hex: 0xFF2958)
-    static let violet = Color(hex: 0xA86BF5)
+/// Rol semántico de ícono en iOS: resuelve colores 100% reactivos a `CockpitTheme`
+/// (todos los 18 presets + modo Claro/Oscuro + Monocromo), en paridad 1:1 con Desktop y Android.
+enum CockpitIconRole {
+    case neutral
+    case folder
+    case todo
+    case star
+    case inbox
+    case trash
+}
+
+enum CockpitIconStyle {
+    static func color(for role: CockpitIconRole, active: Bool) -> Color {
+        if !active {
+            return CockpitTheme.muted
+        }
+        if CockpitTheme.monochromeAccent {
+            return CockpitTheme.ink
+        }
+        switch role {
+        case .neutral: return CockpitTheme.ink
+        case .folder: return CockpitTheme.primaryBg
+        case .todo: return CockpitTheme.connectedGreen
+        case .star: return CockpitTheme.workingAmber
+        case .inbox: return CockpitTheme.accent
+        case .trash: return CockpitTheme.dangerRed
+        }
+    }
 }
 
 /// Íconos vectoriales insignia estilo squircle redondeado con lavado duotone (inactivo)
@@ -34,51 +54,75 @@ struct CockpitDuotoneIcon: View {
             ctx.translateBy(x: dx, y: dy)
             ctx.scaleBy(x: s, y: s)
 
-            let strokeStyle = StrokeStyle(lineWidth: 2.15, lineCap: .round, lineJoin: .round)
-            let wash = color.opacity(0.16)
+            let strokeStyle = StrokeStyle(lineWidth: 1.95, lineCap: .round, lineJoin: .round)
+            let wash = color.opacity(0.15)
 
             switch glyph {
             case .folder:
-                let body = Path(roundedRect: CGRect(x: 3, y: 4.25, width: 18, height: 15.5), cornerRadius: 5.1)
+                var folder = Path()
+                folder.move(to: CGPoint(x: 3, y: 7.5))
+                folder.addQuadCurve(to: CGPoint(x: 6.5, y: 4), control: CGPoint(x: 3, y: 4))
+                folder.addLine(to: CGPoint(x: 9.4, y: 4))
+                folder.addQuadCurve(to: CGPoint(x: 11.7, y: 5.3), control: CGPoint(x: 11.0, y: 4))
+                folder.addLine(to: CGPoint(x: 12.3, y: 6.2))
+                folder.addQuadCurve(to: CGPoint(x: 13.6, y: 6.95), control: CGPoint(x: 12.8, y: 6.95))
+                folder.addLine(to: CGPoint(x: 17.5, y: 6.95))
+                folder.addQuadCurve(to: CGPoint(x: 21, y: 10.45), control: CGPoint(x: 21, y: 6.95))
+                folder.addLine(to: CGPoint(x: 21, y: 16.5))
+                folder.addQuadCurve(to: CGPoint(x: 17.5, y: 20), control: CGPoint(x: 21, y: 20))
+                folder.addLine(to: CGPoint(x: 6.5, y: 20))
+                folder.addQuadCurve(to: CGPoint(x: 3, y: 16.5), control: CGPoint(x: 3, y: 20))
+                folder.closeSubpath()
+
                 if filled {
-                    ctx.fill(body, with: .color(color))
-                    var cutout = Path()
-                    cutout.move(to: CGPoint(x: 12.2, y: 5.5))
-                    cutout.addLine(to: CGPoint(x: 17.5, y: 5.5))
-                    cutout.addQuadCurve(to: CGPoint(x: 19.6, y: 7.7), control: CGPoint(x: 19.3, y: 5.7))
-                    cutout.addLine(to: CGPoint(x: 14.8, y: 7.7))
-                    cutout.addQuadCurve(to: CGPoint(x: 12.8, y: 6.4), control: CGPoint(x: 13.6, y: 7.7))
-                    cutout.closeSubpath()
+                    ctx.fill(folder, with: .color(color))
+                    var flap = Path()
+                    flap.move(to: CGPoint(x: 5.8, y: 10.6))
+                    flap.addLine(to: CGPoint(x: 18.2, y: 10.6))
                     ctx.blendMode = .destinationOut
-                    ctx.fill(cutout, with: .color(.black))
+                    ctx.stroke(flap, with: .color(.black), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
                 } else {
-                    ctx.fill(body, with: .color(wash))
-                    ctx.stroke(body, with: .color(color), style: strokeStyle)
-                    var tab = Path()
-                    tab.move(to: CGPoint(x: 10.4, y: 4.3))
-                    tab.addQuadCurve(to: CGPoint(x: 13.0, y: 6.1), control: CGPoint(x: 12.1, y: 4.3))
-                    tab.addQuadCurve(to: CGPoint(x: 15.6, y: 7.85), control: CGPoint(x: 13.8, y: 7.85))
-                    tab.addLine(to: CGPoint(x: 20.6, y: 7.85))
-                    ctx.stroke(tab, with: .color(color), style: strokeStyle)
+                    ctx.fill(folder, with: .color(wash))
+                    ctx.stroke(folder, with: .color(color), style: strokeStyle)
                 }
 
             case .trash:
-                var cup = Path()
-                cup.move(to: CGPoint(x: 4.6, y: 6.8))
-                cup.addLine(to: CGPoint(x: 6.0, y: 18.1))
-                cup.addQuadCurve(to: CGPoint(x: 9.2, y: 20.9), control: CGPoint(x: 6.3, y: 20.9))
-                cup.addLine(to: CGPoint(x: 14.8, y: 20.9))
-                cup.addQuadCurve(to: CGPoint(x: 18.0, y: 18.1), control: CGPoint(x: 17.7, y: 20.9))
-                cup.addLine(to: CGPoint(x: 19.4, y: 6.8))
-                let rim = Path(ellipseIn: CGRect(x: 4.6, y: 4.2, width: 14.8, height: 4.8))
-                ctx.fill(cup, with: .color(filled ? color : wash))
-                ctx.stroke(cup, with: .color(color), style: strokeStyle)
+                var lid = Path()
+                lid.move(to: CGPoint(x: 4.2, y: 6.8))
+                lid.addLine(to: CGPoint(x: 19.8, y: 6.8))
+                lid.move(to: CGPoint(x: 9.2, y: 6.8))
+                lid.addLine(to: CGPoint(x: 9.2, y: 5.1))
+                lid.addQuadCurve(to: CGPoint(x: 11.1, y: 3.2), control: CGPoint(x: 9.2, y: 3.2))
+                lid.addLine(to: CGPoint(x: 12.9, y: 3.2))
+                lid.addQuadCurve(to: CGPoint(x: 14.8, y: 5.1), control: CGPoint(x: 14.8, y: 3.2))
+                lid.addLine(to: CGPoint(x: 14.8, y: 6.8))
+                ctx.stroke(lid, with: .color(color), style: strokeStyle)
+
+                var body = Path()
+                body.move(to: CGPoint(x: 5.7, y: 6.8))
+                body.addLine(to: CGPoint(x: 6.8, y: 17.7))
+                body.addQuadCurve(to: CGPoint(x: 10.0, y: 20.55), control: CGPoint(x: 7.1, y: 20.55))
+                body.addLine(to: CGPoint(x: 14.0, y: 20.55))
+                body.addQuadCurve(to: CGPoint(x: 17.2, y: 17.7), control: CGPoint(x: 16.9, y: 20.55))
+                body.addLine(to: CGPoint(x: 18.3, y: 6.8))
+                body.closeSubpath()
+
+                ctx.fill(body, with: .color(filled ? color : wash))
+                if !filled {
+                    ctx.stroke(body, with: .color(color), style: strokeStyle)
+                }
+
+                var grooves = Path()
+                grooves.move(to: CGPoint(x: 10.1, y: 11.1))
+                grooves.addLine(to: CGPoint(x: 10.1, y: 16.2))
+                grooves.move(to: CGPoint(x: 13.9, y: 11.1))
+                grooves.addLine(to: CGPoint(x: 13.9, y: 16.2))
                 if filled {
                     ctx.blendMode = .destinationOut
-                    ctx.fill(rim, with: .color(.black))
-                    ctx.blendMode = .normal
+                    ctx.stroke(grooves, with: .color(.black), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+                } else {
+                    ctx.stroke(grooves, with: .color(color), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
                 }
-                ctx.stroke(rim, with: .color(color), style: strokeStyle)
 
             case .star:
                 var p = Path()
@@ -95,17 +139,17 @@ struct CockpitDuotoneIcon: View {
                 ctx.stroke(p, with: .color(color), style: strokeStyle)
 
             case .inbox:
-                let box = Path(roundedRect: CGRect(x: 3.5, y: 3.5, width: 17, height: 17), cornerRadius: 5.2)
+                let box = Path(roundedRect: CGRect(x: 3.5, y: 3.5, width: 17, height: 17), cornerRadius: 5.0)
                 var tray = Path()
                 tray.move(to: CGPoint(x: 3.5, y: 13.0))
                 tray.addLine(to: CGPoint(x: 7.4, y: 13.0))
                 tray.addQuadCurve(to: CGPoint(x: 12.0, y: 16.0), control: CGPoint(x: 9.2, y: 16.0))
                 tray.addQuadCurve(to: CGPoint(x: 16.6, y: 13.0), control: CGPoint(x: 14.8, y: 16.0))
                 tray.addLine(to: CGPoint(x: 20.5, y: 13.0))
-                tray.addLine(to: CGPoint(x: 20.5, y: 15.3))
-                tray.addQuadCurve(to: CGPoint(x: 15.3, y: 20.5), control: CGPoint(x: 20.5, y: 20.5))
-                tray.addLine(to: CGPoint(x: 8.7, y: 20.5))
-                tray.addQuadCurve(to: CGPoint(x: 3.5, y: 15.3), control: CGPoint(x: 3.5, y: 20.5))
+                tray.addLine(to: CGPoint(x: 20.5, y: 15.5))
+                tray.addQuadCurve(to: CGPoint(x: 15.5, y: 20.5), control: CGPoint(x: 20.5, y: 20.5))
+                tray.addLine(to: CGPoint(x: 8.5, y: 20.5))
+                tray.addQuadCurve(to: CGPoint(x: 3.5, y: 15.5), control: CGPoint(x: 3.5, y: 20.5))
                 tray.closeSubpath()
                 ctx.fill(tray, with: .color(filled ? color : wash))
                 ctx.stroke(box, with: .color(color), style: strokeStyle)
@@ -120,24 +164,24 @@ struct CockpitDuotoneIcon: View {
                 }
 
             case .calendarCheck:
-                let body = Path(roundedRect: CGRect(x: 3.5, y: 4.75, width: 17, height: 16), cornerRadius: 5.0)
+                let body = Path(roundedRect: CGRect(x: 3.5, y: 4.75, width: 17, height: 16), cornerRadius: 4.8)
                 var tabs = Path()
-                tabs.move(to: CGPoint(x: 8.5, y: 2.75))
-                tabs.addLine(to: CGPoint(x: 8.5, y: 4.95))
-                tabs.move(to: CGPoint(x: 15.5, y: 2.75))
-                tabs.addLine(to: CGPoint(x: 15.5, y: 4.95))
+                tabs.move(to: CGPoint(x: 8.5, y: 2.8))
+                tabs.addLine(to: CGPoint(x: 8.5, y: 5.0))
+                tabs.move(to: CGPoint(x: 15.5, y: 2.8))
+                tabs.addLine(to: CGPoint(x: 15.5, y: 5.0))
                 ctx.stroke(tabs, with: .color(color), style: strokeStyle)
                 ctx.fill(body, with: .color(filled ? color : wash))
                 if !filled {
                     ctx.stroke(body, with: .color(color), style: strokeStyle)
                 }
                 var check = Path()
-                check.move(to: CGPoint(x: 8.5, y: 13.1))
-                check.addLine(to: CGPoint(x: 10.9, y: 15.5))
-                check.addLine(to: CGPoint(x: 15.75, y: 10.4))
+                check.move(to: CGPoint(x: 8.6, y: 13.1))
+                check.addLine(to: CGPoint(x: 10.95, y: 15.45))
+                check.addLine(to: CGPoint(x: 15.65, y: 10.45))
                 if filled {
                     ctx.blendMode = .destinationOut
-                    ctx.stroke(check, with: .color(.black), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                    ctx.stroke(check, with: .color(.black), style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
                 } else {
                     ctx.stroke(check, with: .color(color), style: strokeStyle)
                 }

@@ -50,19 +50,36 @@ enum class CockpitIcon {
     PIN,
 }
 
+enum class CockpitIconRole {
+    NEUTRAL,
+    FOLDER,
+    TODO,
+    STAR,
+    INBOX,
+    TRASH,
+}
+
 /**
  * Unified "Cockpit Soft Duotone" 24x24 vector drawables rendered natively on Android Canvas:
- * plump squircle silhouettes, rounded 2.15 stroke, 16% duotone tint wash in default state,
+ * squircle silhouettes, rounded 1.95 stroke, 15% duotone tint wash in default state,
  * and solid negative-space cutout silhouettes when `filled = true`.
+ * Colors resolve dynamically from `CockpitTheme` (all 18 presets + Monochrome).
  */
 object CockpitIcons {
-    const val EMERALD: Int = 0xFF10C697.toInt()
-    const val AMBER: Int = 0xFFFF9F0A.toInt()
-    const val BLUE: Int = 0xFF0D7BFF.toInt()
-    const val CORAL: Int = 0xFFFF2958.toInt()
-    const val VIOLET: Int = 0xFFA86BF5.toInt()
+    fun themeColor(role: CockpitIconRole, active: Boolean): Int {
+        if (!active) return CockpitTheme.muted
+        if (CockpitTheme.monochromeAccent) return CockpitTheme.ink
+        return when (role) {
+            CockpitIconRole.NEUTRAL -> CockpitTheme.ink
+            CockpitIconRole.FOLDER -> CockpitTheme.primaryBg
+            CockpitIconRole.TODO -> CockpitTheme.connectedGreen
+            CockpitIconRole.STAR -> CockpitTheme.workingAmber
+            CockpitIconRole.INBOX -> CockpitTheme.accent
+            CockpitIconRole.TRASH -> CockpitTheme.dangerRed
+        }
+    }
 
-    private fun duotoneColor(color: Int, ratio: Float = 0.17f): Int {
+    private fun duotoneColor(color: Int, ratio: Float = 0.15f): Int {
         val a = (Color.alpha(color) * ratio).toInt().coerceIn(0, 255)
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
@@ -71,7 +88,7 @@ object CockpitIcons {
         icon: CockpitIcon,
         sizePx: Int,
         color: Int,
-        strokeWidthDp: Float = 2.15f,
+        strokeWidthDp: Float = 1.95f,
         filled: Boolean = false,
     ): Drawable =
         object : Drawable() {
@@ -373,29 +390,50 @@ object CockpitIcons {
                         canvas.drawPath(p, strokePaint)
                     }
                     CockpitIcon.FOLDER -> {
-                        // Plump squircle folder with soft top-right shoulder curve (matches reference #5).
-                        val body = RectF(3f, 4.25f, 21f, 19.75f)
-                        drawDuotoneRoundRect(canvas, body, 5.1f)
-                        val tab = Path().apply {
-                            moveTo(10.4f, 4.3f)
-                            quadTo(12.1f, 4.3f, 13.0f, 6.1f)
-                            quadTo(13.8f, 7.85f, 15.6f, 7.85f)
-                            lineTo(20.6f, 7.85f)
+                        // True squircle folder silhouette with raised left tab (matches Desktop 1:1).
+                        val folder = Path().apply {
+                            moveTo(3f, 7.5f)
+                            quadTo(3f, 4f, 6.5f, 4f)
+                            lineTo(9.4f, 4f)
+                            quadTo(11f, 4f, 11.7f, 5.3f)
+                            lineTo(12.3f, 6.2f)
+                            quadTo(12.8f, 6.95f, 13.6f, 6.95f)
+                            lineTo(17.5f, 6.95f)
+                            quadTo(21f, 6.95f, 21f, 10.45f)
+                            lineTo(21f, 16.5f)
+                            quadTo(21f, 20f, 17.5f, 20f)
+                            lineTo(6.5f, 20f)
+                            quadTo(3f, 20f, 3f, 16.5f)
+                            close()
                         }
-                        canvas.drawPath(tab, strokePaint)
+                        drawDuotonePath(canvas, folder)
                     }
                     CockpitIcon.TRASH -> {
-                        // Tapered rounded cup with elliptical rim (matches reference #4).
-                        val cup = Path().apply {
-                            moveTo(4.6f, 6.8f)
-                            lineTo(6f, 18.1f)
-                            quadTo(6.3f, 20.9f, 9.2f, 20.9f)
-                            lineTo(14.8f, 20.9f)
-                            quadTo(17.7f, 20.9f, 18f, 18.1f)
-                            lineTo(19.4f, 6.8f)
+                        // Rounded lid + handle + tapered squircle body with clean twin grooves (matches Desktop 1:1).
+                        canvas.drawLine(4.2f, 6.8f, 19.8f, 6.8f, strokePaint)
+                        val handle = Path().apply {
+                            moveTo(9.2f, 6.8f)
+                            lineTo(9.2f, 5.1f)
+                            quadTo(9.2f, 3.2f, 11.1f, 3.2f)
+                            lineTo(12.9f, 3.2f)
+                            quadTo(14.8f, 3.2f, 14.8f, 5.1f)
+                            lineTo(14.8f, 6.8f)
                         }
-                        drawDuotonePath(canvas, cup)
-                        canvas.drawOval(RectF(4.6f, 4.2f, 19.4f, 9.0f), strokePaint)
+                        canvas.drawPath(handle, strokePaint)
+                        val body = Path().apply {
+                            moveTo(5.7f, 6.8f)
+                            lineTo(6.8f, 17.7f)
+                            quadTo(7.1f, 20.55f, 10f, 20.55f)
+                            lineTo(14f, 20.55f)
+                            quadTo(16.9f, 20.55f, 17.2f, 17.7f)
+                            lineTo(18.3f, 6.8f)
+                            close()
+                        }
+                        drawDuotonePath(canvas, body)
+                        if (!filled) {
+                            canvas.drawLine(10.1f, 11.1f, 10.1f, 16.2f, strokePaint)
+                            canvas.drawLine(13.9f, 11.1f, 13.9f, 16.2f, strokePaint)
+                        }
                     }
                     CockpitIcon.COPY -> {
                         drawDuotoneRoundRect(canvas, RectF(8.2f, 8.2f, 20.5f, 20.5f), 3.8f)

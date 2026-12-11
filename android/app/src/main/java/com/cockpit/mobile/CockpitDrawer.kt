@@ -212,7 +212,13 @@ internal fun CockpitActivity.openChatsDrawer() {
                         lcRow.addView(text("$msgCount", 11, CockpitTheme.dim), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
                     }
                     val del = android.widget.ImageView(this).apply {
-                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.TRASH, dp(14), CockpitIcons.CORAL))
+                        setImageDrawable(
+                            CockpitIcons.drawable(
+                                CockpitIcon.TRASH,
+                                dp(14),
+                                CockpitIcons.themeColor(CockpitIconRole.TRASH, active = false),
+                            ),
+                        )
                         scaleType = android.widget.ImageView.ScaleType.CENTER
                         setOnClickListener {
                             deleteLocalChat(cid)
@@ -333,7 +339,14 @@ internal fun CockpitActivity.openChatsDrawer() {
                 )
                 pRow.addView(
                     ImageView(this).apply {
-                        setImageDrawable(CockpitIcons.drawable(CockpitIcon.FOLDER, dp(14), CockpitIcons.VIOLET, filled = isExpanded))
+                        setImageDrawable(
+                            CockpitIcons.drawable(
+                                CockpitIcon.FOLDER,
+                                dp(14),
+                                CockpitIcons.themeColor(CockpitIconRole.FOLDER, active = isExpanded),
+                                filled = isExpanded,
+                            ),
+                        )
                     },
                     LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) },
                 )

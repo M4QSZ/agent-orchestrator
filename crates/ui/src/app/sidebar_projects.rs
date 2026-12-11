@@ -945,7 +945,33 @@ impl AgentCockpitApp {
                                     }
                                 }),
                             )
-                            .child(
+                            .child({
+                                let theme_pal = crate::theme::current_palette();
+                                let folder_col = if is_cur_folder {
+                                    crate::duotone_icons::theme_icon_color(
+                                        &theme_pal,
+                                        crate::duotone_icons::IconRole::Folder,
+                                        true,
+                                        cx.theme().foreground,
+                                        muted,
+                                    )
+                                } else if is_expanded {
+                                    crate::duotone_icons::theme_icon_color(
+                                        &theme_pal,
+                                        crate::duotone_icons::IconRole::Neutral,
+                                        true,
+                                        cx.theme().foreground,
+                                        muted,
+                                    )
+                                } else {
+                                    crate::duotone_icons::theme_icon_color(
+                                        &theme_pal,
+                                        crate::duotone_icons::IconRole::Folder,
+                                        false,
+                                        cx.theme().foreground,
+                                        muted,
+                                    )
+                                };
                                 gpui::svg()
                                     .data(if is_expanded || is_cur_folder {
                                         SIDEBAR_FOLDER_OPEN_SVG
@@ -954,16 +980,8 @@ impl AgentCockpitApp {
                                     })
                                     .size(px(14.5))
                                     .flex_shrink_0()
-                                    .text_color(if self.theme_monochrome_accent {
-                                        if is_cur_folder {
-                                            cx.theme().foreground
-                                        } else {
-                                            gpui::Hsla { alpha: 0.72, ..muted }
-                                        }
-                                    } else {
-                                        gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::VIOLET))
-                                    }),
-                            )
+                                    .text_color(folder_col)
+                            })
                             .child(
                                 div()
                                     .flex_1()

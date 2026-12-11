@@ -337,34 +337,53 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .justify_center()
                                             .flex_shrink_0()
-                                            .child(if modal == ActiveModal::StarredOutputs {
-                                                let star_gold = gpui::rgb_to_hsla(if is_dark {
-                                                    rgb(0xfbbf24)
+                                            .child({
+                                                let theme_pal = crate::theme::current_palette();
+                                                if modal == ActiveModal::StarredOutputs {
+                                                    let star_col = crate::duotone_icons::theme_icon_color(
+                                                        &theme_pal,
+                                                        crate::duotone_icons::IconRole::Star,
+                                                        true,
+                                                        fg,
+                                                        muted,
+                                                    );
+                                                    Icon::empty()
+                                                        .data(sidebar_rows::STAR_FILLED_ICON_SVG)
+                                                        .size(px(13.))
+                                                        .text_color(star_col)
+                                                        .into_any_element()
+                                                } else if modal == ActiveModal::TodoList {
+                                                    let todo_col = crate::duotone_icons::theme_icon_color(
+                                                        &theme_pal,
+                                                        crate::duotone_icons::IconRole::Todo,
+                                                        true,
+                                                        fg,
+                                                        muted,
+                                                    );
+                                                    Icon::empty()
+                                                        .data(todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG)
+                                                        .size(px(13.))
+                                                        .text_color(todo_col)
+                                                        .into_any_element()
+                                                } else if modal == ActiveModal::Trash {
+                                                    let trash_col = crate::duotone_icons::theme_icon_color(
+                                                        &theme_pal,
+                                                        crate::duotone_icons::IconRole::Trash,
+                                                        true,
+                                                        fg,
+                                                        muted,
+                                                    );
+                                                    Icon::empty()
+                                                        .data(todo_trash_modals::TRASH_FILLED_ICON_SVG)
+                                                        .size(px(13.))
+                                                        .text_color(trash_col)
+                                                        .into_any_element()
                                                 } else {
-                                                    rgb(0xd97706)
-                                                });
-                                                Icon::empty()
-                                                    .data(sidebar_rows::STAR_FILLED_ICON_SVG)
-                                                    .size(px(13.))
-                                                    .text_color(star_gold)
-                                                    .into_any_element()
-                                            } else if modal == ActiveModal::TodoList {
-                                                Icon::empty()
-                                                    .data(todo_trash_modals::TODO_CHECK_ICON_SVG)
-                                                    .size(px(13.))
-                                                    .text_color(cx.theme().primary)
-                                                    .into_any_element()
-                                            } else if modal == ActiveModal::Trash {
-                                                Icon::empty()
-                                                    .data(todo_trash_modals::TRASH_ICON_SVG)
-                                                    .size(px(13.))
-                                                    .text_color(muted)
-                                                    .into_any_element()
-                                            } else {
-                                                Icon::new(icon)
-                                                    .size(px(13.))
-                                                    .text_color(muted)
-                                                    .into_any_element()
+                                                    Icon::new(icon)
+                                                        .size(px(13.))
+                                                        .text_color(muted)
+                                                        .into_any_element()
+                                                }
                                             }),
                                     )
                                     .child(

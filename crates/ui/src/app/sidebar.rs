@@ -551,21 +551,27 @@ impl AgentCockpitApp {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .child(
+                                                    .child({
+                                                        let theme_pal = crate::theme::current_palette();
+                                                        let todo_active = self.active_modal == Some(ActiveModal::TodoList)
+                                                            || todo_pending_count > 0;
+                                                        let todo_col = crate::duotone_icons::theme_icon_color(
+                                                            &theme_pal,
+                                                            crate::duotone_icons::IconRole::Todo,
+                                                            todo_active,
+                                                            fg_now,
+                                                            muted,
+                                                        );
                                                         Icon::empty()
-                                                            .data(if self.active_modal == Some(ActiveModal::TodoList) || todo_pending_count > 0 {
+                                                            .data(if todo_active {
                                                                 todo_trash_modals::TODO_CHECK_FILLED_ICON_SVG
                                                             } else {
                                                                 todo_trash_modals::TODO_CHECK_ICON_SVG
                                                             })
                                                             .size(px(14.5))
                                                             .flex_shrink_0()
-                                                            .text_color(if self.theme_monochrome_accent {
-                                                                gpui::Hsla { alpha: 0.85, ..muted }
-                                                            } else {
-                                                                gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::EMERALD))
-                                                            }),
-                                                    ),
+                                                            .text_color(todo_col)
+                                                    }),
                                             )
                                             .child(
                                                 div()
@@ -1171,22 +1177,30 @@ impl AgentCockpitApp {
                                     .child({
                                         let more_open = self.sidebar_more_open;
                                         let archived_open = self.sidebar_archived_open;
-                                        let mono = self.theme_monochrome_accent;
-                                        let star_accent = if mono {
-                                            gpui::Hsla { alpha: 0.82, ..muted }
-                                        } else {
-                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::AMBER))
-                                        };
-                                        let inbox_accent = if mono {
-                                            gpui::Hsla { alpha: 0.78, ..muted }
-                                        } else {
-                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::BLUE))
-                                        };
-                                        let trash_accent = if mono {
-                                            gpui::Hsla { alpha: 0.78, ..muted }
-                                        } else {
-                                            gpui::rgb_to_hsla(rgb(crate::duotone_icons::icon_palette::CORAL))
-                                        };
+                                        let theme_pal = crate::theme::current_palette();
+                                        let star_active = starred_count > 0 || self.active_modal == Some(ActiveModal::StarredOutputs);
+                                        let trash_active = trash_count > 0 || self.active_modal == Some(ActiveModal::Trash);
+                                        let star_accent = crate::duotone_icons::theme_icon_color(
+                                            &theme_pal,
+                                            crate::duotone_icons::IconRole::Star,
+                                            star_active,
+                                            fg_col,
+                                            muted,
+                                        );
+                                        let inbox_accent = crate::duotone_icons::theme_icon_color(
+                                            &theme_pal,
+                                            crate::duotone_icons::IconRole::Inbox,
+                                            archived_open,
+                                            fg_col,
+                                            muted,
+                                        );
+                                        let trash_accent = crate::duotone_icons::theme_icon_color(
+                                            &theme_pal,
+                                            crate::duotone_icons::IconRole::Trash,
+                                            trash_active,
+                                            fg_col,
+                                            muted,
+                                        );
                                         let row_fg = gpui::Hsla { alpha: 0.84, ..fg_col };
                                         let count_col = gpui::Hsla { alpha: 0.62, ..muted };
                                         v_flex()
