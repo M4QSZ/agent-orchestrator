@@ -422,14 +422,14 @@ impl AgentCockpitApp {
         );
         let cloud_sb_url_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("https://tu-proyecto.supabase.co");
-            if !cloud_config.url.is_empty() {
+            if !cloud_config.url.is_empty() && !cloud_config.is_default_server() {
                 s.set_value(&cloud_config.url, window, cx);
             }
             s
         });
         let cloud_sb_key_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("Publishable Key (sb_publishable_...)");
-            if !cloud_config.publishable_key.is_empty() {
+            if !cloud_config.publishable_key.is_empty() && !cloud_config.is_default_server() {
                 s.set_value(&cloud_config.publishable_key, window, cx);
             }
             s

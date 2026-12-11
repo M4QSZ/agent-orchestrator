@@ -150,21 +150,23 @@ impl AgentCockpitApp {
         };
         match cloud_session::save_supabase_config(&cfg) {
             Ok(saved) => {
-                self.cloud_config = saved;
-                if self.cloud_config.is_configured() {
+                if saved.is_configured() {
+                    self.cloud_config = saved;
                     self.cloud_show_config = false;
                     self.cloud_notice = Some(
                         crate::i18n::t(
-                            "Supabase project saved. You can now sign in with Google, GitHub, Discord, Apple, or email.",
-                            "Proyecto Supabase guardado. Ya puedes iniciar sesión con Google, GitHub, Discord, Apple o correo.",
+                            "Custom Supabase server saved.",
+                            "Servidor Supabase personalizado guardado.",
                         )
                         .into(),
                     );
                 } else {
+                    self.cloud_config = cloud_session::load_supabase_config();
+                    self.cloud_show_config = false;
                     self.cloud_notice = Some(
                         crate::i18n::t(
-                            "Supabase config cleared (100% local mode).",
-                            "Configuración Supabase borrada (modo 100% local).",
+                            "Restored built-in Cockpit Cloud server (1-click Google sign-in ready).",
+                            "Restaurado el servidor Cockpit Cloud integrado (inicio con Google en 1 clic listo).",
                         )
                         .into(),
                     );
@@ -951,7 +953,7 @@ impl AgentCockpitApp {
                                             this.start_cloud_oauth(OAuthProvider::Google, cx);
                                         })),
                                 )
-                                .when(!compact_equipos, |r| {
+                                .when(!compact_equipos && !self.cloud_config.is_default_server(), |r| {
                                     r.child(
                                         Button::new("cloud-oauth-github")
                                             .xsmall()

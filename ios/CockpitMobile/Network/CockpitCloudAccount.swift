@@ -10,8 +10,8 @@ import UIKit
 /// en paridad 1:1 con `CockpitCloudAccount.kt`.
 enum CockpitCloudClient {
     static let redirectUri = "cockpit://auth/callback"
-    static let defaultSupabaseUrl = ""
-    static let defaultSupabaseKey = ""
+    static let defaultSupabaseUrl = "https://xgmpxbelimekyftgshgf.supabase.co"
+    static let defaultSupabaseKey = "sb_publishable_YfjW5Sao6_FfVE-As2E1-g_A1SIlHDh"
 
     enum CloudError: LocalizedError {
         case notConfigured
@@ -536,7 +536,7 @@ private struct CloudSignInSheetView: View {
             URLQueryItem(name: "provider", value: provider),
             URLQueryItem(name: "redirect_to", value: CockpitCloudClient.redirectUri),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
-            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "code_challenge_method", value: "s256"),
         ]
         guard let url = comps?.url else {
             errorMsg = "URL OAuth inválida."

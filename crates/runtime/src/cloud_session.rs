@@ -28,10 +28,10 @@ const CONFIG_FILE: &str = "cloud_config.json";
 const SESSION_FILE: &str = "cloud_session.json";
 const COMPILED_SUPABASE_URL: Option<&str> = option_env!("COCKPIT_SUPABASE_URL");
 const COMPILED_SUPABASE_KEY: Option<&str> = option_env!("COCKPIT_SUPABASE_KEY");
-/// Sin servidor Supabase hardcodeado en el repo público: usa `COCKPIT_SUPABASE_URL` /
-/// `COCKPIT_SUPABASE_KEY` (en compilación o entorno) o la configuración local del usuario.
-const DEFAULT_SUPABASE_URL: &str = "";
-const DEFAULT_SUPABASE_KEY: &str = "";
+/// Servidor público compartido Cockpit/Cluster Cloud (Publishable Key pública protegida por RLS).
+/// Siempre sobreescribible vía `COCKPIT_SUPABASE_URL`/`COCKPIT_SUPABASE_KEY` o `cloud_config.json`.
+pub const DEFAULT_SUPABASE_URL: &str = "https://xgmpxbelimekyftgshgf.supabase.co";
+pub const DEFAULT_SUPABASE_KEY: &str = "sb_publishable_YfjW5Sao6_FfVE-As2E1-g_A1SIlHDh";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OAuthProvider {
@@ -76,6 +76,10 @@ impl SupabaseConfig {
 
     pub fn normalized_url(&self) -> String {
         self.url.trim().trim_end_matches('/').to_string()
+    }
+
+    pub fn is_default_server(&self) -> bool {
+        self.normalized_url().eq_ignore_ascii_case(DEFAULT_SUPABASE_URL)
     }
 }
 
@@ -482,6 +486,29 @@ fn http_html_response(title: &str, body_msg: &str) -> String {
     )
 }
 
+fn build_oauth_authorize_url(
+    cfg: &SupabaseConfig,
+    provider: OAuthProvider,
+    port: u16,
+    challenge: &str,
+    expected_state: &str,
+) -> String {
+    // Supabase GoTrue sobrescribe cualquier parámetro `state` de nivel superior en
+    // `/auth/v1/authorize` con su propio UUID interno, pero preserva los query params
+    // embebidos en `redirect_to` al redirigir de vuelta a `127.0.0.1:<puerto>/auth/callback`.
+    let redirect_to = format!(
+        "http://127.0.0.1:{port}/auth/callback?state={}",
+        percent_encode(expected_state)
+    );
+    format!(
+        "{}/auth/v1/authorize?provider={}&redirect_to={}&code_challenge={}&code_challenge_method=s256",
+        cfg.normalized_url(),
+        provider.as_str(),
+        percent_encode(&redirect_to),
+        percent_encode(challenge),
+    )
+}
+
 /// Inicia sesión OAuth (Google, GitHub, Discord o Apple) mediante PKCE en el navegador del sistema
 /// y un callback efímero `http://127.0.0.1:<puerto>/auth/callback`.
 pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, String> {
@@ -498,15 +525,7 @@ pub fn oauth_sign_in_blocking(provider: OAuthProvider) -> Result<CloudSession, S
 
     let (verifier, challenge) = generate_pkce_pair();
     let expected_state = generate_oauth_state();
-    let redirect_to = format!("http://127.0.0.1:{port}/auth/callback");
-    let auth_url = format!(
-        "{}/auth/v1/authorize?provider={}&redirect_to={}&code_challenge={}&code_challenge_method=S256&state={}",
-        cfg.normalized_url(),
-        provider.as_str(),
-        percent_encode(&redirect_to),
-        percent_encode(&challenge),
-        percent_encode(&expected_state),
-    );
+    let auth_url = build_oauth_authorize_url(&cfg, provider, port, &challenge, &expected_state);
     crate::browser_open::open_url(&auth_url)
         .map_err(|e| format!("No se pudo abrir el navegador para {}: {e}", provider.label()))?;
 
@@ -964,5 +983,32 @@ mod tests {
         assert!(constant_time_eq(&s1, &s1));
         assert!(!constant_time_eq(&s1, &s2));
         assert!(!constant_time_eq(&s1, ""));
+    }
+
+    #[test]
+    fn oauth_authorize_url_embeds_state_inside_redirect_to_for_supabase() {
+        let cfg = SupabaseConfig {
+            url: DEFAULT_SUPABASE_URL.into(),
+            publishable_key: DEFAULT_SUPABASE_KEY.into(),
+        };
+        assert!(cfg.is_configured());
+        assert!(cfg.is_default_server());
+        let url = build_oauth_authorize_url(
+            &cfg,
+            OAuthProvider::Google,
+            54321,
+            "challenge_abc",
+            "state_xyz",
+        );
+        assert!(url.contains("provider=google"));
+        assert!(url.contains("code_challenge_method=s256"));
+        assert!(url.contains("redirect_to=http%3A%2F%2F127.0.0.1%3A54321%2Fauth%2Fcallback%3Fstate%3Dstate_xyz"));
+        assert!(!url.contains("&state="));
+
+        // Simula el redirect final que Supabase GoTrue devuelve al navegador:
+        let callback_query = "code=pkce-code-123&state=state_xyz";
+        let params = parse_query_params(callback_query);
+        assert!(params.iter().any(|(k, v)| k == "code" && v == "pkce-code-123"));
+        assert!(params.iter().any(|(k, v)| k == "state" && v == "state_xyz"));
     }
 }

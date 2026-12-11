@@ -39,8 +39,8 @@ internal data class CloudDeviceItem(
 )
 
 private const val CLOUD_REDIRECT_URI = "cockpit://auth/callback"
-private const val DEFAULT_SUPABASE_URL = ""
-private const val DEFAULT_SUPABASE_KEY = ""
+private const val DEFAULT_SUPABASE_URL = "https://xgmpxbelimekyftgshgf.supabase.co"
+private const val DEFAULT_SUPABASE_KEY = "sb_publishable_YfjW5Sao6_FfVE-As2E1-g_A1SIlHDh"
 
 internal fun CockpitActivity.cacheCloudConfigFromDesktop(state: JSONObject) {
     val obj = state.optJSONObject("cloud_auth") ?: return
@@ -555,7 +555,7 @@ private fun CockpitActivity.startAndroidOAuth(provider: String, onError: (String
         .appendQueryParameter("provider", provider)
         .appendQueryParameter("redirect_to", CLOUD_REDIRECT_URI)
         .appendQueryParameter("code_challenge", challenge)
-        .appendQueryParameter("code_challenge_method", "S256")
+        .appendQueryParameter("code_challenge_method", "s256")
         .build()
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, authUri).apply {
