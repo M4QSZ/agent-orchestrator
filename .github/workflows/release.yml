@@ -126,10 +126,12 @@ jobs:
 
       - name: Attach to GitHub Release (Windows)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Cockpit-windows-x86_64.zip
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-windows-x86_64.zip
 
   build-linux:
     runs-on: ubuntu-latest
@@ -179,10 +181,12 @@ jobs:
 
       - name: Attach to GitHub Release (Linux)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Cockpit-linux-x86_64.tar.gz
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-linux-x86_64.tar.gz
 
   build-macos:
     runs-on: macos-latest
@@ -286,13 +290,12 @@ jobs:
 
       - name: Attach to GitHub Release (macOS)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/Cockpit-macos-arm64.dmg
-            dist/Cockpit-macos-arm64.tar.gz
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-macos-arm64.dmg dist/Cockpit-macos-arm64.tar.gz
 
   build-ios:
     runs-on: macos-26
@@ -340,11 +343,12 @@ jobs:
 
       - name: Attach iOS IPA to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Cockpit-iOS.ipa
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-iOS.ipa
 
   build-android:
     runs-on: ubuntu-latest
@@ -379,8 +383,10 @@ jobs:
 
       - name: Attach Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Cockpit-android-debug.apk
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" dist/Cockpit-android-debug.apk
 

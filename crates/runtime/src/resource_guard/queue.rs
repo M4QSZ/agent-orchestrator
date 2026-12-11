@@ -297,7 +297,9 @@ pub fn wait_permit(cwd: &Path, max_wait: std::time::Duration) -> Result<HeavyPer
 fn drain(mut pipe: impl Read, path: PathBuf) {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        // One writer per stream. Windows append-only handles cannot truncate the log.
+        .write(true)
+        .truncate(true)
         .read(true)
         .open(path)
         .ok();
@@ -314,6 +316,7 @@ fn drain(mut pipe: impl Read, path: PathBuf) {
                 let mut tail = Vec::with_capacity(131_072);
                 if file.seek(SeekFrom::End(-131_072)).is_ok()
                     && file.read_to_end(&mut tail).is_ok()
+                    && file.rewind().is_ok()
                     && file.set_len(0).is_ok()
                 {
                     let _ = file.write_all(&tail);
