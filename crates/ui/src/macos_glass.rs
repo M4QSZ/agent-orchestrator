@@ -143,6 +143,10 @@ pub(crate) fn sync_window_glass_panels(window: &gpui::Window, layout: GlassPanel
 pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen: bool) {
     #[cfg(target_os = "macos")]
     {
+        // The empty unified toolbar rounds the window, but AppKit paints it over
+        // GPUI's header in fullscreen. This also applies with native glass off.
+        // Changing toolbar visibility can resize the content view synchronously.
+        window.on_next_frame(|window, _| imp::sync_window_toolbar(window));
         if !has_native_glass_view() {
             return;
         }
@@ -327,6 +331,33 @@ mod imp {
                 None
             } else {
                 Some((ns_view, ns_window))
+            }
+        }
+    }
+
+    pub(super) fn sync_window_toolbar(window: &gpui::Window) {
+        let Some((_, ns_window)) = resolve_ns_view_and_window(window) else {
+            return;
+        };
+        // Read the current state after the frame boundary so a cancelled or
+        // reversed transition cannot leave the windowed toolbar hidden.
+        let visible = !window.is_fullscreen();
+        // SAFETY: GPUI runs frame callbacks on the main thread. NSWindow owns
+        // the toolbar and neither native pointer escapes this callback.
+        unsafe {
+            let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let toolbar = get(ns_window, sel_registerName(c"toolbar".as_ptr()));
+            if toolbar.is_null() {
+                return;
+            }
+            let is_visible: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
+                std::mem::transmute(objc_msgSend as *const ());
+            let current = is_visible(toolbar, sel_registerName(c"isVisible".as_ptr())) != 0;
+            if current != visible {
+                let set_visible: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                    std::mem::transmute(objc_msgSend as *const ());
+                set_visible(toolbar, sel_registerName(c"setVisible:".as_ptr()), visible as i8);
             }
         }
     }
