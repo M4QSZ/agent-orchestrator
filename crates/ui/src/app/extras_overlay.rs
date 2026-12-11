@@ -243,7 +243,7 @@ impl AgentCockpitApp {
             }
             ActiveModal::AssistantBot => (
                 LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Personal Assistant Bot", "Asistente Personal (Bot)").into(),
+                crate::i18n::tr(lang, "Personal assistant", "Asistente personal").into(),
             ),
             ActiveModal::WhatsNew => (
                 LucideIconName::Sparkles,

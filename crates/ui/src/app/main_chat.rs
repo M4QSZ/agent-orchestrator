@@ -245,6 +245,55 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Main Chat Feed + Hero + Floating Composer + Full-Height Timeline
     // =========================================================================
+    fn assistant_welcome(&self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let bot = &self.assistant_bot;
+        let compact = width < 480.;
+        let name = bot.display_name().to_string();
+        let muted = cx.theme().muted_foreground;
+        let chips = [
+            (crate::i18n::t("Plan my day", "Plan del día"),
+             crate::i18n::t("Help me prioritize these tasks for today.", "Ayúdame a ordenar mis tareas de hoy por prioridad.")),
+            (crate::i18n::t("Draft a message", "Redactar un mensaje"),
+             crate::i18n::t("Help me draft a message.", "Ayúdame a redactar un mensaje.")),
+            (crate::i18n::t("Brainstorm", "Explorar ideas"),
+             crate::i18n::t("Help me explore ideas for my project.", "Ayúdame a explorar ideas para mi proyecto.")),
+        ];
+        v_flex().w_full().max_w(px(780.)).items_center().gap_2()
+            .child(div().text_size(px(46.)).child(desktop_pet::avatar(
+                bot.pet_id.as_deref(), bot.display_emoji().to_owned(), "idle",
+                self.theme_monochrome_accent, if compact { 88. } else { 120. },
+            )))
+            .child(div().max_w_full().truncate().font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(if compact { 21. } else { 28. })).child(name))
+            .child(div().text_sm().text_center().text_color(muted).child(if bot.enabled {
+                bot.role_tagline.clone()
+            } else {
+                crate::i18n::t("Persona paused", "Personaje pausado").to_string()
+            }))
+            .child(h_flex().justify_center().flex_wrap().gap_2()
+                .child(Button::new("edit-assistant").small().outline()
+                    .label(crate::i18n::t("Customize", "Personalizar"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_assistant_bot_modal(window, cx))))
+                .when(bot.pet_id.is_some() && bot.enabled, |row| row.child(
+                    Button::new("desktop-assistant").small().primary().icon(LucideIconName::Monitor)
+                        .label(crate::i18n::t("Open on desktop", "Abrir en el escritorio"))
+                        .on_click(cx.listener(|this, _, window, cx| this.show_saved_pet(window, cx))))))
+            .child(h_flex().pt_2().gap_2().flex_wrap().justify_center()
+                .children(chips.into_iter().enumerate().map(|(i, (label, prompt))| {
+                    Button::new(("assistant-starter", i)).small().outline().label(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.prompt_input.update(cx, |input, cx| {
+                                let draft = input.value();
+                                let text = if draft.is_empty() { prompt.to_string() }
+                                    else { format!("{prompt}\n{draft}") };
+                                input.set_value(text, window, cx);
+                                input.focus(window, cx);
+                            });
+                        }))
+                })))
+            .into_any_element()
+    }
+
     pub(in crate::app) fn render_main_chat(
         &self,
         chat_area_width: f32,
@@ -445,7 +494,11 @@ impl AgentCockpitApp {
                                                     .min_w_0()
                                                     .items_center()
                                                     .gap(if chat_area_width < 520. { px(16.) } else { px(24.) })
-                                                    .child(self.render_welcome_hero_header(chat_area_width, cx))
+                                                    .child(if active.is_some_and(|thread| thread.is_assistant_bot) {
+                                                        self.assistant_welcome(chat_area_width, cx)
+                                                    } else {
+                                                        self.render_welcome_hero_header(chat_area_width, cx).into_any_element()
+                                                    })
                                                     .child(self.render_composer_dock(true, false, chat_area_width, cx)),
                                             )
                                             .child(div().flex_1().min_h(px(16.))),

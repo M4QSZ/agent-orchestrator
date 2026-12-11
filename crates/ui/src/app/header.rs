@@ -19,7 +19,10 @@ impl AgentCockpitApp {
             .clone()
             .unwrap_or_else(|| self.current_project());
         let is_real_proj = !is_general_chat_dir(&cur_proj);
-        let project_name = if !is_real_proj {
+        let personal = self.project_hub_dir.is_none() && thread.is_some_and(|t| t.is_assistant_bot);
+        let project_name = if personal {
+            self.assistant_bot.display_name().to_owned()
+        } else if !is_real_proj {
             crate::i18n::t("No project", "Sin proyecto").to_string()
         } else {
             short_file_label(&cur_proj.to_string_lossy())
@@ -187,6 +190,10 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(11.5))
+                                .when(personal, |row| row.child(desktop_pet::avatar(
+                                    self.assistant_bot.pet_id.as_deref(), self.assistant_bot.display_emoji().to_owned(),
+                                    desktop_pet::state(thread, false), self.theme_monochrome_accent, 30.,
+                                )))
                                 .child({
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;
@@ -203,7 +210,7 @@ impl AgentCockpitApp {
                                         } else {
                                             gpui::Hsla { alpha: 0.78, ..muted }
                                         })
-                                        .when(is_real_proj, |d| {
+                                        .when(is_real_proj && !personal, |d| {
                                             d.cursor_pointer()
                                                 .hover(move |s| s.bg(hover_bg))
                                                 .tooltip(|w, cx| {
@@ -227,8 +234,19 @@ impl AgentCockpitApp {
                                         })
                                         .child(project_name)
                                 })
+                                .when(personal, |row| row.child(
+                                    Button::new("assistant-edit").xsmall().outline()
+                                        .icon(LucideIconName::Pencil)
+                                        .on_click(cx.listener(|this, _, window, cx| this.open_assistant_bot_modal(window, cx)))
+                                ))
+                                .when(personal && self.assistant_bot.enabled && self.assistant_bot.pet_id.is_some(), |row| row.child(
+                                    Button::new("assistant-desktop").xsmall().outline()
+                                        .icon(LucideIconName::Monitor)
+                                        .tooltip(crate::i18n::t("Open on desktop", "Abrir en el escritorio"))
+                                        .on_click(cx.listener(|this, _, window, cx| this.show_saved_pet(window, cx)))
+                                ))
                                 .when_some(
-                                    if hub_active || is_compact { None } else { active_chat_title },
+                                    if personal || hub_active || is_compact { None } else { active_chat_title },
                                     |row, title| {
                                         row.child(
                                             div()

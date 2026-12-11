@@ -107,6 +107,7 @@ struct ChatTurn: Identifiable, Equatable {
     let attachments: [String]
     let modifiedFiles: [ModifiedFileInfo]
     let subagents: [SubagentInfo]
+    var activity: [String] = []
 }
 
 struct ChatThread: Identifiable, Equatable {
@@ -119,6 +120,9 @@ struct ChatThread: Identifiable, Equatable {
     let queued: Int
     let model: String
     let turns: [ChatTurn]
+    var assistant: String? = nil
+    var assistantEmoji: String? = nil
+    var assistantIcon: String? = nil
 }
 
 struct DeviceRequest: Identifiable, Equatable {

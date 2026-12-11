@@ -323,6 +323,16 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn copy_agent_output(&self, id: usize, cx: &mut Context<Self>) {
+        if self.simple_mode { return; }
+        if let Some(turn) = self.active_thread_ref().and_then(|t| t.turns.iter().find(|t| t.id == id)) {
+            let text = turn.ansi_lines.iter().map(|line| {
+                line.iter().map(|seg| seg.text.as_str()).collect::<String>()
+            }).collect::<Vec<_>>().join("\n");
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub(in crate::app) fn render_terminal_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
@@ -493,6 +503,35 @@ impl AgentCockpitApp {
                             .map(Self::drawer_actions),
                     ),
             )
+            .when_some(self.active_thread_ref()
+                .filter(|_| !self.simple_mode && self.process_log.is_none())
+                .and_then(|t| t.turns.iter().rev().find(|turn| !turn.is_user))
+                .filter(|turn| !turn.ansi_lines.is_empty()), |col, turn| {
+                let expanded = self.terminal_agent_expanded;
+                let id = turn.id;
+                col.child(v_flex().min_w_0().px_3().py_1().gap_1()
+                    .border_b_1().border_color(pal.hairline)
+                    .child(h_flex().gap_2().items_center()
+                        .child(Button::new("agent-output").xsmall().ghost()
+                            .icon(if expanded { LucideIconName::ChevronDown } else { LucideIconName::ChevronRight })
+                            .label(crate::i18n::t("Agent output", "Salida del agente"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.terminal_agent_expanded = !this.terminal_agent_expanded;
+                                cx.notify();
+                            })))
+                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted)
+                            .child(turn.model_label.clone()))
+                        .child(Button::new("copy-agent-output").xsmall().ghost().icon(LucideIconName::Copy)
+                            .tooltip(crate::i18n::t("Copy buffer", "Copiar registro"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy_agent_output(id, cx)))))
+                    .when(expanded, |col| col.child(
+                        v_flex().id(("agent-output-scroll", id)).max_h(px(186.)).overflow_y_scroll()
+                            .gap_1().font_family(crate::theme::MONO_FONT).text_size(px(11.)).text_color(fg)
+                            .children(turn.ansi_lines.iter().rev().take(60).map(|line|
+                                div().w_full().min_w_0().overflow_x_hidden()
+                                    .child(crate::stream_viewer::render_styled_ansi_line(line, fg))))
+                    )))
+            })
             .when(!self.active_processes.is_empty(), |col| {
                 let procs: Vec<_> = self.active_processes.clone();
                 let proc_count = procs.len();

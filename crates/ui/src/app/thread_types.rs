@@ -65,10 +65,35 @@ impl ChatTurn {
         self.markdown_state = None;
         self.frozen_markdown = None;
         self.ansi_parser = None;
-        if !self.show_raw && !self.ansi_lines.is_empty() {
-            self.ansi_lines.clear();
-            self.ansi_lines.shrink_to_fit();
+        self.trim_console();
+    }
+
+    // Keep a bounded, session-only tail when a turn scrolls off screen or changes tabs.
+    fn trim_console(&mut self) {
+        if self.show_raw || self.ansi_lines.is_empty() {
+            return;
         }
+        const LIMIT: usize = 96 * 1024;
+        let mut remaining = LIMIT;
+        // Preserve the most recent entries even when the CLI embeds a large attachment.
+        self.ansi_lines.reverse();
+        self.ansi_lines.retain_mut(|row| {
+            let mut cost = row.iter()
+                .map(|s| s.text.len() + std::mem::size_of::<StyledSegment>())
+                .sum::<usize>();
+            if cost > LIMIT {
+                let text = row.iter().flat_map(|s| s.text.chars()).take(1024).collect::<String>();
+                row.truncate(1);
+                row[0].text = format!("{text}…");
+                row.shrink_to_fit();
+                cost = row[0].text.len() + std::mem::size_of::<StyledSegment>();
+            }
+            let fits = cost <= remaining;
+            remaining = remaining.saturating_sub(cost);
+            fits
+        });
+        self.ansi_lines.reverse();
+        self.ansi_lines.shrink_to_fit();
     }
 
     pub(in crate::app) fn clone_for_fork(&self, _cx: &mut Context<AgentCockpitApp>) -> Self {
@@ -121,9 +146,8 @@ impl ChatTurn {
         self.tools.shrink_to_fit();
         self.process_logs.shrink_to_fit();
         self.ansi_parser = None;
-        if release_raw_ansi && !self.show_raw && !self.ansi_lines.is_empty() {
-            self.ansi_lines.clear();
-            self.ansi_lines.shrink_to_fit();
+        if release_raw_ansi {
+            self.trim_console();
         }
         // Calm transcript: once a turn finishes, collapse noisy thinking/tools/analyzed
         // drawers by default so the Markdown answer stays clean and prominent (1-click expandable).

@@ -288,6 +288,8 @@ impl AgentCockpitApp {
                 ..
             } => {
                 let mut notify_active = false;
+                let active = self.active_thread;
+                let panel = self.right_panel_open && self.right_panel_terminal_open;
                 if let Some((thread, turn_ix)) = self.find_turn_mut(agent_id) {
                     let t_id = thread.id;
                     let turn = &mut thread.turns[turn_ix];
@@ -300,6 +302,9 @@ impl AgentCockpitApp {
                             turn.ansi_lines.drain(..200);
                         }
                         turn.ansi_lines.push(segments);
+                        // Refresh on stdout too, even for events without a Markdown delta.
+                        notify_active = (panel || turn.show_raw || turn.ansi_lines.len() == 1)
+                            && active == Some(t_id);
                     }
                     if channel == orchestrator_core::StreamChannel::Stderr {
                         let cleaned = AnsiParser::strip_ansi(&raw_ansi);

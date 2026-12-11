@@ -122,7 +122,8 @@ enum SnapshotParser {
                         tokens: tokens,
                         attachments: attachments,
                         modifiedFiles: modFiles,
-                        subagents: subagents
+                        subagents: subagents,
+                        activity: turn["activity"] as? [String] ?? []
                     )
                 }
                 return ChatThread(
@@ -134,7 +135,10 @@ enum SnapshotParser {
                     running: running,
                     queued: queued,
                     model: model,
-                    turns: turns
+                    turns: turns,
+                    assistant: nonNullString(t["assistant"]),
+                    assistantEmoji: nonNullString(t["assistant_emoji"]),
+                    assistantIcon: nonNullString(t["assistant_icon"])
                 )
             }
         }

@@ -376,6 +376,10 @@ impl AgentCockpitApp {
                             "status": turn.status_reason,
                             "error": turn.error_text,
                             "steps": turn.tools.len(),
+                            // Expose tool identities only. Raw CLI data stays on the host.
+                            "activity": turn.tools.iter().rev().filter(|(name, _)| name != STEER_TOOL_KEY)
+                                .take(12).map(|(name, _)| clip_chars(name, 70)).collect::<Vec<_>>()
+                                .into_iter().rev().collect::<Vec<_>>(),
                             "tokens": turn.usage.total(),
                             "modified_files": mods,
                             "subagents": turn_subs,
@@ -386,6 +390,12 @@ impl AgentCockpitApp {
                 serde_json::json!({
                     "id": thread.id,
                     "title": thread.title,
+                    "assistant": thread.is_assistant_bot.then(|| self.assistant_bot.display_name()),
+                    "assistant_emoji": thread.is_assistant_bot.then(|| self.assistant_bot.display_emoji()),
+                    "assistant_icon": if thread.is_assistant_bot {
+                        self.assistant_bot.pet_id.as_deref().and_then(|id|
+                            desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false)))
+                    } else { None },
                     "pinned": thread.pinned,
                     "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
                     "project_path": thread.working_dir.display().to_string(),

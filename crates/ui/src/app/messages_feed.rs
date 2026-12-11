@@ -55,7 +55,7 @@ impl AgentCockpitApp {
             if t.is_user {
                 !t.user_text.is_empty()
             } else {
-                !t.show_raw && !t.markdown_text.is_empty()
+                !t.markdown_text.is_empty()
             }
         };
         let hydrated_md = if needs_md {
@@ -125,7 +125,7 @@ impl AgentCockpitApp {
                             let real_tool_count = turn.tools.iter().filter(|(k, _)| k != STEER_TOOL_KEY).count();
                             let has_steers = turn.tools.iter().any(|(k, _)| k == STEER_TOOL_KEY);
                             let has_activity_entries =
-                                !turn.tools.is_empty() || !turn.process_logs.is_empty();
+                                !turn.tools.is_empty() || (!self.simple_mode && !turn.process_logs.is_empty());
                             let analyzed_count = turn.analyzed_files.len();
                             let modified_count = turn.modified_files.len();
                             let has_thought = !turn.thinking_text.trim().is_empty();
@@ -144,7 +144,7 @@ impl AgentCockpitApp {
                             let show_thinking = turn.show_thinking;
                             let show_analyzed = turn.show_analyzed;
                             let show_diffs = turn.show_diffs;
-                            let show_raw = turn.show_raw;
+                            let show_raw = !self.simple_mode && turn.show_raw && !turn.ansi_lines.is_empty();
                             let open_table_link = Self::chat_link_opener(cx);
                             let has_ansi = !turn.ansi_lines.is_empty();
                             let is_active = turn.status.is_active();
@@ -280,6 +280,20 @@ impl AgentCockpitApp {
                                         ))
                                     },
                                 )
+                                .when_some(turn.tools.iter().rev().find(|(name, _)| name.starts_with("⚠ ")),
+                                    |col, (tool, detail)| {
+                                        let name = tool.trim_start_matches("⚠ ");
+                                        let prefix = crate::i18n::t("Tool failed", "Falló la herramienta");
+                                        let summary = if self.simple_mode {
+                                            format!("{prefix} · {name}")
+                                        } else {
+                                            format!("{prefix} · {name} · {detail}")
+                                        };
+                                        col.child(h_flex().gap_1p5().items_center().min_w_0().text_xs()
+                                            .text_color(gpui::rgb_to_hsla(crate::theme::current_palette().warn))
+                                            .child(Icon::new(LucideIconName::TriangleAlert).xsmall())
+                                            .child(div().flex_1().min_w_0().truncate().child(summary)))
+                                    })
                                 .when(!delegated.is_empty(), |col| {
                                     col.child(self.render_feed_turn_subagents(
                                         turn,
@@ -290,9 +304,12 @@ impl AgentCockpitApp {
                                     ))
                                 })
                                 .when(show_raw, |col| {
-                                    col.child(render_ansi_lines(&turn.ansi_lines, cx))
+                                    let id = turn.id;
+                                    col.child(render_ansi_lines(id, &turn.ansi_lines,
+                                        cx.listener(move |this, _, _, cx| this.copy_agent_output(id, cx))))
+
                                 })
-                                .when(!show_raw && !turn.markdown_text.is_empty(), |col| {
+                                .when(!turn.markdown_text.is_empty(), |col| {
                                     if let Some(ref md_state) = hydrated_md {
                                         col.child(
                                             div()
@@ -337,10 +354,10 @@ impl AgentCockpitApp {
                                         col
                                     }
                                 })
-                                .when(!show_raw && !is_active && !turn.markdown_text.trim().is_empty(), |col| {
+                                .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
                                     col.child(self.render_copy_bar(turn, cx))
                                 })
-                                .when(!show_raw && modified_count > 0, |col| {
+                                .when(modified_count > 0, |col| {
                                     col.child(self.render_feed_turn_diffs(
                                         thread_id,
                                         turn_ix,

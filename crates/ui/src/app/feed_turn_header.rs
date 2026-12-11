@@ -29,6 +29,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let _ = (has_thought, show_thinking, fg);
+        let personal = self.active_thread_ref().is_some_and(|t| t.id == thread_id && t.is_assistant_bot);
                                     // Calm minimalist turn header: brand mark + model name + quiet summary triggers
                                     h_flex()
                                         .w_full()
@@ -44,7 +45,15 @@ impl AgentCockpitApp {
                                                 .min_w_0()
                                                 .items_center()
                                                 .gap_1p5()
-                                                .child(crate::usage_ring::provider_mark_for_model(
+                                                .when(personal, |row| row
+                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(),
+                                                        self.assistant_bot.display_emoji().to_owned(),
+                                                        if is_active { "thinking" } else { "idle" },
+                                                        self.theme_monochrome_accent, 32.))
+                                                    .child(div().max_w(px(145.)).truncate().text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .child(self.assistant_bot.display_name().to_owned())))
+                                                .when(!personal, |row| row.child(crate::usage_ring::provider_mark_for_model(
                                                     turn.kind,
                                                     &turn.model_label,
                                                     crate::usage_ring::brand_accent_for_model(
@@ -53,7 +62,7 @@ impl AgentCockpitApp {
                                                         is_dark,
                                                     ),
                                                     13.5,
-                                                ))
+                                                )))
                                                 .child(
                                                     div()
                                                         .min_w_0()
@@ -280,7 +289,9 @@ impl AgentCockpitApp {
                                                         row.child(
                                                             div()
                                                                 .id(("toggle-raw", turn.id))
-                                                                .size(px(20.))
+                                                                .h(px(24.))
+                                                                .px_1p5()
+                                                                .gap_1()
                                                                 .rounded(crate::theme::radius::compact())
                                                                 .flex()
                                                                 .items_center()
@@ -291,7 +302,7 @@ impl AgentCockpitApp {
                                                                 .tooltip(move |w, cx| {
                                                                     make_wrapped_tooltip(
                                                                         if show_raw {
-                                                                            crate::i18n::t("Back to chat", "Volver al chat").into()
+                                                                            crate::i18n::t("Hide terminal", "Ocultar terminal").into()
                                                                         } else {
                                                                             crate::i18n::t("View console output", "Ver salida de consola").into()
                                                                         },
@@ -313,7 +324,8 @@ impl AgentCockpitApp {
                                                                         cx.notify();
                                                                     },
                                                                 ))
-                                                                .child(Icon::new(LucideIconName::SquareTerminal).size(px(11.5))),
+                                                                .child(Icon::new(LucideIconName::SquareTerminal).size(px(12.)))
+                                                                .child(div().text_xs().child("Terminal")),
                                                         )
                                                     }),
                                         )

@@ -8,11 +8,10 @@ use orchestrator_core::{AnsiColor, AnsiStyle, StyledSegment};
 
 /// Renders raw PTY lines with preserved ANSI SGR styling inside a bounded, scrollable,
 /// wrapped terminal viewport so long console streams remain fast and usable.
-pub fn render_ansi_lines(lines: &[Vec<StyledSegment>], _cx: &gpui::App) -> impl IntoElement {
+pub fn render_ansi_lines(turn_id: usize, lines: &[Vec<StyledSegment>], copy: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static) -> impl IntoElement {
     let default_fg = rgb_to_hsla(rgb(0xe2e8f0));
     let font_family: SharedString = crate::theme::MONO_FONT.into();
     let total_lines = lines.len();
-
     v_flex()
         .w_full()
         .min_w_0()
@@ -38,12 +37,18 @@ pub fn render_ansi_lines(lines: &[Vec<StyledSegment>], _cx: &gpui::App) -> impl 
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xa1a1aa))
-                        .child(format!("Consola · {total_lines} líneas")),
+                        .child(format!("Terminal · {total_lines} {}", crate::i18n::t("lines", "líneas"))),
+                )
+                .child(
+                    div().id(("copy-terminal", turn_id)).cursor_pointer()
+                        .text_size(px(11.)).text_color(rgb(0xcbd5e1))
+                        .child(crate::i18n::t("Copy buffer", "Copiar registro"))
+                        .on_click(copy),
                 ),
         )
         .child(
             v_flex()
-                .id("ansi-console-scroll")
+                .id(("ansi-console-scroll", turn_id))
                 .w_full()
                 .min_w_0()
                 .max_h(px(360.))
@@ -55,7 +60,7 @@ pub fn render_ansi_lines(lines: &[Vec<StyledSegment>], _cx: &gpui::App) -> impl 
                 .font_family(font_family)
                 .text_size(px(11.5))
                 .children(lines.iter().enumerate().map(|(ix, segments)| {
-                    const MAX_LINE_BYTES: usize = 800;
+                    const MAX_LINE_BYTES: usize = 4096;
                     let mut full_text = String::new();
                     let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
                     let mut truncated = false;

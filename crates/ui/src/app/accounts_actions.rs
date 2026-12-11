@@ -116,7 +116,8 @@ impl AgentCockpitApp {
         let (kind, model_label) = match self.find_turn_mut(agent_id) {
             Some((thread, turn_ix)) => {
                 let turn = &mut thread.turns[turn_ix];
-                turn.tools.push((format!("⚠ {server}/{tool}"), message.chars().take(160).collect()));
+                let detail = orchestrator_runtime::diagnostics::sanitize_error_snippet(&message, 160);
+                turn.tools.push((format!("⚠ {server}/{tool}"), detail));
                 (turn.kind, turn.model_label.clone())
             }
             None => (self.current_model().kind, self.current_model().label.clone()),

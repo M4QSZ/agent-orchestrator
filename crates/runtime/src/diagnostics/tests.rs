@@ -110,6 +110,8 @@ fn computer_use_refresh_is_scoped_and_actual_failures_remain_visible() {
     for (message, tag) in [
         ("js execution timed out; kernel reset, rerun your request", "Computer Use · Sesión"),
         ("Computer Use server error -10005: Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3811", "Computer Use · Captura"),
+        ("tool call failed for `cua_repl/js`: input_required did not complete within 10 MRTR rounds", "Computer Use · Interacción"),
+        ("cua.computer.launch_app is not a function", "Computer Use · API"),
         ("Computer Use server error -10005: App quit", "Computer Use · Proceso"),
         ("Computer Use server error -10005: Error Domain=NSCocoaErrorDomain Code=256", "Herramienta"),
         ("connection reset", "Red / Conexión"),

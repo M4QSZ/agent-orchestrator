@@ -184,15 +184,29 @@ function drawFriend(id,fur,shade,wave){
   disc(0,-7,20,12,shade)
   for(let s=-1;s<=1;s++)oval(s*12,-15+Math.abs(s)*4,3,3,white)
  }
- disc(0,0,id==='hongo'?12:15,id==='hongo'?9:12,fur)
+ const r=id==='hongo'?12:id==='fantasma'?14:15
+ const h=id==='hongo'?9:12
+ disc(0,0,r,h,shade)
+ oval(0,-1,r-1,h-2,fur)
+ if(bear||id==='perro'||id==='foca'){
+  oval(0,5,6,4,id==='oso'?'#ffe3bf':white)
+  for(const side of [-1,1])box(side*6-2,-6,4,1,id==='oso'?'#efac75':shade)
+ }
+ if(id==='perro'){
+  oval(-7,-2,5,7,shade);oval(0,1,2,7,white)
+ }
+ if(id==='pollito'||id==='pato')for(const side of [-1,1])oval(side*7,3,6,4,id==='pollito'?'#fff09b':white)
+ if(id==='foca')for(const side of [-1,1])oval(side*9,-6,2,1,white)
+ if(id==='brote')for(const side of [-1,1])box(side*10-1,-5,2,2,'#efffbd')
  if(id==='perro')for(const s of [-1,1])disc(s*14,-4+s*Math.round(wave),4,9,shade)
  if(id==='panda'||id==='pinguino')for(const s of [-1,1])oval(s*6,1,5,6,id==='panda'?'#716784':white)
  if(id==='rana')for(const s of [-1,1]){
-  disc(s*7,-9,7,6,fur);oval(s*7,-5,6,6,fur)
+  disc(s*7,-9,7,7,fur);oval(s*7,-5,6,6,fur)
+  oval(s*7,-8,5,5,'#efffc5');oval(s*10,1,2,1,shade)
  }
  if(id==='foca')for(const s of [-1,1])for(let y of [3,6])box(s*15-3,y,7,1,ink)
- if(bear||id==='perro'||id==='foca')oval(0,5,5,3,white)
- if(bird)disc(0,5,id==='pato'?6:3,2,'#ffab38')
+ if(id==='rana')oval(0,6,8,4,'#d9fba2')
+ if(bird)disc(0,5,id==='pato'?6:3,3,'#ffab38')
  if(id==='pulpo'||id==='fantasma')oval(-6,-8,3,1,white)
  if(id==='estrella')spark(0,-12,white)
 }
@@ -200,43 +214,55 @@ function draw(p,k,m,t){
  const fox=k===1,bot=k===2
  const [fur,shade,accent]=variants[p.id]||[[white,'#efbba6','#f54f75'],['#ff8937','#ce4b24','#18bca6'],['#adcaff','#6479cd',cyan]][k]
  const wave=Math.sin(t/330+k),blink=(t+710*Math.max(k,0))%3300<145,happy=m===5||m===6
- const lift=happy?Math.round(Math.abs(Math.sin(t/180))*(bot?1:4)):0
+ const lift=happy?Math.round(Math.abs(Math.sin(t/180))*(bot?1:3)):0
+ const bird=['pollito','pato','pinguino'].includes(p.id)
+ const floating=['fantasma','pulpo'].includes(p.id)
+ const frog=p.id==='rana',seal=p.id==='foca'
  ctx.save()
  ctx.translate(24+(m===4?Math.round(Math.sin(t/40)):0),24-lift)
  if(!bot){
   if(!p.id||p.id==='perro'){
   const sway=Math.round(wave*2)
-  ctx.save();ctx.translate(14,17)
+  ctx.save();ctx.translate(8,16)
   for(const outline of [1,0]){
    oval(-3,0,7+outline,2+outline,outline?ink:fur)
    for(let i=0;i<15;i++){
-    const x=4+Math.round(Math.sin(i*.19)*9),y=-i+sway*i/14
+    const x=4+Math.round(Math.sin(i*.19)*5),y=-i+sway*i/14
     const r=outline+(fox?Math.round(2+3*Math.sin(i*.25)):2)
     oval(x,y,r,r,outline?ink:i>9?white:i>7?shade:fur)
    }
   }
   ctx.restore()
   }
-  if(!['pulpo','fantasma','foca'].includes(p.id))for(const side of [-1,1]){
-   oval(side*5,21,5,2,ink);oval(side*5,21,4,1,fox?shade:white)
+  if(!floating&&!seal)for(const side of [-1,1]){
+   oval(side*5,21,5,2,ink);oval(side*5,21,4,1,fox?shade:bird?'#ffac48':frog?fur:white)
   }
  }else{
   for(const side of [-1,1]){
    box(side*5-2,15,5,5,cyan);box(side*5-1,17,3,4+Math.round(wave*2),white)
   }
  }
- ctx.translate(0,bot?Math.round(wave*2)-3:Math.round(wave*.8))
+ ctx.translate(0,bot?Math.round(wave*2)-3:floating?Math.round(wave*1.5)-2:Math.round(wave*.8))
+ if(floating){
+  oval(0,9,14,9,ink);oval(0,9,13,8,fur)
+ }else if(seal){
+  oval(2,13,14,8,ink);oval(2,13,13,7,fur);oval(1,15,10,5,white)
+  for(const s of [-1,1]){oval(s*10,16,5,3,ink);oval(s*10,16,4,2,fur)}
+ }else{
  oval(0,12,10,9,ink);oval(0,12,9,8,shade);oval(0,11,8,7,fur);oval(0,14,5,5,white)
  for(const s of [-1,1]){
   const y=m===3&&s===1?5:happy?8:15
-  oval(s*9,y,3,4,ink);oval(s*9,y,2,3,bot?fur:fox?shade:white)
+  oval(s*9,y,3,4,ink);oval(s*9,y,2,3,bot?fur:fox?shade:bird?'#ffac48':frog?fur:white)
  }
  pill(-10,8,20,5,ink);pill(-9,9,18,3,accent)
  if(fox){box(-12,10,5,6,ink);box(-11,10,3,5,accent)}
  oval(0,13,3,3,ink);oval(0,13,2,2,bot?cyan:gold);box(-1,12,2,1,white)
- if(p.id==='pulpo'||p.id==='fantasma')for(let i=-2;i<=2;i++){
+ }
+ if(floating)for(let i=-2;i<=2;i++){
   const y=17+Math.round(Math.sin(wave*2+i)*1.5)
   oval(i*6,y,4,4,ink);oval(i*6,y,3,3,fur)
+  if(p.id==='fantasma')box(i*6-3,y-5,7,6,fur)
+  else oval(i*6,y+1,1,1,'#ffd6e1')
  }
  ctx.translate(m===2?-1:0,m===4?2:0)
  if(p.id){
@@ -273,18 +299,38 @@ function draw(p,k,m,t){
   }else{box(-2,-10,4,3,'#ffc461');box(-1,-7,2,2,'#ffc461')}
  }
  for(let s of [-1,1]){
-  const x=s*6+p.dx,y=p.dy,c=bot?cyan:ink
+  const x=s*(frog?7:6)+p.dx,y=(frog?-8:0)+p.dy,c=bot?cyan:ink
   if(happy||blink){
-   box(x-2,y,5,2,c);if(happy)box(x-1,y-1,3,1,c)
+   if(happy){
+    box(x-3,y,2,2,c);box(x+2,y,2,2,c);box(x-2,y-2,5,2,c)
+   }else box(x-2,y,5,1,c)
   }else if(m===4){
-   for(let i=-2;i<=2;i++){box(x+i,y+i,1,2,bot?pink:c);box(x-i,y+i,1,2,bot?pink:c)}
+   oval(x,y,2,3,c);box(x-1,y-2,2,2,white)
+   for(let i=0;i<4;i++)box(x+s*(i-2),y-6+Math.floor(i/2),1,2,c)
+   if(s===1)oval(x+3,y+3,1,2,cyan)
   }else{
+   if(m===3)oval(x,y,4,5,white)
    box(x-2,y-2,5,5,c);box(x-1,y-3,3,7,c);box(x-1,y-2,2,2,white);box(x,y+1,2,1,bot?white:'#986397')
   }
-  box(s*10-2,4,4,2,bot?'#9581ff':'#ff9298')
+  box(s*10-2,frog?0:4,4,2,bot?'#9581ff':happy?'#ff7299':'#ff9a9f')
  }
- box(-1,3,3,1,bot?cyan:ink);box(0,4,1,1,bot?cyan:ink)
- if(happy){box(-2,4,5,3,ink);box(-1,5,3,2,pink)}
+ const mouth=bot?cyan:ink
+ if(m===3){
+  oval(0,5,2,2,mouth);box(-1,6,3,1,pink)
+ }else if(m===4){
+  box(-2,5,5,1,mouth);box(-3,6,1,1,mouth);box(3,6,1,1,mouth)
+ }else if(happy){
+  oval(0,5,3,3,ink);oval(0,6,2,1,pink)
+ }else if(bird){
+  box(p.id==='pato'?-5:-2,5,p.id==='pato'?11:5,1,'#ac572b')
+ }else if(frog){
+  box(-4,4,9,1,ink);for(const s of [-1,1])box(s*5,2,1,2,ink)
+ }else if(['oso','panda','perro','foca'].includes(p.id)||(!p.id&&!bot)){
+  box(-2,3,5,2,ink);box(0,5,1,2,ink)
+  for(const s of [-1,1])box(s*2-1,7,3,1,ink)
+ }else{
+  box(-1,5,3,1,mouth);for(const s of [-1,1])box(s*2,4,1,1,mouth)
+ }
  if(m===1){
   pill(-12,10,25,13,ink);pill(-11,11,23,10,'#8275bf');box(-13,21,27,2,ink);box(-12,21,25,1,'#ccbfff')
   spark(0,16,white);box(-9,12,6,1,'#bcb2fc')

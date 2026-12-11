@@ -30,6 +30,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) _terminal_input_sub: gpui::Subscription,
     pub(in crate::app) terminal_scroll: ScrollHandle,
     pub(in crate::app) terminal_poll_task: Option<Task<()>>,
+    pub(in crate::app) terminal_agent_expanded: bool,
     pub(in crate::app) process_log: Option<(String, String)>,
     pub(in crate::app) process_log_task: Option<Task<()>>,
     pub(in crate::app) terminal_notice: Option<String>,

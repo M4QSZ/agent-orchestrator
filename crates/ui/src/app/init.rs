@@ -790,6 +790,7 @@ impl AgentCockpitApp {
             terminal_scroll: ScrollHandle::new(),
             terminal_poll_task: None,
             terminal_notice: None,
+            terminal_agent_expanded: true,
             process_log: None,
             process_log_task: None,
             terminal_history: Vec::new(),

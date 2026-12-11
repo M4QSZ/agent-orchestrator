@@ -110,13 +110,26 @@ fn handle_item_completed(
     let item = value.get("item").unwrap_or(value);
     let item_type = item.get("type").and_then(|t| t.as_str()).unwrap_or("");
     if item_type == "agent_message" || event_type == "message" {
-        if let Some(text) = item.get("text").and_then(|t| t.as_str())
-            && !text.is_empty()
-        {
+        // Only assistant output belongs in chat. The original event remains in the CLI console.
+        if item.get("role").and_then(|v| v.as_str()).is_some_and(|r| r != "assistant") {
+            return;
+        }
+        let text = item.get("text").and_then(|t| t.as_str()).map(str::to_owned).or_else(|| {
+            let parts = item.get("content")?.as_array()?;
+            Some(parts.iter()
+                .filter(|p| matches!(p["type"].as_str(), Some("output_text" | "text")))
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>().join("\n"))
+        });
+        if let Some(text) = text.filter(|s| !s.trim().is_empty()) {
+            if text.trim().starts_with("::browser-complete{") && text.trim().lines().count() == 1 {
+                return;
+            }
+            let separator = if parse_state.emitted_any_text { "\n" } else { "" };
             parse_state.emitted_any_text = true;
             events.push(AgentEvent::MarkdownDelta {
                 agent_id,
-                markdown: format!("{text}\n"),
+                markdown: format!("{separator}{text}\n"),
                 timestamp,
             });
         }

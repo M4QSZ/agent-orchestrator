@@ -58,9 +58,8 @@ impl AgentCockpitApp {
         {
             th.cli_sessions = [None, None, None, None];
             th.compact_pending = !th.turns.is_empty();
-            if th.turns.is_empty() {
-                th.title = format!("{} · Asistente", self.assistant_bot.display_name());
-            }
+            th.title = format!("{} · Asistente", self.assistant_bot.display_name());
+            self.sync_saved_pet(tid, cx);
         }
 
         match save_personal_bot(&self.assistant_bot) {
@@ -266,7 +265,7 @@ impl AgentCockpitApp {
                             .child(
                                 if let Some(id) = self.bot_draft.pet_id.as_deref() {
                                     div().flex_shrink_0().rounded_lg().overflow_hidden()
-                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 144.))
+                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 108.))
                                 } else {
                                 div()
                                     .flex_shrink_0()
@@ -321,6 +320,9 @@ impl AgentCockpitApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bot_draft.enabled = !this.bot_draft.enabled;
                                 this.assistant_bot.enabled = this.bot_draft.enabled;
+                                if let Some(tid) = this.assistant_bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str) {
+                                    this.sync_saved_pet(tid, cx);
+                                }
                                 let _ = save_personal_bot(&this.assistant_bot);
                                 cx.notify();
                             })),
@@ -337,8 +339,8 @@ impl AgentCockpitApp {
                             .text_color(muted)
                             .child(crate::i18n::tr(
                                 lang,
-                                "Starter characters (1-click, fully editable)",
-                                "Personajes base (1 clic, 100% editables)",
+                                "Choose a character",
+                                "Elige un personaje",
                             )),
                     )
                     .child(
@@ -355,8 +357,10 @@ impl AgentCockpitApp {
                                     && (preset.pet.is_some() || self.bot_draft.name.eq_ignore_ascii_case(preset.name));
                                 h_flex()
                                     .id(("bot-preset-chip", ix))
-                                    .when(preset.pet.is_some(), |d| d.flex_col().overflow_hidden().pb_1())
-                                    .when(preset.pet.is_none(), |d| d.px_2p5().py_1())
+                                    .flex_col()
+                                    .justify_center()
+                                    .w(px(75.))
+                                    .h(px(80.))
                                     .rounded(crate::theme::radius::control())
                                     .border_1()
                                     .when(is_sel, |d| d.border_color(p_accent).bg(p_accent.opacity(0.14)))
@@ -373,11 +377,10 @@ impl AgentCockpitApp {
                                         this.bot_notice = Some(format!("Plantilla {} aplicada · pulsa Guardar.", preset.name));
                                         cx.notify();
                                     }))
-                                    .child(if let Some(id) = preset.pet {
-                                        desktop_pet::portrait(id, self.theme_monochrome_accent, 108.)
-                                    } else {
-                                        div().text_xs().text_color(p_accent).child(preset.avatar_emoji).into_any_element()
-                                    })
+                                    .child(div().size(px(44.)).flex().items_center().justify_center()
+                                        .text_size(px(22.)).text_color(p_accent)
+                                        .child(desktop_pet::avatar(preset.pet, preset.avatar_emoji.to_owned(),
+                                            "idle", self.theme_monochrome_accent, 44.)))
                                     .child(
                                         div()
                                             .text_xs()
@@ -390,8 +393,15 @@ impl AgentCockpitApp {
             )
             .when(self.bot_draft.pet_id.is_some(), |col| {
                 col.child(Button::new("bot-desktop").small().outline()
-                    .label("Mascota de escritorio · vincular al chat actual")
-                    .on_click(cx.listener(|this, _, window, cx| this.launch_pet(window, cx))))
+                    .icon(LucideIconName::Monitor)
+                    .label(crate::i18n::tr(lang, "Open on desktop for this chat", "Abrir en el escritorio para este chat"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.active_thread.is_none() {
+                            this.save_assistant_bot_form(cx);
+                            this.open_or_create_personal_bot_chat(window, cx);
+                        }
+                        this.launch_pet(window, cx);
+                    })))
             })
             // Name + Emoji + Tagline inputs
             .child(
@@ -406,7 +416,7 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
-                                    .child(crate::i18n::tr(lang, "Bot name", "Nombre del bot")),
+                                    .child(crate::i18n::tr(lang, "Assistant name", "Nombre del asistente")),
                             )
                             .child(Input::new(&self.bot_name_input).small()),
                     )
@@ -455,7 +465,7 @@ impl AgentCockpitApp {
                                         this.bot_emoji_input.update(cx, |i, cx| i.set_value(&em_s, window, cx));
                                         cx.notify();
                                     }))
-                                    .child(*em)
+                                    .child(desktop_pet::avatar(None, em.to_string(), "idle", false, 24.))
                             })),
                     )
                     .child(

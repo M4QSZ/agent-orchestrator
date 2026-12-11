@@ -222,7 +222,7 @@ fn prepare_expanded_prompt(
                 && spec.resume_id.as_deref().is_none_or(str::is_empty)
             {
                 expanded_prompt.push_str(
-                    "\n\n[Computer Use] cua_repl: refresh AX after user changes. Reacquire the app and controls after relaunch or kernel reset. If capture fails use AX only. Verify effects before retrying clicks.",
+                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. After an input_required round limit, inspect state and split actions into separate calls. Refresh AX after user changes. Reacquire the app and controls after relaunch or kernel reset. If capture fails use AX only. Verify effects before retrying clicks.",
                 );
             }
             expanded_prompt.push_str(&format!(

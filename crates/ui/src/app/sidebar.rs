@@ -371,8 +371,8 @@ impl AgentCockpitApp {
                                     .relative()
                                     .w_full()
                                     .flex_1()
-                                    .h(px(34.))
-                                    .pl_3()
+                                    .h(px(46.))
+                                    .pl_1p5()
                                     .pr_2()
                                     .rounded_full()
                                     .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
@@ -410,17 +410,15 @@ impl AgentCockpitApp {
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
-                                                    .size(px(22.))
-                                                    .rounded_full()
-                                                    .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 }))
-                                                    .border_1()
-                                                    .border_color(bot_accent.opacity(0.65))
+                                                    .size(px(36.))
+                                                    .when(self.assistant_bot.pet_id.is_none(), |d| d.rounded_full()
+                                                        .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 })))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .text_size(px(11.))
+                                                    .text_size(px(16.))
                                                     .text_color(bot_accent)
-                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 22.)),
+                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 36.)),
                                             )
                                             .child(
                                                 div()

@@ -334,3 +334,24 @@ fn antigravity_step_update_tool_and_denied_actions_are_parsed() {
         .iter()
         .any(|e| matches!(e, AgentEvent::Error { message, .. } if message.contains("Bash"))));
 }
+
+#[test]
+fn codex_separates_progress_from_answers_and_filters_control_records() {
+    let id = AgentId::new();
+    let mut state = StreamParseState::default();
+    let mut markdown = String::new();
+    for line in [
+        r#"{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"Verificando."}}"#,
+        r#"{"type":"message","role":"tool","text":"internal log"}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"::browser-complete{title=done}"}}"#,
+        r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Listo."}]}"#,
+    ] {
+        let events = parse_stream_json_line_with_state(id, AgentKind::CodexCli, line, Utc::now(), &mut state);
+        for event in events.unwrap_or_default() {
+            if let AgentEvent::MarkdownDelta { markdown: delta, .. } = event {
+                markdown.push_str(&delta);
+            }
+        }
+    }
+    assert_eq!(markdown, "Verificando.\n\nListo.\n");
+}

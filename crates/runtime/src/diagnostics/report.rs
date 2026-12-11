@@ -170,6 +170,22 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
         };
     }
     if tool == "cua_repl/js" {
+        if msg_low.contains("input_required did not complete within")
+            && msg_low.contains("mrtr rounds")
+        {
+            return HumanSummary {
+                tag: "Computer Use · Interacción",
+                title: "La herramienta agotó los intercambios de una llamada".into(),
+                hint: "Consulta el estado actual y continúa con una acción por llamada. Verifica los efectos antes de repetir clics.",
+            };
+        }
+        if msg_low.contains("cua.computer.launch_app is not a function") {
+            return HumanSummary {
+                tag: "Computer Use · API",
+                title: "El puente no ofrece cua.computer.launch_app".into(),
+                hint: "Usa cua.getApp para localizar la app y consulta las operaciones disponibles en la sesión.",
+            };
+        }
         if msg_low.contains("js execution timed out; kernel reset") {
             return HumanSummary {
                 tag: "Computer Use · Sesión",

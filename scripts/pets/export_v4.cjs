@@ -46,6 +46,8 @@ const preview=canvas(576,480);
 const ids=['gato','zorro','robot'];
 const modes={idle:0,thinking:1,permission:3,error:4,done:5,pet:6};
 const side=meta.frame;
+// Optional companion strip for Cluster: 16 columns, idle and working rows.
+const companion=canvas(meta.pets.length*side,side*2);
 for(const {id} of meta.pets){
  const k=ids.indexOf(id), scene=k<0?api.variants[id][3]:k;
  const atlas=canvas(meta.cols*side,meta.states.length*side);
@@ -55,7 +57,8 @@ for(const {id} of meta.pets){
    const tile=canvas(side,side);
    const m=state.id==='thinking'&&f>=4?2:modes[state.id];
    const t=f===3&&state.id==='idle'?3350-710*Math.max(k,0):200+f*state.ms;
-   api.frame(tile,{id:k<0?id:null,dx:0,dy:0},k,m,t);
+   const dx=m===1?(f<2?-1:1):m===3?1:0;
+   api.frame(tile,{id:k<0?id:null,dx,dy:m===1?1:0},k,m,t);
    if(!row&&!f){
     const index=Object.keys(data.pets).length;
     for(let y=0;y<120;y++)for(let x=0;x<144;x++){
@@ -69,6 +72,11 @@ for(const {id} of meta.pets){
     }
    }
    for(let j=0;j<side;j++){
+    if(!f && (state.id==='idle'||state.id==='thinking')){
+     const x=Object.keys(data.pets).length*side;
+     const y=j+(state.id==='idle'?0:side);
+     tile.pixels.copy(companion.pixels,(y*side*meta.pets.length+x)*4,j*side*4,(j+1)*side*4);
+    }
     const offset=((row*side+j)*meta.cols+f)*side*4;
     tile.pixels.copy(atlas.pixels,offset,j*side*4,(j+1)*side*4)
    }
@@ -77,4 +85,5 @@ for(const {id} of meta.pets){
  data.pets[id]={scene,atlas:atlas.encode()}
 }
 fs.writeFileSync(path.join(out,'v4.json'),JSON.stringify(data,null,2)+'\n');
+if(process.argv[3])fs.writeFileSync(process.argv[3],png(meta.pets.length*side,side*2,companion.pixels));
 if(process.argv[2])fs.writeFileSync(process.argv[2],png(576,480,preview.pixels));

@@ -111,6 +111,24 @@ struct ChatView: View {
     @ViewBuilder
     private var remoteTranscript: some View {
         let turns = store.activeThread?.turns ?? []
+        if let thread = store.activeThread, let name = thread.assistant {
+            HStack(spacing: 10) {
+                if let encoded = thread.assistantIcon, let data = Data(base64Encoded: encoded),
+                   let image = UIImage(data: data) {
+                    Image(uiImage: image).interpolation(.none).resizable()
+                        .frame(width: turns.isEmpty ? 96 : 44, height: turns.isEmpty ? 96 : 44)
+                        .accessibilityHidden(true)
+                } else {
+                    Text(thread.assistantEmoji ?? "✦").font(.title)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.headline).foregroundColor(CockpitTheme.ink)
+                    Text(thread.running ? "Trabajando…" : "Asistente personal")
+                        .font(.caption).foregroundColor(CockpitTheme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: turns.isEmpty ? .center : .leading)
+        }
         if turns.isEmpty {
             VStack(spacing: 6) {
                 Text(store.isPendingNewThread ? "¿En qué te ayudo?" : "Listo para empezar")
@@ -183,6 +201,19 @@ private struct AssistantTurnCard: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(CockpitTheme.muted)
                 }
+            }
+
+            if let warning = turn.activity.last(where: { $0.hasPrefix("⚠ ") }) {
+                Text(warning).font(.caption).foregroundColor(CockpitTheme.muted)
+            }
+            if proMode && !turn.activity.isEmpty {
+                DisclosureGroup("Actividad reciente") {
+                    Text(turn.activity.joined(separator: "\n"))
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .font(.caption)
             }
 
             let imgs = PairingHelpers.extractImagePaths(text: turn.text, attachments: turn.attachments)

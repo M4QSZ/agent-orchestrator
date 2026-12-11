@@ -26,8 +26,29 @@ static SCENES: LazyLock<Vec<image::RgbaImage>> = LazyLock::new(|| {
         .collect()
 });
 
+// Send just one transparent 48px frame to paired clients, never the private persona or memory.
+pub(super) fn mobile_icon(id: &str, action: &'static str) -> Option<String> {
+    use base64::Engine;
+    static ICONS: LazyLock<Mutex<HashMap<(String, &'static str), String>>> =
+        LazyLock::new(Default::default);
+    let mut cache = ICONS.lock().ok()?;
+    let key = (id.to_owned(), action);
+    if let Some(icon) = cache.get(&key) {
+        return Some(icon.clone());
+    }
+    let row = META["states"].as_array()?.iter().position(|s| s["id"] == action)?;
+    let side = META["frame"].as_u64()? as u32;
+    let sheet = decode(&ART["pets"][id]["atlas"])?;
+    let sprite = image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sprite.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+    let icon = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+    cache.insert(key, icon.clone());
+    Some(icon)
+}
+
 pub(super) fn portrait(id: &str, mono: bool, width: f32) -> AnyElement {
-    let Some(image) = clip(id, "portrait", mono) else {
+    let Some(image) = clip(id, "portrait", mono, false) else {
         return div().into_any_element();
     };
     gpui::img(image)
@@ -50,7 +71,7 @@ pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str
     }
 }
 
-type Clips = HashMap<(String, &'static str, bool), Arc<RenderImage>>;
+type Clips = HashMap<(String, &'static str, bool, bool), Arc<RenderImage>>;
 
 #[cfg(test)]
 #[test]
@@ -58,15 +79,20 @@ fn all_pets_have_status_clips() {
     for id in orchestrator_runtime::assistant_bot::BOT_PET_IDS {
         for (action, count) in [
             ("idle", 4),
+            ("pet", 4),
             ("portrait", 4),
             ("thinking", 8),
             ("permission", 6),
             ("error", 8),
             ("done", 10),
         ] {
+            if action != "portrait" {
+                let icon = mobile_icon(id, action).unwrap();
+                assert_eq!(decode(&serde_json::Value::String(icon)).unwrap().dimensions(), (48, 48));
+            }
             for mono in [false, true] {
                 assert_eq!(
-                    clip(id, action, mono).unwrap().frame_count(),
+                    clip(id, action, mono, false).unwrap().frame_count(),
                     count,
                     "{id}/{action}"
                 );
@@ -75,10 +101,10 @@ fn all_pets_have_status_clips() {
     }
 }
 
-fn clip(id: &str, action: &'static str, mono: bool) -> Option<Arc<RenderImage>> {
+fn clip(id: &str, action: &'static str, mono: bool, large: bool) -> Option<Arc<RenderImage>> {
     static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().ok()?;
-    let key = (id.to_owned(), action, mono);
+    let key = (id.to_owned(), action, mono, large);
     if let Some(image) = cache.get(&key) {
         return Some(image.clone());
     }
@@ -96,7 +122,7 @@ fn clip(id: &str, action: &'static str, mono: bool) -> Option<Arc<RenderImage>> 
         .iter()
         .find(|item| item["id"] == id)?;
     let tempo = pet["motion"]["tempo"].as_f64()?;
-    let delay = image::Delay::from_numer_denom_ms((spec["ms"].as_f64()? * tempo).round() as u32, 1);
+    let frame_ms = spec["ms"].as_f64()? * tempo;
     let side = META["frame"].as_u64()? as u32;
     let mut frames = Vec::new();
     for col in 0..spec["frames"].as_u64()? as u32 {
@@ -121,7 +147,18 @@ fn clip(id: &str, action: &'static str, mono: bool) -> Option<Arc<RenderImage>> 
                 image::imageops::resize(&pixels, 96, 96, image::imageops::FilterType::Nearest);
             image::imageops::overlay(&mut scene, &sprite, 24, 2);
             pixels = scene;
+        } else if large {
+            // Pre-scale oversized sprites on the pixel grid before GPUI's linear sampling.
+            pixels = image::imageops::resize(&pixels, side * 4, side * 4, image::imageops::FilterType::Nearest);
         }
+        // A short blink after a long open-eyed hold, including the tiny sidebar avatar.
+        let ms = match (action, col) {
+            ("idle", 0) => 1850.,
+            ("idle", 3) => 100.,
+            ("done", 9) => 2000.,
+            _ => frame_ms,
+        };
+        let delay = image::Delay::from_numer_denom_ms(ms.round() as u32, 1);
         frames.push(image::Frame::from_parts(pixels, 0, 0, delay));
     }
     let image = Arc::new(RenderImage::new(frames));
@@ -136,11 +173,13 @@ pub(super) fn avatar(
     mono: bool,
     side: f32,
 ) -> AnyElement {
-    if let Some(image) = id.and_then(|id| clip(id, action, mono)) {
+    if let Some(image) = id.and_then(|id| clip(id, action, mono, side > 48.)) {
         gpui::img(image)
-            .id(action)
+            .id((action, side as usize))
             .size(px(side))
             .into_any_element()
+    } else if fallback == "✦" {
+        Icon::new(LucideIconName::Sparkles).size(px(side * 0.54)).into_any_element()
     } else {
         div().child(fallback).into_any_element()
     }
@@ -149,6 +188,7 @@ pub(super) fn avatar(
 pub(super) struct Binding {
     pub(super) view: WeakEntity<DesktopPet>,
     pub(super) persona: String,
+    handle: gpui::AnyWindowHandle,
 }
 
 pub(super) struct DesktopPet {
@@ -160,11 +200,49 @@ pub(super) struct DesktopPet {
     input: Entity<InputState>,
     notice: Option<String>,
     reviewing: Option<PendingApproval>,
+    compact: bool,
+    petted: bool,
 }
 
 impl AgentCockpitApp {
+    pub(super) fn sync_saved_pet(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        let Some(binding) = self.desktop_pets.get_mut(&thread) else { return };
+        let config = &self.assistant_bot;
+        if let (Some(pet), Some(persona)) = (&config.pet_id, config.build_system_block()) {
+            binding.persona = persona;
+            let _ = binding.view.update(cx, |view, cx| {
+                view.pet = pet.clone();
+                view.name = config.display_name().to_owned();
+                cx.notify();
+            });
+        } else {
+            let handle = binding.handle;
+            self.desktop_pets.remove(&thread);
+            cx.defer(move |cx| {
+                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+            });
+        }
+    }
+
     pub(super) fn launch_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pet) = self.bot_draft.pet_id.clone() else {
+        let mut config = self.bot_draft.clone();
+        config.name = self.bot_name_input.read(cx).value().trim().to_owned();
+        config.role_tagline = self.bot_tagline_input.read(cx).value().trim().to_owned();
+        config.persona_prompt = self.bot_persona_input.read(cx).value().trim().to_owned();
+        self.show_pet(config, window, cx);
+    }
+
+    pub(super) fn show_saved_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_pet(self.assistant_bot.clone(), window, cx);
+    }
+
+    fn show_pet(
+        &mut self,
+        mut config: orchestrator_runtime::assistant_bot::PersonalBotConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pet) = config.pet_id.clone() else {
             return;
         };
         let Some(thread) = self.active_thread else {
@@ -174,15 +252,6 @@ impl AgentCockpitApp {
         };
         self.desktop_pets
             .retain(|_, binding| binding.view.upgrade().is_some());
-        if self.desktop_pets.contains_key(&thread) {
-            self.bot_notice = Some("Cierra la mascota de este chat antes de cambiarla.".into());
-            cx.notify();
-            return;
-        }
-        let mut config = self.bot_draft.clone();
-        config.name = self.bot_name_input.read(cx).value().trim().to_owned();
-        config.role_tagline = self.bot_tagline_input.read(cx).value().trim().to_owned();
-        config.persona_prompt = self.bot_persona_input.read(cx).value().trim().to_owned();
         if !self
             .active_thread_ref()
             .is_some_and(|item| item.is_assistant_bot)
@@ -195,9 +264,24 @@ impl AgentCockpitApp {
             return;
         };
         let name = config.display_name().to_string();
+        if let Some(binding) = self.desktop_pets.get_mut(&thread) {
+            binding.persona = persona;
+            let _ = binding.view.update(cx, |view, cx| {
+                view.name = name;
+                view.pet = pet;
+                cx.notify();
+            });
+            let handle = binding.handle;
+            window.defer(cx, move |_, cx| {
+                let _ = cx.update_window(handle, |_, window, _| window.activate());
+            });
+            self.active_modal = None;
+            cx.notify();
+            return;
+        }
         let owner = cx.entity();
         let main = window.window_handle();
-        let mut bounds = gpui::Bounds::centered(None, gpui::size(px(328.), px(244.)), cx);
+        let mut bounds = gpui::Bounds::centered(None, gpui::size(px(348.), px(300.)), cx);
         let offset = px((self.desktop_pets.len() % 6) as f32 * 26.);
         bounds.origin.x += offset;
         bounds.origin.y += offset;
@@ -229,6 +313,8 @@ impl AgentCockpitApp {
                         input,
                         notice: None,
                         reviewing: None,
+                        compact: false,
+                        petted: false,
                     }
                 });
                 view = Some(panel.downgrade());
@@ -236,11 +322,15 @@ impl AgentCockpitApp {
             });
             owner.update(cx, |app, cx| {
                 match (result, view) {
-                    (Ok(_), Some(view)) => {
-                        app.desktop_pets.insert(thread, Binding { view, persona });
+                    (Ok(handle), Some(view)) => {
+                        app.desktop_pets.insert(thread, Binding { view, persona, handle: handle.into() });
                         app.active_modal = None;
                     }
-                    (Err(error), _) => app.bot_notice = Some(error.to_string()),
+                    (Err(error), _) => {
+                        app.bot_notice = Some(error.to_string());
+                        app.active_modal = Some(ActiveModal::AssistantBot);
+                        app.modal_standalone = true;
+                    }
                     _ => {}
                 }
                 cx.notify();
@@ -284,6 +374,16 @@ impl AgentCockpitApp {
 }
 
 impl DesktopPet {
+    fn toggle_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.compact = !self.compact;
+        window.resize(if self.compact {
+            gpui::size(px(152.), px(152.))
+        } else {
+            gpui::size(px(348.), px(300.))
+        });
+        cx.notify();
+    }
+
     fn decide(
         &mut self,
         request: &PendingApproval,
@@ -414,10 +514,32 @@ impl Render for DesktopPet {
         }
         let pending = app.pending_approvals.first().cloned();
         let global = pending.is_some();
-        let action = state(thread, global);
+        let action = if self.petted && !global && !thread.is_some_and(ChatThread::is_running) {
+            "pet"
+        } else {
+            state(thread, global)
+        };
         let mono = app.theme_monochrome_accent;
+        if self.compact {
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .child(div().on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(avatar(Some(&self.pet), self.name.clone(), action, mono, 96.)))
+                .child(Button::new("expand-pet").small().outline()
+                    .label(if global { "Revisar".into() } else { clip_chars(&self.name, 13) })
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_size(window, cx))))
+                .into_any_element();
+        }
         let title = thread
-            .map(|item| clip_chars(&item.title, 27))
+            .map(|item| if item.is_assistant_bot {
+                crate::i18n::t("Personal assistant", "Asistente personal").to_owned()
+            } else {
+                clip_chars(&item.title, 27)
+            })
             .unwrap_or_else(|| "Chat no disponible".into());
         let phrase = META["pets"]
             .as_array()
@@ -428,8 +550,15 @@ impl Render for DesktopPet {
             .unwrap_or(action);
         let message = thread
             .and_then(|item| item.turns.iter().rev().find(|turn| !turn.is_user))
-            .map(|turn| turn.error_text.as_deref().unwrap_or(&turn.markdown_text))
-            .unwrap_or("");
+            .map(|turn| if turn.error_text.is_some() {
+                crate::i18n::t("Open chat to review the error and retry.", "Abre el chat para revisar el error y reintentar.")
+            } else {
+                turn.markdown_text.as_str()
+            })
+            .unwrap_or_else(|| crate::i18n::t(
+                "Ask me to organize your day, draft a message or work on a file.",
+                "Pídeme que organice tu día, redacte un mensaje o trabaje con un archivo.",
+            ));
         let status = if global {
             "Permiso global pendiente · no vinculado al chat"
         } else {
@@ -455,13 +584,21 @@ impl Render for DesktopPet {
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.start_window_move()
                             })
-                            .child(avatar(
-                                Some(&self.pet),
-                                self.name.clone(),
-                                action,
-                                mono,
-                                56.,
-                            ))
+                            .child(div().id("pet-touch").cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.petted { return; }
+                                    this.petted = true;
+                                    cx.notify();
+                                    cx.spawn(async move |weak, cx| {
+                                        cx.background_executor().timer(Duration::from_millis(1450)).await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.petted = false;
+                                            cx.notify();
+                                        });
+                                    }).detach();
+                                }))
+                                .child(avatar(Some(&self.pet), self.name.clone(), action, mono, 80.)))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -474,6 +611,12 @@ impl Render for DesktopPet {
                                     )
                                     .child(div().truncate().text_xs().child(title)),
                             ),
+                    )
+                    .child(
+                        Button::new("minimize-pet")
+                            .small()
+                            .icon(LucideIconName::Minimize2)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_size(window, cx))),
                     )
                     .child(
                         Button::new("close-pet")

@@ -28,7 +28,7 @@ impl AgentCockpitApp {
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
 
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
-        let log_count = turn.process_logs.len();
+        let log_count = if self.simple_mode { 0 } else { turn.process_logs.len() };
         let mut meta_parts: Vec<String> = Vec::new();
         if real_tool_count > 0 {
             if is_en {
@@ -128,7 +128,7 @@ impl AgentCockpitApp {
                     }
                 })
                 .collect::<Vec<_>>();
-            if !turn.process_logs.is_empty() {
+            if log_count > 0 {
                 if !lines.is_empty() {
                     lines.push(String::new());
                 }
@@ -385,7 +385,7 @@ impl AgentCockpitApp {
                                 .pr_3()
                                 .gap(px(2.))
                                 .children(indexed_entries.iter().map(render_step_item))
-                                .when(!turn.process_logs.is_empty(), |col| {
+                                .when(log_count > 0, |col| {
                                     col.child(
                                         v_flex()
                                             .w_full()
