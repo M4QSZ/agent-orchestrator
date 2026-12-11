@@ -3,6 +3,8 @@
 
 #![cfg(target_os = "windows")]
 
+mod legacy_frame;
+
 /// Registra el AppUserModelID explícito del proceso y limpia cachés antiguos de íconos en Explorer.
 pub(crate) fn set_windows_app_user_model_id() {
     #[link(name = "shell32")]
@@ -123,8 +125,6 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
 static CACHED_MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static LAST_WIN_GLASS_CFG: std::sync::Mutex<Option<(bool, u8, bool, u32, bool)>> =
     std::sync::Mutex::new(None);
-static LAST_WIN_RGN_KEY: std::sync::Mutex<Option<(i32, i32, bool)>> =
-    std::sync::Mutex::new(None);
 
 fn current_main_hwnd() -> isize {
     let cached = CACHED_MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
@@ -134,8 +134,9 @@ fn current_main_hwnd() -> isize {
     apply_windows_taskbar_icon()
 }
 
-/// Applies native Windows 10 & Windows 11 Liquid Glass (DWM Acrylic / Rounded Corners /
-/// Dark-mode frame / borderless color match) so Cockpit's floating side panels match macOS Tahoe.
+/// Applies native Windows 10 & Windows 11 full-window Liquid Glass (DWM Acrylic on Win11,
+/// `SetWindowCompositionAttribute` Acrylic on Win10, full-client `DwmExtendFrameIntoClientArea`,
+/// dark-mode frame, and borderless `26pt` client rounded region) matching macOS Tahoe.
 pub(crate) fn apply_windows_liquid_glass(
     glass: bool,
     glass_opacity_pct: u8,
@@ -149,6 +150,14 @@ pub(crate) fn apply_windows_liquid_glass(
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
         return;
+    }
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
     }
 
     #[repr(C)]
@@ -174,6 +183,7 @@ pub(crate) fn apply_windows_liquid_glass(
             pv_attribute: *const std::ffi::c_void,
             cb_attribute: u32,
         ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -189,14 +199,14 @@ pub(crate) fn apply_windows_liquid_glass(
     const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const DWMSBT_NONE: u32 = 1;
-    const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Acrylic glass on Windows 11
+    const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Full-window Acrylic glass on Windows 11
     const WCA_ACCENT_POLICY: u32 = 19;
     const ACCENT_DISABLED: u32 = 0;
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
     let dark_val: u32 = u32::from(is_dark);
-    // Disable DWM's 8px corner & rectangular 1px border so our 26pt SetWindowRgn
-    // clips the HWND + Acrylic cleanly to match macOS Tahoe & Linux CSD.
+    // Disable DWM's 8px corner & rectangular 1px border so our client-exact 26pt subclass
+    // region (`legacy_frame`) clips HWND + Acrylic cleanly to match macOS Tahoe & Linux CSD.
     let corner_pref: u32 = DWMWCP_DONOTROUND;
     let border_none: u32 = DWMWA_COLOR_NONE;
     let r = (bg_hex >> 16) & 0xff;
@@ -208,8 +218,44 @@ pub(crate) fn apply_windows_liquid_glass(
     } else {
         DWMSBT_NONE
     };
+    let full_sheet = Margins {
+        cx_left_width: -1,
+        cx_right_width: -1,
+        cy_top_height: -1,
+        cy_bottom_height: -1,
+    };
+
+    let apply_wca = |accent_state: u32, accent_flags: u32, gradient_color: u32| unsafe {
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let h_user32 = GetModuleHandleW(user32.as_ptr());
+        if h_user32 == 0 {
+            return;
+        }
+        let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
+        if proc.is_null() {
+            return;
+        }
+        type SetWcaFn =
+            unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+        let set_wca: SetWcaFn = std::mem::transmute(proc);
+        let mut policy = AccentPolicy {
+            accent_state,
+            accent_flags,
+            gradient_color,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: WCA_ACCENT_POLICY,
+            pv_data: (&mut policy as *mut AccentPolicy).cast(),
+            cb_data: std::mem::size_of::<AccentPolicy>(),
+        };
+        let _ = set_wca(hwnd, &mut data);
+    };
 
     unsafe {
+        // Extend the DWM composition sheet across the entire client area so Acrylic
+        // covers 100% of the window on both Windows 10 and Windows 11.
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -235,41 +281,26 @@ pub(crate) fn apply_windows_liquid_glass(
             std::mem::size_of::<u32>() as u32,
         );
 
-        // Windows 10 fallback (when DWMWA_SYSTEMBACKDROP_TYPE is unsupported, hr != 0):
-        // avoid stacking SetWindowCompositionAttribute on top of Windows 11's DWM Acrylic,
-        // which creates an extra translucent outer square around the window.
-        if backdrop_hr != 0 {
-            let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
-            let h_user32 = GetModuleHandleW(user32.as_ptr());
-            if h_user32 != 0 {
-                let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
-                if !proc.is_null() {
-                    type SetWcaFn =
-                        unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
-                    let set_wca: SetWcaFn = std::mem::transmute(proc);
-                    let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
-                    let alpha = (36.0 + 84.0 * t).round().clamp(1.0, 220.0) as u32;
-                    let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
-                    let mut policy = AccentPolicy {
-                        accent_state: if eff_glass {
-                            ACCENT_ENABLE_ACRYLICBLURBEHIND
-                        } else {
-                            ACCENT_DISABLED
-                        },
-                        accent_flags: 2,
-                        gradient_color: if eff_glass { abgr } else { 0 },
-                        animation_id: 0,
-                    };
-                    let mut data = WindowCompositionAttribData {
-                        attrib: WCA_ACCENT_POLICY,
-                        pv_data: (&mut policy as *mut AccentPolicy).cast(),
-                        cb_data: std::mem::size_of::<AccentPolicy>(),
-                    };
-                    let _ = set_wca(hwnd, &mut data);
-                }
+        if backdrop_hr == 0 {
+            // Windows 11 (22621+): clear any legacy WCA policy set by GPUI's Transparent
+            // appearance so DWMWA_SYSTEMBACKDROP_TYPE drives the single clean Acrylic pass.
+            apply_wca(ACCENT_DISABLED, 0, 0);
+        } else {
+            // Windows 10 (build < 22621): use legacy WCA Acrylic blur across the full client area.
+            // Keep `accent_flags = 0` (matching gpui_ce_windows) to prevent Win10's thick inner border
+            // and keep `alpha >= 1` so DWM enables live blur while GPUI paints the theme tint.
+            if eff_glass {
+                let t = ((f32::from(glass_opacity_pct.clamp(20, 90)) - 20.0) / 70.0).clamp(0.0, 1.0);
+                let alpha = (20.0 + 56.0 * t).round().clamp(1.0, 140.0) as u32;
+                let abgr = (alpha << 24) | (b << 16) | (g << 8) | r;
+                apply_wca(ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgr);
+            } else {
+                apply_wca(ACCENT_DISABLED, 0, 0);
             }
         }
     }
+
+    let _ = legacy_frame::install_and_sync(hwnd, None);
 }
 
 pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
@@ -281,72 +312,15 @@ pub(crate) fn sync_windows_liquid_glass_active(is_active: bool) {
     }
 }
 
-/// Clips the Windows HWND to a true 26pt rounded rectangle (matching macOS Tahoe & Linux CSD)
-/// when windowed, and restores full rectangular bounds when fullscreen or maximized.
-/// Returns `true` when the window is currently rounded.
-pub(crate) fn sync_windows_rounded_region(logical_w: f32, logical_h: f32, is_fullscreen: bool) -> bool {
-    #[repr(C)]
-    struct RectWin {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    }
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn CreateRoundRectRgn(
-            x1: i32,
-            y1: i32,
-            x2: i32,
-            y2: i32,
-            w_ellipse: i32,
-            h_ellipse: i32,
-        ) -> isize;
-        fn DeleteObject(ho: isize) -> i32;
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn SetWindowRgn(hwnd: isize, hrgn: isize, redraw: i32) -> i32;
-        fn GetWindowRect(hwnd: isize, lp_rect: *mut RectWin) -> i32;
-        fn GetDpiForWindow(hwnd: isize) -> u32;
-        fn IsZoomed(hwnd: isize) -> i32;
-    }
-
+/// Clips the Windows HWND client area to a true 26pt rounded rectangle (matching macOS Tahoe
+/// & Linux CSD) via the `legacy_frame` subclass on both Windows 10 and Windows 11, while keeping
+/// native resize hit-tests intact and restoring flat bounds when maximized or fullscreen.
+pub(crate) fn sync_windows_rounded_region(_logical_w: f32, _logical_h: f32, is_fullscreen: bool) -> bool {
     let hwnd = current_main_hwnd();
     if hwnd == 0 {
         return !is_fullscreen;
     }
-    unsafe {
-        let zoomed = IsZoomed(hwnd) != 0;
-        let flat = is_fullscreen || zoomed;
-        let mut rect = RectWin { left: 0, top: 0, right: 0, bottom: 0 };
-        let (phys_w, phys_h) = if GetWindowRect(hwnd, &mut rect) != 0 {
-            ((rect.right - rect.left).max(1), (rect.bottom - rect.top).max(1))
-        } else {
-            let dpi = GetDpiForWindow(hwnd);
-            let scale = if dpi >= 96 { dpi as f32 / 96.0 } else { 1.0 };
-            ((logical_w * scale).round() as i32, (logical_h * scale).round() as i32)
-        };
-        let key = (phys_w, phys_h, flat);
-        if let Ok(mut guard) = LAST_WIN_RGN_KEY.lock() {
-            if *guard == Some(key) {
-                return !flat;
-            }
-            *guard = Some(key);
-        }
-        if flat {
-            let _ = SetWindowRgn(hwnd, 0, 1);
-            return false;
-        }
-        let dpi = GetDpiForWindow(hwnd);
-        let scale = if dpi >= 96 { dpi as f64 / 96.0 } else { 1.0 };
-        let dia = (f64::from(crate::theme::radius::WINDOW) * 2.0 * scale).round() as i32;
-        let rgn = CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, dia, dia);
-        if rgn != 0 && SetWindowRgn(hwnd, rgn, 1) == 0 {
-            DeleteObject(rgn);
-        }
-        true
-    }
+    legacy_frame::install_and_sync(hwnd, Some(is_fullscreen))
 }
 
 /// Ensures standard Windows Git & developer tool directories are present on `PATH`

@@ -6,6 +6,7 @@ const WM_NCDESTROY: u32 = 0x0082;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCLBUTTONDOWN: u32 = 0x00a1;
 const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+const WM_DPICHANGED: u32 = 0x02e0;
 const GWL_STYLE: i32 = -16;
 const WS_THICKFRAME: i32 = 0x0004_0000;
 const RESIZE_BAND_DIP: u32 = 6;
@@ -31,6 +32,11 @@ struct Point {
 struct Region {
     rect: Rect,
     dpi: u32,
+}
+
+struct FrameState {
+    applied: Cell<Option<Region>>,
+    fullscreen: Cell<bool>,
 }
 
 type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
@@ -63,20 +69,28 @@ unsafe extern "system" {
     fn DeleteObject(object: isize) -> i32;
 }
 
-pub(super) fn install(hwnd: isize) {
+pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: Option<bool>) -> bool {
     // The subclass and its state are owned by the GPUI window's UI thread.
     unsafe {
         let mut data = 0;
         if GetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, &mut data) == 0 {
-            let state = Box::into_raw(Box::new(Cell::<Option<Region>>::new(None)));
+            let state = Box::into_raw(Box::new(FrameState {
+                applied: Cell::new(None),
+                fullscreen: Cell::new(is_fullscreen.unwrap_or(false)),
+            }));
             data = state as usize;
             if SetWindowSubclass(hwnd, frame_proc, SUBCLASS_ID, data) == 0 {
                 drop(Box::from_raw(state));
                 tracing::warn!("Could not install Windows window frame");
-                return;
+                return false;
             }
         }
-        update_region(hwnd, &*(data as *const Cell<Option<Region>>));
+        let state = &*(data as *const FrameState);
+        if let Some(fs) = is_fullscreen {
+            state.fullscreen.set(fs);
+        }
+        update_region(hwnd, state);
+        state.applied.get().is_some()
     }
 }
 
@@ -90,18 +104,18 @@ unsafe extern "system" fn frame_proc(
 ) -> isize {
     // SAFETY: comctl32 dispatches the installed subclass on the window thread with its live state.
     unsafe {
-        let state = data as *mut Cell<Option<Region>>;
+        let state = data as *mut FrameState;
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, frame_proc, id);
             drop(Box::from_raw(state));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
-        let region = (*state).get();
+        let region = (*state).applied.get();
         if msg == WM_NCLBUTTONDOWN && region.is_some() && (10..=17).contains(&wparam) {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-        if msg == WM_WINDOWPOSCHANGED {
+        if msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED {
             let mut current_data = 0;
             if GetWindowSubclass(hwnd, frame_proc, id, &mut current_data) != 0
                 && current_data == data
@@ -117,12 +131,15 @@ unsafe extern "system" fn frame_proc(
     }
 }
 
-fn update_region(hwnd: isize, applied: &Cell<Option<Region>>) {
+fn update_region(hwnd: isize, state: &FrameState) {
     let desired = unsafe {
         if IsIconic(hwnd) != 0 {
             return;
         }
-        if IsZoomed(hwnd) != 0 || GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME == 0 {
+        if state.fullscreen.get()
+            || IsZoomed(hwnd) != 0
+            || GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME == 0
+        {
             None
         } else {
             let mut outer = Rect::default();
@@ -152,14 +169,14 @@ fn update_region(hwnd: isize, applied: &Cell<Option<Region>>) {
             })
         }
     };
-    let previous = applied.get();
+    let previous = state.applied.get();
     if previous == desired {
         return;
     }
     unsafe {
         let handle = if let Some(Region { rect, dpi }) = desired {
             let diameter =
-                ((2.0 * crate::WINDOW_CORNER_RADIUS) * (dpi as f32 / 96.0)).round() as i32;
+                ((2.0 * crate::theme::radius::WINDOW) * (dpi as f32 / 96.0)).round() as i32;
             let handle = CreateRoundRectRgn(
                 rect.left,
                 rect.top,
@@ -177,9 +194,9 @@ fn update_region(hwnd: isize, applied: &Cell<Option<Region>>) {
             0
         };
         // SetWindowRgn sends WM_WINDOWPOSCHANGED synchronously. Cache first to avoid recursion.
-        applied.set(desired);
+        state.applied.set(desired);
         if SetWindowRgn(hwnd, handle, 1) == 0 {
-            applied.set(previous);
+            state.applied.set(previous);
             if handle != 0 {
                 DeleteObject(handle);
             }

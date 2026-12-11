@@ -91,13 +91,11 @@ pub(crate) fn apply_window_liquid_glass(
     }
     #[cfg(target_os = "windows")]
     {
-        // WebView2 sits under the GPUI surface. Cockpit paints the solid theme
-        // around it, so even the solid theme needs an alpha-capable swap chain.
-        window.set_background_appearance(if glass {
-            WindowBackgroundAppearance::Blurred
-        } else {
-            WindowBackgroundAppearance::Transparent
-        });
+        // Always use Transparent on Windows so DirectComposition keeps an alpha-capable
+        // swapchain for both WebView2 and full-window glass, and let `windows_shell`
+        // configure DWM Acrylic (Win11) or WCA Acrylic (Win10) without GPUI stacking
+        // a second conflicting WCA policy on top of Windows 11 DWM.
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         crate::windows_shell::apply_windows_liquid_glass(
             glass,
             glass_opacity_pct,
@@ -1217,6 +1215,10 @@ mod imp {
 
             let is_fullscreen = window.is_fullscreen();
             let radius: f64 = if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 };
+            let content = send_0(ns_window, sel_registerName(c"contentView".as_ptr()));
+            if !content.is_null() {
+                apply_layer_corner_radius(content, radius);
+            }
             if let Ok(mut map) = GLASS_VIEWS.lock()
                 && let Some(st) = map.get_mut(&win_key)
             {

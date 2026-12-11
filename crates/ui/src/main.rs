@@ -21,6 +21,8 @@ mod bridge_icons;
 mod catalog;
 mod duotone_icons;
 mod i18n;
+#[cfg(target_os = "linux")]
+mod linux_window_frame;
 mod macos_glass;
 mod markdown_table;
 mod pairing;
@@ -186,6 +188,8 @@ fn main() {
     app.run(move |cx| {
         let launch_ui = move |cx: &mut gpui::App| {
             gpui_kit::init(cx);
+            #[cfg(target_os = "linux")]
+            linux_window_frame::register(cx);
             Theme::change(ThemeMode::Dark, None, cx);
             apply_codex_dark_theme(cx);
 
@@ -221,6 +225,15 @@ fn main() {
                 window.set_window_title(window_title());
                 #[cfg(target_os = "macos")]
                 apply_macos_rounded_window_chrome(window);
+                #[cfg(target_os = "windows")]
+                {
+                    // Always keep an alpha-capable swapchain on Windows so both WebView2
+                    // and native Win10/Win11 Acrylic glass composite cleanly without GPUI
+                    // injecting a conflicting WCA accent policy on Windows 11.
+                    window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+                    let _ = initial_glass;
+                }
+                #[cfg(not(target_os = "windows"))]
                 if initial_glass {
                     window.set_background_appearance(if macos_glass::has_native_liquid_glass() {
                         WindowBackgroundAppearance::Transparent
@@ -282,6 +295,7 @@ fn main() {
             {
                 let hwnd = windows_shell::apply_windows_taskbar_icon();
                 tray::init_tray(hwnd);
+                let _ = windows_shell::sync_windows_rounded_region(0.0, 0.0, false);
                 windows_shell::sync_windows_liquid_glass_active(true);
                 cx.spawn(async move |cx| {
                     for delay_ms in [250u64, 900u64] {

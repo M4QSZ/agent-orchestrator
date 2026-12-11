@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 //! The kit owns the CSD layout and hit zones. Cockpit paints the visible frame.
 
 use gpui::{
@@ -38,7 +40,7 @@ impl RootPlugin for LinuxFrame {
 }
 
 pub(crate) fn radius() -> Pixels {
-    px(crate::WINDOW_CORNER_RADIUS)
+    crate::theme::radius::window()
 }
 
 pub(crate) fn rounds_client_corners(window: &Window) -> bool {

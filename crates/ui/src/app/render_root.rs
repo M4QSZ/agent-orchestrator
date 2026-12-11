@@ -250,12 +250,14 @@ impl Render for AgentCockpitApp {
 
         let native_glass = eff_glass && crate::macos_glass::has_native_liquid_glass();
         let chat_translucent = glass_panels_floating && !is_fullscreen && is_window_active;
-        // On Windows & Linux in Liquid Glass mode, keep `body` transparent and paint solid `bg_opaque`
-        // across the chat column + outer 8px panel margins (matching macOS Tahoe's cutout mask):
-        // zero transparent outer rim, and live Acrylic/Blur shines exclusively through left & right panels.
-        let fallback_glass_cutout = chat_translucent && !native_glass;
         let bg_solid = cx.theme().background;
         let bg_opaque = gpui::Hsla { alpha: 1.0, ..bg_solid };
+        // On Windows 10/11 & Linux in Liquid Glass mode, paint one continuous translucent
+        // glass tint across the entire window (top bar, 8px margins, chat, and behind floating
+        // panels) so full-window Acrylic/Blur shines everywhere just like macOS.
+        let full_glass_t = (f32::from(eff_glass_pct.saturating_sub(20)) / 70.0).clamp(0.0, 1.0);
+        let full_glass_alpha = (0.36 + 0.36 * full_glass_t).clamp(0.36, 0.72);
+        let bg_full_glass = gpui::Hsla { alpha: full_glass_alpha, ..bg_solid };
         // On macOS / left-traffic-lights / fullscreen there are no right-edge window buttons,
         // so scope the floating header strictly to the chat pane and keep the header aligned
         // with the floating 8px-inset sidebar & right panel in BOTH windowed and fullscreen.
@@ -287,9 +289,19 @@ impl Render for AgentCockpitApp {
         } else {
             (36.0_f32, 18.0_f32, 18.0_f32, 0.78_f32, 0.28_f32)
         };
-        let glass_top_c0 = gpui::Hsla { alpha: 0.92, ..bg_opaque };
-        let glass_top_c1 = gpui::Hsla { alpha: glass_top_a1, ..bg_opaque };
-        let glass_top_c2 = gpui::Hsla { alpha: glass_top_a2, ..bg_opaque };
+        let (glass_top_c0, glass_top_c1, glass_top_c2) = if !native_glass && chat_translucent {
+            (
+                gpui::Hsla { alpha: (full_glass_alpha + 0.14).min(0.84), ..bg_opaque },
+                gpui::Hsla { alpha: full_glass_alpha * 0.82, ..bg_opaque },
+                gpui::Hsla { alpha: full_glass_alpha * 0.34, ..bg_opaque },
+            )
+        } else {
+            (
+                gpui::Hsla { alpha: 0.92, ..bg_opaque },
+                gpui::Hsla { alpha: glass_top_a1, ..bg_opaque },
+                gpui::Hsla { alpha: glass_top_a2, ..bg_opaque },
+            )
+        };
         let glass_top_c3 = gpui::Hsla { alpha: 0.0, ..bg_opaque };
         let glass_top_fade_1 = gpui::linear_gradient(
             180.,
@@ -386,9 +398,6 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // On Windows/Linux Liquid Glass, paint solid `bg_opaque` over the chat pane so it
-            // matches macOS Tahoe's opaque cutout center while side panels stay translucent glass.
-            .when(fallback_glass_cutout, |p| p.bg(bg_opaque))
             .child(main_chat_el)
             .when(right_panel_full_height, |pane| {
                 pane
@@ -792,8 +801,18 @@ impl Render for AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .when(!native_glass && !fallback_glass_cutout, |d| {
-                self.with_browser_backdrop(d, bg_opaque.into())
+            .when(!native_glass, |d| {
+                let body_bg: gpui::Background = if chat_translucent {
+                    bg_full_glass.into()
+                } else {
+                    bg_opaque.into()
+                };
+                let outer_r = if round_content {
+                    crate::theme::radius::WINDOW
+                } else {
+                    0.0
+                };
+                self.with_browser_backdrop(d, body_bg, outer_r)
             })
             .child(
                 h_flex()

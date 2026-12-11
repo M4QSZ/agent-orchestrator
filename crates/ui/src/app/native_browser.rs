@@ -130,6 +130,7 @@ mod imp {
         meta: Arc<Mutex<SharedTabMeta>>,
         last_bounds: Option<(i32, i32, i32, i32)>,
         visible: bool,
+        corner_sync_pending: u8,
     }
 
     pub struct NativeBrowserHost {
@@ -222,6 +223,22 @@ mod imp {
     fn apply_webview_rounded_corners(webview: &WebView, w: i32, h: i32) {
         use wry::WebViewExtWindows as _;
 
+        #[derive(Clone, Copy, Default)]
+        #[repr(C)]
+        struct WinRect {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+
+        struct ChildClipCtx {
+            parent_wr: WinRect,
+            phys_w: i32,
+            phys_h: i32,
+            dia: i32,
+        }
+
         #[link(name = "gdi32")]
         unsafe extern "system" {
             fn CreateRoundRectRgn(
@@ -238,6 +255,37 @@ mod imp {
         unsafe extern "system" {
             fn SetWindowRgn(hwnd: isize, hrgn: isize, redraw: i32) -> i32;
             fn GetDpiForWindow(hwnd: isize) -> u32;
+            fn GetClientRect(hwnd: isize, rect: *mut WinRect) -> i32;
+            fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+            fn EnumChildWindows(
+                hwnd_parent: isize,
+                lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+                lparam: isize,
+            ) -> i32;
+        }
+
+        unsafe extern "system" fn clip_child_cb(child: isize, lparam: isize) -> i32 {
+            unsafe {
+                let ctx = &*(lparam as *const ChildClipCtx);
+                let mut child_wr = WinRect::default();
+                if GetWindowRect(child, &mut child_wr) == 0 {
+                    return 1;
+                }
+                let dx = ctx.parent_wr.left - child_wr.left;
+                let dy = ctx.parent_wr.top - child_wr.top;
+                let rgn = CreateRoundRectRgn(
+                    dx,
+                    dy,
+                    dx + ctx.phys_w + 1,
+                    dy + ctx.phys_h + 1,
+                    ctx.dia,
+                    ctx.dia,
+                );
+                if rgn != 0 && SetWindowRgn(child, rgn, 1) == 0 {
+                    DeleteObject(rgn);
+                }
+            }
+            1
         }
 
         let hwnd = webview.hwnd().0 as isize;
@@ -247,12 +295,29 @@ mod imp {
         unsafe {
             let dpi = GetDpiForWindow(hwnd);
             let scale = if dpi >= 96 { dpi as f64 / 96.0 } else { 1.0 };
-            let phys_w = ((w as f64) * scale).round() as i32;
-            let phys_h = ((h as f64) * scale).round() as i32;
+            let mut client = WinRect::default();
+            let (phys_w, phys_h) = if GetClientRect(hwnd, &mut client) != 0
+                && client.right > 2
+                && client.bottom > 2
+            {
+                (client.right, client.bottom)
+            } else {
+                (((w as f64) * scale).round() as i32, ((h as f64) * scale).round() as i32)
+            };
             let dia = (WEBVIEW_CORNER_RADIUS * 2.0 * scale).round() as i32;
             let rgn = CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, dia, dia);
             if rgn != 0 && SetWindowRgn(hwnd, rgn, 1) == 0 {
                 DeleteObject(rgn);
+            }
+            let mut parent_wr = WinRect::default();
+            if GetWindowRect(hwnd, &mut parent_wr) != 0 {
+                let ctx = ChildClipCtx {
+                    parent_wr,
+                    phys_w,
+                    phys_h,
+                    dia,
+                };
+                let _ = EnumChildWindows(hwnd, clip_child_cb, (&ctx as *const ChildClipCtx) as isize);
             }
         }
     }
@@ -366,6 +431,12 @@ mod imp {
                 if tab.visible != want_vis {
                     let _ = tab.webview.set_visible(want_vis);
                     tab.visible = want_vis;
+                    if want_vis {
+                        tab.corner_sync_pending = 3;
+                        if let Some((_, key)) = rect_pair {
+                            apply_webview_rounded_corners(&tab.webview, key.2, key.3);
+                        }
+                    }
                 }
             }
         }
@@ -510,10 +581,18 @@ mod imp {
                     let _ = tab.webview.set_bounds(rect);
                     apply_webview_rounded_corners(&tab.webview, key.2, key.3);
                     tab.last_bounds = Some(key);
+                    tab.corner_sync_pending = 2;
+                } else if want_vis && tab.corner_sync_pending > 0 {
+                    apply_webview_rounded_corners(&tab.webview, key.2, key.3);
+                    tab.corner_sync_pending -= 1;
                 }
                 if tab.visible != want_vis {
                     let _ = tab.webview.set_visible(want_vis);
                     tab.visible = want_vis;
+                    if want_vis {
+                        tab.corner_sync_pending = 3;
+                        apply_webview_rounded_corners(&tab.webview, key.2, key.3);
+                    }
                 }
             }
 
@@ -684,6 +763,7 @@ mod imp {
                 meta,
                 last_bounds: Some(key),
                 visible: false,
+                corner_sync_pending: 3,
             })
         }
     }

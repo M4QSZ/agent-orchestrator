@@ -235,18 +235,21 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                let top_a = 0.26 + 0.26 * t;
-                let bot_a = 0.16 + 0.24 * t;
+                // Over the unified full-window translucent Acrylic backdrop on Windows/Linux,
+                // keep the floating sidebar sheer and luminously frosted so it mirrors macOS Tahoe's
+                // `NSGlassEffectView` without stacking dark opacity on top of the window tint.
+                let top_a = 0.14 + 0.16 * t;
+                let bot_a = 0.07 + 0.14 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.16) },
-                    Rgba { alpha: bot_a, ..self.card },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.28) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.10) },
                 )
             } else {
-                let top_a = 0.38 + 0.26 * t;
-                let bot_a = 0.24 + 0.24 * t;
+                let top_a = 0.34 + 0.22 * t;
+                let bot_a = 0.18 + 0.20 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.80) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.32) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.88) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.42) },
                 )
             };
             linear_gradient(
@@ -274,18 +277,18 @@ impl ActivePalette {
                 return Rgba { alpha: overlay_a, ..self.card }.into();
             }
             let (top, bot) = if self.is_dark {
-                let top_a = 0.32 + 0.26 * t;
-                let bot_a = 0.22 + 0.24 * t;
+                let top_a = 0.18 + 0.18 * t;
+                let bot_a = 0.10 + 0.16 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.14) },
-                    Rgba { alpha: bot_a, ..self.card },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, true, 0.22) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, true, 0.08) },
                 )
             } else {
-                let top_a = 0.44 + 0.26 * t;
-                let bot_a = 0.30 + 0.24 * t;
+                let top_a = 0.38 + 0.22 * t;
+                let bot_a = 0.22 + 0.20 * t;
                 (
-                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.78) },
-                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.30) },
+                    Rgba { alpha: top_a, ..Self::lift_rgba(self.card, false, 0.84) },
+                    Rgba { alpha: bot_a, ..Self::lift_rgba(self.card, false, 0.38) },
                 )
             };
             linear_gradient(

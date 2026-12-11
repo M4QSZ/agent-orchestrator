@@ -149,12 +149,14 @@ impl AgentCockpitApp {
             && self.sidebar_drag_preview.is_none()
     }
 
-    /// DirectComposition draws GPUI above child HWNDs. Leave the WebView2 rectangle
-    /// clear in every ancestor background, including when the rest of Cockpit is opaque.
+    /// DirectComposition draws GPUI above child HWNDs. Leave a GPU-antialiased rounded
+    /// cutout around the WebView2 viewport in every ancestor background (`body` and the right
+    /// panel card) so the embedded browser's corners integrate seamlessly like macOS `WKWebView`.
     pub(in crate::app) fn with_browser_backdrop(
         &self,
         surface: gpui::Div,
         background: gpui::Background,
+        outer_radius: f32,
     ) -> gpui::Div {
         if !cfg!(target_os = "windows")
             || !self.native_browser_should_be_visible()
@@ -174,20 +176,35 @@ impl AgentCockpitApp {
                         ))
                     });
                     let Some(hole) = hole.filter(|b| !b.is_empty()) else {
-                        window.paint_quad(gpui::PaintQuad::new(bounds).background(background));
+                        let quad = gpui::PaintQuad::new(bounds)
+                            .corner_radii(px(outer_radius.max(0.0)))
+                            .background(background);
+                        window.paint_quad(quad);
                         return;
                     };
-                    let end = bounds.bottom_right();
-                    let inner_end = hole.bottom_right();
-                    let widths = gpui::Edges {
-                        left: hole.origin.x - bounds.origin.x,
-                        right: end.x - inner_end.x,
-                        top: hole.origin.y - bounds.origin.y,
-                        bottom: end.y - inner_end.y,
-                    };
-                    window.paint_quad(gpui::PaintQuad::new(bounds)
-                        .border_widths(widths)
-                        .border_color(background));
+                    if let Some(path) = build_rounded_cutout_path(
+                        bounds,
+                        outer_radius,
+                        hole,
+                        crate::theme::radius::SURFACE_INNER,
+                    ) {
+                        window.paint_path(path, background);
+                    } else {
+                        let end = bounds.bottom_right();
+                        let inner_end = hole.bottom_right();
+                        let widths = gpui::Edges {
+                            left: hole.origin.x - bounds.origin.x,
+                            right: end.x - inner_end.x,
+                            top: hole.origin.y - bounds.origin.y,
+                            bottom: end.y - inner_end.y,
+                        };
+                        window.paint_quad(
+                            gpui::PaintQuad::new(bounds)
+                                .corner_radii(px(outer_radius.max(0.0)))
+                                .border_widths(widths)
+                                .border_color(background),
+                        );
+                    }
                 },
             )
             .absolute()
@@ -1860,5 +1877,109 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
+    }
+}
+
+fn append_rounded_rect_subpath(
+    builder: &mut gpui::PathBuilder,
+    rect: gpui::Bounds<gpui::Pixels>,
+    radius: f32,
+    clockwise: bool,
+) {
+    let x0 = f32::from(rect.origin.x);
+    let y0 = f32::from(rect.origin.y);
+    let w = f32::from(rect.size.width);
+    let h = f32::from(rect.size.height);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let x1 = x0 + w;
+    let y1 = y0 + h;
+    let r = radius.max(0.0).min(w * 0.5).min(h * 0.5);
+    let pt = |x: f32, y: f32| gpui::point(px(x), px(y));
+    if r <= 0.25 {
+        builder.move_to(pt(x0, y0));
+        if clockwise {
+            builder.line_to(pt(x1, y0));
+            builder.line_to(pt(x1, y1));
+            builder.line_to(pt(x0, y1));
+        } else {
+            builder.line_to(pt(x0, y1));
+            builder.line_to(pt(x1, y1));
+            builder.line_to(pt(x1, y0));
+        }
+        builder.close();
+        return;
+    }
+    // Exact cubic Bézier quarter-circle constant: (4/3) * tan(pi/8).
+    let k = 0.552_284_75_f32 * r;
+    if clockwise {
+        builder.move_to(pt(x0 + r, y0));
+        builder.line_to(pt(x1 - r, y0));
+        builder.cubic_bezier_to(pt(x1, y0 + r), pt(x1 - r + k, y0), pt(x1, y0 + r - k));
+        builder.line_to(pt(x1, y1 - r));
+        builder.cubic_bezier_to(pt(x1 - r, y1), pt(x1, y1 - r + k), pt(x1 - r + k, y1));
+        builder.line_to(pt(x0 + r, y1));
+        builder.cubic_bezier_to(pt(x0, y1 - r), pt(x0 + r - k, y1), pt(x0, y1 - r + k));
+        builder.line_to(pt(x0, y0 + r));
+        builder.cubic_bezier_to(pt(x0 + r, y0), pt(x0, y0 + r - k), pt(x0 + r - k, y0));
+    } else {
+        builder.move_to(pt(x0 + r, y0));
+        builder.cubic_bezier_to(pt(x0, y0 + r), pt(x0 + r - k, y0), pt(x0, y0 + r - k));
+        builder.line_to(pt(x0, y1 - r));
+        builder.cubic_bezier_to(pt(x0 + r, y1), pt(x0, y1 - r + k), pt(x0 + r - k, y1));
+        builder.line_to(pt(x1 - r, y1));
+        builder.cubic_bezier_to(pt(x1, y1 - r), pt(x1 - r + k, y1), pt(x1, y1 - r + k));
+        builder.line_to(pt(x1, y0 + r));
+        builder.cubic_bezier_to(pt(x1 - r, y0), pt(x1, y0 + r - k), pt(x1 - r + k, y0));
+        builder.line_to(pt(x0 + r, y0));
+    }
+    builder.close();
+}
+
+/// Builds a filled vector path covering `outer` (rounded by `outer_radius`) with a smoothly
+/// anti-aliased rounded cutout at `hole` (rounded by `hole_radius`) via opposite winding.
+fn build_rounded_cutout_path(
+    outer: gpui::Bounds<gpui::Pixels>,
+    outer_radius: f32,
+    hole: gpui::Bounds<gpui::Pixels>,
+    hole_radius: f32,
+) -> Option<gpui::Path<gpui::Pixels>> {
+    if outer.is_empty() || hole.is_empty() {
+        return None;
+    }
+    let mut builder = gpui::PathBuilder::fill();
+    append_rounded_rect_subpath(&mut builder, outer, outer_radius, true);
+    append_rounded_rect_subpath(&mut builder, hole, hole_radius, false);
+    builder.build().ok()
+}
+
+#[cfg(test)]
+mod preview_backdrop_tests {
+    use super::*;
+
+    #[test]
+    fn rounded_cutout_path_builds_for_window_and_panel_geometries() {
+        let panel = gpui::Bounds::new(gpui::point(px(800.), px(38.)), gpui::size(px(460.), px(760.)));
+        let hole = gpui::Bounds::new(gpui::point(px(811.), px(120.)), gpui::size(px(438.), px(667.)));
+        let p = build_rounded_cutout_path(
+            panel,
+            crate::theme::radius::PANEL,
+            hole,
+            crate::theme::radius::SURFACE_INNER,
+        );
+        assert!(p.is_some(), "expected rounded cutout path for right panel");
+
+        let full = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1280.), px(820.)));
+        let p_full = build_rounded_cutout_path(
+            full,
+            0.0,
+            hole,
+            crate::theme::radius::SURFACE_INNER,
+        );
+        assert!(p_full.is_some(), "expected rounded cutout path for fullscreen/maximized body");
+
+        let empty = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(0.), px(0.)));
+        assert!(build_rounded_cutout_path(panel, 18.0, empty, 13.0).is_none());
     }
 }
