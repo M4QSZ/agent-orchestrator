@@ -442,23 +442,6 @@ impl Render for AgentCockpitApp {
             } else {
                 Vec::new()
             };
-        let lateral_shadow_edge = if is_dark {
-            gpui::hsla(0.0, 0.0, 0.0, 0.22)
-        } else {
-            gpui::hsla(0.0, 0.0, 0.0, 0.07)
-        };
-        let lateral_shadow_clear = gpui::hsla(0.0, 0.0, 0.0, 0.0);
-        let left_edge_shadow = gpui::linear_gradient(
-            90.,
-            gpui::linear_color_stop(lateral_shadow_edge, 0.0),
-            gpui::linear_color_stop(lateral_shadow_clear, 1.0),
-        );
-        let right_edge_shadow = gpui::linear_gradient(
-            270.,
-            gpui::linear_color_stop(lateral_shadow_edge, 0.0),
-            gpui::linear_color_stop(lateral_shadow_clear, 1.0),
-        );
-
         let chat_header_suppress_controls = draw_custom_traffic_lights
             || (has_right_win_controls && self.right_panel_open);
         let chat_pane = v_flex()
@@ -530,30 +513,6 @@ impl Render for AgentCockpitApp {
                         .right_0()
                         .h(px(glass_top_h3))
                         .bg(glass_top_fade_3),
-                )
-            })
-            // Soft lateral shadows cast by the floating left/right panels onto the unified chat canvas
-            // (placed after top fades so the shadow runs seamlessly from top to bottom on macOS & Windows).
-            .when(docked_sidebar_open, |p| {
-                p.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .w(px(14.))
-                        .bg(left_edge_shadow),
-                )
-            })
-            .when(self.right_panel_open, |p| {
-                p.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .w(px(14.))
-                        .bg(right_edge_shadow),
                 )
             })
             // Floating transparent titlebar overlay strictly scoped to the chat column.
