@@ -249,6 +249,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .p_3()
+                    .when(self.bot_draft.pet_id.is_some(), |el| el.py_0().pl_0())
                     .rounded(crate::theme::radius::surface()).rounded_smoothing_ios()
                     .bg(pal.pill_bg)
                     .border_1()
@@ -262,10 +263,11 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_3()
+                            .when(self.bot_draft.pet_id.is_some(), |el| el.gap_0())
                             .child(
                                 if let Some(id) = self.bot_draft.pet_id.as_deref() {
-                                    div().flex_shrink_0().rounded_lg().overflow_hidden()
-                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 108.))
+                                    div().flex_shrink_0()
+                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 132.))
                                 } else {
                                 div()
                                     .flex_shrink_0()

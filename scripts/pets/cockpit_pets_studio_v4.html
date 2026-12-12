@@ -214,12 +214,13 @@ function draw(p,k,m,t){
  const fox=k===1,bot=k===2
  const [fur,shade,accent]=variants[p.id]||[[white,'#efbba6','#f54f75'],['#ff8937','#ce4b24','#18bca6'],['#adcaff','#6479cd',cyan]][k]
  const wave=Math.sin(t/330+k),blink=(t+710*Math.max(k,0))%3300<145,happy=m===5||m===6
- const lift=happy?Math.round(Math.abs(Math.sin(t/180))*(bot?1:3)):0
+ const step=[0,1,0,-1][p.step||0],walk=m===7,climb=m===8,drag=m===9,eat=m===10
+ const lift=walk?Math.abs(step)*2:climb?1+step:drag?2:happy?Math.round(Math.abs(Math.sin(t/180))*(bot?1:3)):0
  const bird=['pollito','pato','pinguino'].includes(p.id)
  const floating=['fantasma','pulpo'].includes(p.id)
  const frog=p.id==='rana',seal=p.id==='foca'
  ctx.save()
- ctx.translate(24+(m===4?Math.round(Math.sin(t/40)):0),24-lift)
+ ctx.translate(24+(walk||drag?step:0)+(m===4?Math.round(Math.sin(t/40)):0),24-lift)
  if(!bot){
   if(!p.id||p.id==='perro'){
   const sway=Math.round(wave*2)
@@ -235,7 +236,8 @@ function draw(p,k,m,t){
   ctx.restore()
   }
   if(!floating&&!seal)for(const side of [-1,1]){
-   oval(side*5,21,5,2,ink);oval(side*5,21,4,1,fox?shade:bird?'#ffac48':frog?fur:white)
+   const stride=walk?side*step*2:0,foot=21-(climb||drag?2+side*step*2:walk?Math.max(0,side*step)*2:0)
+   oval(side*5+stride,foot,5,2,ink);oval(side*5+stride,foot,4,1,fox?shade:bird?'#ffac48':frog?fur:white)
   }
  }else{
   for(const side of [-1,1]){
@@ -251,7 +253,7 @@ function draw(p,k,m,t){
  }else{
  oval(0,12,10,9,ink);oval(0,12,9,8,shade);oval(0,11,8,7,fur);oval(0,14,5,5,white)
  for(const s of [-1,1]){
-  const y=m===3&&s===1?5:happy?8:15
+  const y=climb?6+s*step*5:drag?6:walk?13-s*step*2:eat?10:m===3&&s===1?5:happy?8:15
   oval(s*9,y,3,4,ink);oval(s*9,y,2,3,bot?fur:fox?shade:bird?'#ffac48':frog?fur:white)
  }
  pill(-10,8,20,5,ink);pill(-9,9,18,3,accent)
@@ -264,7 +266,7 @@ function draw(p,k,m,t){
   if(p.id==='fantasma')box(i*6-3,y-5,7,6,fur)
   else oval(i*6,y+1,1,1,'#ffd6e1')
  }
- ctx.translate(m===2?-1:0,m===4?2:0)
+ ctx.translate(m===2?-1:0,eat?step+1:m===4?2:0)
  if(p.id){
   drawFriend(p.id,fur,shade,wave)
  }else if(bot){
@@ -331,7 +333,15 @@ function draw(p,k,m,t){
  }else{
   box(-1,5,3,1,mouth);for(const s of [-1,1])box(s*2,4,1,1,mouth)
  }
- if(m===1){
+ if(eat){
+  const y=10-step*3
+  if(p.step!==3){
+   oval(0,y,5,5,ink);oval(0,y,4,4,'#ef5064');box(-2,y-2,2,1,white)
+   box(0,y-6,2,2,ink);box(1,y-6,3,2,'#8edb69')
+  }else{
+   for(const s of [-1,1])spark(12*s,7,gold)
+  }
+ }else if(m===1){
   pill(-12,10,25,13,ink);pill(-11,11,23,10,'#8275bf');box(-13,21,27,2,ink);box(-12,21,25,1,'#ccbfff')
   spark(0,16,white);box(-9,12,6,1,'#bcb2fc')
  }else if(m===2){

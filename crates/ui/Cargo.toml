@@ -24,6 +24,7 @@ tracing-subscriber.workspace = true
 serde_json.workspace = true
 qrcode = { version = "0.14.1", default-features = false }
 url = "2.5"
+raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["devtools"] }

@@ -44,7 +44,7 @@ const scenes=[0,1,2].map(i=>api.scene(i));
 const data={scenes:scenes.map(s=>s.encode()),pets:{}};
 const preview=canvas(576,480);
 const ids=['gato','zorro','robot'];
-const modes={idle:0,thinking:1,permission:3,error:4,done:5,pet:6};
+const modes={idle:0,walk:7,climb:8,drag:9,eat:10,thinking:1,permission:3,error:4,done:5,pet:6};
 const side=meta.frame;
 // Use one pixel-aligned translation for a whole clip so bobbing and jumps survive.
 function centerClip(frames){
@@ -71,7 +71,8 @@ function centerClip(frames){
 const companion=canvas(meta.pets.length*side,side*2);
 for(const {id} of meta.pets){
  const k=ids.indexOf(id), scene=k<0?api.variants[id][3]:k;
- const atlas=canvas(meta.cols*side,meta.states.length*side);
+ // Nine gaze directions use the exact V4 eye positions, including the blink.
+ const atlas=canvas(meta.cols*side,(meta.states.length+9)*side);
  for(const [row,state] of meta.states.entries()){
   if(!(state.id in modes))continue;
   const frames=[];
@@ -80,7 +81,7 @@ for(const {id} of meta.pets){
    const m=state.id==='thinking'&&f>=4?2:modes[state.id];
    const t=f===3&&state.id==='idle'?3350-710*Math.max(k,0):200+f*state.ms;
    const dx=m===1?(f<2?-1:1):m===3?1:0;
-   api.frame(tile,{id:k<0?id:null,dx,dy:m===1?1:0},k,m,t);
+   api.frame(tile,{id:k<0?id:null,step:f,dx,dy:m===1?1:0},k,m,t);
    frames.push(tile);
   }
   for(const [f,tile] of centerClip(frames).entries()){
@@ -107,8 +108,23 @@ for(const {id} of meta.pets){
    }
   }
  }
+ for(let dir=0;dir<9;dir++){
+  const frames=[];
+  for(let f=0;f<4;f++){
+   const tile=canvas(side,side);
+   const t=f===3?3350-710*Math.max(k,0):200+f*185;
+   api.frame(tile,{id:k<0?id:null,dx:dir%3-1,dy:Math.floor(dir/3)-1},k,0,t);
+   frames.push(tile);
+  }
+  for(const [f,tile] of centerClip(frames).entries()){
+   for(let j=0;j<side;j++){
+    const dest=(((meta.states.length+dir)*side+j)*meta.cols+f)*side*4;
+    tile.pixels.copy(atlas.pixels,dest,j*side*4,(j+1)*side*4);
+   }
+  }
+ }
  data.pets[id]={scene,atlas:atlas.encode()}
 }
-fs.writeFileSync(path.join(out,'v4.json'),JSON.stringify(data,null,2)+'\n');
+fs.writeFileSync(process.argv[4]||path.join(out,'v4.json'),JSON.stringify(data,null,2)+'\n');
 if(process.argv[3])fs.writeFileSync(process.argv[3],png(meta.pets.length*side,side*2,companion.pixels));
 if(process.argv[2])fs.writeFileSync(process.argv[2],png(576,480,preview.pixels));

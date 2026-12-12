@@ -6402,6 +6402,7 @@ dependencies = [
  "orchestrator-core",
  "orchestrator-runtime",
  "qrcode",
+ "raw-window-handle",
  "serde_json",
  "tracing",
  "tracing-subscriber",

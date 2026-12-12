@@ -5,6 +5,8 @@ import UIKit
 /// copiables, imágenes adjuntas autenticadas, pensamiento plegable, subagentes y archivos modificados.
 struct ChatView: View {
     @EnvironmentObject var store: CockpitStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var petTouched = false
     @State private var fullscreenImage: UIImage?
 
     var body: some View {
@@ -115,9 +117,29 @@ struct ChatView: View {
             HStack(spacing: 10) {
                 if let encoded = thread.assistantIcon, let data = Data(base64Encoded: encoded),
                    let image = UIImage(data: data) {
-                    Image(uiImage: image).interpolation(.none).resizable()
-                        .frame(width: turns.isEmpty ? 96 : 44, height: turns.isEmpty ? 96 : 44)
-                        .accessibilityHidden(true)
+                    let side: CGFloat = turns.isEmpty ? 96 : 44
+                    Button {
+                        petTouched = true
+                    } label: {
+                        Image(uiImage: image).interpolation(.none).resizable()
+                            .frame(width: side, height: side)
+                            .offset(y: petTouched && !reduceMotion ? -6 : 0)
+                            .overlay(alignment: .topTrailing) {
+                                if petTouched {
+                                    Image(systemName: "heart.fill").foregroundColor(.pink)
+                                }
+                            }
+                            .background(RadialGradient(colors: [Color.accentColor.opacity(0.18), .clear],
+                                                       center: .center, startRadius: 0, endRadius: side * 0.55))
+                            .animation(reduceMotion ? nil : .spring(response: 0.32), value: petTouched)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Acariciar a \(name)")
+                    .task(id: petTouched) {
+                        guard petTouched else { return }
+                        try? await Task.sleep(nanoseconds: 950_000_000)
+                        if !Task.isCancelled { petTouched = false }
+                    }
                 } else {
                     Text(thread.assistantEmoji ?? "✦").font(.title)
                 }
