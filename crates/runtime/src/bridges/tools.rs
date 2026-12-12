@@ -922,12 +922,53 @@ pub(crate) fn stable_cockpit_mcp_target() -> PathBuf {
         .join(if cfg!(windows) { "cockpit-mcp.exe" } else { "cockpit-mcp" })
 }
 
+/// A Windows GNU build needs its WebView2 import next to each executable,
+/// including the detached installer and the stable MCP host. MSVC is static.
+#[cfg(any(windows, test))]
+pub(crate) fn sync_webview_loader(source: &Path, target: &Path) -> std::io::Result<()> {
+    const NAME: &str = "WebView2Loader.dll";
+    let src = source.with_file_name(NAME);
+    if !src.try_exists()? {
+        return Ok(());
+    }
+    let dst = target.with_file_name(NAME);
+    let contents = std::fs::read(&src)?;
+    if std::fs::read(&dst).is_ok_and(|current| current == contents) {
+        return Ok(());
+    }
+    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut tmp, &contents)?;
+    tmp.persist(&dst)?;
+    Ok(())
+}
+
+#[test]
+fn loader_follows_helpers_and_updates_only_when_shipped() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("orchestrator-ui.exe");
+    let target = root.path().join("tools with spaces/cockpit-mcp.exe");
+    let dst = target.with_file_name("WebView2Loader.dll");
+    sync_webview_loader(&source, &target).unwrap();
+    assert!(!dst.exists());
+    for data in [b"one", b"one", b"two"] {
+        std::fs::write(root.path().join("WebView2Loader.dll"), data).unwrap();
+        sync_webview_loader(&source, &target).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), data);
+    }
+}
+
 /// Copia atómicamente el binario de Cockpit a una ruta estable fuera de `target/release/`.
 #[allow(dead_code)]
 pub(super) fn sync_stable_mcp_binary(source: &Path, target: &Path) -> PathBuf {
     let Ok(src_meta) = std::fs::metadata(source) else {
         return source.to_path_buf();
     };
+    #[cfg(windows)]
+    if sync_webview_loader(source, target).is_err() {
+        return source.to_path_buf();
+    }
     if let Ok(dst_meta) = std::fs::metadata(target) {
         let same_len = dst_meta.len() == src_meta.len();
         let up_to_date = match (dst_meta.modified().ok(), src_meta.modified().ok()) {

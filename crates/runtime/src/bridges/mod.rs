@@ -43,6 +43,8 @@ pub use sync::{
     run_exec_hidden, sanitize_antigravity_mcp_config, sync_to_antigravity,
     wrap_windows_stdio_hidden,
 };
+#[cfg(windows)]
+pub(crate) use tools::sync_webview_loader;
 pub(crate) use tools::{find_uvx_exe, stable_cockpit_mcp_target};
 pub use tools::{
     CHROME_WORK_CDP_PORT, ChromeAttachMode, SCARLET_RELEASES_URL, blender_addon_installed,

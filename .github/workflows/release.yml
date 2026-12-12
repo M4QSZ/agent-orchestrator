@@ -113,6 +113,7 @@ jobs:
           $stage = "dist/Cockpit-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/orchestrator-ui.exe" "$stage/orchestrator-ui.exe"
+          & ./scripts/copy-webview-loader.ps1 -Executable target/release/orchestrator-ui.exe -Destination $stage
           Copy-Item -Recurse "scripts" "$stage/scripts"
           Copy-Item "AGENTS.md" "$stage/AGENTS.md"
           if (Test-Path "docs/cockpit-observatory.html") {

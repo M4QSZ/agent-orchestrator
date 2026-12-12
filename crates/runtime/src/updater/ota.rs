@@ -1186,6 +1186,9 @@ pub fn spawn_release_update_installer(staged: &StagedRelease) -> Result<PathBuf,
     fs::create_dir_all(&helper_dir).map_err(|e| format!("mkdir helper dir: {e}"))?;
     let helper_ext = if cfg!(windows) { ".exe" } else { "" };
     let helper_exe = helper_dir.join(format!("cockpit-updater.{current_pid}{helper_ext}"));
+    #[cfg(windows)]
+    crate::bridges::sync_webview_loader(&current_exe, &helper_exe)
+        .map_err(|e| format!("WebView2Loader.dll: {e}"))?;
     fs::copy(&current_exe, &helper_exe).map_err(|e| format!("copy updater helper: {e}"))?;
     #[cfg(unix)]
     {
@@ -1448,6 +1451,9 @@ fn swap_binary_dir(
     };
 
     let primary_dst = dst_dir.join(exe_name);
+    #[cfg(windows)]
+    crate::bridges::sync_webview_loader(&src_bin, &primary_dst)
+        .map_err(|e| format!("WebView2Loader.dll: {e}"))?;
     let backup_dst = dst_dir.join(format!("{exe_name}.old"));
     let _ = fs::remove_file(&backup_dst);
     let had_old = primary_dst.exists();
@@ -1489,8 +1495,13 @@ fn swap_binary_dir(
         if stable_mcp.is_file() {
             let _ = fs::rename(&stable_mcp, &mcp_old);
         }
-        let _ = fs::copy(&primary_dst, &stable_mcp);
-        let _ = fs::remove_file(&mcp_old);
+        if crate::bridges::sync_webview_loader(&primary_dst, &stable_mcp).is_ok()
+            && fs::copy(&primary_dst, &stable_mcp).is_ok()
+        {
+            let _ = fs::remove_file(&mcp_old);
+        } else if mcp_old.is_file() {
+            let _ = fs::rename(&mcp_old, &stable_mcp);
+        }
     }
 
     // Copiar archivos auxiliares (`scripts/`, `AGENTS.md`, `docs/`) si vienen en el paquete.

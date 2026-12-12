@@ -30,6 +30,7 @@ if (-not (Test-Path $exeSrc)) { throw "Missing $exeSrc" }
 $distDir = Join-Path $RepoRoot "dist\Cockpit-Windows"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 Copy-Item -Force $exeSrc (Join-Path $distDir "Cockpit.exe")
+& (Join-Path $PSScriptRoot 'copy-webview-loader.ps1') -Executable $exeSrc -Destination $distDir
 
 # Stage portable install folder
 if ($InstallLocally) {
@@ -38,6 +39,7 @@ if ($InstallLocally) {
     Get-Process orchestrator-ui, Cockpit -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
     Copy-Item -Force $exeSrc (Join-Path $installDir "Cockpit.exe")
+    & (Join-Path $PSScriptRoot 'copy-webview-loader.ps1') -Executable $exeSrc -Destination $installDir
 
     Write-Host "==> 2. Creating Desktop & Start Menu shortcuts..." -ForegroundColor Cyan
     $wsh = New-Object -ComObject WScript.Shell
@@ -87,6 +89,7 @@ PrivilegesRequired=lowest
 
 [Files]
 Source: "$distDir\Cockpit.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "$distDir\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\Cockpit"; Filename: "{app}\Cockpit.exe"
