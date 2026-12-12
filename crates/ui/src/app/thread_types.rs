@@ -2,6 +2,12 @@
 
 use super::*;
 
+pub(in crate::app) struct TurnMarkdown {
+    pub view: Entity<TextViewState>,
+    pub choices: Option<std::sync::Arc<crate::reply_choices::Menu>>,
+    complete: bool,
+}
+
 pub(in crate::app) struct ChatTurn {
     pub(in crate::app) id: usize,
     pub(in crate::app) is_user: bool,
@@ -21,7 +27,7 @@ pub(in crate::app) struct ChatTurn {
     pub(in crate::app) markdown_text: String,
     /// O(1)-clone `SharedString` (`Arc<str>` / SSO) frozen once the turn closes to cut GPUI frame allocations.
     pub(in crate::app) frozen_markdown: Option<gpui::SharedString>,
-    pub(in crate::app) markdown_state: Option<Entity<TextViewState>>,
+    pub(in crate::app) markdown_state: Option<TurnMarkdown>,
     pub(in crate::app) ansi_parser: Option<AnsiParser>,
     pub(in crate::app) ansi_lines: Vec<Vec<StyledSegment>>,
     pub(in crate::app) show_raw: bool,
@@ -42,8 +48,12 @@ impl ChatTurn {
         &mut self,
         cx: &mut Context<AgentCockpitApp>,
     ) -> Entity<TextViewState> {
-        if let Some(ref existing) = self.markdown_state {
-            return existing.clone();
+        let complete = !self.is_user && matches!(self.status, AgentStatus::Completed)
+            && self.error_text.is_none();
+        if let Some(existing) = &self.markdown_state
+            && existing.complete == complete
+        {
+            return existing.view.clone();
         }
         let src = if self.is_user {
             attachments::split_attachment_summary(&self.user_text)
@@ -51,8 +61,17 @@ impl ChatTurn {
         } else {
             self.frozen_markdown.as_deref().unwrap_or(&self.markdown_text)
         };
-        let entity = cx.new(|cx| TextViewState::markdown(src, cx));
-        self.markdown_state = Some(entity.clone());
+        let choices = complete.then(|| crate::reply_choices::parse(src)).flatten();
+        // Retain the streamed view and its selection unless the answer became a menu.
+        if let Some(existing) = &mut self.markdown_state
+            && existing.choices.is_none() && choices.is_none()
+        {
+            existing.complete = complete;
+            return existing.view.clone();
+        }
+        let body = choices.as_ref().map_or(src, |menu| &src[..menu.start]);
+        let entity = cx.new(|cx| TextViewState::markdown(body, cx));
+        self.markdown_state = Some(TurnMarkdown { view: entity.clone(), choices, complete });
         entity
     }
 

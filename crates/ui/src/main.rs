@@ -27,6 +27,7 @@ mod macos_glass;
 mod markdown_table;
 mod pairing;
 mod probe;
+mod reply_choices;
 mod stream_viewer;
 mod theme;
 mod thumb_cache;

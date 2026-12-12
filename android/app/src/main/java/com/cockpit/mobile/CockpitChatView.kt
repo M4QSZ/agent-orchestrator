@@ -69,7 +69,7 @@ internal fun CockpitActivity.renderState() {
 
     updateAiPillUi()
 
-    val content = "$selected:$proMode:${CockpitTheme.currentId}:${CockpitTheme.monochromeAccent}:$turns"
+    val content = "$selected:$isRunning:$proMode:${CockpitTheme.currentId}:${CockpitTheme.monochromeAccent}:$turns"
     val switched = visibleThread != selected
     visibleThread = selected
     if (!switched && content == visibleTranscript) return
@@ -120,6 +120,7 @@ internal fun CockpitActivity.renderState() {
                 tokensCount = tokensCount,
                 modifiedFiles = modFiles,
                 subagents = subagents,
+                streaming = isRunning && i == turns.length() - 1,
             )
         }
     }
@@ -162,6 +163,7 @@ internal fun CockpitActivity.addAssistantCard(
     tokensCount: Long = 0L,
     modifiedFiles: JSONArray? = null,
     subagents: JSONArray? = null,
+    streaming: Boolean = false,
 ) {
     val cardView = column().apply { setPadding(dp(2), dp(6), dp(2), dp(10)) }
 
@@ -217,7 +219,8 @@ internal fun CockpitActivity.addAssistantCard(
     }
 
     if (rawText.isNotBlank()) {
-        val blocks = LanDiscovery.parseMessageBlocks(rawText)
+        val choices = if (streaming || !errorText.isNullOrBlank()) null else ReplyChoices.parse(rawText)
+        val blocks = LanDiscovery.parseMessageBlocks(choices?.before ?: rawText)
         for ((ix, block) in blocks.withIndex()) {
             when (block) {
                 is MessageBlock.TextBlock -> {
@@ -233,6 +236,31 @@ internal fun CockpitActivity.addAssistantCard(
                         topMargin = dp(8); bottomMargin = dp(4)
                     })
                 }
+            }
+        }
+        if (choices != null) {
+            choices.labels.forEachIndexed { index, label ->
+                val button = android.widget.Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    textSize = 14f
+                    setTextColor(CockpitTheme.ink)
+                    background = cardDrawable(CockpitTheme.accentTint, CockpitTheme.accentBorder, 12)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    setOnClickListener {
+                        val draft = choices.draft(input.text.toString(), index)
+                        input.setText(draft)
+                        input.setSelection(draft.length)
+                        input.requestFocus()
+                    }
+                }
+                cardView.addView(button, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            }
+            if (choices.after.isNotEmpty()) {
+                cardView.addView(text("", 15, CockpitTheme.ink).apply {
+                    text = LanDiscovery.formatMarkdown(choices.after)
+                    setTextIsSelectable(true)
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
         }
     } else if (thinkingOrStatus.isNullOrBlank() && errorText.isNullOrBlank()) {

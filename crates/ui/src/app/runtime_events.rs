@@ -164,7 +164,7 @@ impl AgentCockpitApp {
                 to_push.push_str(&cleaned);
                 turn.markdown_text.push_str(&to_push);
                 if let Some(ref md) = turn.markdown_state {
-                    md.update(cx, |state, cx| {
+                    md.view.update(cx, |state, cx| {
                         state.push_str(&to_push, cx);
                     });
                 }
@@ -273,7 +273,7 @@ impl AgentCockpitApp {
                     to_push.push_str(&cleaned);
                     turn.markdown_text.push_str(&to_push);
                     if let Some(ref md) = turn.markdown_state {
-                        md.update(cx, |state, cx| {
+                        md.view.update(cx, |state, cx| {
                             state.push_str(&to_push, cx);
                         });
                     }

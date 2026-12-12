@@ -393,7 +393,13 @@ impl AgentCockpitApp {
                                         .value(copy_value),
                                     ),
                             )
-                            .child(div().text_sm().whitespace_normal().child(body))
+                            .child(div().text_sm().whitespace_normal().child(
+                                if !turn.user && turn.error.is_none() && !running && !turn.text.is_empty() {
+                                    crate::reply_choices::plain_reply(&body, ix, &self.peers.prompt_input)
+                                } else {
+                                    div().child(body).into_any_element()
+                                }
+                            ))
                             .when_some(
                                 turn.error.clone().filter(|_| !turn.text.trim().is_empty()),
                                 |b, err| b.child(div().text_xs().text_color(rgb(0xef4444)).child(err)),

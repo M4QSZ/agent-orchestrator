@@ -262,7 +262,10 @@ private struct AssistantTurnCard: View {
             }
 
             if !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForEach(PairingHelpers.parseMessageBlocks(turn.text)) { block in
+                let streaming = !store.localAiMode && store.activeThread?.running == true
+                    && store.activeThread?.turns.last?.id == turn.id
+                let choices = streaming || turn.error != nil ? nil : ReplyChoices(turn.text)
+                ForEach(PairingHelpers.parseMessageBlocks(choices?.before ?? turn.text)) { block in
                     switch block {
                     case .text(_, let content):
                         MarkdownProseText(raw: content)
@@ -272,6 +275,20 @@ private struct AssistantTurnCard: View {
                             store.showToast("Código copiado")
                         }
                     }
+                }
+                if let choices {
+                    ForEach(choices.labels.indices, id: \.self) { index in
+                        Button {
+                            store.composerText = choices.draft(store.composerText, selecting: index)
+                        } label: {
+                            Text(verbatim: choices.labels[index])
+                                .multilineTextAlignment(.leading)
+                                .frame(minHeight: 32)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(CockpitTheme.accent)
+                    }
+                    if !choices.after.isEmpty { MarkdownProseText(raw: choices.after) }
                 }
             } else if thinkingOrStatus == nil && turn.error == nil {
                 Text("Pensando…").font(.system(size: 14)).foregroundColor(CockpitTheme.muted)

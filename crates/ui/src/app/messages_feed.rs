@@ -310,7 +310,10 @@ impl AgentCockpitApp {
 
                                 })
                                 .when(!turn.markdown_text.is_empty(), |col| {
-                                    if let Some(ref md_state) = hydrated_md {
+                                    let choices = turn.markdown_state.as_ref().and_then(|md| md.choices.as_ref());
+                                    let col = if let Some(ref md_state) = hydrated_md
+                                        && !choices.is_some_and(|menu| menu.start == 0)
+                                    {
                                         col.child(
                                             div()
                                                 .w_full()
@@ -352,7 +355,8 @@ impl AgentCockpitApp {
                                         )
                                     } else {
                                         col
-                                    }
+                                    };
+                                    col.when_some(choices, |col, menu| col.child(menu.buttons(turn.id, &self.prompt_input)))
                                 })
                                 .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
                                     col.child(self.render_copy_bar(turn, cx))
