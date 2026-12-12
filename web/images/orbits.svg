@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="arc">
+      <stop stop-color="#b6ccec" stop-opacity="0"/>
+      <stop offset=".17" stop-color="#fce0cd" stop-opacity=".42"/>
+      <stop offset=".33" stop-color="#f5c0ab" stop-opacity=".08"/>
+      <stop offset=".53" stop-color="#c6adac" stop-opacity=".03"/>
+      <stop offset=".8" stop-color="#dbd0c8" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#b6ccec" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="spark">
+      <stop stop-color="#fff"/>
+      <stop offset=".13" stop-color="#fff3db"/>
+      <stop offset=".24" stop-color="#ffab82" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#ff753e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g fill="none" stroke="url(#arc)" stroke-width=".9">
+    <ellipse cx="800" cy="496" rx="764" ry="259" transform="rotate(-15 800 496)"/>
+    <ellipse cx="800" cy="490" rx="834" ry="330" transform="rotate(16 800 490)" opacity=".66"/>
+    <ellipse cx="800" cy="496" rx="909" ry="383" transform="rotate(-15 800 496)" opacity=".48"/>
+  </g>
+  <g fill="url(#spark)">
+    <circle cx="512" cy="808" r="13"/>
+    <circle cx="1410" cy="175" r="10"/>
+    <circle cx="206" cy="176" r="9"/>
+  </g>
+</svg>

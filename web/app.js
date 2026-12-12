@@ -1,8 +1,8 @@
 /**
- * Cockpit public landing page controller:
+ * Cockpit Suite public landing page controller:
  * - Bilingual EN | ES toggle (persisted in localStorage, defaults to EN)
  * - Real presentation video player (16:9 Web & 9:16 Reels) with graceful fallback
- * - 100% REAL Desktop GPUI + Mobile UI showcase synced with /theme-tokens.json (18 real themes)
+ * - Native Cockpit and Cluster galleries plus the Cockpit theme comparison
  * - 5-platform download center with 1-click copy & UA auto-detection
  */
 import {
@@ -16,28 +16,68 @@ const LANG_KEY = "cockpit_web_lang_v1";
 
 const I18N = {
   en: {
-    title: "Cockpit | Native AI workspace",
+    title: "Cockpit Suite | Four apps. One ecosystem.",
+    code: "Code",
+    headline: "Four apps. One ecosystem.",
+    suiteIntro: "From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.",
+    start: "Get Started",
+    explore: "Explore the Suite",
+    zoom: "Enlarge screenshot",
+    close: "Close",
+    features: "Feature screenshots",
+    empty: "No screenshots available.",
+    fallbackDownload: "Go to downloads",
+    error: "The screenshot couldn’t load.",
+    retry: "Try again",
+    demoData: "Demo workspace",
+    alternative: "View the next feature",
+    cockpitUse: "AI workspace",
+    cockpitIntro: "Use Claude Code, Codex and local models in one workspace. Review edits as they happen and pick up the same conversation on your phone.",
+    cockpitView0: "Code review",
+    cockpitView0Text: "Inspect the files an agent changed, compare the diff and check the test results without leaving the chat.",
+    cockpitView1: "Simple mode",
+    cockpitView1Text: "Keep the conversation in focus. Switch projects, pick a model and give your assistant the next task.",
+    cockpitView2: "Assistants",
+    cockpitView2Text: "Give each assistant a name and a character. Each keeps its own conversation, so switching tasks keeps your context intact.",
+    cockpitView3: "Mobile",
+    cockpitView3Text: "Pair your phone with your desktop to follow a run and send the next instruction over Wi-Fi or a mobile connection.",
+    themeDemo: "Compare Cockpit themes on desktop and mobile",
+    clusterBuild: "Sign in with GitHub",
+    restricted: "Cluster downloads require repository access.",
+    clusterUse: "Team workspace",
+    clusterIntro: "Keep messages, tasks and clients together. See who owns each delivery, what’s due next and how much time the team has logged.",
+    clusterView0: "Task board",
+    clusterView0Text: "Move tasks from to do to done. Assign an owner, set a due date or start a timer directly on a card.",
+    clusterView1: "Timeline",
+    clusterView1Text: "See deadlines across projects on a shared timeline. Connect tasks that depend on each other and mark key milestones.",
+    clusterView2: "Portfolio",
+    clusterView2Text: "Compare progress, billable time and project health before you open a board or share a client view.",
+    clusterView3: "Compact view",
+    clusterView3Text: "Check task status and due dates on a narrow screen with the same project board.",
+    building: "Under construction",
+    keplerIntro: "Plan shifts, assign tasks and track hours and time off across your team.",
+    tessIntro: "Manage tables, send orders to the kitchen and close the register at the end of service.",
+    engineering: "Under the hood",
+    nativeTitle: "Built with Rust and GPUI.",
+    nativeInfo: "The desktop apps render their interfaces with GPUI. Cockpit turns the output of four coding tools into one stream of events. Cluster stores projects, tasks and messages in SQLite.",
+    source: "View Cockpit on GitHub",
+    capabilities: "Cockpit integrations",
+    updates: "What's new",
+    dec11: "Dec 11, 2026",
+    suiteNews: "Explore Cockpit and Cluster side by side, with a first look at Kepler and Tess.",
+    cpNews: "Create and edit assistants from a paired phone. Each assistant keeps a separate chat.",
+    clNews: "Find starred tasks and conversations in the library, restore archived items and undo a deletion.",
+    closing: "Your work. Your tools. Your Cockpit.",
     skip: "Skip to content",
     nav: "Main navigation",
     menu: "Menu",
     language: "Language",
-    showcase: "Showcase",
-    studios: "Studios",
     pricing: "Pricing",
     download: "Download",
-    headline1: "Multi-AI Workspace.",
-    headline2: "1 Native Rust App.",
-    headline3: "Zero Electron.",
-    intro: "Unify Claude, Codex, Antigravity, OpenCode, local Ollama models and any custom API in one workspace. Code by speaking and continue on your phone.",
     watch: "Watch demo",
-    presentation: "Product walkthrough",
-    formats: "Video format",
-    reelsDownload: "Download Reels",
     videoLabel: "Cockpit presentation video",
     heroAlt: "Cockpit native desktop workspace",
     videoUnavailable: "Video unavailable. Showing a desktop capture.",
-    captureHeading: "Inside Cockpit",
-    captureIntro: "Explore the real native desktop and mobile clients side by side across themes.",
     devices: "Device view",
     both: "PC + Phone",
     desktop: "Desktop (PC)",
@@ -46,11 +86,8 @@ const I18N = {
     caption: "Real captures of the native Rust + GPUI desktop and the mobile client, using synthetic demo workspaces.",
     featured: "Featured captures",
     palette: "All 18 themes",
-    coreHeading: "A native core. Optional studios.",
-    coreIntro: "Start with your AI workspace. Connect the studios you use.",
     core1: "Multi-AI orchestration",
     desc1: "Work across Claude Code, Codex CLI, Antigravity, OpenCode, Ollama, LM Studio, OpenRouter or any custom API. Code hands-free with Live Voice, 9 LSPs and token-saving MCP tools.",
-    spec1: "BYOK + Local LLMs · 18 themes · WCAG AAA · Live Voice",
     core2: "Encrypted mobile control",
     desc2: "Pair the Kotlin Android app, SwiftUI iOS app or mobile web PWA. Switch between your local network and the Cloudflare Relay on 4G with AES-256-GCM encryption.",
     core3: "Canva Editable Template Studio 2026",
@@ -70,6 +107,7 @@ const I18N = {
     install: "Install command",
     copy: "Copy",
     copied: "Copied",
+    copyFail: "Select and copy the command below.",
     macNote: "If Gatekeeper blocks the app in /Applications, run",
     cask: "Homebrew Cask template",
     releases: "All releases",
@@ -136,28 +174,68 @@ const I18N = {
     },
   },
   es: {
-    title: "Cockpit | Espacio nativo multi-IA",
+    title: "Cockpit Suite | Cuatro apps. Un ecosistema.",
+    code: "Código",
+    headline: "Cuatro apps. Un ecosistema.",
+    suiteIntro: "Programa con IA, organiza proyectos en equipo, planifica turnos y gestiona tu restaurante. Cockpit Suite reúne cuatro apps nativas que se adaptan a tu manera de trabajar.",
+    start: "Empezar",
+    explore: "Explora la suite",
+    zoom: "Ampliar captura",
+    close: "Cerrar",
+    features: "Capturas de las funciones",
+    empty: "No hay capturas disponibles.",
+    fallbackDownload: "Ver descargas",
+    error: "No se pudo cargar la captura.",
+    retry: "Reintentar",
+    demoData: "Espacio de demostración",
+    alternative: "Ver la siguiente función",
+    cockpitUse: "Espacio de IA",
+    cockpitIntro: "Usa Claude Code, Codex y modelos locales en un mismo espacio. Revisa los cambios al instante y continúa la conversación desde tu móvil.",
+    cockpitView0: "Revisión de código",
+    cockpitView0Text: "Revisa los archivos que cambió el agente, compara las diferencias y comprueba los resultados de las pruebas desde el chat.",
+    cockpitView1: "Modo sencillo",
+    cockpitView1Text: "Concéntrate en la conversación. Cambia de proyecto, elige un modelo y dale al asistente la siguiente tarea.",
+    cockpitView2: "Asistentes",
+    cockpitView2Text: "Elige un nombre y un personaje para cada asistente. Cada uno conserva su propia conversación al cambiar de tarea.",
+    cockpitView3: "Móvil",
+    cockpitView3Text: "Vincula el móvil con el ordenador para seguir una tarea y enviar instrucciones por wifi o datos móviles.",
+    themeDemo: "Compara los temas de Cockpit en escritorio y móvil",
+    clusterBuild: "Entrar con GitHub",
+    restricted: "La descarga de Cluster requiere acceso al repositorio.",
+    clusterUse: "Trabajo en equipo",
+    clusterIntro: "Reúne mensajes, tareas y clientes en un solo lugar. Consulta quién se encarga de cada entrega, qué vence pronto y cuánto tiempo ha registrado el equipo.",
+    clusterView0: "Tablero",
+    clusterView0Text: "Arrastra cada tarea de pendiente a hecha. Asigna responsables, fija una fecha o inicia el cronómetro desde la tarjeta.",
+    clusterView1: "Cronograma",
+    clusterView1Text: "Consulta las fechas de entrega en un cronograma compartido. Conecta las tareas que dependen unas de otras y marca los hitos.",
+    clusterView2: "Portafolio",
+    clusterView2Text: "Compara el avance, el tiempo facturable y el estado de tus proyectos antes de abrir un tablero o compartir la vista de cliente.",
+    clusterView3: "Vista compacta",
+    clusterView3Text: "Consulta el estado y las fechas de tus tareas en el mismo tablero desde una pantalla pequeña.",
+    building: "En construcción",
+    keplerIntro: "Planifica turnos, asigna tareas y lleva el control de las horas y los permisos de tu equipo.",
+    tessIntro: "Gestiona mesas, envía comandas a cocina y cierra la caja al terminar el servicio.",
+    engineering: "Tecnología",
+    nativeTitle: "Desarrolladas con Rust y GPUI.",
+    nativeInfo: "Las aplicaciones de escritorio usan GPUI para dibujar su interfaz. Cockpit unifica los eventos de cuatro herramientas de programación. Cluster guarda proyectos, tareas y mensajes en SQLite.",
+    source: "Ver Cockpit en GitHub",
+    capabilities: "Integraciones de Cockpit",
+    updates: "Novedades",
+    dec11: "11 dic 2026",
+    suiteNews: "Explora Cockpit y Cluster y descubre en qué estamos trabajando con Kepler y Tess.",
+    cpNews: "Crea y edita asistentes desde un móvil vinculado. Cada uno conserva su propia conversación.",
+    clNews: "Encuentra tareas y conversaciones favoritas en la biblioteca, recupera elementos archivados y deshaz eliminaciones.",
+    closing: "Tu trabajo. Tus herramientas. Tu Cockpit.",
     skip: "Ir al contenido",
     nav: "Navegación principal",
     menu: "Menú",
     language: "Idioma",
-    showcase: "Vista real",
-    studios: "Estudios",
     pricing: "Planes",
     download: "Descargar",
-    headline1: "Espacio Multi-IA.",
-    headline2: "1 App en Rust.",
-    headline3: "Cero Electron.",
-    intro: "Unifica Claude, Codex, Antigravity, OpenCode, modelos locales Ollama y cualquier API propia en un solo espacio. Programa hablando y sigue desde tu teléfono.",
     watch: "Ver presentación",
-    presentation: "Video de presentación",
-    formats: "Formato de video",
-    reelsDownload: "Descargar Reels",
     videoLabel: "Video de presentación de Cockpit",
     heroAlt: "Espacio nativo de Cockpit en escritorio",
     videoUnavailable: "Video no disponible. Mostrando captura de escritorio.",
-    captureHeading: "Cockpit por dentro",
-    captureIntro: "Explora la app nativa de escritorio y el cliente móvil reales lado a lado en distintos estilos.",
     devices: "Vista de dispositivo",
     both: "PC + Teléfono",
     desktop: "Escritorio (PC)",
@@ -166,11 +244,8 @@ const I18N = {
     caption: "Capturas reales de la app nativa Rust + GPUI y del cliente móvil usando perfiles de demostración sintéticos.",
     featured: "Capturas por estilo",
     palette: "Los 18 temas reales",
-    coreHeading: "Un núcleo nativo. Estudios opcionales.",
-    coreIntro: "Empieza con tu espacio multi-IA. Activa solo los estudios que necesites.",
     core1: "Orquestación multi-IA",
     desc1: "Trabaja con Claude Code, Codex CLI, Antigravity, OpenCode, Ollama, LM Studio, OpenRouter o cualquier API propia. Programa hablando con Voz en Vivo, 9 LSPs y herramientas MCP que ahorran tokens.",
-    spec1: "APIs propias + LLMs locales · 18 temas · WCAG AAA · Voz en vivo",
     core2: "Control móvil cifrado",
     desc2: "Empareja la app nativa Android (Kotlin), iOS (SwiftUI) o PWA móvil. Cambia entre Wi-Fi local y Cloudflare Relay por 4G con cifrado AES-256-GCM.",
     core3: "Canva Editable Template Studio 2026",
@@ -190,6 +265,7 @@ const I18N = {
     install: "Comando de instalación",
     copy: "Copiar",
     copied: "Copiado",
+    copyFail: "Selecciona y copia el comando de abajo.",
     macNote: "Si Gatekeeper bloquea la app en /Applications, ejecuta",
     cask: "Plantilla Homebrew Cask",
     releases: "Todas las versiones",
@@ -442,7 +518,7 @@ function renderVideoFormat() {
   const video = document.getElementById("presentation");
   const still = document.getElementById("film-still");
   const errEl = document.getElementById("video-error");
-  if (!screen || !video) return;
+  if (!screen || !video || !document.getElementById("demo").open) return;
 
   state.videoFormat = detectVideoFormat();
   screen.dataset.format = state.videoFormat;
@@ -458,9 +534,10 @@ function renderVideoFormat() {
     video.hidden = false;
     if (still) still.hidden = true;
     if (errEl) errEl.hidden = true;
+    const resume = !video.paused;
     video.setAttribute("src", targetSrc);
     video.load();
-    video.play().catch(() => {});
+    if (resume) video.play().catch(() => {});
   }
 }
 
@@ -730,10 +807,116 @@ function setupResponsiveNavbar() {
   if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(() => syncNavbarLayout(false));
     ro.observe(header);
-    ro.observe(menu);
+    ro.observe(header.querySelector(".topbar-inner"));
   }
+  document.fonts.ready.then(() => syncNavbarLayout(true));
   window.addEventListener("resize", () => syncNavbarLayout(false));
   syncNavbarLayout(true);
+}
+
+// Use the image that has already loaded, keeping product data out of the viewer.
+function setupGallery(gallery) {
+  const choices = Array.from(gallery.querySelectorAll("[data-shot]"));
+  const group = gallery.querySelector(".feature-list");
+  const button = gallery.querySelector(".shot");
+  const failure = gallery.querySelector(".media-failure");
+  const retry = failure.querySelector("button");
+  const note = document.createElement("p");
+  note.className = "feature-note";
+  note.setAttribute("aria-live", "polite");
+  group.append(note);
+
+  let current = choices[0];
+  const image = button.querySelector("img");
+  function describe() {
+    const product = gallery.closest("section").querySelector("h2").textContent;
+    const feature = current?.querySelector(".feature-title").textContent;
+    note.textContent = current?.querySelector(".feature-copy").textContent || "";
+    image.alt = product + (feature ? " · " + feature : "");
+    button.setAttribute("aria-label", t("zoom") + " · " + image.alt);
+    failure.querySelector("p").textContent = t(current?.dataset.shot ? "error" : "empty");
+    retry.textContent = t(current?.dataset.shot ? "retry" : choices.some(item => item.dataset.shot) ? "alternative" : "fallbackDownload");
+  }
+  function finish(ok) {
+    button.setAttribute("aria-busy", "false");
+    button.hidden = !ok;
+    failure.hidden = ok;
+    describe();
+  }
+  function select(choice, reload = false) {
+    current = choice;
+    for (const item of choices) item.setAttribute("aria-pressed", String(item === current));
+    describe();
+    if (!current?.dataset.shot) return finish(false);
+    button.hidden = false;
+    failure.hidden = true;
+    button.setAttribute("aria-busy", "true");
+    const path = current.dataset.shot;
+    if (reload || image.getAttribute("src") !== path) image.src = path;
+    if (image.complete) finish(image.naturalWidth > 0);
+  }
+  image.addEventListener("load", () => finish(true));
+  image.addEventListener("error", () => finish(false));
+  for (const choice of choices) choice.addEventListener("click", () => select(choice));
+  retry.addEventListener("click", () => {
+    const next = current?.dataset.shot ? current : choices.find(item => item.dataset.shot);
+    if (!next) return document.getElementById("descargar").scrollIntoView();
+    select(next, true);
+    next.focus({ preventScroll: true });
+  });
+  button.addEventListener("click", () => {
+    if (!image.naturalWidth || button.getAttribute("aria-busy") === "true") return;
+    const dialog = document.getElementById("viewer");
+    dialog.querySelector("h2").textContent = image.alt;
+    const magnify = document.createElement("button");
+    magnify.type = "button";
+    magnify.setAttribute("aria-pressed", "false");
+    magnify.setAttribute("aria-label", t("zoom"));
+    const full = image.cloneNode();
+    full.loading = "eager";
+    full.width = image.naturalWidth;
+    full.height = image.naturalHeight;
+    magnify.append(full);
+    magnify.addEventListener("click", () => {
+      const active = magnify.getAttribute("aria-pressed") === "true";
+      magnify.setAttribute("aria-pressed", String(!active));
+    });
+    dialog.querySelector(".enlargement").replaceChildren(magnify);
+    dialog.showModal();
+  });
+  window.addEventListener("cockpit:lang", describe);
+  select(current);
+}
+
+function setupTours() {
+  document.querySelectorAll(".gallery").forEach(setupGallery);
+  const movie = document.getElementById("demo");
+  const video = document.getElementById("presentation");
+  const watch = document.getElementById("watch-demo");
+  function openMovie() {
+    if (!movie.open) movie.showModal();
+    renderVideoFormat();
+    video.play().catch(() => { /* Native controls remain available. */ });
+  }
+  watch.addEventListener("click", openMovie);
+  movie.addEventListener("close", () => {
+    video.pause();
+    if (location.hash === "#demo") history.replaceState(history.state, "", "#cockpit");
+  });
+  if (location.hash === "#demo") openMovie();
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#demo") openMovie();
+    else if (movie.open) movie.close();
+  });
+  document.querySelectorAll("dialog").forEach(dialog => {
+    dialog.addEventListener("click", event => {
+      if (event.target === dialog) dialog.close();
+    });
+  });
+  const header = document.getElementById("site-header");
+  const syncGlass = () => header.classList.toggle("scrolled", window.scrollY > 24);
+  syncGlass();
+  window.addEventListener("scroll", syncGlass, { passive: true });
 }
 
 function init() {
@@ -769,16 +952,7 @@ function init() {
     });
   }
 
-  const watchBtn = document.getElementById("watch-demo");
-  if (watchBtn && video) {
-    watchBtn.addEventListener("click", () => {
-      video.muted = false;
-      video.play().catch(() => {
-        video.muted = true;
-        video.play().catch(() => {});
-      });
-    });
-  }
+  setupTours();
 
   const copyBtn = document.getElementById("copy-command");
   if (copyBtn) {
@@ -788,7 +962,9 @@ function init() {
         await navigator.clipboard.writeText(pl.command);
         copyBtn.textContent = t("copied");
         setTimeout(() => { copyBtn.textContent = t("copy"); }, 1600);
-      } catch {}
+      } catch {
+        copyBtn.textContent = t("copyFail");
+      }
     });
   }
 
@@ -813,8 +989,11 @@ function init() {
   applyI18n();
   openIosGuideFromHash();
   window.addEventListener("hashchange", openIosGuideFromHash);
-  renderCaptureStage();
-  renderVideoFormat();
+  const themes = document.querySelector(".theme-showcase");
+  themes.addEventListener("toggle", () => {
+    if (themes.open) renderCaptureStage();
+  });
+  if (themes.open) renderCaptureStage();
   loadRealThemeTokens();
 }
 

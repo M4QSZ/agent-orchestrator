@@ -1,3 +1,4 @@
+import { readFileSync, existsSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -96,4 +97,29 @@ test("validatePricingRequest validates 5-tier catalog, PayPal, USDT, and Binance
   const validBp = validatePricingRequest({ email: "dev@cockpit.app", rail: "binance_p2p", reference: "29481099" });
   assert.equal(validBp.ok, true);
   assert.equal(validBp.reference, "29481099");
+});
+
+test("suite navigation, dialogs and gallery controls have unique targets", () => {
+  const page = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const ids = Array.from(page.matchAll(/\bid="([^"]+)"/g), m => m[1]);
+  const targets = new Set(ids);
+  assert.equal(targets.size, ids.length);
+  for (const anchor of ["cockpit", "cluster", "kepler", "tess", "code", "planes", "descargar", "vista-real", "demo", "ios"]) {
+    assert.ok(targets.has(anchor), anchor);
+  }
+  for (const [, id] of page.matchAll(/(?:href="#|aria-controls="|aria-labelledby=")([^"]+)"/g)) {
+    assert.ok(targets.has(id), "Missing target #" + id);
+  }
+});
+
+test("all suite screenshots, illustrations, font and localized videos ship with the site", () => {
+  const files = new Set();
+  for (const file of ["index.html", "styles.css"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const [, path] of source.matchAll(/["']\/(images\/[^#"'\s]+|fonts\/[^"'\s]+|cockpit-mark\.svg)/g)) files.add(path);
+  }
+  for (const lang of ["", "-es"]) {
+    for (const format of ["16x9", "9x16"]) files.add("media/cockpit-showcase" + lang + "-" + format + ".mp4");
+  }
+  for (const path of files) assert.ok(existsSync(new URL(path, import.meta.url)), path);
 });

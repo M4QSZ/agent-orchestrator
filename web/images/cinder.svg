@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-126 -126 252 252" preserveAspectRatio="xMidYMid meet">
+<defs>
+<linearGradient id="bands" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#251b27"/><stop offset="14%" stop-color="#4f2b27"/><stop offset="27%" stop-color="#edb880"/><stop offset="35%" stop-color="#e59864"/><stop offset="43%" stop-color="#a55032"/><stop offset="47%" stop-color="#db8351"/><stop offset="50%" stop-color="#f4b275"/><stop offset="53%" stop-color="#a0503d"/><stop offset="60%" stop-color="#d37b54"/><stop offset="65%" stop-color="#984432"/><stop offset="68%" stop-color="#e6a378"/><stop offset="77%" stop-color="#d2865e"/><stop offset="86%" stop-color="#78362d"/><stop offset="100%" stop-color="#34171d"/></linearGradient>
+<radialGradient id="night" cx=".16" cy=".075" r=".92"><stop offset="0%" stop-color="#060711" stop-opacity="0"/><stop offset="36%" stop-color="#151321" stop-opacity=".16"/><stop offset="54%" stop-color="#160e19" stop-opacity=".52"/><stop offset="74%" stop-color="#05050d" stop-opacity=".93"/><stop offset="100%" stop-color="#030410"/></radialGradient>
+<radialGradient id="rim" ><stop offset="0%" stop-color="#e78750" stop-opacity="0"/><stop offset="91%" stop-color="#e78750" stop-opacity="0"/><stop offset="97%" stop-color="#e78750" stop-opacity=".15"/><stop offset="99%" stop-color="#e78750" stop-opacity=".5"/><stop offset="100%" stop-color="#fff1df" stop-opacity=".99"/></radialGradient>
+<radialGradient id="light" cx=".16" cy=".075" r=".92"><stop offset="0%" stop-color="#fff"/><stop offset="40%" stop-color="#fff"/><stop offset="70%" stop-color="#111"/><stop offset="100%" stop-color="#000"/></radialGradient>
+<radialGradient id="air" ><stop offset="0%" stop-color="#e78750" stop-opacity=".7"/><stop offset="73%" stop-color="#e78750" stop-opacity=".6"/><stop offset="81%" stop-color="#e78750" stop-opacity=".38"/><stop offset="90%" stop-color="#e78750" stop-opacity=".09"/><stop offset="100%" stop-color="#e78750" stop-opacity="0"/></radialGradient>
+<mask id="sun"><circle r="125" fill="url(#light)"/></mask><clipPath id="disk"><circle r="100"/></clipPath>
+<filter id="drift" color-interpolation-filters="sRGB">
+  <feTurbulence type="fractalNoise" baseFrequency=".015 .054" numOctaves="4" seed="5" result="gas"/>
+  <feDisplacementMap in="SourceGraphic" in2="gas" scale="33" xChannelSelector="R" yChannelSelector="G"/>
+</filter>
+<filter id="texture" color-interpolation-filters="sRGB">
+  <feTurbulence type="fractalNoise" baseFrequency=".42" numOctaves="4" seed="4"/>
+  <feColorMatrix type="saturate" values="0"/>
+</filter>
+</defs>
+<g transform="rotate(28)"><circle r="125" fill="url(#air)" mask="url(#sun)"/><g clip-path="url(#disk)">
+<g filter="url(#drift)"><rect x="-120" y="-120" width="240" height="240" fill="url(#bands)"/>
+<path stroke="#ffeed4" opacity=".16" stroke-width="0.6" fill="none" d="M-120 41q120 27 240 0M-120 -16q120 27 240 0M-120 -10q120 27 240 0M-120 -52q120 27 240 0M-120 83q120 27 240 0M-120 -53q120 27 240 0M-120 -77q120 27 240 0M-120 -67q120 27 240 0M-120 -57q120 27 240 0M-120 85q120 27 240 0M-120 62q120 27 240 0M-120 4q120 27 240 0M-120 -29q120 27 240 0M-120 -67q120 27 240 0M-120 86q120 27 240 0M-120 -32q120 27 240 0M-120 16q120 27 240 0M-120 -3q120 27 240 0M-120 16q120 27 240 0M-120 32q120 27 240 0M-120 71q120 27 240 0M-120 -65q120 27 240 0M-120 59q120 27 240 0M-120 -86q120 27 240 0M-120 -82q120 27 240 0M-120 94q120 27 240 0M-120 79q120 27 240 0M-120 -38q120 27 240 0M-120 43q120 27 240 0M-120 31q120 27 240 0M-120 -91q120 27 240 0M-120 -96q120 27 240 0"/>
+<path stroke="#ffeed4" opacity=".16" stroke-width="1.5" fill="none" d="M-120 88q120 27 240 0M-120 81q120 27 240 0M-120 93q120 27 240 0M-120 29q120 27 240 0M-120 39q120 27 240 0M-120 30q120 27 240 0M-120 -40q120 27 240 0M-120 -11q120 27 240 0M-120 -38q120 27 240 0M-120 -64q120 27 240 0M-120 -63q120 27 240 0M-120 21q120 27 240 0M-120 -67q120 27 240 0M-120 27q120 27 240 0M-120 -32q120 27 240 0M-120 -15q120 27 240 0"/>
+<path stroke="#230e25" opacity=".16" stroke-width="0.6" fill="none" d="M-120 -35q120 27 240 0M-120 74q120 27 240 0M-120 -100q120 27 240 0M-120 72q120 27 240 0M-120 -94q120 27 240 0M-120 -22q120 27 240 0M-120 19q120 27 240 0M-120 5q120 27 240 0M-120 -75q120 27 240 0M-120 -82q120 27 240 0M-120 -64q120 27 240 0M-120 51q120 27 240 0M-120 -102q120 27 240 0M-120 14q120 27 240 0M-120 -25q120 27 240 0M-120 41q120 27 240 0M-120 -77q120 27 240 0M-120 19q120 27 240 0M-120 63q120 27 240 0M-120 62q120 27 240 0M-120 -45q120 27 240 0M-120 -31q120 27 240 0M-120 -98q120 27 240 0M-120 62q120 27 240 0M-120 -9q120 27 240 0M-120 29q120 27 240 0M-120 22q120 27 240 0M-120 66q120 27 240 0M-120 -53q120 27 240 0M-120 -77q120 27 240 0M-120 86q120 27 240 0M-120 77q120 27 240 0"/>
+<path stroke="#230e25" opacity=".16" stroke-width="1.5" fill="none" d="M-120 -73q120 27 240 0M-120 17q120 27 240 0M-120 34q120 27 240 0M-120 57q120 27 240 0M-120 -12q120 27 240 0M-120 23q120 27 240 0M-120 -60q120 27 240 0M-120 -34q120 27 240 0M-120 42q120 27 240 0M-120 93q120 27 240 0M-120 40q120 27 240 0M-120 -89q120 27 240 0M-120 37q120 27 240 0M-120 -44q120 27 240 0M-120 38q120 27 240 0M-120 100q120 27 240 0"/>
+</g>
+<rect x="-100" y="-100" width="200" height="200" filter="url(#texture)" opacity=".28" style="mix-blend-mode:overlay"/>
+<circle r="100" fill="url(#night)"/><circle r="100" fill="url(#rim)" mask="url(#sun)"/>
+</g>
+</g>
+</svg>

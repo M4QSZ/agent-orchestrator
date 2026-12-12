@@ -557,7 +557,7 @@ function mountPricingSection() {
           state.selectedPlan = state.billing === "annual" ? plan.checkoutAnnual : plan.checkoutMonthly;
           planSelect.value = state.selectedPlan;
           renderCheckout();
-          checkout.scrollIntoView({ behavior: "smooth", block: "center" });
+          checkout.scrollIntoView({ block: "center" });
           emailInput.focus();
         });
         card.append(head, ul, ctaBtn);
@@ -581,13 +581,13 @@ function mountPricingSection() {
       ctaBtn.addEventListener("click", () => {
         const chosen = state.billing === "annual" ? plan.checkoutAnnual : plan.checkoutMonthly;
         if (!chosen) {
-          document.getElementById("descargar")?.scrollIntoView({ behavior: "smooth" });
+          document.getElementById("descargar")?.scrollIntoView();
           return;
         }
         state.selectedPlan = chosen;
         planSelect.value = state.selectedPlan;
         renderCheckout();
-        checkout.scrollIntoView({ behavior: "smooth", block: "center" });
+        checkout.scrollIntoView({ block: "center" });
         emailInput.focus();
       });
       card.appendChild(ctaBtn);

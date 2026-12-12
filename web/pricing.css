@@ -65,8 +65,8 @@
 }
 
 .plan-card.featured {
-  border-color: rgba(52, 211, 153, 0.55);
-  background: linear-gradient(180deg, rgba(52, 211, 153, 0.06), rgba(17, 18, 22, 1) 42%);
+  border-color: #ab7560;
+  background: linear-gradient(180deg, #302522, var(--page-surface) 45%);
 }
 
 .plan-phase {
@@ -129,7 +129,8 @@
 }
 
 .plan-list li::before {
-  content: "—";
+  content: "·";
+  font-weight: 800;
   color: var(--page-accent);
   flex-shrink: 0;
 }

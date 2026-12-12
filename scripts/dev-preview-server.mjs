@@ -29,6 +29,7 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
+  ".woff2": "font/woff2",
   ".mp4": "video/mp4",
   ".webm": "video/webm",
   ".md": "text/plain; charset=utf-8",

@@ -23,3 +23,17 @@ La captura se toma solamente de la ventana demo. El sitio sirve recursos de `web
 el Observatorio local generado en `docs/`.
 
 Para ver la web: `npm start`, después abrir `http://localhost:3000/#vista-real`.
+
+## Cockpit Suite, 11 de diciembre de 2026
+
+Las galerías usan capturas de la interfaz nativa con datos de demostración.
+Las vistas de código y móvil proceden de la serie Graphite. Los archivos
+`cockpit-chat.png` y `cockpit-assistants.png` muestran el chat y el editor
+de perfiles de Cockpit 0.2.86. Las cuatro capturas `cluster-*.png` muestran
+el tablero, el cronograma, el portafolio y la vista compacta de Cluster 0.2.33.
+Se tomaron con perfiles de prueba aislados y el renderizador de GPUI.
+Los nombres, encargos y equipos de las capturas son ficticios.
+
+`app-icons.svg` conserva la geometría de los dos símbolos oficiales. Las vistas
+`#cockpit` y `#cluster` comparten el acabado del icono. El fondo y los planetas
+son SVG independientes para poder componer las dos orientaciones de pantalla.

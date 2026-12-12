@@ -1,14 +1,24 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com https://cockpit-cloud-billing.maqzdev.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <meta name="theme-color" content="#101012">
+  <meta name="theme-color" content="#040509">
   <meta name="cockpit-billing-url" content="https://cockpit-cloud-billing.maqzdev.workers.dev">
-  <meta name="description" content="Unify Claude Code, Codex CLI, Antigravity, OpenCode, Ollama, LM Studio and any custom API in one native Rust app. Code by voice and continue on your phone.">
-  <title>Cockpit | Native AI workspace</title>
+  <meta name="description" content="Meet Cockpit Suite. Code with AI in Cockpit, plan projects in Cluster and preview what’s coming for staff scheduling and restaurants with Kepler and Tess.">
+  <meta property="og:title" content="Cockpit Suite | Four apps. One ecosystem.">
+  <meta property="og:description" content="Explore Cockpit, Cluster, Kepler and Tess.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://cockpit-web.pages.dev/">
+  <meta property="og:image" content="https://cockpit-web.pages.dev/images/cockpit-suite.jpg">
+  <meta property="og:image:width" content="1600">
+  <meta property="og:image:height" content="840">
+  <meta property="og:image:alt" content="Cockpit and Cluster icons floating among the planets of Cockpit Suite.">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Cockpit Suite | Four apps. One ecosystem.</title>
+  <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/cockpit-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/pricing.css">
   <link rel="stylesheet" href="/styles.css">
@@ -17,12 +27,19 @@
   <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
     <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="play-icon" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8z"/></symbol>
+    <symbol id="right-icon" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="up-icon" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="expand-icon" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="code-icon" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 3l-4 18"/></symbol>
+    <symbol id="clock-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   </svg>
   <a data-i18n="skip" class="skip" href="#main">Skip to content</a>
   <header class="topbar" id="site-header">
     <div class="topbar-bar">
       <div class="container topbar-inner">
-        <a class="brand" href="#top"><img src="/cockpit-mark.svg" width="32" height="32" alt="">Cockpit</a>
+        <a class="brand" href="#top"><img src="/cockpit-mark.svg" width="40" height="40" alt="">Cockpit</a>
         <nav class="site-nav" data-label="nav" aria-label="Main navigation">
           <button
             type="button"
@@ -33,103 +50,229 @@
             aria-expanded="false"
           >
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-            <span data-i18n="menu">Menu</span>
+            <span class="sr-only" data-i18n="menu">Menu</span>
           </button>
           <ul id="site-menu" class="site-menu" popover="auto">
-            <li><a data-i18n="showcase" href="#vista-real">Showcase</a></li>
-            <li><a data-i18n="studios" href="#capacidades">Studios</a></li>
-            <li><a data-i18n="pricing" href="#planes">Pricing</a></li>
-            <li><a data-i18n="download" href="#descargar">Download</a></li>
+            <li><a href="#cockpit">Cockpit</a></li>
+            <li><a href="#cluster">Cluster</a></li>
+            <li><a href="#kepler">Kepler</a></li>
+            <li><a href="#tess">Tess</a></li>
+            <li><a href="#code" data-i18n="code">Code</a></li>
+            <li><a href="#planes" data-i18n="pricing">Pricing</a></li>
           </ul>
         </nav>
-        <div class="lang-switch segmented" role="group" data-label="language" aria-label="Language">
-          <button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
-          <button type="button" data-lang="es" lang="es" aria-label="Español" aria-pressed="false">ES</button>
+        <div class="lang-switch" role="group" data-label="language" aria-label="Language">
+          <button type="button" data-lang="en" lang="en" aria-label="EN, English" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" lang="es" aria-label="ES, Español" aria-pressed="false">ES</button>
         </div>
+        <a class="nav-download" href="#descargar"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg><span data-i18n="download">Download</span></a>
       </div>
     </div>
   </header>
   <main id="main">
-    <section class="opening">
-      <div class="container">
-        <div class="intro">
-          <h1><span data-i18n="headline1">Multi-AI Workspace.</span> <span data-i18n="headline2">1 Native Rust App.</span> <span data-i18n="headline3">Zero Electron.</span></h1>
-          <div class="intro-copy">
-            <p data-i18n="intro">Unify Claude, Codex, Antigravity, OpenCode, local Ollama models and any custom API in one workspace. Code by speaking and continue on your phone.</p>
-            <p class="platform-strip">Windows · macOS · Linux · Android · iOS</p>
-            <div class="actions">
-              <a class="btn-primary" href="#descargar"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#download-icon"/></svg><span data-i18n="download">Download</span></a>
-              <a class="btn-secondary" id="watch-demo" href="#demo"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></a>
+    <section class="universe" aria-labelledby="suite-heading">
+      <div class="sky" aria-hidden="true">
+        <img class="orbits" src="/images/orbits.svg" alt="">
+        <img class="planet ringed" src="/images/saturn.svg" alt="">
+        <img class="planet polar" src="/images/tide.svg" alt="">
+        <img class="planet copper" src="/images/cinder.svg" alt="">
+        <img class="planet moon" src="/images/cinder.svg" alt="">
+        <img class="planet satellite" src="/images/tide.svg" alt="">
+      </div>
+      <div class="intro">
+        <h1 id="suite-heading">Cockpit Suite</h1>
+        <p class="tagline" data-i18n="headline">Four apps. One ecosystem.</p>
+        <p class="intro-copy" data-i18n="suiteIntro">From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.</p>
+        <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
+      </div>
+      <a class="floating left" href="#cockpit" aria-label="Cockpit"><img src="/images/app-icons.svg#cockpit" width="230" height="230" alt=""></a>
+      <a class="floating right" href="#cluster" aria-label="Cluster"><img src="/images/app-icons.svg#cluster" width="230" height="230" alt=""></a>
+      <a class="explore" href="#cockpit"><span data-i18n="explore">Explore the Suite</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
+    </section>
+    <section class="product section container" id="cockpit" aria-labelledby="cockpit-heading">
+      <div class="product-head">
+        <div>
+          <div class="overline"><img src="/images/app-icons.svg#cockpit" width="36" height="36" alt=""><span data-i18n="cockpitUse">AI workspace</span></div>
+          <h2 id="cockpit-heading">Cockpit</h2>
+          <p class="lead" data-i18n="cockpitIntro">Use Claude Code, Codex and local models in one workspace. Review edits as they happen and pick up the same conversation on your phone.</p>
+        </div>
+        <div class="actions">
+            <a href="#descargar" class="btn-primary"><span data-i18n="download">Download</span><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg></a>
+            <button class="btn-secondary" type="button" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
+        </div>
+      </div>
+      <div class="gallery" id="vista-real">
+        <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
+          <button type="button" data-shot="/images/desktop-cockpit-graphite.jpg" aria-pressed="true" aria-controls="cockpit-capture">
+            <span class="feature-title" data-i18n="cockpitView0">Code review</span>
+            <span class="feature-copy" data-i18n="cockpitView0Text">Inspect the files an agent changed, compare the diff and check the test results without leaving the chat.</span>
+          </button>
+          <button type="button" data-shot="/images/cockpit-chat.png" aria-pressed="false" aria-controls="cockpit-capture">
+            <span class="feature-title" data-i18n="cockpitView1">Simple mode</span>
+            <span class="feature-copy" data-i18n="cockpitView1Text">Keep the conversation in focus. Switch projects, pick a model and give your assistant the next task.</span>
+          </button>
+          <button type="button" data-shot="/images/cockpit-assistants.png" aria-pressed="false" aria-controls="cockpit-capture">
+            <span class="feature-title" data-i18n="cockpitView2">Assistants</span>
+            <span class="feature-copy" data-i18n="cockpitView2Text">Give each assistant a name and a character. Each keeps its own conversation, so switching tasks keeps your context intact.</span>
+          </button>
+          <button type="button" data-shot="/images/mobile-cockpit-graphite.png" aria-pressed="false" aria-controls="cockpit-capture">
+            <span class="feature-title" data-i18n="cockpitView3">Mobile</span>
+            <span class="feature-copy" data-i18n="cockpitView3Text">Pair your phone with your desktop to follow a run and send the next instruction over Wi-Fi or a mobile connection.</span>
+          </button>
+        </div>
+        <figure class="photograph" id="cockpit-capture">
+          <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
+            <img src="/images/desktop-cockpit-graphite.jpg" alt="Cockpit · Code review" width="1344" height="841" loading="lazy" decoding="async">
+            <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
+          </button>
+          <figcaption class="media-failure" hidden>
+            <p role="status"></p>
+            <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
+          </figcaption>
+        </figure>
+      </div>
+      <details class="theme-showcase">
+        <summary><span class="swatches" aria-hidden="true"></span><span data-i18n="themeDemo">Compare Cockpit themes on desktop and mobile</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+        <div class="theme-body">
+          <div class="segmented device-picker" role="group" data-label="devices" aria-label="Device view">
+            <button data-i18n="both" type="button" data-view="both" aria-pressed="true">PC + Phone</button>
+            <button data-i18n="desktop" type="button" data-view="desktop" aria-pressed="false">Desktop (PC)</button>
+            <button data-i18n="phone" type="button" data-view="phone" aria-pressed="false">Phone (4G/Wi-Fi)</button>
+            <button data-i18n="simple" type="button" data-view="simple" aria-pressed="false">Simple Mode</button>
+          </div>
+          <figure id="stage" data-mode="both">
+            <div class="capture-grid">
+              <div class="desktop-frame" id="desktop-frame"></div>
+              <div class="phone-frame" id="phone-frame"></div>
             </div>
+            <figcaption><span data-i18n="caption">Real captures of the native Rust + GPUI desktop and the mobile client, using synthetic demo workspaces.</span> <span id="capture-status" role="status"></span></figcaption>
+          </figure>
+          <div class="theme-panel">
+            <div><h3 data-i18n="featured">Featured captures</h3><div id="featured-themes" role="group" data-label="featured"></div></div>
+            <div><h3 data-i18n="palette">All 18 themes</h3><ul id="palette" data-label="palette"></ul></div>
           </div>
         </div>
-        <figure id="demo" class="cinema">
-          <div class="screen" data-format="16x9">
-            <video id="presentation" src="/media/cockpit-showcase-16x9.mp4" poster="/media/cockpit-showcase-poster.jpg" data-label="videoLabel" aria-label="Cockpit presentation video" autoplay muted loop playsinline controls></video>
-            <img id="film-still" src="/images/cockpit-windows-demo.jpg" width="1440" height="900" data-alt="heroAlt" alt="Cockpit’s native Windows workspace" hidden>
-          </div>
-          <p data-i18n="videoUnavailable" id="video-error" class="media-note" role="status" hidden>Video unavailable. Showing a desktop capture.</p>
+      </details>
+    </section>
+    <section class="product section container" id="cluster" aria-labelledby="cluster-heading">
+      <div class="product-head">
+        <div>
+          <div class="overline"><img src="/images/app-icons.svg#cluster" width="36" height="36" alt=""><span data-i18n="clusterUse">Team workspace</span></div>
+          <h2 id="cluster-heading">Cluster</h2>
+          <p class="lead" data-i18n="clusterIntro">Keep messages, tasks and clients together. See who owns each delivery, what’s due next and how much time the team has logged.</p>
+        </div>
+        <div class="actions">
+            <a class="btn-secondary" href="https://github.com/login?return_to=%2FM4QSZ%2FAgenda-Equipo%2Freleases%2Flatest" rel="noreferrer"><span data-i18n="clusterBuild">Sign in with GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+            <small data-i18n="restricted">Cluster downloads require repository access.</small>
+        </div>
+      </div>
+      <div class="gallery" id="team-views">
+        <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
+          <button type="button" data-shot="/images/cluster-board.png" aria-pressed="true" aria-controls="cluster-capture">
+            <span class="feature-title" data-i18n="clusterView0">Task board</span>
+            <span class="feature-copy" data-i18n="clusterView0Text">Move tasks from to do to done. Assign an owner, set a due date or start a timer directly on a card.</span>
+          </button>
+          <button type="button" data-shot="/images/cluster-timeline.png" aria-pressed="false" aria-controls="cluster-capture">
+            <span class="feature-title" data-i18n="clusterView1">Timeline</span>
+            <span class="feature-copy" data-i18n="clusterView1Text">See deadlines across projects on a shared timeline. Connect tasks that depend on each other and mark key milestones.</span>
+          </button>
+          <button type="button" data-shot="/images/cluster-portfolio.png" aria-pressed="false" aria-controls="cluster-capture">
+            <span class="feature-title" data-i18n="clusterView2">Portfolio</span>
+            <span class="feature-copy" data-i18n="clusterView2Text">Compare progress, billable time and project health before you open a board or share a client view.</span>
+          </button>
+          <button type="button" data-shot="/images/cluster-mobile.png" aria-pressed="false" aria-controls="cluster-capture">
+            <span class="feature-title" data-i18n="clusterView3">Compact view</span>
+            <span class="feature-copy" data-i18n="clusterView3Text">Check task status and due dates on a narrow screen with the same project board.</span>
+          </button>
+        </div>
+        <figure class="photograph" id="cluster-capture">
+          <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
+            <img src="/images/cluster-board.png" alt="Cluster · Task board" width="2560" height="1640" loading="lazy" decoding="async">
+            <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
+          </button>
+          <figcaption class="media-failure" hidden>
+            <p role="status"></p>
+            <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
+          </figcaption>
         </figure>
       </div>
     </section>
-    <section class="section container" id="vista-real">
-      <h2 data-i18n="captureHeading">Inside Cockpit</h2>
-      <p data-i18n="captureIntro" class="lead">Explore the desktop and mobile clients side by side.</p>
-      <div class="segmented device-picker" role="group" data-label="devices" aria-label="Device view">
-        <button data-i18n="both" type="button" data-view="both" aria-pressed="true">PC + Phone</button>
-        <button data-i18n="desktop" type="button" data-view="desktop" aria-pressed="false">Desktop (PC)</button>
-        <button data-i18n="phone" type="button" data-view="phone" aria-pressed="false">Phone (4G/Wi-Fi)</button>
-        <button data-i18n="simple" type="button" data-view="simple" aria-pressed="false">Simple Mode</button>
+    <div class="future">
+      <div class="container upcoming">
+        <article id="kepler">
+          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#clock-icon"/></svg><span data-i18n="building">Under construction</span></div>
+          <h2>Kepler</h2>
+          <p class="lead" data-i18n="keplerIntro">Plan shifts, assign tasks and track hours and time off across your team.</p>
+        </article>
+        <article id="tess">
+          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#clock-icon"/></svg><span data-i18n="building">Under construction</span></div>
+          <h2>Tess</h2>
+          <p class="lead" data-i18n="tessIntro">Manage tables, send orders to the kitchen and close the register at the end of service.</p>
+        </article>
       </div>
-      <figure id="stage" data-mode="both">
-        <div class="capture-grid">
-          <div class="desktop-frame" id="desktop-frame"></div>
-          <div class="phone-frame" id="phone-frame"></div>
+    </div>
+    <section class="section container engineering" id="code" aria-labelledby="native-title">
+      <div class="native">
+        <div>
+          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#code-icon"/></svg><span data-i18n="engineering">Under the hood</span></div>
+          <h2 id="native-title" data-i18n="nativeTitle">Built with Rust and GPUI.</h2>
+          <p class="lead" data-i18n="nativeInfo">The desktop apps render their interfaces with GPUI. Cockpit turns the output of four coding tools into one stream of events. Cluster stores projects, tasks and messages in SQLite.</p>
+          <a class="text-link" href="https://github.com/M4QSZ/agent-orchestrator"><span data-i18n="source">View Cockpit on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
         </div>
-        <figcaption><span data-i18n="caption">Real captures of the native Rust + GPUI desktop and the mobile client, using synthetic demo workspaces.</span> <span id="capture-status" role="status"></span></figcaption>
-      </figure>
-      <div class="theme-panel">
-        <div><h3 data-i18n="featured">Featured captures</h3><div id="featured-themes" role="group" data-label="featured"></div></div>
-        <div><h3 data-i18n="palette">All 18 themes</h3><ul id="palette" data-label="palette"></ul></div>
+        <figure class="source">
+          <figcaption><a href="https://github.com/M4QSZ/agent-orchestrator/blob/main/crates/core/src/agent/types.rs#L65-L72">crates/core/src/agent/types.rs <svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a></figcaption>
+          <pre><code><b>pub fn</b> <em>executable_name</em>(self) -&gt; &amp;'static str {
+    <b>match</b> self {
+        Self::ClaudeCode =&gt; <i>"claude"</i>,
+        Self::CodexCli =&gt; <i>"codex"</i>,
+        Self::Antigravity =&gt; <i>"agy"</i>,
+        Self::OpenCode =&gt; <i>"opencode"</i>,
+    }
+}</code></pre>
+        </figure>
       </div>
-    </section>
-    <section class="section container" id="capacidades">
-      <h2 data-i18n="coreHeading">A native core. Optional studios.</h2>
-      <p data-i18n="coreIntro" class="lead">Start with your AI workspace. Connect the studios you use.</p>
-      <div class="bento">
-        <article>
-          <span class="card-number" aria-hidden="true">01</span>
-          <h3 data-i18n="core1">Multi-AI orchestration</h3>
+      <div id="capacidades" class="studios">
+        <h3 data-i18n="capabilities">Cockpit integrations</h3>
+        <details>
+          <summary><span data-i18n="core1">Multi-AI orchestration</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc1">Work across Claude Code, Codex CLI, Antigravity and OpenCode, or run local models with Ollama and LM Studio. Nine LSP integrations and token-saving MCP tools keep edits focused.</p>
-          <small data-i18n="spec1">18 themes · WCAG AAA contrast mode · Live Voice</small>
-        </article>
-        <article>
-          <span class="card-number" aria-hidden="true">02</span>
-          <h3 data-i18n="core2">Encrypted mobile control</h3>
+        </details>
+        <details>
+          <summary><span data-i18n="core2">Encrypted mobile control</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc2">Pair the Kotlin Android app, SwiftUI iOS app or mobile web PWA. Switch between your local network and the Cloudflare Relay on 4G with AES-256-GCM encryption.</p>
-        </article>
-        <article>
-          <span class="card-number" aria-hidden="true">03</span>
-          <h3 data-i18n="core3">Canva Editable Template Studio 2026</h3>
+        </details>
+        <details>
+          <summary><span data-i18n="core3">Canva Editable Template Studio 2026</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc3">Build from 20 parametric archetypes. Import and polish .pptx decks, compare before and after, remove backgrounds and vectorize SVGs with up to five colors. Edit live through Canva MCP.</p>
-        </article>
-        <article>
-          <span class="card-number" aria-hidden="true">04</span>
-          <h3 data-i18n="core4">WhatsApp Business 2026</h3>
+        </details>
+        <details>
+          <summary><span data-i18n="core4">WhatsApp Business 2026</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc4">Connect Meta Cloud API v23 with Coexistence and a 24/7 relay webhook. Search messages with SQLite FTS5 and transcribe voice notes with Whisper. Prompt-injection checks and human review keep replies under your control.</p>
-        </article>
-        <article>
-          <span class="card-number" aria-hidden="true">05</span>
-          <h3 data-i18n="core5">Roblox Studio & Blender 3D</h3>
+        </details>
+        <details>
+          <summary><span data-i18n="core5">Roblox Studio & Blender 3D</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc5">Inspect the live Roblox Studio Explorer, audit layouts and track changes during play. Use the $0 Blender pipeline to check topology, rig characters and prepare assets for export.</p>
-        </article>
-        <article>
-          <span class="card-number" aria-hidden="true">06</span>
-          <h3 data-i18n="core6">Math & Music Lab</h3>
+        </details>
+        <details>
+          <summary><span data-i18n="core6">Math & Music Lab</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
           <p data-i18n="desc6">Verify proofs with Lean 4 and solve constraints with Z3 and SymPy. Connect your DAW, measure loudness in LUFS and turn audio into MIDI.</p>
-        </article>
+        </details>
       </div>
       <aside id="telemetria"><h3 data-i18n="observatory">Local observatory</h3> <p data-i18n="observatoryText">Inspect model latency, token usage, edits and mobile relay health.</p> <a data-i18n="example" class="text-link" href="/observatory">Explore sample data</a></aside>
+    </section>
+    <section id="updates" class="section container updates">
+      <h2 data-i18n="updates">What's new</h2>
+      <div class="update-list">
+        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit Suite</h3>
+          <p data-i18n="suiteNews">Explore Cockpit and Cluster side by side, with a first look at Kepler and Tess.</p>
+        </article>
+        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit 0.2.86</h3>
+          <p data-i18n="cpNews">Create and edit assistants from a paired phone. Each assistant keeps a separate chat.</p>
+        </article>
+        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cluster 0.2.33</h3>
+          <p data-i18n="clNews">Find starred tasks and conversations in the library, restore archived items and undo a deletion.</p>
+        </article>
+      </div>
     </section>
     <section class="section container" id="descargar">
       <h2 data-i18n="downloadTitle">Get Cockpit</h2>
@@ -237,12 +380,36 @@ open CockpitMobile.xcodeproj</code></pre></li>
       </div>
     </section>
     <section class="section container" id="planes">
+      <div class="overline">Cockpit</div>
       <h2 data-i18n="plansTitle">Local is free. Cloud is optional.</h2>
       <p data-i18n="plansIntro" class="lead">Bring your own accounts and API keys. Add managed 4G relay or Live Voice minutes when you need them.</p>
       <div id="pricing-app"></div>
     </section>
   </main>
-  <footer class="container"><a class="brand" href="#top"><img src="/cockpit-mark.svg" width="32" height="32" alt="">Cockpit</a><a class="text-link" href="https://github.com/M4QSZ/agent-orchestrator">GitHub</a></footer>
+  <footer>
+    <div class="container">
+      <p data-i18n="closing">Your work. Your tools. Your Cockpit.</p>
+      <div class="foot-row">
+        <a class="brand" href="#top"><img src="/cockpit-mark.svg" width="36" height="36" alt="">Cockpit</a>
+        <a href="#updates" data-i18n="updates">What's new</a>
+        <a href="#descargar" data-i18n="download">Download</a>
+        <a href="https://github.com/M4QSZ/agent-orchestrator">GitHub <svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+      </div>
+    </div>
+  </footer>
+  <dialog id="viewer" aria-labelledby="view-name">
+    <div class="modal-head"><h2 id="view-name"></h2><form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
+    <div class="enlargement"></div>
+    <p class="demo-note" data-i18n="demoData">Demo workspace</p>
+  </dialog>
+  <dialog id="demo" aria-labelledby="movie-title">
+    <div class="modal-head"><h2 id="movie-title" data-i18n="videoLabel">Cockpit presentation video</h2><form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
+    <div class="screen" data-format="16x9">
+      <video id="presentation" data-label="videoLabel" aria-label="Cockpit presentation video" playsinline controls preload="none"></video>
+      <img id="film-still" src="/images/cockpit-windows-demo.jpg" width="1344" height="841" loading="lazy" data-alt="heroAlt" alt="Cockpit desktop" hidden>
+    </div>
+    <p data-i18n="videoUnavailable" id="video-error" class="media-note" role="status" hidden>Video unavailable. Showing a desktop capture.</p>
+  </dialog>
   <script type="module" src="/pricing.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
