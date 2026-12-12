@@ -128,10 +128,10 @@ test("the three pixel sheets are original, locally deferred and motion-aware", (
 test("news uses the local release headings and date in both languages", () => {
   assert.deepEqual([...page.matchAll(/<time datetime="([^"]+)"[^>]*>[^<]+<\/time><h3>([^<]+)<\/h3>/g)]
     .map(m => [m[1], m[2]]), [
-    ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.92"], ["2026-12-12", "Cluster v0.2.39"],
+    ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.93"], ["2026-12-12", "Cluster v0.2.40"],
   ]);
-  assert.match(I18N.es.cpNews, /guarda el mensaje/);
-  assert.match(I18N.en.cpNews, /saves the message/);
-  assert.match(I18N.es.clNews, /reiniciar/);
-  assert.match(I18N.en.clNews, /restart/);
+  assert.match(I18N.es.cpNews, /18 temas en cuatro colecciones/);
+  assert.match(I18N.en.cpNews, /18 themes in four collections/);
+  assert.match(I18N.es.clNews, /mascota sobre una tarjeta/);
+  assert.match(I18N.en.clNews, /pet on a card/);
 });
