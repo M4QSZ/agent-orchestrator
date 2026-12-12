@@ -202,7 +202,9 @@ pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
 fn sync_frame_style(hwnd: isize, fullscreen: bool, freshly_installed: bool) {
     unsafe {
         let style = GetWindowLongW(hwnd, GWL_STYLE);
-        let desired_style = (style | WS_CAPTION) & !WS_SYSMENU;
+        // WM_NCCALCSIZE already hides the system caption. Keep the system
+        // menu so the shell can display our icons and minimize the window.
+        let desired_style = style | WS_CAPTION | WS_SYSMENU;
         let style_changed = !fullscreen && (style & WS_THICKFRAME) != 0 && desired_style != style;
         if style_changed {
             SetWindowLongW(hwnd, GWL_STYLE, desired_style);
