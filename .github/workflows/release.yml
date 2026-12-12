@@ -214,7 +214,7 @@ jobs:
       - name: Package Cockpit app, DMG, and tarball (macOS)
         shell: bash
         run: |
-          VERSION=0.2.0
+          VERSION=$(node -p "require('./package.json').version")
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           fi
