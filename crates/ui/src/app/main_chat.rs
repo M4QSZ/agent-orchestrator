@@ -360,6 +360,7 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_main_chat(
         &self,
         chat_area_width: f32,
+        viewport_height: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if let Some(hub_dir) = self.project_hub_dir.clone() {
@@ -379,7 +380,7 @@ impl AgentCockpitApp {
         } else {
             active.filter(|thread| {
                 self.chat_timeline_open
-                    && thread.turns.iter().filter(|t| t.is_user).count() >= 2
+                    && thread.turns.iter().any(|t| t.is_user)
             })
         };
 
@@ -390,7 +391,6 @@ impl AgentCockpitApp {
         let gutter = if chat_area_width < 640. { 20.0_f32 } else { 24.0_f32 };
         let dock_px = px(gutter);
         let stack_split = split_peer.is_some() && chat_area_width < 680.0;
-        let bottom_clearance = self.bottom_dock_clearance_px(cx);
         let left_gutter = if show_timeline.is_some()
             && (chat_area_width - 780.0) * 0.5 < rail_width + 20.0
         {
@@ -632,7 +632,7 @@ impl AgentCockpitApp {
                     }),
             )
             .when_some(show_timeline, |row, thread| {
-                row.child(self.render_chat_timeline(thread, rail_width, bottom_clearance, cx))
+                row.child(self.render_chat_timeline(thread, rail_width, viewport_height, cx))
             })
             .into_any_element()
     }

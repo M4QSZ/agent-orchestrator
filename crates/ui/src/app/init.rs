@@ -1221,6 +1221,8 @@ impl AgentCockpitApp {
             hovered_queue_item: None,
             timeline_hovered: false,
             timeline_hover_slot: None,
+            timeline_menu_hovered: false,
+            timeline_close_task: None,
             failover_attempted_turns: HashSet::new(),
             engine_fail_cooldowns: [None, None, None, None],
             expanded_folder_all: HashSet::new(),
@@ -1287,7 +1289,6 @@ impl AgentCockpitApp {
                 app.simple_mode = true;
                 app.auto_mode = true;
                 app.sidebar_open = false;
-                app.chat_timeline_open = false;
                 cx.spawn(async move |weak_self, cx| {
                     let status = cx
                         .background_executor()

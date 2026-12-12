@@ -230,6 +230,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reset_timeline_hover();
         let was_in_hub = self.project_hub_dir.take().is_some();
         if self.active_thread == Some(tid) {
             if self.active_modal.is_some() || was_in_hub {

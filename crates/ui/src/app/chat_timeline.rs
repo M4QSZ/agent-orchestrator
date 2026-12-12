@@ -5,6 +5,8 @@ use std::rc::Rc;
 
 use super::*;
 
+mod menu;
+
 #[derive(Clone, Copy, PartialEq)]
 struct TimelineBarSpec {
     slot_key: usize,
@@ -23,7 +25,6 @@ struct TimelineBarSpec {
 struct TimelineBarsSpec {
     bars: Vec<TimelineBarSpec>,
     fixed_slot_h: f32,
-    tick_inset: f32,
     max_tick_width: f32,
     game_mode: bool,
 }
@@ -56,7 +57,6 @@ impl Render for TimelineAudioBarsView {
                 orchestrator_runtime::system_audio::snapshot()
             };
         let fixed_slot_h = spec.fixed_slot_h;
-        let tick_inset = spec.tick_inset;
         let max_tick_width = spec.max_tick_width;
         let blend_rgba = |a: gpui::Rgba, b: gpui::Rgba, t: f32| -> gpui::Rgba {
             let k = t.clamp(0.0, 1.0);
@@ -110,8 +110,7 @@ impl Render for TimelineAudioBarsView {
                     .overflow_hidden()
                     .flex()
                     .items_center()
-                    .justify_start()
-                    .pl(px(tick_inset))
+                    .justify_center()
                     .child(if bar.is_running && window_active {
                         div()
                             .flex()
@@ -239,7 +238,7 @@ impl AgentCockpitApp {
         &self,
         thread: &ChatThread,
         rail_width: f32,
-        bottom_clearance: f32,
+        viewport_height: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
@@ -296,7 +295,6 @@ impl AgentCockpitApp {
             kind: SlotKind,
             is_landmark: bool,
             is_hidden: bool,
-            pos_0: usize,
             range_lo: usize,
             range_hi: usize,
             mod_count: usize,
@@ -339,7 +337,6 @@ impl AgentCockpitApp {
                         kind,
                         is_landmark,
                         is_hidden: *turn_ix < start_ix,
-                        pos_0,
                         range_lo: pos_0,
                         range_hi: pos_0 + 1,
                         mod_count,
@@ -388,7 +385,6 @@ impl AgentCockpitApp {
                     kind: best_kind,
                     is_landmark: best_landmark,
                     is_hidden: !any_visible,
-                    pos_0: best_pos,
                     range_lo: lo,
                     range_hi: hi,
                     mod_count: best_mod,
@@ -399,8 +395,7 @@ impl AgentCockpitApp {
         };
 
         let slot_count = slots.len().max(1);
-        let hover_slot = if self.timeline_hovered { self.timeline_hover_slot } else { None };
-        let thread_id = thread.id;
+        let hover_slot = self.timeline_hover_slot.filter(|idx| *idx < slots.len());
         let thread_salt = {
             use std::hash::{Hash as _, Hasher as _};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -408,7 +403,10 @@ impl AgentCockpitApp {
             (h.finish() as usize).wrapping_mul(1009)
         };
 
-        let fixed_slot_h: f32 = (240.0 / slot_count as f32).clamp(10.0, 14.0);
+        // The sidebar spans the entire window. The header and composer are
+        // overlays, so keep both safe insets equal even as the draft grows.
+        let rail_height = (viewport_height - 112.).max(160.);
+        let fixed_slot_h = ((rail_height - 20.).min(240.) / slot_count as f32).min(14.);
         let tick_inset = 6.0_f32;
         let max_tick_width = (rail_width - tick_inset * 2.0).max(16.0);
 
@@ -489,7 +487,6 @@ impl AgentCockpitApp {
                 spec: TimelineBarsSpec {
                     bars: bar_specs,
                     fixed_slot_h,
-                    tick_inset,
                     max_tick_width,
                     game_mode: self.game_mode,
                 },
@@ -529,20 +526,40 @@ impl AgentCockpitApp {
                         .overflow_hidden()
                         .flex()
                         .items_center()
-                        .justify_start()
-                        .pl(px(tick_inset))
+                        .justify_center()
                         .child(div().w(px(w)).h(px(h)).rounded_full().bg(tick_col))
                 }))
                 .into_any_element()
         };
-        let app_weak = cx.weak_entity();
+        let menu = hover_slot.map(|idx| {
+            let slot = &slots[idx];
+            let mid = rail_height * 0.5 + (idx as f32 + 0.5 - slot_count as f32 * 0.5) * fixed_slot_h;
+            let mut tags = Vec::new();
+            if slot.kind == SlotKind::Running {
+                tags.push(crate::i18n::t("Running", "En curso").to_string());
+            } else if slot.kind == SlotKind::Error {
+                tags.push("Error".to_owned());
+            } else if slot.mod_count > 0 {
+                tags.push(format!("{} {}", slot.mod_count, crate::i18n::t("files", "arch.")));
+            }
+            if slot.tool_count > 0 {
+                tags.push(format!("{} {}", slot.tool_count, crate::i18n::t("steps", "pasos")));
+            }
+            self.timeline_menu(thread, &markers, menu::PreviewRange {
+                positions: slot.range_lo..slot.range_hi,
+                anchor: mid,
+                left: rail_width,
+                max_height: rail_height,
+                status: tags.join(" · "),
+            }, cx)
+        });
 
         v_flex()
             .id("chat-timeline-rail")
             .absolute()
-            .left(px(6.))
-            .top(px(54.))
-            .bottom(px(bottom_clearance.clamp(148., 260.)))
+            .left(px(8.))
+            .top(px(56.))
+            .bottom(px(56.))
             .w(px(rail_width))
             .min_h_0()
             .items_start()
@@ -553,20 +570,12 @@ impl AgentCockpitApp {
                     .relative()
                     .w_full()
                     .py_2p5()
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        let changed = this.timeline_hovered != *hovered
-                            || (!*hovered && this.timeline_hover_slot.is_some());
-                        if changed {
-                            this.timeline_hovered = *hovered;
-                            if !*hovered {
-                                this.timeline_hover_slot = None;
-                            }
-                            cx.notify();
-                        }
+                    .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                        this.timeline_pointer(false, *inside, cx);
                     }))
                     // Visual bars layer (inline during panel slide / idle so it tracks sidebar spring 1:1).
                     .child(bars_layer)
-                    // Transparent interactive hit-target stack with lazy tooltip formatting.
+                    // The menu is a sibling of the jump and scrub targets.
                     .child(
                         v_flex()
                             .absolute()
@@ -577,15 +586,6 @@ impl AgentCockpitApp {
                             .children(slots.into_iter().enumerate().map(|(idx, slot)| {
                                 let target_ix = slot.target_turn_ix;
                                 let slot_key = thread_salt.wrapping_add(slot.slot_id);
-                                let weak_tip = app_weak.clone();
-                                let kind = slot.kind;
-                                let pos_0 = slot.pos_0;
-                                let range_lo = slot.range_lo;
-                                let range_hi = slot.range_hi;
-                                let mod_count = slot.mod_count;
-                                let tool_count = slot.tool_count;
-                                let is_hidden = slot.is_hidden;
-
                                 div()
                                     .id(("chat-timeline-slot", slot_key))
                                     .w_full()
@@ -600,72 +600,8 @@ impl AgentCockpitApp {
                                                 this.timeline_hover_slot = Some(idx);
                                                 cx.notify();
                                             }
-                                        } else if this.timeline_hover_slot == Some(idx) {
-                                            this.timeline_hover_slot = None;
-                                            cx.notify();
                                         }
                                     }))
-                                    .tooltip(move |window, cx| {
-                                        let snippet = weak_tip
-                                            .read_with(cx, |this, _| {
-                                                this.threads
-                                                    .iter()
-                                                    .find(|t| t.id == thread_id)
-                                                    .and_then(|t| t.turns.get(target_ix))
-                                                    .map(|turn| {
-                                                        let first = turn
-                                                            .user_text
-                                                            .split("\n\n[Adjuntos:")
-                                                            .next()
-                                                            .unwrap_or(&turn.user_text)
-                                                            .lines()
-                                                            .find(|line| !line.trim().is_empty())
-                                                            .unwrap_or_default()
-                                                            .trim();
-                                                        if first.is_empty() {
-                                                            "(adjunto)".to_string()
-                                                        } else {
-                                                            clip_chars(first, 110)
-                                                        }
-                                                    })
-                                                    .unwrap_or_default()
-                                            })
-                                            .unwrap_or_default();
-                                        let mut tags = Vec::new();
-                                        if kind == SlotKind::Running {
-                                            tags.push("● En curso".to_string());
-                                        } else if kind == SlotKind::Error {
-                                            tags.push("● Error".to_string());
-                                        } else if mod_count > 0 {
-                                            tags.push(format!("● {mod_count} arch."));
-                                        }
-                                        if tool_count > 0 {
-                                            tags.push(format!("{tool_count} pasos"));
-                                        }
-                                        if is_hidden {
-                                            tags.push("clic para cargar".to_string());
-                                        }
-                                        let suffix = if tags.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!(" · {}", tags.join(" · "))
-                                        };
-                                        let range_hdr = if range_hi.saturating_sub(range_lo) > 1 {
-                                            format!(
-                                                "Turnos #{}–#{} ({} mensajes)\n",
-                                                range_lo + 1,
-                                                range_hi,
-                                                range_hi - range_lo
-                                            )
-                                        } else {
-                                            String::new()
-                                        };
-                                        let tip = format!(
-                                            "{range_hdr}#{} de {total}{suffix}\n{snippet}",
-                                            pos_0 + 1
-                                        );
-                                        make_wrapped_tooltip(tip, window, cx)
-                                    })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -686,6 +622,7 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
+            .children(menu)
     }
 
     pub(in crate::app) fn recover_interrupted(&mut self, cx: &mut Context<Self>) {

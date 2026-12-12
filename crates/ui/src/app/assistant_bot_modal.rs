@@ -220,86 +220,24 @@ impl AgentCockpitApp {
             self.show_bot_error(profile, window, cx);
             return;
         };
-        if self.threads.iter().any(|t| t.id == id && t.is_running()) {
-            self.bot_notice = Some(crate::i18n::t(
-                "Stop the response before clearing this chat.",
-                "Detén la respuesta antes de vaciar este chat.",
-            ).into());
-            self.show_bot_error(profile, window, cx);
-            return;
-        }
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        if let Some(th) = self.threads.iter().find(|t| t.id == id) {
-            let mut pending_user: Option<String> = None;
-            for turn in &th.turns {
-                if turn.is_user {
-                    if let Some(prev_u) = pending_user.take() {
-                        pairs.push((prev_u, String::new()));
-                    }
-                    let u = turn.user_text.trim().to_string();
-                    if !u.is_empty() {
-                        pending_user = Some(u);
-                    }
-                } else {
-                    let reply = turn.markdown_text.trim().to_string();
-                    if let Some(u) = pending_user.take() {
-                        pairs.push((u, reply));
-                    }
-                }
-            }
-            if let Some(last_u) = pending_user {
-                pairs.push((last_u, String::new()));
-            }
-        }
-
-        if !pairs.is_empty() {
-            match update_bot_profiles(&self.assistant_bots, |bots| {
-                let bot = bots.get_mut(profile)?;
-                if thread_of(bot) != Some(id) {
-                    return Err("El asistente cambió en otra ventana".into());
-                }
-                bot.archive_turns_to_memory(&pairs);
-                Ok(())
-            }) {
-                Ok(profiles) => self.install_bot_profiles(profiles),
-                Err(error) => {
-                    self.bot_notice = Some(error);
-                    self.show_bot_error(profile, window, cx);
-                    return;
-                }
-            }
-        }
-
-        if let Some(th) = self.threads.iter_mut().find(|t| t.id == id) {
-            th.turns.clear();
-            th.cli_sessions = [None, None, None, None];
-            th.cli_synced_turns = [0, 0, 0, 0];
-            th.cli_epoch_start = [0, 0, 0, 0];
-            th.compaction_anchor = None;
-            th.compact_pending = false;
-            th.needs_attention = None;
-            th.action_plan = None;
-            th.queued_prompts.clear();
-            th.draft_text.clear();
-            th.draft_attachments.clear();
-            th.auto_resume_at = None;
-            th.auto_resume_prompt = None;
-        }
-
-        let mem_count = self.bot_for_thread(id).map_or(0, |bot| bot.memory_notes.len());
-        self.bot_notice = Some(if mem_count > 0 {
-            format!("Chat vaciado · memoria conservada ({mem_count} recuerdos).")
-        } else {
-            "Chat vaciado · listo para continuar.".to_string()
-        });
-        self.active_modal = None;
         self.switch_to_thread(id, window, cx);
-        self.prompt_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-            input.focus(window, cx);
-        });
-        self.save_workspace_snapshot();
-        cx.notify();
+        self.confirm_history_edit(id, super::chat_history::HistoryTarget::Conversation, window, cx);
+    }
+
+    pub(super) fn keep_bot_memory(&mut self, id: ThreadId, pairs: &[(String, String)]) -> Result<(), String> {
+        let Some(profile) = self.bot_for_thread(id).map(|b| b.profile_id) else {
+            return Err(crate::i18n::t("Assistant not found", "No se encontró el asistente").into());
+        };
+        let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+            let bot = bots.get_mut(profile)?;
+            if thread_of(bot) != Some(id) {
+                return Err("El asistente cambió en otra ventana".into());
+            }
+            bot.archive_turns_to_memory(pairs);
+            Ok(())
+        })?;
+        self.install_bot_profiles(profiles);
+        Ok(())
     }
 }
 

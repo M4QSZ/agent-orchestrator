@@ -282,6 +282,25 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.90",
+        date: "2026-12-12",
+        headline_es: "Más control sobre tus conversaciones",
+        headline_en: "More control over your conversations",
+        items: &[ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Cuatro expresiones",
+            title_en: "Four expressions",
+            detail_es: "Elige Vuelo, Alas, Estrella u Órbita. Las gafas siguen en su sitio al mirar y parpadear. Se mantienen tu figura y tu color.",
+            detail_en: "Choose Flight, Wings, North star or Orbit. The goggles stay in place as your pet looks around and blinks. Your shape and color stay the same.",
+        }, ReleaseHighlight {
+            badge_es: "Chat", badge_en: "Chat",
+            title_es: "Línea de tiempo",
+            title_en: "Timeline",
+            detail_es: "Pasa el cursor sobre una marca para borrar un intercambio o vaciar la conversación. Se conservan los destacados, la memoria y los borradores.",
+            detail_en: "Hover over a marker to remove one exchange or clear the conversation. Starred exchanges, memory and drafts are kept.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.89",
         date: "2026-12-12",
         headline_es: "La misma barra para tus asistentes en el móvil",

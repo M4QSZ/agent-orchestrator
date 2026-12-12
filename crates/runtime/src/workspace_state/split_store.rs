@@ -28,7 +28,24 @@ pub fn save_split_workspace_state_in(
     durable: bool,
     thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
 ) -> Result<(), String> {
+    save_split_with_edit(base_dir, state, durable, thread_cache, None)
+}
+
+/// Only an explicit, confirmed history edit may replace a valid transcript
+/// with an empty one. Ordinary snapshots keep the crash recovery safeguards.
+pub(super) fn save_split_with_edit(
+    base_dir: &Path,
+    state: &SavedWorkspaceState,
+    durable: bool,
+    thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
+    edited: Option<&str>,
+) -> Result<(), String> {
     use std::io::Write as _;
+    if let Some(id) = edited
+        && state.threads.iter().filter(|t| t.id == id).count() != 1
+    {
+        return Err("Invalid history edit target".into());
+    }
     let mut compacted = state.clone();
     compact_state_for_disk(&mut compacted);
 
@@ -46,6 +63,27 @@ pub fn save_split_workspace_state_in(
         active_baks.insert(bak_path.clone());
         let full_hash = hash_turns(&thread.turns);
         let new_len = thread.turns.len();
+
+        if edited == Some(thread.id.as_str()) {
+            // A pre-edit recovery file must never bring deleted turns back.
+            // Serialize strictly: a malformed row must not drop a neighboring turn.
+            let mut buf = Vec::new();
+            for turn in &thread.turns {
+                serde_json::to_writer(&mut buf, turn).map_err(|e| e.to_string())?;
+                buf.push(b'\n');
+            }
+            atomic_write_bytes_inner(&bak_path, &buf, true)?;
+            let pending = super::io::session_jsonl_restore_path_in(base_dir, &thread.id);
+            if pending.is_file() {
+                std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
+            }
+            atomic_write_bytes_inner(&spath, &buf, true)?;
+            if let Some(m) = cache_ref.as_deref_mut() {
+                m.insert(thread.id.clone(), (new_len, full_hash));
+            }
+            thread.turns.clear();
+            continue;
+        }
 
         let prev = cache_ref
             .as_deref()

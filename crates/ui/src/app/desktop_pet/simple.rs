@@ -22,10 +22,10 @@ pub(crate) const SHAPES: [(&str, &str); 12] = [
     ("Comet", "Cometa"),
 ];
 pub(crate) const EYES: [(&str, &str); 4] = [
-    ("Oval", "Ovalados"),
-    ("Lashes", "Pestañas"),
-    ("Twinkle", "Brillo"),
-    ("Round", "Redondos"),
+    ("Flight", "Vuelo"),
+    ("Wings", "Alas"),
+    ("North star", "Estrella"),
+    ("Orbit", "Órbita"),
 ];
 pub(crate) const COLORS: [u32; 10] = [
     0xe7eaf7, 0xf56ba8, 0xd366dc, 0xa361ff, 0x5984ff, 0x15b7f5, 0x15bfa7, 0xb7d924, 0xffcb43,
@@ -96,7 +96,7 @@ fn pixels(canvas: Pixmap) -> RgbaImage {
     })
 }
 
-/// A single line weight, open center and two dots remain legible at 14 logical px.
+/// A single line weight, open center and swept lenses remain legible at 14 logical px.
 pub(crate) fn glyph(id: Option<&str>, accent: u32) -> RgbaImage {
     let shape = id
         .and_then(Simple::parse)
@@ -126,8 +126,8 @@ pub(crate) fn glyph(id: Option<&str>, accent: u32) -> RgbaImage {
         None,
     );
     let (cx, cy, _) = face(shape);
-    for x in [cx - 16., cx + 16.] {
-        fill(&mut canvas, &oval(x, cy, 7., 10.), color);
+    for dir in [-1., 1.] {
+        fill(&mut canvas, &lens(cx + dir * 16., cy, dir, 10.), color);
     }
     pixels(canvas)
 }
@@ -191,43 +191,95 @@ fn details(canvas: &mut Pixmap, pet: Simple) {
     }
 }
 
+// A pair of swept flight goggles. Keep the frame anchored while the irises
+// follow the cursor, so even a small face reads as a single character.
+fn lens(x: f32, y: f32, side: f32, size: f32) -> Path {
+    let sx = side * size;
+    let mut p = PathBuilder::new();
+    p.move_to(x - sx, y - 0.12 * size);
+    p.quad_to(x - sx, y - size * 0.86, x - sx * 0.35, y - size * 0.9);
+    p.line_to(x + sx * 0.88, y - size);
+    p.quad_to(x + sx * 1.2, y - size, x + sx, y - size * 0.18);
+    p.line_to(x + sx * 0.94, y + size * 0.27);
+    p.cubic_to(
+        x + sx * 0.74,
+        y + size * 1.28,
+        x - sx,
+        y + size * 1.32,
+        x - sx,
+        y - size * 0.12,
+    );
+    p.close();
+    p.finish().unwrap()
+}
+
+fn arc(canvas: &mut Pixmap, x: f32, y: f32, half: f32, bend: f32, width: f32, color: Color) {
+    let mut p = PathBuilder::new();
+    p.move_to(x - half, y);
+    p.quad_to(x, y + bend, x + half, y);
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    canvas.stroke_path(
+        &p.finish().unwrap(),
+        &paint,
+        &Stroke {
+            width,
+            line_cap: tiny_skia::LineCap::Round,
+            ..Default::default()
+        },
+        Transform::identity(),
+        None,
+    );
+}
+
 fn eye(canvas: &mut Pixmap, style: usize, x: f32, y: f32, side: f32, ink: Color, glint: Color) {
     match style {
         1 => {
-            // Two tapered lashes grow out of the outer edge of each lid.
-            let mut lid = PathBuilder::new();
-            lid.move_to(x, y - 8.);
-            lid.quad_to(x + side * 6., y - 7., x + side * 9., y - 13.);
-            lid.quad_to(x + side * 10., y - 8., x + side * 6., y - 5.);
-            lid.quad_to(x + side * 10., y - 5., x + side * 13., y - 8.);
-            lid.quad_to(x + side * 12., y - 1., x, y + 1.);
-            lid.close();
-            fill(canvas, &lid.finish().unwrap(), ink);
-            fill(canvas, &oval(x, y, 6., 9.), ink);
-            fill(canvas, &oval(x - 1.5, y - 3., 2., 2.), glint);
+            // Winged lid and a small reflected slash.
+            let mut p = PathBuilder::new();
+            p.move_to(x - side * 8., y);
+            p.quad_to(x - side * 4., y - 9., x + side * 5., y - 6.);
+            p.quad_to(x + side * 9., y - 5., x + side * 11., y - 10.);
+            p.cubic_to(
+                x + side * 11.,
+                y + 8.,
+                x - side * 5.,
+                y + 11.,
+                x - side * 8.,
+                y,
+            );
+            p.close();
+            fill(canvas, &p.finish().unwrap(), ink);
+            fill(canvas, &oval(x - 1., y - 2.5, 2.8, 1.45), glint);
         }
         2 => {
-            fill(canvas, &oval(x, y, 9., 11.), ink);
             let mut star = PathBuilder::new();
-            star.move_to(x - 1., y - 9.);
-            star.quad_to(x, y - 3., x + 5., y - 2.);
-            star.quad_to(x, y - 1., x - 1., y + 5.);
-            star.quad_to(x - 2., y - 1., x - 7., y - 2.);
-            star.quad_to(x - 2., y - 3., x - 1., y - 9.);
-            fill(canvas, &star.finish().unwrap(), glint);
-            fill(canvas, &oval(x + 3., y + 5., 1.8, 1.8), glint);
+            star.move_to(x, y - 10.);
+            for (a, b) in [
+                (3., -3.),
+                (10., 0.),
+                (3., 3.),
+                (0., 10.),
+                (-3., 3.),
+                (-10., 0.),
+                (-3., -3.),
+            ] {
+                star.line_to(x + a, y + b);
+            }
+            star.close();
+            fill(canvas, &star.finish().unwrap(), ink);
+            fill(canvas, &oval(x, y, 2.1, 2.1), glint);
         }
         3 => {
-            fill(canvas, &oval(x, y, 7., 7.), ink);
-            fill(canvas, &oval(x - 2., y - 2., 2.5, 2.5), glint);
+            fill(canvas, &oval(x, y, 8., 8.), ink);
+            fill(canvas, &oval(x, y, 4.5, 4.5), glint);
+            fill(canvas, &oval(x, y, 2.6, 2.6), ink);
         }
         _ => {
-            let mut pupil = PathBuilder::new();
-            pupil.move_to(x - 5., y + 3.);
-            pupil.cubic_to(x - 7., y - 15., x + 7., y - 13., x + 6., y - 1.);
-            pupil.cubic_to(x + 6., y + 12., x - 4., y + 12., x - 5., y + 3.);
-            fill(canvas, &pupil.finish().unwrap(), ink);
-            fill(canvas, &oval(x + 1.5, y - 4., 1.7, 2.5), glint);
+            // A tapered, horizontally cut iris with a pair of glints.
+            fill(canvas, &lens(x, y, side, 7.9), ink);
+            fill(canvas, &oval(x - 2.5, y - 3.1, 2.7, 1.6), glint);
+            fill(canvas, &oval(x + 2.7, y + 2.1, 1.3, 1.3), glint);
         }
     }
 }
@@ -278,10 +330,23 @@ impl Simple {
             nose.quad_to(cx + width * 2., nose_y - 3., cx, nose_y + 3.);
             fill(&mut canvas, &nose.finish().unwrap(), ink);
         }
-        let dx = ((look % 3) as f32 - 1.) * 7.;
-        let y = cy + ((look / 3) as f32 - 1.) * 5.;
+        if !matches!(self.shape, 4 | 7) {
+            arc(&mut canvas, cx, cy + 15., 4.5, 5., 2.8, ink);
+        }
+        let dx = ((look % 3) as f32 - 1.) * 3.;
+        let dy = (((look / 3) % 3) as f32 - 1.) * 2.5;
+        let lens_color = if glint == Color::WHITE {
+            tint(self.color, 0.83)
+        } else {
+            tint(self.color, -0.6)
+        };
+        arc(&mut canvas, cx, cy - 1., spacing, -4., 4., ink);
         for dir in [-1., 1.] {
-            let x = cx + dir * spacing + dx;
+            let anchor = cx + dir * spacing;
+            fill(&mut canvas, &lens(anchor, cy, dir, 14.), ink);
+            fill(&mut canvas, &lens(anchor, cy, dir, 11.9), lens_color);
+            let x = anchor + dx;
+            let y = cy + dy;
             if let Some(phase) = dizzy {
                 let mut spiral = PathBuilder::new();
                 spiral.move_to(x, y);
@@ -298,7 +363,7 @@ impl Simple {
                 continue;
             }
             if blink {
-                fill(&mut canvas, &oval(x, y, 6., 1.7), ink);
+                arc(&mut canvas, anchor, cy + 1., 6., 4., 3.4, ink);
                 continue;
             }
             eye(&mut canvas, self.eyes, x, y, dir, ink, glint);

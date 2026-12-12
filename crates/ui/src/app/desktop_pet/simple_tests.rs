@@ -1,11 +1,11 @@
 use super::*;
 #[test]
-fn legacy_indices_and_custom_rgb_keep_their_meaning() {
+fn saved_indices_and_custom_rgb_round_trip() {
     let shapes = [
         "Bloom", "Orb", "Peak", "Pebble", "Bunny", "Heart", "Diamond", "Bear", "Skipper",
         "Seedling", "Tide", "Comet",
     ];
-    let styles = ["Oval", "Lashes", "Twinkle", "Round"];
+    let styles = ["Flight", "Wings", "North star", "Orbit"];
     for (shape, name) in shapes.iter().enumerate() {
         for (eyes, style) in styles.iter().enumerate() {
             let pet = Simple::parse(&format!("simple:{shape}:{eyes}:00AcFE")).unwrap();
@@ -36,7 +36,7 @@ fn eye_styles_are_distinct_even_on_dark_custom_colors() {
             assert!(!faces[..i].contains(image));
             for x in [50, 78] {
                 let eye = image.get_pixel(x, 63)[0];
-                let body = image.get_pixel(64, 63)[0];
+                let body = image.get_pixel(64, 43)[0];
                 // The star has a contrasting center, so sample its rim too.
                 let rim = image.get_pixel(x, 68)[0];
                 assert!(eye.abs_diff(body).max(rim.abs_diff(body)) > 120);
@@ -51,7 +51,7 @@ fn features_stay_inside_the_silhouette_at_extreme_gazes() {
         let mut mask = Pixmap::new(128, 128).unwrap();
         fill(&mut mask, &outline(shape), Color::WHITE);
         let body = pixels(mask);
-        for eyes in [1, 2] {
+        for eyes in 0..EYES.len() {
             let pet = Simple {
                 shape,
                 eyes,

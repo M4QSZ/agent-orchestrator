@@ -78,6 +78,16 @@ pub fn sanitize_error_snippet(raw: &str, max_chars: usize) -> String {
 /// Genera un resumen claro en español para entender de un vistazo el motivo de cada error.
 pub fn humanize_entry(entry: &Entry) -> HumanSummary {
     let msg_low = entry.message.to_ascii_lowercase();
+    // A platform restriction cannot be resolved by loosening Cockpit permissions.
+    if entry.tool.as_deref() == Some("cua_repl/js")
+        && msg_low.contains("computer use is not allowed to use the app")
+    {
+        return HumanSummary {
+            tag: "Computer Use · Restricción",
+            title: "Computer Use restringe el acceso a esta aplicación".into(),
+            hint: "Respeta el bloqueo de la app. Cambiar los permisos de Cockpit no habilita ese acceso.",
+        };
+    }
     match entry.category {
         Category::Delegation => {
             if msg_low.contains("requires approval") || msg_low.contains("approval policy") {
@@ -169,7 +179,41 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             hint: "Revisa Privacidad y seguridad en Ajustes del Sistema. El código -25211 indica Accesibilidad y -1743 indica Automatización de System Events.",
         };
     }
+    if matches!(tool.as_str(), "canva/edit-design" | "canva/edit_design")
+        && (msg_low.contains("invalid discriminator") || msg_low.contains("-32602"))
+        && (msg_low.contains("set_sheet_range")
+            || entry.arguments.as_deref().is_some_and(|args| {
+                args.split_whitespace().collect::<String>().contains(r#""type":"set_sheet_range""#)
+            }))
+    {
+        return HumanSummary {
+            tag: "Canva · Celdas",
+            title: "edit-design no admite set_sheet_range".into(),
+            hint: "Comprueba las operaciones de la hoja. Usa una operación admitida o la interfaz autorizada y verifica las celdas antes de repetir la edición.",
+        };
+    }
     if tool == "cua_repl/js" {
+        if msg_low.contains("transport closed") {
+            return HumanSummary {
+                tag: "Computer Use · Conexión",
+                title: "Se interrumpió la conexión con Computer Use".into(),
+                hint: "Recupera la sesión y localiza la app y sus controles. Verifica el resultado antes de repetir clics o escrituras.",
+            };
+        }
+        if msg_low.ends_with("computer use server error -10005: app quit")
+            && entry.arguments.as_deref().is_some_and(|args| {
+                let code = args.to_ascii_lowercase().replace([' ', '\'', '"', '\\'], "");
+                code.split_once(".presskey(super+q)").is_some_and(|(_, after)| {
+                    after.contains(".getaxstate(") || after.contains(".getstate(")
+                })
+            })
+        {
+            return HumanSummary {
+                tag: "Computer Use · Cierre",
+                title: "Se consultó el estado después de cerrar la aplicación".into(),
+                hint: "Termina la llamada al cerrar la app. Si vuelve a abrirse, obtén una instancia nueva antes de consultar sus controles.",
+            };
+        }
         if msg_low.contains("input_required did not complete within")
             && msg_low.contains("mrtr rounds")
         {
@@ -197,7 +241,7 @@ fn humanize_agent_failure(entry: &Entry, msg_low: &str) -> HumanSummary {
             return HumanSummary {
                 tag: "Computer Use · Captura",
                 title: "macOS no pudo iniciar la captura de pantalla".into(),
-                hint: "Consulta primero el árbol de accesibilidad sin captura. Si persiste, revisa el permiso de grabación de pantalla del proceso que captura.",
+                hint: "Continúa solo con el árbol de accesibilidad. Evita solicitar otra captura durante esta operación.",
             };
         }
         if msg_low.contains("nsosstatuserrordomain code=-600 ")
@@ -428,6 +472,7 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
         let clean_msg = sanitize_error_snippet(&entry.message, 220);
         if let Some(existing) = groups.iter_mut().find(|g| {
             g.entry.category == entry.category
+                && g.entry.tool == entry.tool
                 && g.entry.engine == entry.engine
                 && g.entry.model == entry.model
                 && g.tag == summary.tag
@@ -468,6 +513,9 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
             "\n- [{}{}] [{}] {} / {} ({} · {})\n  Error: {}\n",
             count_prefix, d.timestamp, g.tag, d.engine, d.model, exit, d.mode, g.clean_msg
         ));
+        if g.tag.starts_with("Computer Use ·") || g.tag == "Canva · Celdas" {
+            buf.push_str(&format!("  {}\n", humanize_entry(d).hint));
+        }
         if let Some(tool) = &d.tool {
             let args_part = d
                 .arguments

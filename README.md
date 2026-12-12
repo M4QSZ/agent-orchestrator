@@ -4,7 +4,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 <p align="center">
   <a href="https://cockpit-web.pages.dev"><img src="https://img.shields.io/badge/Official_Website-cockpit--web.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
-  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.89-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.89" /></a>
+  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.90-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.90" /></a>
   <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
@@ -37,7 +37,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.pages.dev/#descargar)** or grab the latest release binary below:
 
-| Platform | Direct Download (`v0.2.89`) |
+| Platform | Direct Download (`v0.2.90`) |
 |---|---|
 | **Windows 10/11 (x64)** | [Download `Cockpit-windows-x86_64.zip`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-windows-x86_64.zip) |
 | **macOS (Apple Silicon)** | [Download `Cockpit-macos-arm64.dmg`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-macos-arm64.dmg) |
@@ -48,6 +48,14 @@ Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.
 ### Personal assistants
 
 Use **+** next to the assistant in the sidebar to create a profile. Open the first name and count to switch conversations. Select the pencil to change a character or choose **Icon only**. The editor opens in the center of the window. Use **Save** or **Save and open chat** at the bottom left. From iOS or Android, connect to a trusted desktop running Cockpit 0.2.86 or later to edit profiles. The mobile editor requests previews only while open.
+
+Custom pets have four flight goggle styles. Choose Flight, Wings, North star or Orbit without losing your profile or color.
+
+### Desktop chat history
+
+Hover over a timeline mark beside the sidebar to preview the exchanges it contains. Select a prompt to jump to it, or select its trash icon and confirm to delete the prompt and all its replies. A star protects the whole exchange.
+
+**Clear conversation** is available in the timeline and in the panels menu. It keeps your thread, starred exchanges, saved memory and draft. Wait for active and queued work to finish before editing history. This action changes local chat history. It does not undo file edits or delete external provider logs.
 
 ### CLI Auto-Installers (Optional)
 

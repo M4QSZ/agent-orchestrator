@@ -65,6 +65,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                     let active_dot = gpui::Hsla { alpha: 0.85, ..pfg };
                                     let v1 = view.clone();
                                     let v2 = view.clone();
+                                    let clear_view = view.clone();
                                     let v3 = view.clone();
                                     let v4 = view.clone();
                                     let v5 = view.clone();
@@ -113,7 +114,11 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                             .min_w_0()
                                                             .items_center()
                                                             .gap_2()
-                                                            .child(Icon::new(icon).size(px(13.)).text_color(if is_on { pfg } else { pm }))
+                                                            .child(if id == "rp-menu-clear-chat" {
+                                                                Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(px(13.)).text_color(pm)
+                                                            } else {
+                                                                Icon::new(icon).size(px(13.)).text_color(if is_on { pfg } else { pm })
+                                                            })
                                                             .child(
                                                                 div()
                                                                     .flex_1()
@@ -185,11 +190,28 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             timeline_open,
                                             std::rc::Rc::new(move |_, cx| {
                                                 v2.update(cx, |this, cx| {
+                                                    this.reset_timeline_hover();
                                                     this.chat_timeline_open = !this.chat_timeline_open;
                                                     cx.notify();
                                                 });
                                             }),
                                         ))
+                                        .when(has_turns, |col| {
+                                            col.child(panel_row(
+                                                "rp-menu-clear-chat",
+                                                LucideIconName::List,
+                                                crate::i18n::t("Clear conversation", "Vaciar conversación").into(),
+                                                None,
+                                                false,
+                                                std::rc::Rc::new(move |window, cx| {
+                                                    clear_view.update(cx, |this, cx| {
+                                                        if let Some(id) = this.active_thread {
+                                                            this.confirm_history_edit(id, chat_history::HistoryTarget::Conversation, window, cx);
+                                                        }
+                                                    });
+                                                }),
+                                            ))
+                                        })
                                         .when(show_roblox_explorer, |col| {
                                             col.child(panel_row(
                                                 "rp-menu-files",

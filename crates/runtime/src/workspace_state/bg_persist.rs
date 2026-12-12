@@ -3,13 +3,14 @@
 use crate::skills::app_data_dir;
 
 use super::io::{compact_state_for_disk, fnv1a_64, hash_turns, save_composer_draft};
-use super::split_store::save_split_workspace_state_in;
+use super::split_store::save_split_with_edit;
 use super::types::SavedWorkspaceState;
 
 enum BgPersistJob {
     Draft(String),
     AppSettings(Box<crate::app_settings::AppSettingsSnapshot>),
     Workspace(Box<SavedWorkspaceState>),
+    HistoryEdit(Box<SavedWorkspaceState>, String, flume::Sender<Result<(), String>>),
 }
 
 fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
@@ -34,10 +35,17 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     let mut latest_settings: Option<Box<crate::app_settings::AppSettingsSnapshot>> =
                         None;
                     let mut latest_ws: Option<Box<SavedWorkspaceState>> = None;
+                    // A confirmed edit is a write barrier. Process all older
+                    // snapshots first or supersede them, never coalesce past it.
+                    let mut edit = None;
                     match first {
                         BgPersistJob::Draft(d) => latest_draft = Some(d),
                         BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                         BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                        BgPersistJob::HistoryEdit(w, id, tx) => {
+                            latest_ws = Some(w);
+                            edit = Some((id, tx));
+                        }
                     }
                     // Ventana corta de coalescencia para no saturar SSDs casi llenos.
                     let low_disk = crate::resource_guard::is_low_disk_pressure();
@@ -50,7 +58,7 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     };
                     let deadline =
                         std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
-                    loop {
+                    while edit.is_none() {
                         let Some(rem) = deadline.checked_duration_since(std::time::Instant::now())
                         else {
                             break;
@@ -59,15 +67,23 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                             Ok(BgPersistJob::Draft(d)) => latest_draft = Some(d),
                             Ok(BgPersistJob::AppSettings(s)) => latest_settings = Some(s),
                             Ok(BgPersistJob::Workspace(w)) => latest_ws = Some(w),
+                            Ok(BgPersistJob::HistoryEdit(w, id, tx)) => {
+                                latest_ws = Some(w);
+                                edit = Some((id, tx));
+                            }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                         }
                     }
-                    while let Ok(next) = rx.try_recv() {
+                    while edit.is_none() && let Ok(next) = rx.try_recv() {
                         match next {
                             BgPersistJob::Draft(d) => latest_draft = Some(d),
                             BgPersistJob::AppSettings(s) => latest_settings = Some(s),
                             BgPersistJob::Workspace(w) => latest_ws = Some(w),
+                            BgPersistJob::HistoryEdit(w, id, tx) => {
+                                latest_ws = Some(w);
+                                edit = Some((id, tx));
+                            }
                         }
                     }
                     if let Some(d) = latest_draft {
@@ -82,12 +98,16 @@ fn bg_persist_sender() -> &'static std::sync::mpsc::Sender<BgPersistJob> {
                     }
                     if let Some(w) = latest_ws {
                         let _ = &mut last_durable_flush;
-                        let _ = save_split_workspace_state_in(
+                        let result = save_split_with_edit(
                             &app_data_dir(),
                             &w,
                             true,
                             Some(&mut thread_turn_cache),
+                            edit.as_ref().map(|(id, _)| id.as_str()),
                         );
+                        if let Some((_, tx)) = edit {
+                            let _ = tx.send(result);
+                        }
                         let _ = &mut last_index_hash;
 
                         // Replicación en vivo anti-apagón hacia equipos emparejados (máx. cada 30s).
@@ -143,4 +163,14 @@ pub fn save_app_settings_async(snapshot: crate::app_settings::AppSettingsSnapsho
 /// Guardado no bloqueante de la instantánea del espacio de trabajo en el hilo de persistencia.
 pub fn save_workspace_state_async(state: SavedWorkspaceState) {
     let _ = bg_persist_sender().send(BgPersistJob::Workspace(Box::new(state)));
+}
+
+/// Serialize a user-confirmed edit with the normal autosave writer.
+pub fn save_history_edit_async(
+    state: SavedWorkspaceState,
+    thread_id: String,
+) -> flume::Receiver<Result<(), String>> {
+    let (tx, rx) = flume::bounded(1);
+    let _ = bg_persist_sender().send(BgPersistJob::HistoryEdit(Box::new(state), thread_id, tx));
+    rx
 }

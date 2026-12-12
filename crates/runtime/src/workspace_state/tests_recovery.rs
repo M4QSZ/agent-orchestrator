@@ -404,3 +404,44 @@ fn strip_prior_context_extracts_clean_current_request() {
         "quiero arreglar esto"
     );
 }
+
+#[test]
+fn confirmed_edit_replaces_recovery_copies_without_disabling_the_empty_snapshot_guard() {
+    let root = std::env::temp_dir().join(format!("cockpit-history-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let kind = AgentKind::CodexCli;
+    let mut star = sample_turn(4, false, "keep", kind, "test");
+    star.starred = true;
+    let mut state = SavedWorkspaceState {
+        threads: ["edited", "other"].map(|id| sample_thread(id, id, kind, "test", vec![
+            sample_turn(1, true, "remove", kind, "test"),
+            sample_turn(2, false, "remove", kind, "test"),
+            sample_turn(3, true, "question", kind, "test"),
+            star.clone(),
+        ])).into(),
+        ..Default::default()
+    };
+    let mut cache = std::collections::HashMap::new();
+    save_split_workspace_state_in(&root, &state, true, Some(&mut cache)).unwrap();
+    let live = io::session_jsonl_path_in(&root, "edited");
+    std::fs::copy(&live, io::session_jsonl_restore_path_in(&root, "edited")).unwrap();
+    state.threads[0].turns.drain(0..2);
+    state.threads[0].draft_text = "draft".into();
+    state.threads[1].turns.clear(); // Simulate accidental data loss in a different thread.
+    split_store::save_split_with_edit(&root, &state, true, Some(&mut cache), Some("edited")).unwrap();
+    std::fs::write(&live, b"corrupt").unwrap();
+    let loaded = load_workspace_state_in(&root).unwrap();
+    assert_eq!(loaded.threads[0].turns.len(), 2);
+    assert!(loaded.threads[0].turns[1].starred);
+    assert_eq!(loaded.threads[0].draft_text, "draft");
+    assert_eq!(loaded.threads[1].turns.len(), 4);
+    state.threads[0].turns.clear();
+    split_store::save_split_with_edit(&root, &state, true, Some(&mut cache), Some("edited")).unwrap();
+    assert!(load_workspace_state_in(&root).unwrap().threads[0].turns.is_empty());
+    state.threads[0].turns.push(sample_turn(5, true, "new", kind, "test"));
+    save_split_workspace_state_in(&root, &state, true, Some(&mut cache)).unwrap();
+    let loaded = load_workspace_state_in(&root).unwrap();
+    assert_eq!(loaded.threads[0].turns.len(), 1);
+    assert_eq!(loaded.threads[0].turns[0].user_text, "new");
+    std::fs::remove_dir_all(root).unwrap();
+}

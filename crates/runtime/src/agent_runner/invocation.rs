@@ -159,7 +159,7 @@ fn prepare_expanded_prompt(
                 && spec.resume_id.as_deref().is_none_or(str::is_empty)
             {
                 expanded_prompt.push_str(
-                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. After an input_required round limit, inspect state and split actions into separate calls. Refresh AX after user changes. Reacquire the app and controls after relaunch or kernel reset. If capture fails use AX only. Verify effects before retrying clicks.",
+                    "\n\n[Computer Use] cua_repl: use cua.getApp and documented methods only, never cua.computer.launch_app. After an input_required round limit, inspect state and split actions into separate calls. Respect blocked apps including Terminal. End the call on quit, never read a closed handle. Refresh AX after user changes. After relaunch, kernel reset or Transport closed, reacquire the session, app and controls. If capture fails (-3811) use AX only. Verify effects before retrying clicks or writes.",
                 );
             }
             expanded_prompt.push_str(&format!(
@@ -245,6 +245,11 @@ fn prepare_expanded_prompt(
     // Only infer optional command suggestions from the new request. The full
     // transcript, skill instructions and persistent rules still reach the model.
     let request = hint_request(&spec.prompt);
+    if bridge_allows("canva") && request.to_ascii_lowercase().contains("canva") {
+        expanded_prompt.push_str(
+            "\n\n[Canva] Check the live operations before editing. Never pass set_sheet_range to edit-design. For cells use a supported sheet operation or the authorized UI. Verify before retrying writes.",
+        );
+    }
     if bridge_allows("cockpit")
         && !spec.env.iter().any(|(key, value)| key == "COCKPIT_REMOTE_RUN" && value == "1")
         && (is_fresh || request.to_ascii_lowercase().contains("cluster"))

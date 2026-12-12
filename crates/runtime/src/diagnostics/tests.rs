@@ -347,3 +347,31 @@ fn filters_ordinary_google_sheets_range_errors_but_keeps_auth_and_quota() {
     assert_eq!(reclassify(&sheets_entry), None);
     assert_eq!(humanize_entry(&sheets_entry).tag, "Google Sheets · Rango");
 }
+
+#[test]
+fn tool_incidents_keep_raw_causes_and_offer_safe_next_actions() {
+    let mut d = sample_entry();
+    d.tool = Some("cua_repl/js".into());
+    d.category = Category::Agent;
+    d.message = "Computer Use server error -10005: App quit".into();
+    d.arguments = Some(r#"{"code":"await a.pressKey('super+q'); await a.getAXState()"}"#.into());
+    assert_eq!(humanize_entry(&d).tag, "Computer Use · Cierre");
+    d.arguments = Some(r#"{"code":"await a.getAXState()"}"#.into());
+    assert_eq!(humanize_entry(&d).tag, "Computer Use · Proceso");
+    d.message = "Computer Use is not allowed to use the app 'com.apple.Terminal' for safety reasons.".into();
+    d.category = reclassify(&d).unwrap();
+    assert_eq!(d.category, Category::Permission);
+    assert_eq!(humanize_entry(&d).tag, "Computer Use · Restricción");
+    d.category = Category::Agent;
+    d.message = "Caused by: Transport closed".into();
+    assert_eq!(humanize_entry(&d).tag, "Computer Use · Conexión");
+    d.message = "Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3811".into();
+    let report = format_compact_report(&[d.clone(), d.clone()]);
+    assert!(report.contains("x2 ·") && report.contains("solo con el árbol") && report.contains("-3811"));
+    d.tool = Some("canva/edit-design".into());
+    d.message = "MCP error -32602: Invalid discriminator value".into();
+    d.arguments = Some(r#"{"operations":[{"type": "set_sheet_range","page_index":2}]}"#.into());
+    assert_eq!(humanize_entry(&d).tag, "Canva · Celdas");
+    d.arguments = None;
+    assert_ne!(humanize_entry(&d).tag, "Canva · Celdas");
+}

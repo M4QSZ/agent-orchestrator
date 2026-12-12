@@ -77,7 +77,7 @@ impl AgentCockpitApp {
                                 .when(!bot.enabled, |row| row.child(Icon::new(LucideIconName::Pause).size(px(12.))))))
                         .child(button("bot-customize", index, id, Action::Edit, t("Customize assistant", "Personalizar asistente"))
                             .icon(LucideIconName::Pencil))
-                        .child(button("bot-reset", index, id, Action::Clear, t("Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
+                        .child(button("bot-reset", index, id, Action::Clear, t("Clear chat and keep memory and stars", "Vaciar chat y conservar memoria y destacados"))
                             .icon(LucideIconName::RefreshCw))
                         .when(bot.enabled && bot.pet_id().is_some(), |row| row
                             .child(button("bot-show", index, id, Action::Desktop, t("Show on desktop", "Mostrar en el escritorio"))

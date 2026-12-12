@@ -404,21 +404,7 @@ impl AgentCockpitApp {
         orchestrator_runtime::pinned_rules::remove_thread_rules(&thread_id.to_string());
         self.long_run_retry_counts.remove(&thread_id);
         self.pending_steer_attachments.remove(&thread_id);
-        {
-            let mut steps_map = self.steps_scroll_handles.borrow_mut();
-            let mut copy_map = self.copy_parts_cache.borrow_mut();
-            self.turn_verify_auto_retries.remove(&thread_id);
-            for turn in removed.turns {
-                self.expanded_user_turns.remove(&turn.id);
-                self.expanded_subagent_stacks.remove(&turn.id);
-                self.expanded_failures.remove(&turn.id);
-                self.turn_checks.remove(&turn.id);
-                self.turn_run_ids.remove(&turn.id);
-                self.failover_attempted_turns.remove(&turn.id);
-                steps_map.remove(&turn.id);
-                copy_map.retain(|(tid, _), _| *tid != turn.id);
-            }
-        }
+        self.forget_turn_views(thread_id, &removed.turns.iter().map(|turn| turn.id).collect());
         let tid_str = thread_id.to_string();
         for todo in &mut self.todos {
             if todo.thread_id.as_deref() == Some(tid_str.as_str()) {

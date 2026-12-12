@@ -503,7 +503,7 @@ impl AgentCockpitApp {
                                                     )
                                                     .child(
                                                         assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
-                                                            crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
+                                                            crate::i18n::tr(lang, "Clear chat and keep memory and stars", "Vaciar chat y conservar memoria y destacados"))
                                                             .on_click(cx.listener(|this, _, window, cx| {
                                                                 cx.stop_propagation();
                                                                 this.clear_bot_chat(0, window, cx);

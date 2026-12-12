@@ -56,7 +56,27 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn save_workspace_snapshot(&self) {
-        let snap = self.build_workspace_snapshot();
+        self.sync_history_search();
+        workspace_state::save_workspace_state_async(self.build_workspace_snapshot());
+    }
+
+    pub(super) fn persist_history_edit(&self, id: ThreadId, cx: &mut Context<Self>) {
+        self.sync_history_search();
+        let result = workspace_state::save_history_edit_async(self.build_workspace_snapshot(), id.to_string());
+        cx.spawn(async move |view, cx| {
+            if !matches!(result.recv_async().await, Ok(Ok(()))) {
+                let _ = view.update(cx, |this, cx| {
+                    this.attach_notice = Some(crate::i18n::t(
+                        "Could not save the edited history to disk. Check free space and permissions.",
+                        "No se pudo guardar el historial editado. Revisa el espacio y los permisos."
+                    ).into());
+                    cx.notify();
+                });
+            }
+        }).detach();
+    }
+
+    fn sync_history_search(&self) {
         let settings_snap = self.build_app_settings_snapshot();
         workspace_state::save_app_settings_async(settings_snap);
         // Indexa el hilo activo en SQLite FTS5 en segundo plano solo cuando no está en streaming
@@ -111,14 +131,22 @@ impl AgentCockpitApp {
                         (ix, role, body)
                     })
                     .collect();
-                std::thread::spawn(move || {
-                    let _ = orchestrator_runtime::memory_db::sync_thread_turns(
-                        &tid_s, &title, &proj, &turns,
-                    );
+                // Preserve save order so an older indexing job cannot resurrect
+                // deleted messages after a newer one finishes.
+                type IndexUpdate = (String, String, String, Vec<(usize, String, String)>);
+                static INDEX: std::sync::OnceLock<std::sync::mpsc::Sender<IndexUpdate>> = std::sync::OnceLock::new();
+                let writer = INDEX.get_or_init(|| {
+                    let (sender, receiver) = std::sync::mpsc::channel::<IndexUpdate>();
+                    std::thread::spawn(move || {
+                        for (id, title, project, turns) in receiver {
+                            let _ = orchestrator_runtime::memory_db::sync_thread_turns(&id, &title, &project, &turns);
+                        }
+                    });
+                    sender
                 });
+                let _ = writer.send((tid_s, title, proj, turns));
             }
         }
-        workspace_state::save_workspace_state_async(snap);
     }
 
     pub(in crate::app) fn build_workspace_snapshot(&self) -> SavedWorkspaceState {

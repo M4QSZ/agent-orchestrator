@@ -423,7 +423,7 @@ impl Render for AgentCockpitApp {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
-                .child(self.render_main_chat(chat_area_w, cx))
+                .child(self.render_main_chat(chat_area_w, vp_h, cx))
                 .with_spring(
                     ("chat-view-swap", self.view_anim_seq),
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
@@ -434,7 +434,7 @@ impl Render for AgentCockpitApp {
                 )
                 .into_any_element()
         } else {
-            self.render_main_chat(chat_area_w, cx).into_any_element()
+            self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
         };
 
         let sidebar_sliding = self

@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.90] - 2026-12-12
+
+- Center the chat timeline beside the sidebar. Preview individual exchanges and confirm before removing them or clearing a conversation. Preserve starred exchanges, drafts and memory.
+- Give custom pets four original flight goggle expressions and a curved blink.
+- Distinguish tool restrictions, capture interruptions, intentional closes and unsupported Canva operations in diagnostics.
+
 ## [0.2.89] - 2026-12-12
 
 - Keep the edit and add buttons inside one assistant pill on iOS and Android, including with multiple profiles.

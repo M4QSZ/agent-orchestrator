@@ -343,8 +343,13 @@ impl PersonalBotConfig {
             out
         };
 
-        let mut added = 0usize;
-        for (user_msg, reply_msg) in exchanges {
+        // Never evict a saved note just because the user cleared a long chat.
+        // Fill available slots with the newest unique notes, in chronological order.
+        let first = self.memory_notes.len();
+        for (user_msg, reply_msg) in exchanges.iter().rev() {
+            if self.memory_notes.len() >= MAX_MEMORY_NOTES {
+                break;
+            }
             let u = normalize(user_msg, MAX_USER_CHARS);
             if u.is_empty() {
                 continue;
@@ -357,14 +362,10 @@ impl PersonalBotConfig {
             };
             if !self.memory_notes.iter().any(|existing| existing == &entry) {
                 self.memory_notes.push(entry);
-                added += 1;
             }
         }
-        if self.memory_notes.len() > MAX_MEMORY_NOTES {
-            let excess = self.memory_notes.len() - MAX_MEMORY_NOTES;
-            self.memory_notes.drain(0..excess);
-        }
-        added
+        self.memory_notes[first..].reverse();
+        self.memory_notes.len() - first
     }
 
     /// Construye el bloque de instrucciones de personaje y memoria persistente para el chat del bot.
@@ -534,6 +535,19 @@ pub fn save_personal_bot_in(base_dir: &Path, cfg: &PersonalBotConfig) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_a_long_chat_keeps_existing_memory_and_deduplicates_new_notes() {
+        let mut bot = PersonalBotConfig::default();
+        bot.memory_notes = (0..30).map(|n| format!("saved {n}")).collect();
+        let existing = bot.memory_notes.clone();
+        let pairs: Vec<_> = (0..80).map(|n| (format!("prompt {}", n / 2), String::new())).collect();
+        assert_eq!(bot.archive_turns_to_memory(&pairs), 2);
+        assert_eq!(&bot.memory_notes[..30], &existing);
+        assert!(bot.memory_notes[30].ends_with("38"));
+        assert!(bot.memory_notes[31].ends_with("39"));
+        assert_eq!(bot.archive_turns_to_memory(&pairs), 0);
+    }
 
     #[test]
     fn custom_pet_round_trip_keeps_the_conversation_and_persona() {

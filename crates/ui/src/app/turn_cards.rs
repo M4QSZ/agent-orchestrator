@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(super) fn starred_output_color(is_dark: bool) -> gpui::Hsla {
+    gpui::rgb_to_hsla(if is_dark { rgb(0xfbbf24) } else { rgb(0xd97706) })
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_copy_bar(&self, turn: &ChatTurn, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
@@ -15,11 +19,7 @@ impl AgentCockpitApp {
         let turn_id = turn.id;
         let is_starred = turn.starred;
         let active_tid = self.active_thread;
-        let star_gold = gpui::rgb_to_hsla(if is_dark {
-            rgb(0xfbbf24)
-        } else {
-            rgb(0xd97706)
-        });
+        let star_gold = starred_output_color(is_dark);
         let copied = self.copied_turn.is_some_and(|(id, at)| id == turn_id && at.elapsed() < std::time::Duration::from_secs(2));
         let parts = self.cached_copy_parts(turn_id, &turn.markdown_text);
         let total_parts = parts.len();
