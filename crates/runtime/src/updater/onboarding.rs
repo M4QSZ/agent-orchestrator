@@ -176,25 +176,20 @@ fn run_brew_install(formula: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_npm_bin() -> Option<PathBuf> {
-    if cli_exists("npm") {
-        return Some(PathBuf::from(if cfg!(windows) { "npm.cmd" } else { "npm" }));
-    }
+// Usar el mismo PATH para buscar npm y ejecutar su intérprete (#!/usr/bin/env node).
+// Las apps abiertas desde Finder no suelen heredar las rutas de Homebrew.
+fn npm_command() -> Option<Command> {
+    let path = crate::agent_runner::augment_child_path(std::env::var_os("PATH").as_deref(), "npm")?;
+    let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let npm = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| file.is_file())?;
+    let mut cmd = Command::new(npm);
+    cmd.env("PATH", path);
     #[cfg(windows)]
-    {
-        let p = PathBuf::from(r"C:\Program Files\nodejs\npm.cmd");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    #[cfg(target_os = "macos")]
-    for cand in ["/opt/homebrew/bin/npm", "/usr/local/bin/npm"] {
-        let p = PathBuf::from(cand);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    Some(cmd)
 }
 
 fn resolve_agy_bin() -> Option<PathBuf> {
@@ -221,24 +216,18 @@ fn resolve_agy_bin() -> Option<PathBuf> {
 }
 
 /// Garantiza que `npm` (Node.js LTS) esté disponible usando `winget` (Windows) o `brew` (macOS).
-fn ensure_npm_ready() -> Result<PathBuf, String> {
-    if let Some(npm) = resolve_npm_bin() {
+fn ensure_npm_ready() -> Result<Command, String> {
+    if let Some(npm) = npm_command() {
         return Ok(npm);
     }
     if cfg!(windows) {
         run_winget_silent("OpenJS.NodeJS.LTS")?;
-        if let Some(npm) = resolve_npm_bin() {
-            return Ok(npm);
-        }
     }
     #[cfg(target_os = "macos")]
-    {
-        run_brew_install("node")?;
-        if let Some(npm) = resolve_npm_bin() {
-            return Ok(npm);
-        }
-    }
-    Err("No se encontró `npm`. Instala Node.js LTS en tu sistema y vuelve a intentar.".into())
+    run_brew_install("node")?;
+    npm_command().ok_or_else(|| {
+        "No se encontró `npm`. Instala Node.js LTS en tu sistema y vuelve a intentar.".into()
+    })
 }
 
 /// Asegura que `uv` esté instalado para herramientas Python y puentes MCP.
@@ -280,32 +269,15 @@ pub fn ensure_engine_installed(kind: AgentKind) -> Result<bool, String> {
     if cli_exists(bin) {
         return Ok(false);
     }
-    let npm = ensure_npm_ready()?;
+    let mut npm = ensure_npm_ready()?;
     let pkg = match kind {
         AgentKind::ClaudeCode => "@anthropic-ai/claude-code",
         AgentKind::CodexCli => "@openai/codex",
         AgentKind::OpenCode => "opencode-ai",
         AgentKind::Antigravity => unreachable!(),
     };
-    let mut cmd = if cfg!(windows) {
-        let mut c = Command::new("cmd.exe");
-        c.args(["/c", &npm.to_string_lossy(), "install", "-g", pkg]);
-        if let Some(node_dir) = npm.parent() {
-            let cur = std::env::var("PATH").unwrap_or_default();
-            let extra = node_dir.to_string_lossy();
-            if !cur.to_ascii_lowercase().contains(&extra.to_ascii_lowercase()) {
-                c.env("PATH", format!("{extra};{cur}"));
-            }
-        }
-        c
-    } else {
-        let mut c = Command::new(&npm);
-        c.args(["install", "-g", pkg]);
-        c
-    };
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd
+    let out = npm
+        .args(["install", "-g", pkg])
         .output()
         .map_err(|e| format!("Error instalando `{bin}` automáticamente: {e}"))?;
     if !out.status.success() {
@@ -318,6 +290,78 @@ pub fn ensure_engine_installed(kind: AgentKind) -> Result<bool, String> {
         return Err(format!("No se pudo instalar `{bin}` automáticamente: {snippet}"));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ejecutar en otro proceso para simular el PATH de una app gráfica sin alterar
+    // el entorno del resto de las pruebas ni usar una instalación real de npm.
+    #[test]
+    fn npm_runs_with_node_outside_gui_path() {
+        const CHILD: &str = "COCKPIT_TEST_NPM_BIN";
+        if let Some(bin) = std::env::var_os(CHILD) {
+            let mut cmd = npm_command().unwrap();
+            let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+            assert_eq!(
+                PathBuf::from(cmd.get_program()),
+                PathBuf::from(bin).join(name)
+            );
+            let out = cmd
+                .args(["install", "-g", "@anthropic-ai/claude-code"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "install -g @anthropic-ai/claude-code"
+            );
+            return;
+        }
+
+        let home = tempfile::Builder::new()
+            .prefix("npm test ")
+            .tempdir()
+            .unwrap();
+        let bin = home
+            .path()
+            .join(if cfg!(windows) { "npm" } else { ".local/bin" });
+        std::fs::create_dir_all(&bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for (name, body) in [
+                ("npm", "#!/usr/bin/env node\n"),
+                ("node", "#!/bin/sh\nshift\necho \"$@\"\n"),
+            ] {
+                let path = bin.join(name);
+                std::fs::write(&path, body).unwrap();
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        #[cfg(windows)]
+        {
+            std::fs::write(bin.join("npm.cmd"), "@call node.cmd %*\r\n").unwrap();
+            std::fs::write(bin.join("node.cmd"), "@echo %*\r\n").unwrap();
+        }
+        let mut test = Command::new(std::env::current_exe().unwrap());
+        #[cfg(windows)]
+        test.creation_flags(CREATE_NO_WINDOW);
+        let status = test
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, &bin)
+            .env("PATH", home.path())
+            .env("HOME", home.path())
+            .env("APPDATA", home.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 }
 
 /// Instala `agy` y `uv` si faltan, registra el puente MCP de Cockpit y lanza el acceso con Google.

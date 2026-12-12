@@ -30,5 +30,5 @@ pub use proxy::{AgentInputCommand, DelegatedResult, RunningAgent, uses_cockpit_p
 pub use pty::spawn_agent_pty;
 #[cfg(unix)]
 pub(crate) use resolve_cli::find_unix_cli_path;
-pub(crate) use resolve_cli::resolve_executable_for_pty;
+pub(crate) use resolve_cli::{augment_child_path, resolve_executable_for_pty};
 pub(crate) use stream_meta::is_capture_media_path;

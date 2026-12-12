@@ -133,33 +133,23 @@ pub(super) fn base_command(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
-        // Asegura que los CLIs recién instalados en esta misma sesión (`npm -g`, `winget` Node/agy)
-        // sean visibles de inmediato sin reiniciar Cockpit ni Windows.
-        let mut extra_dirs: Vec<PathBuf> = Vec::new();
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            extra_dirs.push(PathBuf::from(appdata).join("npm"));
-        }
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            extra_dirs.push(PathBuf::from(local).join("agy").join("bin"));
-        }
-        if let Ok(home) = std::env::var("USERPROFILE") {
-            extra_dirs.push(PathBuf::from(home).join(".local").join("bin"));
-        }
-        extra_dirs.push(PathBuf::from(r"C:\Program Files\nodejs"));
-        let cur_path = std::env::var("PATH").unwrap_or_default();
-        let cur_low = cur_path.to_ascii_lowercase();
-        let mut prepends: Vec<String> = Vec::new();
-        for dir in extra_dirs {
-            if dir.is_dir() {
-                let s = dir.to_string_lossy().to_string();
-                if !cur_low.contains(&s.to_ascii_lowercase()) {
-                    prepends.push(s);
-                }
-            }
-        }
-        if !prepends.is_empty() {
-            cmd.env("PATH", format!("{};{cur_path}", prepends.join(";")));
-        }
+    }
+    configure_account_command(&mut cmd, kind, profile, proxy);
+    cmd
+}
+
+// El login y la consulta de estado deben ver los CLI recién instalados sin reiniciar.
+fn configure_account_command(
+    cmd: &mut Command,
+    kind: AgentKind,
+    profile: Option<&str>,
+    proxy: Option<&str>,
+) {
+    let path = std::env::var_os("PATH");
+    if let Some(path) =
+        crate::agent_runner::augment_child_path(path.as_deref(), kind.executable_name())
+    {
+        cmd.env("PATH", path);
     }
     for (k, v) in env_for(kind, profile) {
         cmd.env(k, v);
@@ -170,7 +160,6 @@ pub(super) fn base_command(
         }
         cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
     }
-    cmd
 }
 
 pub(super) fn login_line(kind: AgentKind) -> &'static str {
@@ -230,43 +219,7 @@ pub(super) fn run_hidden_status(
     };
     let (program, args) = crate::agent_runner::resolve_executable_for_pty(exe_name, raw_args);
     let mut cmd = crate::bridges::hidden_console_command(&program, &args);
-    #[cfg(windows)]
-    {
-        let mut extra_dirs: Vec<PathBuf> = Vec::new();
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            extra_dirs.push(PathBuf::from(appdata).join("npm"));
-        }
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            extra_dirs.push(PathBuf::from(local).join("agy").join("bin"));
-        }
-        if let Ok(home) = std::env::var("USERPROFILE") {
-            extra_dirs.push(PathBuf::from(home).join(".local").join("bin"));
-        }
-        extra_dirs.push(PathBuf::from(r"C:\Program Files\nodejs"));
-        let cur_path = std::env::var("PATH").unwrap_or_default();
-        let cur_low = cur_path.to_ascii_lowercase();
-        let mut prepends: Vec<String> = Vec::new();
-        for dir in extra_dirs {
-            if dir.is_dir() {
-                let s = dir.to_string_lossy().to_string();
-                if !cur_low.contains(&s.to_ascii_lowercase()) {
-                    prepends.push(s);
-                }
-            }
-        }
-        if !prepends.is_empty() {
-            cmd.env("PATH", format!("{};{cur_path}", prepends.join(";")));
-        }
-    }
-    for (k, v) in env_for(kind, profile) {
-        cmd.env(k, v);
-    }
-    if let Some(p) = proxy {
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            cmd.env(k, p);
-        }
-        cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
-    }
+    configure_account_command(&mut cmd, kind, profile, proxy);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
