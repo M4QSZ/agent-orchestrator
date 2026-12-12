@@ -485,22 +485,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
             .unwrap_or_else(|| format!("turn:{}", spec.id));
         cmd.env("COCKPIT_DEDUP_SCOPE", dedup_scope);
     }
-    let coordinator = spec
-        .env
-        .iter()
-        .any(|(key, value)| key == "COCKPIT_COORDINATOR" && value == "1");
     let remote = spec.env.iter().any(|(key, _)| key == "COCKPIT_REMOTE_RUN");
-    if coordinator && !remote {
-        cmd.env("COCKPIT_COORD_PROJECT", &spec.working_dir);
-        cmd.env(
-            "COCKPIT_COORD_WRITE",
-            if spec.permission_profile == PermissionProfile::SafeReadOnly {
-                "0"
-            } else {
-                "1"
-            },
-        );
-    }
     if spec.kind == AgentKind::OpenCode {
         let servers = if remote {
             Vec::new()
@@ -543,6 +528,7 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
             }
             PermissionProfile::FullAutoBypass => {}
         }
+        super::apply_opencode_policy(&mut cfg, spec);
         if cfg.as_object().is_some_and(|o| !o.is_empty()) {
             cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
@@ -552,6 +538,15 @@ fn configure_headless_env(cmd: &mut Command, spec: &AgentLaunchSpec, real_progra
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
+    }
+    for &key in super::COORD_KEYS {
+        cmd.env_remove(key);
+    }
+    for (key, value) in super::coordinator_env(spec) {
+        cmd.env(key, value);
+    }
+    if spec.kind == AgentKind::ClaudeCode && super::scoped_turn(spec) && !super::coordinator_enabled(spec) {
+        cmd.env("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "0");
     }
     let base_path = spec
         .env

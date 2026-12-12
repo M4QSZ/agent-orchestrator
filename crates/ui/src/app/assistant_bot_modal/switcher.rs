@@ -1,5 +1,4 @@
-//! Assistant selector. The pill always names the first assistant, even as
-//! different chats and floating windows receive replies in the background.
+//! Active assistant and stable action columns for every profile.
 
 use super::*;
 use crate::i18n::t;
@@ -12,11 +11,13 @@ enum Action {
     Clear,
     Desktop,
     Add,
+    Link,
+    Remove,
 }
 
 impl AgentCockpitApp {
     pub(in crate::app) fn bot_switcher(&self, slot: usize, active: bool, icon_only: bool, cx: &Context<Self>) -> gpui::AnyElement {
-        let first = &self.assistant_bots.primary;
+        let first = self.active_bot();
         let extra = self.assistant_bots.iter().count() - 1;
         let label = if extra == 0 {
             first.display_name().to_owned()
@@ -42,24 +43,31 @@ impl AgentCockpitApp {
                         .child(first.display_name().to_owned()))
                     .child(div().flex_shrink_0().text_xs().text_color(cx.theme().muted_foreground)
                         .child(format!("+{extra}")))
-                    .child(Icon::new(LucideIconName::ChevronDown).size(px(13.))))));
+                    .child(div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center()
+                        .child(Icon::new(LucideIconName::ChevronDown).size(px(14.)))))));
         style_menu_popover(Popover::new(("bot-menu", slot)).anchor(Anchor::TopLeft), cx.theme().is_dark())
             .when(!icon_only, |p| p.trigger_style(gpui::StyleRefinement::default().flex_1().min_w_0()))
             .trigger(trigger)
             .content(move |_, window, menu| {
                 let app = target.read(menu);
                 let room = (window.viewport_size().height.as_f32() * 0.55).clamp(92., 384.);
-                let width = (window.viewport_size().width.as_f32() - 36.).clamp(180., 292.);
+                let width = (window.viewport_size().width.as_f32() - 36.).clamp(200., 348.);
+                let inline = width >= 300.;
                 let button = |id: &'static str, index: usize, profile: u64, action: Action, tip: &'static str| {
                     let target = target.clone();
                     Button::new((id, index)).xsmall().ghost().rounded_full().px_0().size(px(27.))
-                        .accessibility_label(tip).tooltip(tip)
+                        .flex_shrink_0().accessibility_label(tip).tooltip(tip)
                         .on_click(menu.listener(move |pop, _, window, cx| {
                             pop.dismiss(window, cx);
                             target.update(cx, |this, cx| match action {
                                 Action::Chat => this.open_bot_chat(profile, window, cx),
                                 Action::Edit => this.open_bot_editor(Some(profile), window, cx),
                                 Action::Clear => this.clear_bot_chat(profile, window, cx),
+                                Action::Link => {
+                                    this.open_bot_editor(Some(profile), window, cx);
+                                    this.bot_links_open = true;
+                                }
+                                Action::Remove => this.confirm_remove_bot(profile, window, cx),
                                 Action::Add => this.open_bot_editor(None, window, cx),
                                 Action::Desktop => this.show_saved_pet(profile, window, cx),
                             });
@@ -78,13 +86,27 @@ impl AgentCockpitApp {
                                 .child(desktop_pet::icon(bot.pet_id(), bot.accent_rgb_u32(), 18.))
                                 .child(div().flex_1().min_w_0().truncate().text_xs().child(name))
                                 .when(!bot.enabled, |row| row.child(Icon::new(LucideIconName::Pause).size(px(12.))))))
+                        .when(inline, |row| if id == 0 {
+                            row.child(div().size(px(27.)).flex_shrink_0())
+                        } else {
+                            row.child(button("bot-link-targets", index, id, Action::Link, t("Link to projects, chats and tasks", "Vincular a proyectos, chats y tareas"))
+                                .child(Icon::new(LucideIconName::Link).size(px(13.))))
+                        })
                         .child(button("bot-customize", index, id, Action::Edit, t("Customize assistant", "Personalizar asistente"))
                             .icon(LucideIconName::Pencil))
                         .child(button("bot-reset", index, id, Action::Clear, t("Clear chat and keep memory and stars", "Vaciar chat y conservar memoria y destacados"))
                             .icon(LucideIconName::RefreshCw))
-                        .when(bot.enabled && bot.pet_id().is_some(), |row| row
-                            .child(button("bot-show", index, id, Action::Desktop, t("Show on desktop", "Mostrar en el escritorio"))
-                                .icon(LucideIconName::Monitor)))
+                        .child(button("bot-show", index, id, Action::Desktop, if bot.pet_id().is_some() {
+                                t("Show on desktop", "Mostrar en el escritorio")
+                            } else {
+                                t("Use Pit on desktop", "Usar Pit en el escritorio")
+                            }).disabled(!bot.enabled).icon(LucideIconName::Monitor))
+                        .when(inline, |row| if id == 0 {
+                            row.child(div().size(px(27.)).flex_shrink_0())
+                        } else {
+                            row.child(button("bot-remove", index, id, Action::Remove, t("Remove assistant", "Eliminar asistente"))
+                                .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(px(14.)).text_color(pal.err)))
+                        })
                 });
                 let add = t("Add assistant", "Añadir asistente");
                 v_flex().w(px(width)).gap_1()

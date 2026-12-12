@@ -472,6 +472,21 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
     if allow_pc_control {
         tools.extend(pc_control_schemas());
     }
+    // Both tools/list and cockpit_tool_search use this catalog.
+    if !coordination_allowed(depth) {
+        tools.retain(|t| !coordinator_tool(t["name"].as_str().unwrap_or("")));
+        for tool in &mut tools {
+            match tool["name"].as_str() {
+                Some("cockpit_tasks") => {
+                    tool["description"] = json!("Manage this chat's persistent task checklist.");
+                    tool["inputSchema"]["properties"]["action"]["enum"] =
+                        json!(["set", "update", "complete", "add", "get"]);
+                }
+                Some("cockpit_app_status") => tool["description"] = json!("Inspect live quotas and local application status."),
+                _ => {}
+            }
+        }
+    }
     tools
 }
 

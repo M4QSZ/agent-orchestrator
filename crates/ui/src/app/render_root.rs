@@ -129,6 +129,15 @@ impl Render for AgentCockpitApp {
             self.store_current_draft_before_switch(cx);
             self.restore_draft_into_input(window, cx);
         }
+        let hide_timeline = self.simple_mode || !self.chat_timeline_open
+            || self.project_hub_dir.is_some() || self.split_thread.is_some();
+        if self.rendered_thread != self.active_thread || hide_timeline {
+            if !self.timeline_selection.is_empty() {
+                self.reset_timeline_selection();
+            } else if self.timeline_hover_slot.is_some() {
+                self.reset_timeline_hover();
+            }
+        }
         if self.rendered_thread != self.active_thread {
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
@@ -399,6 +408,12 @@ impl Render for AgentCockpitApp {
             gpui::linear_color_stop(gpui::Hsla { alpha: bottom_fade_max, ..bg_opaque }, 1.0),
         );
         let chat_area_w = layout.chat_area_w;
+        if (!self.timeline_selection.is_empty() || self.timeline_hover_slot.is_some())
+            && (chat_area_w < chat_timeline::MIN_CHAT_WIDTH
+                || self.active_thread_ref().is_none_or(|t| !t.turns.iter().any(|turn| turn.is_user)))
+        {
+            self.reset_timeline_selection();
+        }
         if eff_glass {
             let next_layout = crate::macos_glass::GlassPanelLayout {
                 viewport_w: f64::from(vp_w),
@@ -1280,6 +1295,12 @@ impl Render for AgentCockpitApp {
                 }
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.worktree_diff_open {
                     this.worktree_diff_open = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") && !this.timeline_selection.is_empty() {
+                    this.reset_timeline_selection();
                     cx.notify();
                     cx.stop_propagation();
                     return;

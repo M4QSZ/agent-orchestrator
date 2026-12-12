@@ -102,6 +102,8 @@ impl AgentCockpitApp {
                         .unwrap_or_else(|| "no instalado".into());
                     let gm = if orchestrator_runtime::offload::is_game_mode() { "ON" } else { "OFF" };
                     format!("Estado /offload (Modo Juego: {gm}):\n{dec:?}\nsccache: {scc}\nUsa `/offload <tarea>` o `/juego` para derivar a tu PC remota.")
+                } else if !self.coordinating() {
+                    crate::i18n::t("Enable Coordinator to offload tasks.", "Activa Coordinador para delegar tareas.").into()
                 } else {
                     orchestrator_runtime::offload::dispatch_to_peer(args.trim(), None, Some(&dir_str))
                         .unwrap_or_else(|e| e)
@@ -317,7 +319,7 @@ impl AgentCockpitApp {
                                 kind: model.kind,
                                 id: model.id.clone(),
                                 label: model.label.clone(),
-                                automatic: self.auto_mode,
+                                automatic: self.auto_mode && self.coordinator_mode,
                                 coordinator: self.coordinator_mode,
                                 effort: self.effort_choice.map(str::to_owned),
                             });
@@ -537,14 +539,19 @@ impl AgentCockpitApp {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
+                    let execution = if self.coordinating() {
+                        "Si necesitas abrir un hilo paralelo limpio, usa cockpit_offload(action:'dispatch_local', prompt:...)."
+                    } else {
+                        "Trabaja solo con el modelo seleccionado en este chat."
+                    };
                     let marathon_prompt = format!(
                         "[MODO MARATÓN CONTINUO · Paso 1]\n\
                          Objetivo principal: {clean}\n\n\
                          Reglas de ejecución continua:\n\
                          1. Crea o actualiza tu checklist persistente con `cockpit_tasks` y guarda hitos clave en `.cockpit/marathon_state.md` para sobrevivir compactaciones.\n\
                          2. Ejecuta trabajo real, verifica con tests/build/`/verify-play` y corrige errores antes de avanzar.\n\
-                         3. NO te detengas a pedir confirmación intermedia; al cerrar este turno Cockpit continuará automáticamente el siguiente paso (con auto-compactación periódica y failover de motores).\n\
-                         4. Si necesitas abrir un hilo paralelo limpio en esta misma PC, usa `cockpit_offload(action:'dispatch_local', prompt:...)`.\n\
+                         3. NO te detengas a pedir confirmación intermedia; al cerrar este turno Cockpit continuará automáticamente el siguiente paso (con auto-compactación periódica).\n\
+                         4. {execution}\n\
                          5. SOLO cuando el objetivo esté 100% completo y verificado, termina tu respuesta con la marca literal `[MARATHON_DONE]`. Si estás bloqueado y necesitas intervención humana obligatoria, termina con `[MARATHON_BLOCKED: <motivo>]`."
                     );
                     self.quick_send(&marathon_prompt, window, cx);
@@ -917,6 +924,7 @@ impl AgentCockpitApp {
                     archived_at: st.archived_at,
                     trashed_at: st.trashed_at,
                     is_assistant_bot: st.is_assistant_bot,
+                    assistant_context: st.assistant_context.clone(),
                     pinned_rules: st.pinned_rules.clone(),
                     worktree: None,
                     needs_attention: None,
@@ -994,7 +1002,8 @@ impl AgentCockpitApp {
                 let thread = &mut self.threads[existing_ix];
                 thread.turns.extend(appended);
                 for i in 0..4 {
-                    if thread.cli_sessions[i].is_none() && st.cli_sessions[i].is_some() {
+                    if thread.assistant_context == st.assistant_context
+                        && thread.cli_sessions[i].is_none() && st.cli_sessions[i].is_some() {
                         thread.cli_sessions[i] = st.cli_sessions[i].clone();
                         thread.cli_synced_turns[i] = st.cli_synced_turns[i];
                         thread.cli_epoch_start[i] = st.cli_epoch_start[i];

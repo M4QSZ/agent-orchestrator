@@ -375,11 +375,12 @@ pub(super) fn ensure_antigravity_session_settings_for_profile(
     profile: PermissionProfile,
     allowed_bridges: Option<&[String]>,
     extra_denied_bridges: &[&str],
+    coordinator: bool,
 ) -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from);
-    let payload = antigravity_session_settings_payload_for_profile(
+    let mut payload = antigravity_session_settings_payload_for_profile(
         home.as_deref(),
         profile,
         allowed_bridges,
@@ -435,6 +436,16 @@ pub(super) fn ensure_antigravity_session_settings_for_profile(
             format!("agy-turbo{deny_suffix}.json")
         }
         (PermissionProfile::FullAutoBypass, None) => return None,
+    };
+    let filename = if coordinator && profile == PermissionProfile::SafeReadOnly {
+        // MCP still enforces read_only and forbids verify_cmd. Never rewrite
+        // the settings used by other concurrent read-only sessions.
+        if let Some(deny) = payload["permissions"]["deny"].as_array_mut() {
+            deny.retain(|rule| rule.as_str() != Some("mcp(cockpit/cockpit_delegate_agent)"));
+        }
+        format!("coord-{filename}")
+    } else {
+        filename
     };
     let path = dir.join(filename);
     let bytes = serde_json::to_vec_pretty(&payload).ok()?;

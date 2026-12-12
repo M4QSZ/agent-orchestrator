@@ -55,6 +55,22 @@ pub fn spawn_agent_pty(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    for &key in super::COORD_KEYS {
+        cmd.env_remove(key);
+    }
+    for (key, value) in super::coordinator_env(&spec) {
+        cmd.env(key, value);
+    }
+    if kind == AgentKind::ClaudeCode && super::scoped_turn(&spec) && !super::coordinator_enabled(&spec) {
+        cmd.env("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "0");
+    }
+    if kind == AgentKind::OpenCode && super::scoped_turn(&spec) && !super::coordinator_enabled(&spec) {
+        let mut cfg = spec.env.iter().rev().find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
+            .and_then(|(_, value)| serde_json::from_str(value).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        super::apply_opencode_policy(&mut cfg, &spec);
+        cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
+    }
     let base_path = spec
         .env
         .iter()

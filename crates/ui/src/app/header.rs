@@ -4,6 +4,47 @@ use super::*;
 use crate::theme::controls::{HEADER_CTRL_SIZE, HEADER_HEIGHT, HEADER_ICON_SIZE};
 
 impl AgentCockpitApp {
+    pub(super) fn simple_clear_chat_button(
+        &self,
+        control_id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        if !self.simple_mode || self.project_hub_dir.is_some() {
+            return None;
+        }
+        let thread = self.active_thread_ref().filter(|th| !th.is_trashed() && !th.turns.is_empty())?;
+        let id = thread.id;
+        let busy = thread.history_busy();
+        let protected = thread.only_protected_history();
+        let tip = if busy {
+            crate::i18n::t("Wait for the chat and queue to finish", "Espera a que terminen el chat y su cola")
+        } else if protected {
+            crate::i18n::t("All exchanges are starred", "Todos los intercambios están destacados")
+        } else {
+            crate::i18n::t(
+                "Clear chat and keep compact memory, starred exchanges and drafts",
+                "Vaciar chat y conservar memoria compacta, destacados y borradores",
+            )
+        };
+        Some(
+            Button::new(control_id)
+                .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
+                .ghost()
+                .tab_stop(true)
+                .accessibility_label(crate::i18n::t("Clear current chat", "Vaciar chat actual"))
+                .tooltip(tip)
+                .disabled(busy || protected)
+                .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG)
+                    .size(px(HEADER_ICON_SIZE)).text_color(cx.theme().muted_foreground))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if this.simple_mode {
+                        this.confirm_history_edit(id, chat_history::HistoryTarget::Conversation, window, cx);
+                    }
+                })),
+        )
+    }
+
     pub(in crate::app) fn render_header(
         &self,
         is_fullscreen: bool,
@@ -34,9 +75,12 @@ impl AgentCockpitApp {
         let media_count = thread.map(|t| t.cached_images.len()).unwrap_or(0);
         let user_turns = thread.map(|t| t.turns.iter().filter(|tu| tu.is_user).count()).unwrap_or(0);
         let has_turns = thread.is_some_and(|t| !t.turns.is_empty());
+        let clear_thread = thread
+            .filter(|t| has_turns && !hub_active && !t.is_trashed() && self.timeline_selection.is_empty())
+            .map(|t| t.id);
         let is_split = self.split_thread.is_some();
         let any_right_active = self.right_panel_open
-            || self.chat_timeline_open
+            || (!self.simple_mode && self.chat_timeline_open)
             || self.worktree_diff_open
             || self.isolate_next_chat_worktree
             || is_split;
@@ -66,7 +110,7 @@ impl AgentCockpitApp {
             .or_else(|| self.delegated.last())
             .map(|s| s.run_id.clone());
         let subagent_count = self.delegated.len();
-        let timeline_open = self.chat_timeline_open;
+        let timeline_open = !self.simple_mode && self.chat_timeline_open;
         let wt_isolate = self.isolate_next_chat_worktree;
         let wt_drawer_open = self.worktree_diff_open;
 
@@ -154,6 +198,9 @@ impl AgentCockpitApp {
                                             cx.notify();
                                         })),
                                 )
+                                .when(!self.sidebar_open, |row| {
+                                    row.children(self.simple_clear_chat_button("header-clear-chat", cx))
+                                })
                                 .child(
                                     Button::new("header-new-chat")
                                         .xsmall().size(px(HEADER_CTRL_SIZE)).px_0()
@@ -536,6 +583,7 @@ impl AgentCockpitApp {
                                         account_active,
                                         timeline_open,
                                         user_turns,
+                                        clear_thread,
                                         has_turns,
                                         is_split,
                                         wt_isolate,

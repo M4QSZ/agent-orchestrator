@@ -68,10 +68,8 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                         )
                         .into(),
                     }
-                } else if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                    format!("{} · auto subagents when helpful", friendly_provider(&cur_m))
                 } else {
-                    format!("{} · subagentes auto si conviene", friendly_provider(&cur_m))
+                    friendly_provider(&cur_m).to_string()
                 };
 
                 let pace_steps: [(&'static str, &'static str); 3] = [
@@ -92,8 +90,8 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                     (
                         crate::i18n::t("Deep", "Profundo"),
                         crate::i18n::t(
-                            "Thinks deeply and coordinates subagents for hard tasks",
-                            "Piensa a fondo y coordina subagentes para tareas difíciles",
+                            "Thinks deeply about hard tasks",
+                            "Piensa a fondo en tareas difíciles",
                         ),
                     ),
                 ];
@@ -235,17 +233,17 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                                 ),
                                         )
                                     })
-                                    .child(Icon::new(LucideIconName::ChevronRight).size(px(14.)).text_color(muted)),
+                                    .child(picker_chevron(LucideIconName::ChevronRight, muted)),
                             ),
                     )
-                    .child(
+                    .when(auto_mode || !cur_m.efforts.is_empty(), |col| col.child(
                         v_flex()
                             .w_full()
                             .gap_1()
                             .child(
                                 h_flex()
                                     .w_full()
-                                    .px_1()
+                                    .px_2().h(px(24.))
                                     .items_center()
                                     .justify_between()
                                     .child(
@@ -253,7 +251,7 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                             .text_size(px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(muted)
-                                            .child(crate::i18n::t("Pace", "Ritmo")),
+                                            .child(crate::i18n::t("Effort", "Esfuerzo")),
                                     )
                                     .child(
                                         div()
@@ -341,6 +339,11 @@ pub(in crate::app) fn render_simple_picker_stage1<V: 'static>(
                                             })),
                                     ),
                             ),
-                    )
+                    ))
+                    .when(!auto_mode && cur_m.efforts.is_empty(), |col| col.child(
+                        div().px_2().py_1p5().text_size(px(10.5)).text_color(muted)
+                            .child(crate::i18n::t("Fixed effort", "Esfuerzo fijo")),
+                    ))
+                    .child(coordinator_toggle(view, pop_cx))
                     .into_any_element()
 }

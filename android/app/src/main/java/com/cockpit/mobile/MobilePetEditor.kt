@@ -63,7 +63,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         val parts = pet.split(':')
         var shape = parts.getOrNull(1)?.toIntOrNull() ?: 0
         var eyes = parts.getOrNull(2)?.toIntOrNull() ?: 0
-        var color = data.optString("color", "f56ba8")
+        var color = data.optString("color", "5984ff")
         val name = EditText(this).apply {
             hint = "Nombre del asistente"
             setSingleLine()
@@ -176,19 +176,76 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
                 select(v, { selectedIndex(i, item.optString("id")) }) { pick(i, item) }
                 v
             }
-            if (key == "eyes") highlights.add {
-                heading.visibility = if (pet.startsWith("simple:")) View.VISIBLE else View.GONE
-                tiles.visibility = heading.visibility
+            if (key == "pets") {
+                fun expand(open: Boolean) {
+                    tiles.visibility = if (open) View.VISIBLE else View.GONE
+                    heading.contentDescription = if (open) "Contraer mascotas pixel" else "Mostrar mascotas pixel"
+                    val icon = if (open) android.R.drawable.arrow_up_float else android.R.drawable.arrow_down_float
+                    val arrow = getDrawable(icon)?.mutate()?.apply {
+                        setTint(CockpitTheme.ink)
+                        setBounds(0, 0, dp(20), dp(20))
+                    }
+                    heading.setCompoundDrawablesRelative(null, null, arrow, null)
+                }
+                heading.gravity = Gravity.CENTER_VERTICAL
+                heading.minHeight = dp(48)
+                heading.setPaddingRelative(dp(14), dp(8), dp(14), dp(8))
+                heading.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(CockpitTheme.elevated)
+                }
+                heading.setOnClickListener { expand(tiles.visibility != View.VISIBLE) }
+                expand(false)
             }
         }
-        tiles("Figuras", "shapes", { i, _ -> pet.startsWith("simple:") && i == shape }) { i, _ ->
+        tiles("Personalizar Pit", "shapes", { i, _ -> pet.startsWith("simple:") && i == shape }) { i, _ ->
             shape = i
             pet = "simple:"
         }
-        tiles("Mirada", "eyes", { i, _ -> eyes == i }) { i, _ -> eyes = i }
-        tiles("Mascotas", "pets", { _, token -> token == pet }) { _, item ->
+        tiles("Mirada", "eyes", { i, _ -> pet.startsWith("simple:") && eyes == i }) { i, _ ->
+            eyes = i
+            pet = "simple:"
+        }
+        tiles("Mascotas pixel", "pets", { _, token -> token == pet }) { _, item ->
             pet = item.getString("id")
             color = item.optString("color", color)
+        }
+        if (thread != null && data.optBoolean("removable")) {
+            val remove = android.widget.Button(this).apply { text = "Eliminar asistente" }
+            root.addView(remove)
+            remove.setOnClickListener {
+                if (!ready() || !save.isEnabled) return@setOnClickListener
+                AlertDialog.Builder(this)
+                    .setTitle("¿Eliminar a " + data.optString("name") + "?")
+                    .setMessage("Se eliminará de Cockpit y Cluster. Se archivará el chat con su memoria, destacados y borrador.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Eliminar") { _, _ ->
+                        if (!ready() || !save.isEnabled) return@setPositiveButton
+                        remove.isEnabled = false
+                        save.isEnabled = false
+                        cancel.isEnabled = false
+                        dialog.setCancelable(false)
+                        val form = JSONObject().put("op", "remove").put("thread", id)
+                            .put("confirmed", true).put("rev", data.optString("rev"))
+                        request(form) { result ->
+                            if (result?.optString("removed") == id) {
+                                dialog.dismiss()
+                                if (selected == id) {
+                                    selected = null
+                                    visibleTranscript = ""
+                                }
+                                updateLayoutForConnection()
+                                refresh()
+                            } else {
+                                remove.isEnabled = true
+                                save.isEnabled = true
+                                cancel.isEnabled = true
+                                dialog.setCancelable(true)
+                                showNotice("No se pudo eliminar. Revisa el perfil y espera a que termine el chat.")
+                            }
+                        }
+                    }.show()
+            }
         }
         highlights.forEach { it() }
         save.isEnabled = true

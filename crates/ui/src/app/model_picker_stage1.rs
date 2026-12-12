@@ -2,6 +2,59 @@
 
 use super::*;
 
+pub(in crate::app) fn picker_chevron(icon: LucideIconName, color: gpui::Hsla) -> gpui::AnyElement {
+    h_flex().size(px(24.)).flex_shrink_0().items_center().justify_center()
+        .child(Icon::new(icon).size(px(14.)).text_color(color))
+        .into_any_element()
+}
+
+pub(in crate::app) fn coordinator_toggle<V: 'static>(
+    view: Entity<AgentCockpitApp>,
+    cx: &mut Context<V>,
+) -> gpui::AnyElement {
+    let enabled = view.read(cx).coordinating();
+    let pal = crate::theme::current_palette();
+    let muted = cx.theme().muted_foreground;
+    let track = if enabled { cx.theme().primary } else { muted };
+    let detail = if enabled {
+        crate::i18n::t("Can delegate to subagents", "Puede delegar en subagentes")
+    } else {
+        crate::i18n::t("Selected model only", "Solo el modelo seleccionado")
+    };
+    h_flex()
+        .id("effort-coordinator-toggle")
+        .role(gpui::Role::Button)
+        .tab_stop(true)
+        .aria_label(format!("{} · {detail}", crate::i18n::t("Coordinator", "Coordinador")))
+        .aria_toggled(if enabled { gpui::Toggled::True } else { gpui::Toggled::False })
+        .focus_visible(move |s| s.bg(pal.pill_active_bg))
+        .w_full().flex_shrink_0().items_center().justify_between()
+        .gap_2().px_2().py_1p5().rounded(crate::theme::radius::control())
+        .cursor_pointer().hover(move |s| s.bg(pal.row_hover))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |app, cx| {
+                app.set_composer_mode(None, false, !app.coordinating(), app.current_effort());
+                cx.notify();
+            });
+            cx.notify();
+        }))
+        .child(v_flex().flex_1().min_w_0()
+            .child(div().text_size(px(12.)).font_weight(gpui::FontWeight::MEDIUM)
+                .child(crate::i18n::t("Coordinator", "Coordinador")))
+            .child(div().text_size(px(10.5)).text_color(muted).child(detail)))
+        .child(h_flex().flex_shrink_0().items_center().gap_1p5()
+            .child(div().text_size(px(11.)).text_color(track).child(if enabled {
+                crate::i18n::t("On", "Sí")
+            } else {
+                crate::i18n::t("Off", "No")
+            }))
+            .child(h_flex().w(px(32.)).h(px(18.)).p(px(2.)).rounded_full().bg(track)
+                .items_center().when(enabled, |row| row.justify_end())
+                .child(div().size(px(14.)).rounded_full().bg(cx.theme().background))))
+        .into_any_element()
+}
+
 pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
     view: Entity<AgentCockpitApp>,
     view_browse: Entity<AgentCockpitApp>,
@@ -44,13 +97,13 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                         ("high", crate::i18n::t("High", "Alto"), crate::i18n::t("Thinks deeper on complex problems", "Piensa más en problemas complejos")),
                         ("xhigh", "XHigh", crate::i18n::t("Extended deep reasoning", "Razonamiento profundo extendido")),
                         ("max", crate::i18n::t("Max", "Máx"), crate::i18n::t("Maximum depth available", "Máxima profundidad disponible")),
-                        ("ultra", "Ultra", crate::i18n::t("Maximum reasoning + delegation", "Razonamiento máximo + delegación")),
+                        ("ultra", "Ultra", crate::i18n::t("Maximum reasoning", "Razonamiento máximo")),
                     ] {
                         if cur_m.efforts.iter().any(|e| e == key) {
                             steps.push((Some(key), short, desc));
                         }
                     }
-                    let has_efforts = !cur_m.efforts.is_empty();
+                    let has_efforts = steps.len() > 1;
                     let active_ix = steps
                         .iter()
                         .position(|(v, _, _)| *v == pop_effort)
@@ -148,7 +201,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                     ),
                                             )
                                         })
-                                        .child(Icon::new(LucideIconName::ChevronRight).size(px(14.)).text_color(muted)),
+                                        .child(picker_chevron(LucideIconName::ChevronRight, muted)),
                                 ),
                         )
                         .when(has_efforts, |col| {
@@ -180,7 +233,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(
                                         h_flex()
                                             .w_full()
-                                            .px_1()
+                                            .px_2().h(px(24.))
                                             .items_center()
                                             .justify_between()
                                             .child(
@@ -194,7 +247,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                 hdr.child(
                                                     div()
                                                         .id("stage1-effort-reset")
-                                                        .size(px(20.))
+                                                        .flex_shrink_0().size(px(24.))
                                                         .rounded(crate::theme::radius::compact())
                                                         .flex()
                                                         .items_center()
@@ -204,7 +257,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                         .tooltip(|w, cx| make_wrapped_tooltip(crate::i18n::t("Reset to Auto", "Restablecer a Auto").into(), w, cx))
                                                         .on_click(pop_cx.listener(move |_, _, _, cx| {
                                                             v_reset.update(cx, |this, cx| {
-                                                                this.set_model_selection(None, false, None);
+                                                                this.set_model_selection(None, this.automatic_model(), None);
                                                                 cx.notify();
                                                             });
                                                         }))
@@ -261,7 +314,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                                 cx.stop_propagation();
                                                                 vs_down.update(cx, |this, cx| {
                                                                     if this.current_effort() != val {
-                                                                        this.set_model_selection(None, false, val);
+                                                                        this.set_model_selection(None, this.automatic_model(), val);
                                                                         cx.notify();
                                                                     }
                                                                 });
@@ -270,7 +323,7 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                                                 if ev.pressed_button == Some(MouseButton::Left) {
                                                                     vs_drag.update(cx, |this, cx| {
                                                                         if this.current_effort() != val {
-                                                                            this.set_model_selection(None, false, val);
+                                                                            this.set_model_selection(None, this.automatic_model(), val);
                                                                             cx.notify();
                                                                         }
                                                                     });
@@ -308,5 +361,6 @@ pub(in crate::app) fn render_model_picker_stage1<V: 'static>(
                                     .child(crate::i18n::t("Fixed effort · Click above to choose another model", "Esfuerzo fijo · Clic arriba para elegir otro modelo")),
                             )
                         })
+                        .child(coordinator_toggle(view, pop_cx))
                         .into_any_element()
 }

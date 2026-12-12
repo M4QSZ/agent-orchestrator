@@ -24,6 +24,7 @@ private struct PetCatalog: Decodable {
         let color: String?
     }
     let name, pet, color, rev: String
+    let removable: Bool?
     let colors: [String]
     let shapes, eyes, pets: [Tile]
 }
@@ -40,6 +41,8 @@ struct MobilePetEditor: View {
     @State private var eyes = 0
     @State private var hex = ""
     @State private var saving = false
+    @State private var pixelsOpen = false
+    @State private var confirmRemoval = false
     @State private var thumbnail: UIImage?
     @State private var failure = ""
 
@@ -88,14 +91,29 @@ struct MobilePetEditor: View {
                                 }.accessibilityLabel("Color \(color)").accessibilityAddTraits(hex == color ? .isSelected : [])
                             }
                         }
-                        tiles("Figuras", catalog.shapes, selected: simple ? shape : nil) { shape = $0; pet = "simple:" }
-                        if simple {
-                            tiles("Mirada", catalog.eyes, selected: eyes) { eyes = $0 }
+                        tiles("Personalizar Pit", catalog.shapes, selected: simple ? shape : nil) { shape = $0; pet = "simple:" }
+                        tiles("Mirada", catalog.eyes, selected: simple ? eyes : nil) { eyes = $0; pet = "simple:" }
+                        DisclosureGroup("Mascotas pixel", isExpanded: $pixelsOpen) {
+                            if pixelsOpen {
+                                tiles("", catalog.pets, selected: catalog.pets.firstIndex { $0.id == pet }) { index in
+                                    let tile = catalog.pets[index]
+                                    pet = tile.id
+                                    if let color = tile.color { hex = color }
+                                }
+                            }
                         }
-                        tiles("Mascotas", catalog.pets, selected: catalog.pets.firstIndex { $0.id == pet }) { index in
-                            let tile = catalog.pets[index]
-                            pet = tile.id
-                            if let color = tile.color { hex = color }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(CockpitTheme.elevated, in: RoundedRectangle(cornerRadius: 22))
+                        if catalog.removable == true {
+                            Button("Eliminar asistente", role: .destructive) { confirmRemoval = true }
+                                .frame(minHeight: 44)
+                                .confirmationDialog("¿Eliminar a \(catalog.name)?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+                                    Button("Eliminar asistente", role: .destructive) { Task { await remove(catalog) } }
+                                    Button("Cancelar", role: .cancel) {}
+                                } message: {
+                                    Text("Se eliminará de Cockpit y Cluster. Se archivará el chat y se conservarán la memoria, los destacados y el borrador.")
+                                }
                         }
                     } else if failure.isEmpty {
                         ProgressView("Cargando asistentes").frame(maxWidth: .infinity)
@@ -105,7 +123,7 @@ struct MobilePetEditor: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding().disabled(saving)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: simple)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: pixelsOpen)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(CockpitTheme.sidebarBg.ignoresSafeArea())
@@ -138,7 +156,7 @@ struct MobilePetEditor: View {
 
     private func tiles(_ title: String, _ items: [PetCatalog.Tile], selected: Int?, pick: @escaping (Int) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
+            if !title.isEmpty { Text(title).font(.headline) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 48), spacing: 8), count: 4), spacing: 8) {
                 ForEach(items.indices, id: \.self) { i in
                     let tile = items[i]
@@ -200,6 +218,21 @@ struct MobilePetEditor: View {
         } catch {
             if !Task.isCancelled { thumbnail = nil }
         }
+    }
+
+    @MainActor private func remove(_ profile: PetCatalog) async {
+        guard !saving, profile.removable == true, let thread = target.thread,
+              let node = host, store.node == node, store.isTrustedDevice == true else { return }
+        saving = true
+        defer { saving = false }
+        let body: [String: Any] = ["op": "remove", "thread": thread, "rev": profile.rev, "confirmed": true]
+        do {
+            let result = try await store.transport.callNode(target: node, path: "/v1/assistant", body: body)
+            guard result["removed"] as? String == thread, store.node == node else { throw URLError(.badServerResponse) }
+            dismiss()
+            if store.selectedThreadId == thread { store.startNewChat() }
+            await store.refreshNow()
+        } catch { failure = "No se pudo eliminar. Revisa el perfil y espera a que termine el chat." }
     }
 
     @MainActor private func save() async {

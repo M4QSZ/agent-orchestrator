@@ -78,9 +78,7 @@ fn shutdown_sessions() {
 
 pub(super) fn current_delegate_depth() -> u32 {
     std::env::var("COCKPIT_DELEGATE_DEPTH")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+        .map_or(0, |value| value.parse().unwrap_or(1))
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -380,7 +378,9 @@ pub(super) fn handle_request_with_depth(
                         "name": "cockpit",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. CANVA DESIGN: `cockpit_canva_studio`. WHATSAPP: `cockpit_whatsapp`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`."
+                    "instructions": if !coordination_allowed(depth) {
+                        "Use cockpit_tool_search for available tools. Work directly with the selected model. No delegation or coordination."
+                    } else { "Cockpit MCP Quick-Card ($0/0-GPU): call `cockpit_app_status` for quotas/routing, `cockpit_open_chat` to launch a live chat in Cockpit GUI, & `cockpit_tool_search(summary_only:true)` for the full tool index. APP SETTINGS & BRIDGES: `cockpit_settings`, `cockpit_list_connections`, `cockpit_toggle_bridge`, `cockpit_use_skill`, `cockpit_save_skill`. CODE: `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_cartridge`. DEBUG/TEST/REVIEW: `cockpit_rts`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_retrace`, `cockpit_compiled_flow`, `cockpit_style_profile`. MATH & MUSIC: `cockpit_evolve`. ROBLOX: `cockpit_roblox_audit`. BLENDER 3D: `cockpit_blender_audit`. CANVA DESIGN: `cockpit_canva_studio`. WHATSAPP: `cockpit_whatsapp`. VIDEO: `cockpit_video_keyframes`, `cockpit_video_edit`. PC: `pc_ui_tree` -> `pc_act` before `pc_screenshot(low, diff_prev:true)`. OPS: `cockpit_offload`, `cockpit_skills_sync`, `cockpit_security_scan`, `cockpit_self_rebuild`." }
                 }
             })
         }

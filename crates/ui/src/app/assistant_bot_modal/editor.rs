@@ -1,6 +1,7 @@
 //! Only the form scrolls. The title and save actions stay in the standard modal.
 use super::desktop_pet as pet_art;
 use super::*;
+use gpui::{FontWeight, Role};
 
 impl AgentCockpitApp {
     pub(crate) fn render_assistant_bot_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -20,6 +21,10 @@ impl AgentCockpitApp {
         let name = inputs.bot_name_input.read(cx).value().trim().to_owned();
         let tagline = inputs.bot_tagline_input.read(cx).value().trim().to_owned();
         let touch = cfg!(any(target_os = "ios", target_os = "android"));
+        let control_height = px(if touch { 44. } else { 30. });
+        let action_height = px(if touch { 44. } else { 34. });
+        let expanded = inputs.pixel_pets_open;
+        let pixel_label = label("Mascotas pixel", "Pixel pets");
         let title = |text: &'static str| {
             div()
                 .text_xs()
@@ -63,7 +68,7 @@ impl AgentCockpitApp {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .child(if name.is_empty() {
-                                label("Asistente", "Assistant").to_owned()
+                                draft.display_name().to_owned()
                             } else {
                                 name
                             }),
@@ -74,14 +79,16 @@ impl AgentCockpitApp {
                     .child(
                         h_flex()
                             .w_full()
-                            .gap_1p5()
+                            .gap_2()
                             .flex_wrap()
                             .justify_start()
                             .child(
                                 Button::new("bot-toggle-enabled")
                                     .small()
                                     .outline()
-                                    .when(touch, |b| b.h(px(44.)))
+                                    .rounded_full()
+                                    .h(control_height)
+                                    .px_3()
                                     .toggled(draft.enabled)
                                     .label(if draft.enabled {
                                         label("Activo", "Active")
@@ -98,7 +105,9 @@ impl AgentCockpitApp {
                                 Button::new("bot-icon-only")
                                     .small()
                                     .outline()
-                                    .when(touch, |b| b.h(px(44.)))
+                                    .rounded_full()
+                                    .h(control_height)
+                                    .px_3()
                                     .toggled(selected.is_none())
                                     .when(selected.is_none(), |b| b.bg(accent.opacity(0.15)))
                                     .child(pet_art::icon(None, draft.accent_rgb_u32(), 16.))
@@ -121,7 +130,8 @@ impl AgentCockpitApp {
                     .min_w(px(170.))
                     .gap_1()
                     .child(title(label("Nombre del asistente", "Assistant name")))
-                    .child(Input::new(&inputs.bot_name_input).small()),
+                    .child(Input::new(&inputs.bot_name_input).small()
+                        .aria_label(label("Nombre del asistente", "Assistant name"))),
             )
             .child(
                 v_flex()
@@ -132,7 +142,8 @@ impl AgentCockpitApp {
                         "Rol o descripción corta",
                         "Role or short description",
                     )))
-                    .child(Input::new(&inputs.bot_tagline_input).small()),
+                    .child(Input::new(&inputs.bot_tagline_input).small()
+                        .aria_label(label("Rol o descripción corta", "Role or short description"))),
             );
         let choices = pet_art::picker(
             selected,
@@ -147,6 +158,48 @@ impl AgentCockpitApp {
             },
             cx,
         );
+        let anchor = gpui::ScrollAnchor::for_handle(inputs.bot_form_scroll.clone());
+        let pixel_toggle = h_flex()
+            .id("bot-pixel-pets")
+            .anchor_scroll(Some(anchor.clone()))
+            .role(Role::Button)
+            .aria_label(pixel_label)
+            .aria_expanded(expanded)
+            .tab_stop(true)
+            .w_full()
+            .h(action_height)
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .pl_3()
+            .pr_1p5()
+            .rounded_full()
+            .border_1()
+            .border_color(pal.hairline)
+            .bg(pal.pill_bg)
+            .hover(move |s| s.bg(pal.row_hover))
+            .focus_visible(move |s| s.border_color(fg))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !expanded {
+                    this.bot_form_scroll.scroll_to_bottom();
+                    anchor.scroll_to(window, cx);
+                }
+                this.pixel_pets_open = !this.pixel_pets_open;
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().truncate().text_xs()
+                .font_weight(FontWeight::MEDIUM).child(pixel_label))
+            .when_some(BOT_PET_PRESETS.iter().find(|p| p.pet == selected && selected.is_some()), |row, pet| {
+                row.child(div().text_xs().text_color(muted).child(pet.name))
+            })
+            .child(div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center()
+                .child(Icon::new(if expanded {
+                    LucideIconName::ChevronUp
+                } else {
+                    LucideIconName::ChevronDown
+                }).size(px(14.))));
+        // Lazy iteration keeps the atlas and the tab order out of a closed section.
         let characters = BOT_PET_PRESETS
             .iter()
             .enumerate()
@@ -161,7 +214,8 @@ impl AgentCockpitApp {
                     gpui::rgb_to_hsla(rgb(color))
                 };
                 // A single live preview follows the pointer. Grid thumbnails stay still.
-                let portrait = pet_art::avatar(Some(id), "✦".into(), "paused", pal.monochrome, 44.);
+                let portrait =
+                    pet_art::avatar(Some(id), "✦".into(), "paused", pal.monochrome, 44.);
                 let tile = v_flex()
                     .id(("bot-preset-chip", ix))
                     .role(gpui::Role::Button)
@@ -176,8 +230,8 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_center()
                     .gap_1()
-                    .w(px(if touch { 80. } else { 94. }))
-                    .h(px(76.))
+                    .w(px(if touch { 76. } else { 82. }))
+                    .h(px(72.))
                     .rounded(crate::theme::radius::control())
                     .border_1()
                     .border_color(pal.hairline)
@@ -191,14 +245,28 @@ impl AgentCockpitApp {
                     .focus_visible(move |s| s.border_color(fg))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.bot_draft.apply_preset(preset);
-                        this.bot_name_input
-                            .update(cx, |i, cx| i.set_value(preset.name, window, cx));
-                        this.bot_tagline_input
-                            .update(cx, |i, cx| i.set_value(preset.role_tagline, window, cx));
-                        this.bot_persona_input
-                            .update(cx, |i, cx| i.set_value(preset.persona_prompt, window, cx));
-                        this.bot_notice = None;
+                        // Only suggest template copy in untouched fields on a new
+                        // profile. Picking a pet must not erase a typed name.
+                        let form = this;
+                        let bot = &mut form.bot_draft;
+                        if !form.creating_bot {
+                            bot.use_pixel_pet(preset);
+                            cx.notify();
+                            return;
+                        }
+                        let suggest_name = form.bot_name_input.read(cx).value().as_ref() == bot.name.as_str();
+                        let suggest_role = form.bot_tagline_input.read(cx).value().as_ref() == bot.role_tagline.as_str();
+                        let suggest_persona = form.bot_persona_input.read(cx).value().as_ref() == bot.persona_prompt.as_str();
+                        bot.apply_preset(preset);
+                        if suggest_name {
+                            form.bot_name_input.update(cx, |i, cx| i.set_value(&bot.name, window, cx));
+                        }
+                        if suggest_role {
+                            form.bot_tagline_input.update(cx, |i, cx| i.set_value(&bot.role_tagline, window, cx));
+                        }
+                        if suggest_persona {
+                            form.bot_persona_input.update(cx, |i, cx| i.set_value(&bot.persona_prompt, window, cx));
+                        }
                         cx.notify();
                     }))
                     .child(div().size(px(44.)).child(portrait).map(|body| {
@@ -224,20 +292,27 @@ impl AgentCockpitApp {
             .gap_3()
             .child(preview)
             .child(fields)
-            .child(choices)
+            .when(draft.profile_id != 0, |col| col.child(self.bot_links(cx)))
+            .when(draft.profile_id == 0, |col| col.child(div().text_xs().text_color(muted)
+                .child(label("Asistente principal en toda la app", "Default assistant across the app"))))
+            .child(
+                v_flex().w_full().min_w_0().gap_2()
+                    .child(title(label("Personalizar Pit", "Customize Pit")))
+                    .child(choices),
+            )
             .child(
                 v_flex()
                     .w_full()
-                    .gap_1p5()
-                    .child(title(label("Elige un personaje", "Choose a character")))
-                    .child(
-                        h_flex()
+                    .gap_2()
+                    .child(pixel_toggle)
+                    .when(expanded, |column| {
+                        column.child(h_flex()
                             .w_full()
                             .flex_wrap()
                             .justify_start()
                             .gap_2()
-                            .children(characters),
-                    ),
+                            .children(characters))
+                    }),
             )
             .child(
                 v_flex()
@@ -247,7 +322,8 @@ impl AgentCockpitApp {
                         "Personaje, personalidad e instrucciones",
                         "Character, personality & instructions",
                     )))
-                    .child(Textarea::new(&inputs.bot_persona_input)),
+                    .child(Textarea::new(&inputs.bot_persona_input)
+                        .aria_label(label("Personalidad e instrucciones", "Personality and instructions"))),
             )
             .child(div().text_xs().text_color(muted).child(format!(
                 "{} ({}) · {}",
@@ -262,25 +338,27 @@ impl AgentCockpitApp {
             .w_full()
             .justify_start()
             .items_center()
-            .gap_2()
+            .gap_2p5()
             .flex_wrap()
             .child(
                 Button::new("bot-save-btn")
                     .small()
                     .primary()
-                    .when(touch, |b| b.h(px(44.)))
+                    .rounded_full()
+                    .h(action_height)
+                    .px_4()
                     .label(label("Guardar", "Save"))
                     .on_click(cx.listener(|this, _, _window, cx| {
-                        if this.save_assistant_bot_form(cx) {
-                            this.active_modal = None;
-                        }
+                        if this.save_assistant_bot_form(cx) { this.active_modal = None; }
                     })),
             )
             .child(
                 Button::new("bot-open-chat-btn")
                     .small()
                     .outline()
-                    .when(touch, |b| b.h(px(44.)))
+                    .rounded_full()
+                    .h(action_height)
+                    .px_3()
                     .icon(LucideIconName::MessageSquare)
                     .label(label("Guardar y abrir el chat", "Save and open chat"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -288,7 +366,25 @@ impl AgentCockpitApp {
                             this.open_bot_chat(this.bot_draft.profile_id, window, cx);
                         }
                     })),
-            );
+            )
+            .when(!inputs.creating_bot && draft.profile_id != 0, |row| {
+                let id = draft.profile_id;
+                let remove = label("Eliminar asistente", "Remove assistant");
+                row.child(div().flex_1()).child(
+                    Button::new("bot-remove-btn")
+                        .small()
+                        .ghost()
+                        .rounded_full()
+                        .size(action_height)
+                        .px_0()
+                        .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG).size(px(15.)).text_color(pal.err))
+                        .accessibility_label(remove)
+                        .tooltip(remove)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirm_remove_bot(id, window, cx);
+                        })),
+                )
+            });
         v_flex()
             .flex_1()
             .w_full()
@@ -298,6 +394,7 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .id("bot-modal-scroll")
+                    .track_scroll(&inputs.bot_form_scroll)
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
@@ -316,9 +413,10 @@ impl AgentCockpitApp {
                     .border_color(pal.hairline)
                     .px_5()
                     .py_3()
-                    .when_some(self.bot_notice.clone(), |col, note| {
-                        col.child(div().text_xs().text_color(pal.err).child(note))
-                    })
+                    .when_some(
+                        self.bot_notice.clone(),
+                        |col, note| col.child(div().text_xs().text_color(pal.err).child(note)),
+                    )
                     .child(actions),
             )
     }

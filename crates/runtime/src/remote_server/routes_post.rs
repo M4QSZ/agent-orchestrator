@@ -123,7 +123,7 @@ impl Remote {
                 }
                 let device = caller.id;
                 if value.to_string().len() > 2048
-                    || !matches!(value["op"].as_str(), Some("catalog" | "preview" | "save"))
+                    || !matches!(value["op"].as_str(), Some("catalog" | "preview" | "save" | "remove"))
                 {
                     return reply(StatusCode::BAD_REQUEST, Value::Null);
                 }

@@ -35,6 +35,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
             }
         }
     };
+            let coordinating = view.read(pop_cx).coordinating();
             let total_connected = connected_models.len();
             let show_search = total_connected > 8;
             let search_q = if show_search {
@@ -112,12 +113,10 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                     .when(!is_sel, |d| d.hover(move |s| s.bg(hover_bg)))
                     .on_click(pop_cx.listener(move |pop, _, window, cx| {
                         v.update(cx, |this, cx| {
-                            let cur_pace = this.simple_pace_index();
-                            let eff = match cur_pace {
-                                0 => Some("low"),
-                                2 => Some("high"),
-                                _ => None,
-                            };
+                            let eff = this.available_models().get(ix).and_then(|model| {
+                                this.current_effort().filter(|e| model.efforts.iter().any(|s| s.as_str() == *e))
+                                    .or_else(|| AgentCockpitApp::map_simple_pace_effort(model, this.simple_pace_index()))
+                            });
                             this.model_picker_browse = false;
                             this.set_model_selection(Some(ix), false, eff);
                             cx.notify();
@@ -272,7 +271,6 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                         .w_full()
                         .h(px(34.))
                         .px_1()
-                        .pb_1p5()
                         .border_b_1()
                         .border_color(hairline)
                         .items_center()
@@ -311,7 +309,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                         div()
                                             .id("simple-clear-model-search")
                                             .flex_shrink_0()
-                                            .size(px(20.))
+                                            .size(px(24.))
                                             .rounded_full()
                                             .flex()
                                             .items_center()
@@ -361,7 +359,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                             v_flex()
                                 .w_full()
                                 .gap_1()
-                                .child(
+                                .when(coordinating, |col| col.child(
                                     // Pinned Automático option at top
                                     h_flex()
                                         .id("simple-pick-auto")
@@ -379,12 +377,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                         .when(!auto_mode, |d| d.hover(move |s| s.bg(hover_bg)))
                                         .on_click(pop_cx.listener(move |pop, _, window, cx| {
                                             v_auto.update(cx, |this, cx| {
-                                                let cur_pace = this.simple_pace_index();
-                                                let eff = match cur_pace {
-                                                    0 => Some("low"),
-                                                    2 => Some("high"),
-                                                    _ => None,
-                                                };
+                                                let eff = this.current_effort();
                                                 this.model_picker_browse = false;
                                                 this.set_model_selection(None, true, eff);
                                                 cx.notify();
@@ -453,7 +446,7 @@ pub(in crate::app) fn render_simple_picker_stage2<V: 'static>(
                                                     .text_color(primary),
                                             )
                                         }),
-                                )
+                                ))
                                 .when(!agy_list.is_empty(), |col| {
                                     col.child(render_group("Gemini", "gemini", kind_accent(AgentKind::Antigravity, is_dark), agy_list))
                                 })

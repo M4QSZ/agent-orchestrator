@@ -9,6 +9,7 @@ use super::*;
 
 mod switcher;
 mod mobile;
+mod links;
 
 fn thread_of(bot: &PersonalBotConfig) -> Option<ThreadId> {
     bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str)
@@ -19,10 +20,16 @@ impl AgentCockpitApp {
         self.assistant_bots.iter().find(|bot| thread_of(bot) == Some(tid))
     }
 
+    pub(super) fn assistant_for_destination(&self, thread: &ChatThread) -> Option<&PersonalBotConfig> {
+        if thread.is_assistant_bot {
+            return self.bot_for_thread(thread.id);
+        }
+        Some(self.assistant_bots.for_work(&thread.working_dir, Some(&thread.id.to_string()), &self.todos))
+    }
+
     pub(super) fn active_bot(&self) -> &PersonalBotConfig {
-        self.active_thread_ref().filter(|t| t.is_assistant_bot)
-            .and_then(|t| self.bot_for_thread(t.id))
-            .unwrap_or(&self.assistant_bots.primary)
+        self.active_thread_ref().and_then(|th| self.assistant_for_destination(th))
+            .unwrap_or_else(|| self.assistant_bots.for_work(&self.working_dir, None, &self.todos))
     }
 
     pub(super) fn refresh_bot_profiles(&mut self) {
@@ -47,12 +54,18 @@ impl AgentCockpitApp {
             th.title = format!("{} · Asistente", bot.display_name());
         }
         self.assistant_bots = profiles;
+        self.detach_removed_assistants();
     }
 
     fn set_bot_draft(&mut self, cfg: PersonalBotConfig, window: &mut Window, cx: &mut Context<Self>) {
         self.bot_name_input.update(cx, |i, cx| i.set_value(&cfg.name, window, cx));
         self.bot_tagline_input.update(cx, |i, cx| i.set_value(&cfg.role_tagline, window, cx));
         self.bot_persona_input.update(cx, |i, cx| i.set_value(&cfg.persona_prompt, window, cx));
+        self.bot_form_scroll = Default::default();
+        self.pixel_pets_open = false;
+        self.bot_links_open = false;
+        self.creating_bot = false;
+        self.bot_original_links.clone_from(&cfg.cockpit_links);
         self.bot_draft = cfg;
         self.bot_notice = None;
     }
@@ -65,7 +78,9 @@ impl AgentCockpitApp {
         let draft = match profile {
             Some(id) => self.assistant_bots.iter().find(|bot| bot.profile_id == id).cloned(),
             None => {
-                let n = self.assistant_bots.iter().count() + 1;
+                let n = (2..).find(|n| !self.assistant_bots.iter().any(|bot| {
+                    bot.display_name() == format!("Assistant {n}") || bot.display_name() == format!("Asistente {n}")
+                })).unwrap();
                 let name = format!("{} {n}", crate::i18n::t("Assistant", "Asistente"));
                 match PersonalBotConfig::new_profile(name) {
                     Ok(bot) => Some(bot),
@@ -79,6 +94,7 @@ impl AgentCockpitApp {
         };
         let Some(draft) = draft else { return };
         self.set_bot_draft(draft, window, cx);
+        self.creating_bot = profile.is_none();
         self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::AssistantBot);
         cx.notify();
@@ -100,7 +116,10 @@ impl AgentCockpitApp {
         draft.persona_prompt = self.bot_persona_input.read(cx).value().trim().to_owned();
         let profile = draft.profile_id;
         let result = update_bot_profiles(&self.assistant_bots, |bots| {
-            bots.save_draft(draft);
+            bots.save_draft(draft, self.creating_bot)?;
+            if profile != 0 && self.bot_original_links != draft.cockpit_links {
+                bots.assign(profile, &self.bot_original_links, &draft.cockpit_links, &self.assistant_bots)?;
+            }
             Ok(())
         });
         let profiles = match result {
@@ -113,6 +132,8 @@ impl AgentCockpitApp {
                 return false;
             }
         };
+        self.creating_bot = false;
+        self.bot_original_links.clone_from(&draft.cockpit_links);
         self.install_bot_profiles(profiles);
         self.bot_notice = None;
         let saved = self.ensure_bot_thread(profile).is_some();
@@ -125,7 +146,7 @@ impl AgentCockpitApp {
     // Never adopt an ordinary chat or one already assigned to another profile.
     fn legacy_bot_thread(&self) -> Option<ThreadId> {
         self.threads.iter().find(|thread| {
-            thread.is_assistant_bot && !thread.is_trashed() && self.bot_for_thread(thread.id).is_none()
+            thread.is_assistant_bot && !thread.archived && !thread.is_trashed() && self.bot_for_thread(thread.id).is_none()
         }).map(|thread| thread.id)
     }
 
@@ -177,6 +198,7 @@ impl AgentCockpitApp {
     }
 
     pub(super) fn restore_bot_threads(&mut self) {
+        self.detach_removed_assistants();
         // Cluster can create profiles before Cockpit has ever opened their chats.
         let ids = self.assistant_bots.iter().filter(|bot| bot.profile_id != 0
             || !self.assistant_bots.additional_assistants.is_empty()

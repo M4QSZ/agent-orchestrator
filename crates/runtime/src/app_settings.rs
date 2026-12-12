@@ -236,6 +236,9 @@ impl Default for AppSettingsSnapshot {
 /// Cambio parcial encolado por el servidor MCP y drenado por la UI en su bucle de 1 s.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct AppSettingsPatch {
+    /// Destination for model controls. Focus can change before the UI drains IPC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simple_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,6 +394,7 @@ impl AppSettingsPatch {
                 snap.model_label = v.clone();
             }
         }
+        snap.auto_mode &= snap.coordinator_mode;
         if let Some(ref v) = self.preset {
             let clean = v.trim();
             if clean.is_empty() || clean.eq_ignore_ascii_case("none") || clean.eq_ignore_ascii_case("off") {
@@ -425,7 +429,7 @@ pub fn load_snapshot() -> AppSettingsSnapshot {
         AppSettingsSnapshot {
             simple_mode: ws.simple_mode,
             simple_fast_mode: ws.simple_fast_mode,
-            auto_mode: ws.auto_mode,
+            auto_mode: ws.auto_mode && ws.coordinator_mode,
             coordinator_mode: ws.coordinator_mode,
             auto_include_go: ws.auto_include_go,
             game_mode: crate::offload::is_game_mode(),
@@ -476,6 +480,10 @@ pub fn enqueue_patch_in(base: &Path, patch: &AppSettingsPatch) -> Result<(), Str
     let bytes = serde_json::to_vec_pretty(patch).map_err(|e| e.to_string())?;
     atomic_write_bytes(&file, &bytes)?;
 
+    // The desktop publishes the focused chat snapshot after applying a scoped change.
+    if patch.model_thread_id.is_some() {
+        return Ok(());
+    }
     let mut snap = load_snapshot_in(base).unwrap_or_default();
     patch.apply_to_snapshot(&mut snap);
     let _ = save_snapshot_in(base, &snap);

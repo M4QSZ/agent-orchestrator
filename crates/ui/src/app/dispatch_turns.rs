@@ -66,7 +66,7 @@ impl AgentCockpitApp {
                 kind: model.kind,
                 id: model.id.clone(),
                 label: model.label.clone(),
-                automatic: self.auto_mode,
+                automatic: self.auto_mode && self.coordinator_mode,
                 coordinator: self.coordinator_mode,
                 effort: self.effort_choice.map(str::to_owned),
             });
@@ -81,8 +81,58 @@ impl AgentCockpitApp {
         let Some(t_ix) = self.threads.iter().position(|t| t.id == thread_id) else {
             return;
         };
+        // Queued turns, retries and continuations can run while a different tab is visible.
+        let pin = self.threads[t_ix].model_selection.as_ref();
+        let coordinator = pin.is_some_and(|p| p.coordinator);
+        let automatic = pin.is_some_and(routing::auto_enabled);
+        let saved = pin.and_then(|p| saved_effort(p.effort.as_deref()));
+        let (model, kind, slot, effort_override) = if !automatic && pin.is_some() {
+            let selected = self.thread_model(thread_id);
+            let selected_kind = selected.kind;
+            let effort = if model.kind == selected_kind && model.id == selected.id {
+                saved.or(effort_override)
+            } else {
+                saved
+            };
+            (selected, selected_kind, kind_slot(selected_kind), effort)
+        } else {
+            (model, kind, slot, saved.or(effort_override))
+        };
+        if !coordinator && !routing::single_model(&model) {
+            // Do not silently choose a fallback for an old Auto/orchestrator pin.
+            let th = &mut self.threads[t_ix];
+            th.needs_attention = Some(crate::i18n::t(
+                "Choose a specific model with Coordinator off.",
+                "Elige un modelo concreto con Coordinador apagado.",
+            ).into());
+            th.auto_resume_at = None;
+            th.auto_resume_prompt = None;
+            th.queue_paused = true;
+            th.queued_prompts.insert(0, QueuedPrompt {
+                text: user_prompt, attachments: staged_attachments, model_kind: kind,
+                model_id: model.id, model_label: model.label, effort: effort_override,
+                routing_reason: status_hint,
+            });
+            self.remote_profile = None;
+            self.save_workspace_snapshot();
+            cx.notify();
+            return;
+        }
         self.threads[t_ix].auto_resume_at = None;
         self.threads[t_ix].auto_resume_prompt = None;
+        // Resolve on the destination, not the foreground chat. Don't let a provider
+        // resume another assistant after relinking, finishing a task, or restarting.
+        self.refresh_bot_profiles();
+        let destination = &self.threads[t_ix];
+        let assistant = self.assistant_for_destination(destination);
+        let persona = assistant.and_then(|bot| bot.persona(destination.is_assistant_bot));
+        let key = assistant.zip(persona.as_deref()).map(|(b, text)| b.context_key(text));
+        let th = &mut self.threads[t_ix];
+        if th.assistant_context != key {
+            th.assistant_context = key;
+            th.cli_sessions = [None, None, None, None];
+            th.compact_pending = !th.turns.is_empty();
+        }
         // MCP may have updated the on-disk file since our last desktop tick.
         // Never replay stale cached rules over it when dispatching a turn.
         let thread = &mut self.threads[t_ix];
@@ -167,6 +217,7 @@ impl AgentCockpitApp {
         // without blocking the UI thread on `git diff --stat`.
         // Skip async `@diff` re-entry for remote turns so one-shot `self.remote_profile` is never lost.
         let is_remote_turn = self.remote_profile.is_some()
+            || status_hint.as_deref() == Some("Chat local (agente)")
             || status_hint
                 .as_deref()
                 .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto"));
@@ -316,19 +367,10 @@ impl AgentCockpitApp {
         } else {
             None
         };
-        // Resolve by the destination thread, including background sends and queued turns.
-        let bot_persona_opt = self.threads[t_ix].is_assistant_bot
-            .then(|| self.bot_for_thread(self.threads[t_ix].id)).flatten()
-            // A persona edit already invalidates the native session in install_bot_profiles.
-            .filter(|_| native_resume.is_none())
-            .and_then(|bot| bot.build_system_block());
-        // Coordination & delegation are always available on every local model
-        let coordinating = true;
-        let coord_ctx_opt = if native_resume.is_none()
-            && coordinating
-            && self.remote_profile.is_none()
-            && status_hint.as_deref() != Some("Desde Android")
-        {
+        let bot_persona_opt = persona.filter(|_| native_resume.is_none());
+        // Refresh policy on resume too. Remote and agent-originated work never fans out.
+        let coordinating = coordinator && !is_remote_turn;
+        let coord_ctx_opt = if coordinating {
             Some(if self.simple_mode {
                 router::simple_coordinator_context()
             } else {
@@ -381,10 +423,7 @@ impl AgentCockpitApp {
 
         // Remote turns always default to SafeReadOnly unless an explicitly trusted peer profile was vetted.
         let remote_override = self.remote_profile.take();
-        let from_remote = status_hint
-            .as_deref()
-            .is_some_and(|h| h.starts_with("Desde Android") || h.starts_with("Desde Cockpit remoto"))
-            || remote_override.is_some();
+        let from_remote = is_remote_turn;
         let status_hint = if rebase.is_some() {
             Some(match status_hint {
                 Some(hint) => format!("{hint} · Contexto compactado"),
@@ -445,10 +484,10 @@ impl AgentCockpitApp {
         let run_id = AgentId::new();
         let (resolved_model, resolved_effort) = resolve_active_model(&model, effort_override);
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
-        if coordinating && !from_remote {
-            base_env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
+        base_env.push(("COCKPIT_COORDINATOR".into(), if coordinating { "1" } else { "0" }.into()));
+        if coordinating {
             // Unspecified helper routes follow a manual chat, never the visible tab.
-            if self.threads[t_ix].model_selection.as_ref().is_some_and(|pin| !pin.automatic)
+            if !automatic
                 && let Some(id) = &resolved_model
             {
                 let engine = match kind {
@@ -565,7 +604,11 @@ impl AgentCockpitApp {
                         cli_base.push_str(&plan_ctx);
                     }
                     if is_fresh_turn {
-                        let shared = orchestrator_runtime::coordination::context(&thread_id_str);
+                        let shared = if coordinating {
+                            orchestrator_runtime::coordination::context(&thread_id_str)
+                        } else {
+                            String::new()
+                        };
                         if !shared.is_empty() {
                             cli_base.push_str(&format!("\n\n{shared}"));
                         }

@@ -73,6 +73,48 @@ struct Companions {
 }
 impl Global for Companions {}
 
+// Pack right to left in registration order. Reserve a sprite's space while its
+// chat is open, and align mixed sizes by their feet. Clamp the group as a unit
+// so two pets never get pushed onto the same spot at a screen edge.
+fn pinned_bounds(
+    main: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    pets: impl IntoIterator<Item = (bool, Pixels)>,
+) -> Option<Bounds<Pixels>> {
+    let gap = px(4.);
+    let width = (main.size.width - px(48.)).max(px(144.)).min(area.size.width);
+    let mut row = px(0.);
+    let mut height = px(0.);
+    let mut widest = px(0.);
+    let mut rise = px(0.);
+    let mut target = None;
+    for (current, side) in pets {
+        if row > px(0.) && row + gap + side > width {
+            rise += height + gap;
+            height = px(0.);
+            row = px(0.);
+        }
+        if row > px(0.) {
+            row += gap;
+        }
+        row += side;
+        height = height.max(side);
+        widest = widest.max(row);
+        if current {
+            target = Some((row, rise, side));
+        }
+    }
+    let (offset, up, side) = target?;
+    let right = (main.right() - px(24.)).max(area.left() + widest).min(area.right());
+    let min_bottom = area.top() + rise + height;
+    let bottom = if main.top() >= min_bottom {
+        main.top() + px(6.)
+    } else {
+        main.bottom().max(min_bottom)
+    }.min(area.bottom());
+    Some(Bounds::new(point(right - offset, bottom - up - side), size(side, side)))
+}
+
 // A single long move is not a shake. Accumulate backtracking over a short
 // window, including quick successive drags, ignoring small pointer tremors.
 #[derive(Default)]

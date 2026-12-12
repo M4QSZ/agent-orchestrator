@@ -37,6 +37,40 @@ pub struct CompactionAnchor {
 }
 
 impl CompactionAnchor {
+    /// Manual chats must not call another provider when clearing history.
+    /// Retain explicit preferences, decisions and next steps, never a transcript.
+    pub fn remember_before_clear<'a>(&mut self, messages: impl Iterator<Item = (bool, &'a str)>) {
+        const LIMIT: usize = 5;
+        for (user, text) in messages.take(64) {
+            if self.decisions.len() >= LIMIT && self.open_tasks.len() >= LIMIT { break; }
+            let mut fenced = false;
+            for line in text.lines().take(32) {
+                let line = line.trim();
+                if line.starts_with("```") { fenced = !fenced; continue; }
+                if fenced || line.is_empty() || line.len() > 640 { continue; }
+                let lower = line.to_lowercase();
+                if ["password", "passwd", "contraseña", "clave", "secret", "token", "api_key",
+                    "api key", "https://", "http://", "data:", "bearer ", "sk-", "ghp_"]
+                    .iter().any(|key| lower.contains(key)) { continue; }
+                let target = if ["- [ ] ", "* [ ] ", "todo:", "pendiente:", "siguiente:", "next:"]
+                    .iter().any(|prefix| lower.starts_with(prefix)) {
+                    &mut self.open_tasks
+                } else if ["decisión:", "decision:", "acordamos ", "we agreed "]
+                    .iter().any(|prefix| lower.starts_with(prefix))
+                    || user && (super::handoff::is_real_constraint(line)
+                        || ["recuerda ", "prefiero ", "mi nombre es ", "me llamo ", "remember ", "i prefer ", "my name is "]
+                            .iter().any(|prefix| lower.starts_with(prefix))) {
+                    &mut self.decisions
+                } else { continue };
+                if target.len() >= LIMIT || crate::diagnostics::redact_secrets(line) != line { continue; }
+                if let Some(note) = sanitize_anchor_list(vec![line.to_owned()], 1, 130).pop()
+                    && !target.iter().any(|s| s.eq_ignore_ascii_case(&note)) {
+                    target.push(note);
+                }
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.decisions.is_empty() && self.dead_ends.is_empty() && self.open_tasks.is_empty()
     }

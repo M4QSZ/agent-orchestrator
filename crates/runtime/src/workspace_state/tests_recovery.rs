@@ -51,6 +51,7 @@ fn sample_thread(id: &str, title: &str, kind: AgentKind, model: &str, turns: Vec
         archived_at: None,
         trashed_at: None,
         is_assistant_bot: false,
+        assistant_context: None,
         pinned_rules: Vec::new(),
         worktree: None,
         action_plan: None,
@@ -427,6 +428,11 @@ fn confirmed_edit_replaces_recovery_copies_without_disabling_the_empty_snapshot_
     std::fs::copy(&live, io::session_jsonl_restore_path_in(&root, "edited")).unwrap();
     state.threads[0].turns.drain(0..2);
     state.threads[0].draft_text = "draft".into();
+    state.threads[0].pinned_rules = vec!["local rule".into()];
+    state.threads[0].compaction_anchor = Some(crate::compact_context::CompactionAnchor {
+        decisions: vec!["local memory".into()],
+        ..Default::default()
+    });
     state.threads[1].turns.clear(); // Simulate accidental data loss in a different thread.
     split_store::save_split_with_edit(&root, &state, true, Some(&mut cache), Some("edited")).unwrap();
     std::fs::write(&live, b"corrupt").unwrap();
@@ -437,7 +443,13 @@ fn confirmed_edit_replaces_recovery_copies_without_disabling_the_empty_snapshot_
     assert_eq!(loaded.threads[1].turns.len(), 4);
     state.threads[0].turns.clear();
     split_store::save_split_with_edit(&root, &state, true, Some(&mut cache), Some("edited")).unwrap();
-    assert!(load_workspace_state_in(&root).unwrap().threads[0].turns.is_empty());
+    let cleared = load_workspace_state_in(&root).unwrap();
+    assert!(cleared.threads[0].turns.is_empty());
+    assert_eq!(cleared.threads[0].draft_text, "draft");
+    assert_eq!(cleared.threads[0].pinned_rules, ["local rule"]);
+    assert_eq!(cleared.threads[0].compaction_anchor, state.threads[0].compaction_anchor);
+    assert_eq!(cleared.threads[1].turns.len(), 4);
+    assert_eq!(cleared.threads[1].turns[0].user_text, "remove");
     state.threads[0].turns.push(sample_turn(5, true, "new", kind, "test"));
     save_split_workspace_state_in(&root, &state, true, Some(&mut cache)).unwrap();
     let loaded = load_workspace_state_in(&root).unwrap();

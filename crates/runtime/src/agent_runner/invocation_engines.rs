@@ -21,8 +21,8 @@ pub(super) fn codex_bridge_args(
             .map(|(_, value)| value.as_str())
     };
     let remote = env_value("COCKPIT_REMOTE_RUN").is_some();
-    let nested = env_value("COCKPIT_DELEGATE_DEPTH") == Some("1");
-    let coordinator = env_value("COCKPIT_COORDINATOR") == Some("1") && !remote && !nested;
+    let nested = super::nested(spec);
+    let coordinator = super::coordinator_enabled(spec);
     let cockpit_stdio = servers
         .iter_mut()
         .find(|server| server.id == "cockpit")
@@ -44,6 +44,8 @@ pub(super) fn codex_bridge_args(
     };
     let mut policy = Vec::new();
     if let Some(env) = cockpit_stdio {
+        env.retain(|(key, _)| !super::COORD_KEYS.contains(&key.as_str()));
+        env.extend(super::coordinator_env(spec));
         if let Some(thread) = env_value("COCKPIT_THREAD_ID") {
             env.push(("COCKPIT_THREAD_ID".into(), thread.to_string()));
         }
@@ -74,7 +76,6 @@ pub(super) fn codex_bridge_args(
                     "cockpit_security_scan",
                     "cockpit_lsp",
                     "cockpit_cartridge",
-                    "cockpit_retrace",
                     "cockpit_style_profile",
                     "cockpit_blender_audit",
                     "cockpit_roblox_audit",
@@ -134,17 +135,13 @@ pub(super) fn codex_bridge_args(
                 "cockpit_terminal_status",
                 "cockpit_tool_search",
                 "cockpit_batch",
-                "cockpit_decide",
                 "cockpit_timer",
                 "cockpit_tasks",
-                "cockpit_list_peers",
-                "cockpit_message_peer",
                 "cockpit_docs_lookup",
                 "cockpit_diff_radar",
                 "cockpit_security_scan",
                 "cockpit_lsp",
                 "cockpit_cartridge",
-                "cockpit_retrace",
                 "cockpit_style_profile",
                 "cockpit_blender_audit",
                 "cockpit_roblox_audit",
@@ -152,9 +149,6 @@ pub(super) fn codex_bridge_args(
                 "cockpit_web_read",
                 "cockpit_doc",
                 "cockpit_video_keyframes",
-                "cockpit_ask_oracle",
-                "cockpit_gemini_plan",
-                "cockpit_benchmark_models",
                 "cockpit_resources",
                 "cockpit_use_skill",
                 "fs_tree",
@@ -165,25 +159,11 @@ pub(super) fn codex_bridge_args(
                 "fs_read_range",
             ];
             if coordinator {
-                for key in ["COCKPIT_PIN_ENGINE", "COCKPIT_PIN_MODEL", "COCKPIT_PIN_EFFORT"] {
-                    if let Some(value) = env_value(key) {
-                        env.push((key.into(), value.into()));
-                    }
-                }
-                env.push((
-                    "COCKPIT_COORD_PROJECT".into(),
-                    spec.working_dir.to_string_lossy().into_owned(),
-                ));
-                env.push((
-                    "COCKPIT_COORD_WRITE".into(),
-                    if spec.permission_profile == PermissionProfile::SafeReadOnly {
-                        "0"
-                    } else {
-                        "1"
-                    }
-                    .into(),
-                ));
-                approved_tools.extend(["cockpit_delegate_agent", "cockpit_offload"]);
+                approved_tools.extend([
+                    "cockpit_delegate_agent", "cockpit_offload", "cockpit_list_peers",
+                    "cockpit_message_peer", "cockpit_retrace", "cockpit_ask_oracle",
+                    "cockpit_gemini_plan", "cockpit_benchmark_models", "cockpit_decide",
+                ]);
             }
             if spec.permission_profile != PermissionProfile::SafeReadOnly {
                 approved_tools.extend([
@@ -277,6 +257,9 @@ pub(super) fn push_claude_args(
     args.push("--verbose".into());
     args.push("--include-partial-messages".into());
     args.push("--disable-slash-commands".into());
+    if super::scoped_turn(spec) && !super::coordinator_enabled(spec) {
+        args.extend(["--disallowedTools".into(), "Agent,Task,TeamCreate,TeamDelete,SendMessage".into()]);
+    }
     if let Some(model) = &spec.model {
         args.push("--model".into());
         args.push(model.clone());
@@ -311,8 +294,16 @@ pub(super) fn push_claude_args(
     if strip_offline_roblox {
         servers.retain(|s| s.id != "roblox-studio");
     }
+    if super::scoped_turn(spec) && let Some(server) = servers.iter_mut().find(|s| s.id == "cockpit")
+        && let crate::bridges::ServerTransport::Stdio { env, .. } = &mut server.transport
+    {
+        env.extend(super::coordinator_env(spec));
+    }
     if has_bridge_filter || effective_lean || is_subagent || is_remote {
         args.push("--strict-mcp-config".into());
+        args.push("--mcp-config".into());
+        args.push(crate::bridges::servers_to_claude_json(&servers));
+    } else if super::scoped_turn(spec) {
         args.push("--mcp-config".into());
         args.push(crate::bridges::servers_to_claude_json(&servers));
     } else {
@@ -330,6 +321,9 @@ pub(super) fn push_claude_args(
         let allowed: Vec<String> = if spec.permission_profile == PermissionProfile::SafeReadOnly {
             let mut ro_allowed = Vec::new();
             if servers.iter().any(|s| s.id == "cockpit") {
+                if super::coordinator_enabled(spec) {
+                    ro_allowed.push("mcp__cockpit__cockpit_delegate_agent".to_string());
+                }
                 ro_allowed.extend([
                     "mcp__cockpit__fs_tree".to_string(),
                     "mcp__cockpit__fs_search".to_string(),
@@ -391,6 +385,9 @@ pub(super) fn push_codex_args(
     }
     args.push("--json".into());
     args.push("--skip-git-repo-check".into());
+    if super::scoped_turn(spec) {
+        args.extend(["-c".into(), format!("features.multi_agent={}", super::coordinator_enabled(spec))]);
+    }
     if let Some(model) = &spec.model {
         args.push("--model".into());
         args.push(model.clone());
@@ -511,6 +508,7 @@ pub(super) fn push_antigravity_args(
                 PermissionProfile::SafeReadOnly,
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
+                super::coordinator_enabled(spec),
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());
@@ -522,6 +520,7 @@ pub(super) fn push_antigravity_args(
                 PermissionProfile::AcceptEdits,
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
+                super::coordinator_enabled(spec),
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());
@@ -533,6 +532,7 @@ pub(super) fn push_antigravity_args(
                 PermissionProfile::FullAutoBypass,
                 spec.allowed_bridges.as_deref(),
                 extra_denies,
+                super::coordinator_enabled(spec),
             ) {
                 args.push("--settings".into());
                 args.push(settings_path.to_string_lossy().to_string());

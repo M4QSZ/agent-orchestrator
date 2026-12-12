@@ -336,6 +336,51 @@ fn antigravity_step_update_tool_and_denied_actions_are_parsed() {
 }
 
 #[test]
+fn codex_reconnect_keeps_the_original_run_and_partial_answer() {
+    let id = AgentId::new();
+    let mut state = StreamParseState::default();
+    let mut parse = |line| {
+        parse_stream_json_line_with_state(id, AgentKind::CodexCli, line, Utc::now(), &mut state)
+            .unwrap()
+    };
+    parse(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Revisando."}}"#);
+    for line in [
+        r#"{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion: IO error: received fatal alert: BadRecordMac)"}"#,
+        r#"{"type":"error","error":{"message":"Reconnecting... 5/5"}}"#,
+    ] {
+        let events = parse(line);
+        assert!(matches!(events.as_slice(),
+            [AgentEvent::StatusChanged { agent_id, status, reason: Some(reason), .. }]
+                if *agent_id == id && status.is_active() && reason.starts_with("Reconnecting")
+        ));
+    }
+    let answer =
+        parse(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Listo."}}"#);
+    assert!(matches!(answer.as_slice(),
+        [AgentEvent::MarkdownDelta { agent_id, markdown, .. }]
+            if *agent_id == id && markdown == "\nListo.\n"
+    ));
+}
+
+#[test]
+fn codex_reconnect_does_not_mask_terminal_errors() {
+    for (kind, message) in [
+        ("turn.failed", "Reconnecting... 5/5"),
+        ("error", "stream disconnected before completion"),
+        ("error", "Reconnecting... failed"),
+        ("error", "Reconnecting... 6/5"),
+        ("error", "Reconnecting... 0/0"),
+    ] {
+        let line = serde_json::json!({"type":kind,"message":message}).to_string();
+        let events =
+            parse_stream_json_line(AgentId::new(), AgentKind::CodexCli, &line, Utc::now()).unwrap();
+        assert!(matches!(events.as_slice(),
+            [AgentEvent::Error { message: error, .. }] if error == message
+        ));
+    }
+}
+
+#[test]
 fn codex_separates_progress_from_answers_and_filters_control_records() {
     let id = AgentId::new();
     let mut state = StreamParseState::default();

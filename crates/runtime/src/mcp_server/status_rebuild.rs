@@ -148,7 +148,11 @@ pub(super) fn handle_app_status(args: &Value) -> Value {
 
     let bench = router::load_benchmarks();
     let disc = models::load_discovered_models();
-    let subagent_budget_ranking = router::recommend_subagent_matrix(&telemetry_arr, &bench, &disc);
+    let subagent_budget_ranking = if coordination_allowed(current_delegate_depth()) {
+        router::recommend_subagent_matrix(&telemetry_arr, &bench, &disc)
+    } else {
+        Vec::new()
+    };
     if !args.get("detail").and_then(|v| v.as_bool()).unwrap_or(false) {
         return ok_text(compact_status(&kinds, &telemetry_arr, &subagent_budget_ranking, include_live));
     }

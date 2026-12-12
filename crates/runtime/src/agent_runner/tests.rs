@@ -392,6 +392,52 @@ fn wait_delegated_child_reaps_lingering_process_after_terminal_result() {
 }
 
 #[test]
+fn coordinator_is_per_launch_and_never_inherited_by_remote_or_nested_runs() {
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "check", std::env::temp_dir());
+    assert!(!super::scoped_turn(&spec));
+    assert!(!super::coordinator_enabled(&spec));
+    spec.model = Some("gpt-6.3-astra".into());
+    spec.effort = Some("max".into());
+    spec.env.push(("COCKPIT_COORDINATOR".into(), "0".into()));
+    for resume in [None, Some("resume-id".to_owned())] {
+        spec.resume_id = resume;
+        for enabled in [false, true] {
+            spec.env[0].1 = if enabled { "1" } else { "0" }.into();
+            let mut args = Vec::new();
+            super::invocation_engines::push_codex_args(&mut args, &spec, "check", true, false);
+            assert!(args.contains(&format!("features.multi_agent={enabled}")));
+            assert!(args.contains(&"gpt-6.3-astra".to_owned()));
+            assert!(args.contains(&"model_reasoning_effort=\"max\"".to_owned()));
+            assert_eq!(args.last().unwrap(), "check");
+            let mut cfg = serde_json::json!({"permission":{"edit":"deny"}});
+            super::apply_opencode_policy(&mut cfg, &spec);
+            assert_eq!(cfg["permission"]["edit"], "deny");
+            assert_eq!(cfg["permission"]["task"] == "deny", !enabled);
+        }
+    }
+    spec.env.push(("COCKPIT_PIN_MODEL".into(), "gpt-6.3-astra".into()));
+    for (key, value) in [("COCKPIT_REMOTE_RUN", "1"), ("COCKPIT_DELEGATE_DEPTH", "2")] {
+        spec.env.push((key.into(), value.into()));
+        assert_eq!(super::coordinator_env(&spec), vec![("COCKPIT_COORDINATOR".to_owned(), "0".to_owned())]);
+        spec.env.pop();
+    }
+}
+
+#[test]
+fn claude_blocks_native_workers_only_for_restricted_turns() {
+    let mut spec = AgentLaunchSpec::new(AgentKind::ClaudeCode, "check", std::env::temp_dir());
+    spec.resume_id = Some("existing".into());
+    for flag in ["0", "1"] {
+        spec.env = vec![("COCKPIT_COORDINATOR".into(), flag.into())];
+        let mut args = Vec::new();
+        super::invocation_engines::push_claude_args(&mut args, &spec, "check", None, false, true, false, false, false);
+        assert_eq!(args.iter().any(|a| a == "--disallowedTools"), flag == "0");
+        assert_eq!(args.iter().any(|a| a.contains("TeamCreate")), flag == "0");
+        assert!(args.iter().any(|a| a == "--resume"));
+    }
+}
+
+#[test]
 fn approval_only_covers_scoped_coordinator_tools() {
     use crate::bridges::{ServerSpec, ServerTransport};
     let servers = || {

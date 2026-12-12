@@ -256,7 +256,7 @@ impl AgentCockpitApp {
             .unwrap_or((AgentKind::OpenCode, String::new(), String::new()));
         SavedModelSelection {
             kind: model.0, id: model.1, label: model.2,
-            automatic: self.auto_mode, coordinator: self.coordinator_mode,
+            automatic: self.auto_mode && self.coordinator_mode, coordinator: self.coordinator_mode,
             effort: self.effort_choice.map(str::to_owned),
         }
     }
@@ -283,13 +283,16 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn automatic_model(&self) -> bool {
         match self.active_thread_ref() {
-            Some(thread) => thread.model_selection.as_ref().is_some_and(|model| model.automatic),
-            None => self.auto_mode,
+            Some(thread) => thread.model_selection.as_ref().is_some_and(auto_enabled),
+            None => self.coordinator_mode && self.auto_mode,
         }
     }
 
     pub(in crate::app) fn coordinating(&self) -> bool {
-        true
+        match self.active_thread_ref() {
+            Some(thread) => thread.model_selection.as_ref().is_some_and(|pin| pin.coordinator),
+            None => self.coordinator_mode,
+        }
     }
 
     pub(in crate::app) fn current_effort(&self) -> Option<&'static str> {
@@ -331,31 +334,26 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn set_model_selection(&mut self, index: Option<usize>, automatic: bool, effort: Option<&'static str>) {
-        self.set_composer_mode(index, automatic, true, effort);
+        self.set_composer_mode(index, automatic, self.coordinating(), effort);
     }
 
-    pub(in crate::app) fn set_composer_mode(&mut self, index: Option<usize>, automatic: bool, _coordinator: bool, effort: Option<&'static str>) {
+    pub(in crate::app) fn set_composer_mode(&mut self, index: Option<usize>, automatic: bool, coordinator: bool, effort: Option<&'static str>) {
+        let automatic = automatic && coordinator;
         let model = index.and_then(|ix| self.available_models().into_iter().nth(ix))
             .unwrap_or_else(|| self.current_model());
+        let selection = SavedModelSelection {
+            kind: model.kind, id: model.id, label: model.label,
+            automatic, coordinator, effort: effort.map(str::to_owned),
+        };
         if let Some(thread) = self.active_thread_mut() {
-            thread.model_selection = Some(SavedModelSelection {
-                kind: model.kind,
-                id: model.id,
-                label: model.label,
-                automatic,
-                coordinator: true,
-                effort: effort.map(str::to_owned),
-            });
+            apply_thread_selection(thread, selection);
         } else {
             if let Some(ix) = index {
                 self.selected_model_ix = ix;
-                self.new_chat_model = Some(SavedModelSelection {
-                    kind: model.kind, id: model.id, label: model.label,
-                    automatic, coordinator: true, effort: effort.map(str::to_owned),
-                });
             }
+            self.new_chat_model = Some(selection);
             self.auto_mode = automatic;
-            self.coordinator_mode = true;
+            self.coordinator_mode = coordinator;
             self.effort_choice = effort;
         }
         self.save_workspace_snapshot();
@@ -373,11 +371,76 @@ impl AgentCockpitApp {
 
 }
 
+pub(in crate::app) fn apply_thread_selection(thread: &mut ChatThread, mut selection: SavedModelSelection) {
+    selection.automatic &= selection.coordinator;
+    if thread.model_selection.as_ref().is_some_and(|pin| pin.coordinator) != selection.coordinator {
+        thread.cli_sessions = Default::default();
+        thread.cli_synced_turns = [0; 4];
+        thread.compact_pending = !thread.turns.is_empty();
+    }
+    thread.model_selection = Some(selection);
+}
+
+pub(in crate::app) fn single_model(model: &ActiveModel) -> bool {
+    let id = model.id.trim().to_ascii_lowercase();
+    !matches!(id.as_str(), "" | "auto" | "openrouter/auto" | "openrouter/openrouter/auto")
+        && !(model.kind == AgentKind::Antigravity && id.contains("orchestrator"))
+}
+
+/// Saved workspaces may contain Auto=true together with Coordinator=false.
+pub(in crate::app) fn auto_enabled(pin: &SavedModelSelection) -> bool {
+    pin.coordinator && pin.automatic
+}
+
 /// A failed discovery must never redirect a manual selection to another model.
 /// Send the original identifier to the provider so its error remains actionable.
 fn pinned_model(catalog: &[ActiveModel], choice: &SavedModelSelection) -> ActiveModel {
     catalog.iter().find(|m| m.kind == choice.kind && m.id == choice.id)
         .cloned().unwrap_or_else(|| unavailable_model(choice.kind, &choice.id, &choice.label))
+}
+
+#[cfg(test)]
+#[test]
+fn coordinator_is_independent_of_auto_and_preserves_pinned_effort() {
+    let mut pin = SavedModelSelection {
+        kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
+        automatic: true, coordinator: false, effort: Some("max".into()),
+    };
+    assert!(!auto_enabled(&pin));
+    pin.coordinator = true;
+    assert!(auto_enabled(&pin));
+    pin.automatic = false;
+    assert!(!auto_enabled(&pin));
+    let restored: SavedModelSelection = serde_json::from_str(&serde_json::to_string(&pin).unwrap()).unwrap();
+    assert!(restored.coordinator);
+    assert_eq!(saved_effort(restored.effort.as_deref()), Some("max"));
+    assert!(single_model(&pinned_model(&[], &restored)));
+    assert!(!single_model(&unavailable_model(AgentKind::ClaudeCode, "", "Claude Auto")));
+    assert!(!single_model(&unavailable_model(AgentKind::Antigravity, "gemini-pro-orchestrator", "AGY")));
+}
+
+#[cfg(test)]
+#[test]
+fn disabling_coordination_only_resets_the_target_sessions() {
+    let mut target = ChatThread::blank(ThreadId::new(), "target".into(), Default::default(),
+        AgentKind::CodexCli, "Astra".into());
+    let mut pin = SavedModelSelection {
+        kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
+        automatic: true, coordinator: true, effort: Some("max".into()),
+    };
+    target.model_selection = Some(pin.clone());
+    target.cli_sessions[0] = Some("resumed".into());
+    target.cli_synced_turns[0] = 4;
+    let defaults = pin.clone();
+    pin.coordinator = false;
+    apply_thread_selection(&mut target, pin);
+    assert!(target.cli_sessions.iter().all(Option::is_none));
+    assert_eq!(target.cli_synced_turns, [0; 4]);
+    let selected = target.model_selection.unwrap();
+    assert!(!selected.automatic && !selected.coordinator);
+    assert_eq!(selected.id, defaults.id);
+    assert_eq!(selected.effort, defaults.effort);
+    assert!(auto_enabled(&defaults));
 }
 
 #[cfg(test)]

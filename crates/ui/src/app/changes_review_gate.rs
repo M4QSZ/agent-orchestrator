@@ -47,6 +47,13 @@ impl AgentCockpitApp {
 
     /// Ejecuta un 2º agente revisor en modo `SafeReadOnly` con `diff_radar` + `git diff`.
     pub(in crate::app) fn run_second_agent_diff_review(&mut self, cx: &mut Context<Self>) {
+        if !self.coordinating() {
+            self.diff_review_error = Some(crate::i18n::t(
+                "Enable Coordinator for a second reviewer.", "Activa Coordinador para una segunda revisión.",
+            ).into());
+            cx.notify();
+            return;
+        }
         if self.diff_review_running {
             return;
         }

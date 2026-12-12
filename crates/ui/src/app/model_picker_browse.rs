@@ -52,7 +52,11 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
         dismiss,
     };
                 let _ = active_filter;
+                let coordinating = view.read(pop_cx).coordinating();
                 let matches_query = |m: &ActiveModel| -> bool {
+                    if !coordinating && !routing::single_model(m) {
+                        return false;
+                    }
                     if search_q.is_empty() {
                         return true;
                     }
@@ -162,7 +166,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                 {
                     selected_ix.and_then(|ix| {
                         models_list.get(ix).and_then(|m| {
-                            if m.kind != AgentKind::ClaudeCode {
+                            if m.kind != AgentKind::ClaudeCode && matches_query(m) {
                                 Some((ix, m.clone()))
                             } else {
                                 None
@@ -184,7 +188,6 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             .w_full()
                             .h(px(34.))
                             .px_1()
-                            .pb_1p5()
                             .border_b_1()
                             .border_color(hairline)
                             .items_center()
@@ -228,7 +231,7 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     div()
                                         .id("clear-model-search")
                                         .flex_shrink_0()
-                                        .size(px(20.))
+                                        .size(px(24.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()

@@ -20,6 +20,12 @@ pub use prompt::{prompt_needs_optional_bridges, prompt_or_workspace_needs_option
 /// Construye el binario resuelto, argumentos y comando saneado para mostrar al usuario
 /// para `Claude Code`, `Codex CLI`, `Antigravity` (`agy`) u `OpenCode`.
 pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<String>, String)> {
+    if super::scoped_turn(spec) && !super::coordinator_enabled(spec)
+        && spec.kind == AgentKind::Antigravity
+        && spec.model.as_deref().is_some_and(|id| id.to_ascii_lowercase().contains("orchestrator"))
+    {
+        anyhow::bail!("Antigravity Orchestrator requires Coordinator. Select a single model.");
+    }
     let explicit_bridge_filter = spec.allowed_bridges.as_deref().is_some_and(|b| !b.is_empty());
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
     let effective_spec_owned;
@@ -57,10 +63,7 @@ pub fn build_headless_invocation(spec: &AgentLaunchSpec) -> Result<(String, Vec<
     } else {
         crate::bridges::load_state()
     };
-    let is_subagent = spec
-        .env
-        .iter()
-        .any(|(key, value)| key == "COCKPIT_DELEGATE_DEPTH" && value == "1");
+    let is_subagent = super::nested(spec);
     let is_remote = spec
         .env
         .iter()
@@ -322,6 +325,15 @@ fn prepare_expanded_prompt(
             );
         }
         orchestrator_core::PermissionProfile::FullAutoBypass => {}
+    }
+
+    if super::scoped_turn(spec) {
+        if !super::coordinator_enabled(spec) {
+            expanded_prompt.push_str("\n\n[Single agent] Use only the selected model and effort. Work directly. No Auto routing, subagents, delegation, teams, peer dispatch, orchestration or other model calls, even if earlier turns suggested them.");
+        } else if !expanded_prompt.contains("[Coordinator]") {
+            expanded_prompt.push_str("\n\n");
+            expanded_prompt.push_str(crate::router::coordinator_context());
+        }
     }
 
     // Limpiar bytes NUL (fatales en CreateProcessW / exec POSIX) y volcar prompts largos en Windows

@@ -183,30 +183,26 @@ impl DesktopPet {
                         }
                         changed = true;
                     }
-                    // Pin mode follows the owning window alone.
-                    if s.perched && !s.open && !s.paused && s.pressed.is_none() {
+                    // Pausing animation does not release a pinned slot.
+                    if s.perched && !s.open && s.pressed.is_none() {
                         let display = w.display(cx).map(|d| d.id());
-                        if let Ok(Some((_, main))) = cx.update_window(this.main, |_, main, cx| {
-                            (main.is_visible() && main.display(cx).map(|d| d.id()) == display).then(
-                                || {
-                                    (
-                                        windows::Screen::for_window(main, cx).map_or(0, |s| s.pet),
-                                        main.bounds(),
-                                    )
-                                },
-                            )
+                        if let Ok(Some(main)) = cx.update_window(this.main, |_, main, cx| {
+                            (main.is_visible() && main.display(cx).map(|d| d.id()) == display)
+                                .then(|| main.bounds())
                         }) {
-                            let area = work_area(w, cx);
-                            let mut r = w.bounds();
-                            r.origin.x = main.right() - r.size.width - px(24.);
-                            r.origin.y = if main.top() - area.top() >= s.side() {
-                                main.top() - s.side() + px(6.)
-                            } else {
-                                main.bottom() - s.side()
-                            };
-                            r = inside(r, area);
-                            if r != w.bounds() {
-                                native::place(w, r, cx)
+                            let pets = cx.global::<Companions>().pets.iter().filter_map(|(view, _)| {
+                                if view.entity_id() == cx.entity_id() {
+                                    return Some((true, s.side()));
+                                }
+                                let other = view.upgrade()?;
+                                let other = other.read(cx);
+                                (other.main == this.main && other.stage.perched)
+                                    .then(|| (false, other.stage.side()))
+                            });
+                            if let Some(rect) = pinned_bounds(main, work_area(w, cx), pets)
+                                && rect.origin != w.bounds().origin
+                            {
+                                native::place(w, rect, cx);
                             }
                         }
                     }

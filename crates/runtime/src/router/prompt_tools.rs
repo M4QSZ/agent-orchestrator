@@ -14,12 +14,12 @@ use super::types::{
 
 /// Política de coordinación técnica con delegación consciente de niveles y cuotas.
 pub fn coordinator_context() -> &'static str {
-    "[Coordinator] Handle short tasks directly. Delegate independent work via cockpit_delegate_agent(engine:auto), up to 3 with separate files. Respect the selected model and effort. No opencode-go/* or groq/qwen3.8-27b. Include goal, paths and checks. Use read_only for review. Poll background work with cockpit_tasks."
+    "[Coordinator] Handle short tasks directly. Use cockpit_delegate_agent for independent work, up to 3 with separate files. Inherit the selected model and effort unless the user explicitly specifies another. Honor requests to work alone. No opencode-go/* or groq/qwen3.8-27b. Include goal, paths and checks. Use read_only for review. Poll background work with cockpit_tasks."
 }
 
 /// Política simplificada para el Modo Simple sin exponer jerga técnica al usuario.
 pub fn simple_coordinator_context() -> &'static str {
-    "[Coordinator] Solve straightforward questions directly and reply in clear, natural language without unnecessary technical jargon. When a task benefits from another connected model (research, long reading, visual review, writing polish, or parallel checks), automatically delegate via cockpit_delegate_agent(engine:auto) so the best available AI handles that piece. NEVER use opencode-go/* or groq/qwen3.8-27b."
+    "[Coordinator] Solve straightforward questions directly and reply in clear, natural language without unnecessary technical jargon. Use cockpit_delegate_agent when useful for independent work. Inherit the selected model and effort unless the user explicitly specifies another. Honor requests to work alone. NEVER use opencode-go/* or groq/qwen3.8-27b."
 }
 
 pub fn build_prompt_optimizer_instruction(raw: &str, lang: PromptOptimizeLanguage) -> String {

@@ -1731,6 +1731,7 @@ impl AgentCockpitApp {
                 archived_at: None,
                 trashed_at: None,
                 is_assistant_bot: false,
+                assistant_context: None,
                 pinned_rules: Vec::new(),
                 worktree: None,
                 needs_attention: None,

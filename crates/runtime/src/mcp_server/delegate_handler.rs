@@ -39,6 +39,9 @@ pub(super) fn should_auto_isolate_worktree(
 }
 
 pub(super) fn handle_delegate_agent(args: &Value) -> Value {
+    if !coordination_allowed(current_delegate_depth()) {
+        return err_text("Coordinator disabled for this turn.".into());
+    }
     let Some(task) = args.get("task").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
         return err_text("Missing `task`".into());
     };
@@ -128,10 +131,15 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     let (kind, model, auto_reason) = if let Some(req_model) = explicit_model {
         // Explicit model (or short alias like `hydrogen`, `hydrogen-low`, `neon`, `opus`, `sol`)
         // ALWAYS has priority, even when engine == "auto".
-        let (inferred_engine, expanded_model) = resolve_delegate_model_alias(engine_raw, req_model);
+        let (inferred_engine, expanded_model) = if inherits {
+            // A pinned identifier is already resolved. Do not reinterpret it as a short alias.
+            (engine_raw.to_owned(), req_model.to_owned())
+        } else {
+            resolve_delegate_model_alias(engine_raw, req_model)
+        };
         match parse_delegate_target(&inferred_engine, Some(&expanded_model)) {
             Ok((k, m)) => {
-                let normalized = if k == orchestrator_core::AgentKind::Antigravity {
+                let normalized = if !inherits && k == orchestrator_core::AgentKind::Antigravity {
                     normalize_antigravity_delegate_model(&m, &models::load_discovered_models())
                 } else {
                     m
@@ -303,7 +311,7 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     spec.proxy_url = proxy;
 
     let delegate_task_class = router::classify_prompt(task, false);
-    let cascade_enabled = explicit_model.is_none()
+    let cascade_enabled = explicit_model.is_none() && spec.effort.is_none()
         && engine_raw.eq_ignore_ascii_case("auto")
         && args
             .get("cascade")

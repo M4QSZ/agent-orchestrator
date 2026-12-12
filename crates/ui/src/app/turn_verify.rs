@@ -493,6 +493,11 @@ impl AgentCockpitApp {
         goal: String,
         cx: &mut Context<Self>,
     ) {
+        if !self.threads.iter().find(|t| t.id == thread_id)
+            .and_then(|t| t.model_selection.as_ref()).is_some_and(|pin| pin.coordinator)
+        {
+            return;
+        }
         let proxy = self.vpn_proxy().map(str::to_string);
         cx.spawn(async move |weak, cx| {
             let review = cx

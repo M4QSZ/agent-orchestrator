@@ -42,6 +42,7 @@ pub(crate) fn picker<V: 'static>(
             .items_center()
             .justify_center()
             .hover(move |s| s.bg(muted.opacity(0.19)))
+            .focus_visible(move |s| s.border_color(fg).bg(muted.opacity(0.22)))
             .on_click(cx.listener(move |view, _, _, cx| {
                 let update = (!swatch || current.is_some()).then_some(design);
                 apply(view, update, design.color, cx);
@@ -92,7 +93,7 @@ pub(crate) fn picker<V: 'static>(
         ("Yellow", "Amarillo"),
         ("Coral", "Coral"),
     ];
-    let mut controls =
+    let controls =
         v_flex()
             .w_full()
             .gap_3()
@@ -120,20 +121,17 @@ pub(crate) fn picker<V: 'static>(
                     }),
                 )),
             );
-    if current.is_some() {
-        controls = controls.child(
-            section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(
-                EYES.iter().enumerate().map(|(i, &name)| {
-                    tile(
-                        "pet-eyes",
-                        i,
-                        label(name),
-                        Simple { eyes: i, ..base },
-                        base.eyes == i,
-                    )
-                }),
-            )),
-        );
-    }
-    controls.into_any_element()
+    controls.child(
+        section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(
+            EYES.iter().enumerate().map(|(i, &name)| {
+                tile(
+                    "pet-eyes",
+                    i,
+                    label(name),
+                    Simple { eyes: i, ..base },
+                    current.is_some_and(|p| p.eyes == i),
+                )
+            }),
+        )),
+    ).into_any_element()
 }

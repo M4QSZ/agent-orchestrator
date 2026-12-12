@@ -10,6 +10,9 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod assignments;
+pub use assignments::BotLink;
+
 const ASSISTANT_BOT_FILE: &str = "assistant_bot.json";
 
 /// Configuración persistente del bot asistente personal dentro de la app.
@@ -38,6 +41,8 @@ pub struct PersonalBotConfig {
     /// Mascota del atlas o diseño `simple:forma:ojos:rrggbb`. `None` indica solo icono.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub cockpit_links: std::collections::BTreeSet<BotLink>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -240,18 +245,21 @@ fn default_true() -> bool {
 
 impl Default for PersonalBotConfig {
     fn default() -> Self {
+        // Only new profiles get Pit. Serde's field defaults retain the legacy
+        // name, accent and icon-only appearance of existing installations.
         Self {
             profile_id: 0,
             extra: BTreeMap::new(),
-            name: default_bot_name(),
+            cockpit_links: Default::default(),
+            name: "Pit".into(),
             avatar_emoji: default_bot_emoji(),
-            accent_hex: default_bot_accent(),
+            accent_hex: "#5984ff".into(),
             role_tagline: default_bot_tagline(),
             persona_prompt: default_bot_persona(),
             enabled: true,
             bot_thread_id: None,
             memory_notes: Vec::new(),
-            pet_id: None,
+            pet_id: Some("simple:0:0:5984ff".into()),
         }
     }
 }
@@ -316,15 +324,18 @@ impl PersonalBotConfig {
         }
     }
 
-    /// Aplica una plantilla predefinida preservando el hilo persistente actual.
-    pub fn apply_preset(&mut self, preset: &BotPersonaPreset) {
-        self.name = preset.name.to_string();
+    pub fn use_pixel_pet(&mut self, preset: &BotPersonaPreset) {
         self.avatar_emoji = preset.avatar_emoji.to_string();
         self.accent_hex = preset.accent_hex.to_string();
+        self.pet_id = preset.pet.map(str::to_string);
+    }
+
+    /// Aplica una plantilla predefinida preservando el hilo persistente actual.
+    pub fn apply_preset(&mut self, preset: &BotPersonaPreset) {
+        self.use_pixel_pet(preset);
+        self.name = preset.name.to_string();
         self.role_tagline = preset.role_tagline.to_string();
         self.persona_prompt = preset.persona_prompt.to_string();
-        self.pet_id = preset.pet.map(str::to_string);
-        self.enabled = true;
     }
 
     /// Archiva el contexto clave de turnos antes de vaciar el chat para que la memoria
@@ -370,6 +381,10 @@ impl PersonalBotConfig {
 
     /// Construye el bloque de instrucciones de personaje y memoria persistente para el chat del bot.
     pub fn build_system_block(&self) -> Option<String> {
+        self.persona(true)
+    }
+
+    pub fn persona(&self, private_chat: bool) -> Option<String> {
         if !self.enabled {
             return None;
         }
@@ -382,6 +397,10 @@ impl PersonalBotConfig {
         }
         if !persona.is_empty() {
             out.push_str(&format!("Personaje e instrucciones: {persona}\n"));
+        }
+        // Dedicated notes are private even if this assistant owns multiple projects.
+        if !private_chat {
+            return Some(out);
         }
         if !self.memory_notes.is_empty() {
             out.push_str("Memoria persistente (conservada entre limpiezas del chat):\n");
@@ -420,17 +439,47 @@ impl BotProfiles {
             .ok_or_else(|| "Asistente no disponible".into())
     }
 
-    pub fn save_draft(&mut self, draft: &PersonalBotConfig) {
-        if let Ok(current) = self.get_mut(draft.profile_id) {
-            current.apply_profile(draft);
-        } else {
-            let mut bot = PersonalBotConfig {
-                profile_id: draft.profile_id,
-                ..Default::default()
-            };
-            bot.apply_profile(draft);
-            self.additional_assistants.push(bot);
+    pub fn save_draft(&mut self, draft: &PersonalBotConfig, creating: bool) -> Result<(), String> {
+        if !creating {
+            // An editor opened before removal must never resurrect the profile.
+            self.get_mut(draft.profile_id)?.apply_profile(draft);
+            return Ok(());
         }
+        if self.iter().any(|bot| bot.profile_id == draft.profile_id)
+            || self.primary.extra.get("archived_assistants")
+                .and_then(Value::as_array)
+                .is_some_and(|archive| archive.iter().any(|old| {
+                    old.get("profile_id").and_then(Value::as_u64) == Some(draft.profile_id)
+                }))
+        {
+            return Err("Ya existe un asistente con este identificador".into());
+        }
+        let mut bot = PersonalBotConfig {
+            profile_id: draft.profile_id,
+            ..Default::default()
+        };
+        bot.apply_profile(draft);
+        self.additional_assistants.push(bot);
+        Ok(())
+    }
+
+    pub fn remove_secondary(&mut self, id: u64) -> Result<(), String> {
+        if id == 0 {
+            return Err("El asistente principal está protegido".into());
+        }
+        let index = self.additional_assistants.iter().position(|bot| bot.profile_id == id)
+            .ok_or_else(|| "Asistente no disponible".to_owned())?;
+        // Archive the latest full record in the same atomic write. Older clients
+        // retain unknown fields. Cluster history and drafts remain under their IDs.
+        let saved = serde_json::to_value(&self.additional_assistants[index])
+            .map_err(|e| e.to_string())?;
+        self.primary.extra.entry("archived_assistants".into())
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or_else(|| "No se pudo leer el archivo de asistentes".to_owned())?
+            .push(saved);
+        self.additional_assistants.remove(index);
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -595,8 +644,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut cfg = PersonalBotConfig::default();
-        assert_eq!(cfg.display_name(), "Asistente");
-        assert_eq!(cfg.accent_rgb_u32(), 0x6366f1);
+        assert_eq!(cfg.display_name(), "Pit");
+        assert_eq!(cfg.accent_rgb_u32(), 0x5984ff);
 
         cfg.apply_preset(&BOT_PET_PRESETS[0]);
         assert_eq!(cfg.display_name(), "Miso");
@@ -654,7 +703,7 @@ mod tests {
         second.apply_preset(&BOT_PET_PRESETS[2]);
         second.name = "Sam".into();
         let update = |bots: &mut BotProfiles| {
-            bots.save_draft(&second);
+            bots.save_draft(&second, true)?;
             let bot = bots.get_mut(id)?;
             assert!(bot.memory_notes.is_empty());
             assert!(bot.bot_thread_id.is_none());
@@ -667,8 +716,8 @@ mod tests {
         stale.use_icon();
         stale.name = "First".into();
         update_profiles_in(dir.path(), &initial, |bots| {
-            bots.save_draft(&stale);
-            bots.save_draft(&second);
+            bots.save_draft(&stale, false)?;
+            bots.save_draft(&second, false)?;
             Ok(())
         })
         .unwrap();

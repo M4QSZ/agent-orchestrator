@@ -231,6 +231,9 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         self.reset_timeline_hover();
+        if self.active_thread != Some(tid) {
+            self.timeline_selection.reset();
+        }
         let was_in_hub = self.project_hub_dir.take().is_some();
         if self.active_thread == Some(tid) {
             if self.active_modal.is_some() || was_in_hub {
@@ -449,7 +452,7 @@ impl AgentCockpitApp {
         if persisted_game_mode != self.game_mode {
             self.game_mode = persisted_game_mode;
         }
-        if self.game_mode
+        if self.game_mode && self.coordinating()
             && let Some(peer) = self
                 .peers
                 .peers

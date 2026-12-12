@@ -38,6 +38,7 @@ pub(super) fn call_tool_with_depth(name: &str, args: &Value, allow_pc_control: b
 
 #[cfg(test)]
 std::thread_local! {
+    pub(super) static TEST_COORDINATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TEST_REMOTE_RUN_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TEST_PERM_PROFILE_OVERRIDE: std::cell::Cell<Option<orchestrator_core::PermissionProfile>> =
         const { std::cell::Cell::new(None) };
@@ -320,6 +321,28 @@ pub(super) fn with_remote_run_for_test<T>(remote: bool, f: impl FnOnce() -> T) -
     f()
 }
 
+/// A shared HTTP server, hook or standalone bridge has no chat capability.
+pub(super) fn coordination_allowed(depth: u32) -> bool {
+    if depth != 0 || is_remote_run_session() {
+        return false;
+    }
+    #[cfg(test)]
+    { TEST_COORDINATOR.with(std::cell::Cell::get) }
+    #[cfg(not(test))]
+    {
+        std::env::var("COCKPIT_COORDINATOR").as_deref() == Ok("1")
+            && std::env::var_os("COCKPIT_COORD_PROJECT").is_some_and(|p| !p.is_empty())
+            && current_delegate_depth() == 0
+    }
+}
+
+pub(super) fn coordinator_tool(name: &str) -> bool {
+    matches!(name, "cockpit_delegate_agent" | "cockpit_offload" | "cockpit_open_chat"
+        | "cockpit_list_peers" | "cockpit_message_peer" | "cockpit_ask_oracle"
+        | "cockpit_gemini_plan" | "cockpit_benchmark_models" | "cockpit_retrace"
+        | "cockpit_decide")
+}
+
 pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_control: bool, depth: u32) -> Value {
     if is_remote_run_session()
         && !matches!(
@@ -328,6 +351,18 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         )
     {
         return err_text("Herramienta no autorizada para un turno remoto.".into());
+    }
+    // This check covers direct calls, lazy discovery, hooks and each batch step.
+    if coordinator_tool(name) && !coordination_allowed(depth) {
+        let status_only = match name {
+            "cockpit_offload" => args["action"].as_str() == Some("status"),
+            "cockpit_benchmark_models" => matches!(args["action"].as_str(), Some("status" | "traces")),
+            "cockpit_decide" => args["provider"].as_str().unwrap_or("local") == "local",
+            _ => false,
+        };
+        if !status_only {
+            return err_text(format!("Coordinator disabled for this turn: `{name}` is unavailable. Work directly."));
+        }
     }
     let perm_profile = current_permission_profile();
     if perm_profile == orchestrator_core::PermissionProfile::SafeReadOnly

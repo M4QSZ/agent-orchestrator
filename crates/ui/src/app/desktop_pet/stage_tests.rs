@@ -1,5 +1,42 @@
 use super::{SMALL, Stage, inside};
 use gpui::{Bounds, point, px, size};
+
+#[test]
+fn pinned_pets_pack_mixed_sizes_and_close_gaps_after_unpinning() {
+    let screen = Bounds::new(point(px(-1200.), px(30.)), size(px(1200.), px(800.)));
+    let main = Bounds::new(point(px(-990.), px(300.)), size(px(800.), px(440.)));
+    let at = |sides: &[f32], index| {
+        super::pinned_bounds(main, screen, sides.iter().enumerate()
+            .map(|(i, side)| (i == index, px(*side)))).unwrap()
+    };
+    let sides = [96., 144., 96.];
+    let [right, middle, left] = [0, 1, 2].map(|i| at(&sides, i));
+    assert_eq!(right.right(), main.right() - px(24.));
+    assert_eq!(right.bottom(), main.top() + px(6.));
+    assert_eq!(left.bottom(), middle.bottom());
+    assert_eq!(middle.bottom(), right.bottom());
+    assert_eq!(middle.right() + px(4.), right.left());
+    assert_eq!(left.right() + px(4.), middle.left());
+    assert_eq!(at(&[96., 96.], 1).right() + px(4.), right.left());
+}
+
+#[test]
+fn pinned_rows_wrap_inside_the_display_even_at_a_clipped_window_edge() {
+    let screen = Bounds::new(point(px(0.), px(30.)), size(px(800.), px(650.)));
+    let main = Bounds::new(point(px(-200.), px(30.)), size(px(310.), px(600.)));
+    let sides = [96., 144., 96., 96., 144.];
+    let rects: Vec<_> = (0..sides.len()).map(|index| {
+        super::pinned_bounds(main, screen, sides.iter().enumerate()
+            .map(|(i, side)| (i == index, px(*side)))).unwrap()
+    }).collect();
+    assert_eq!(rects[0].bottom(), main.bottom());
+    assert!(rects[2].bottom() < rects[1].top());
+    for (index, rect) in rects.iter().enumerate() {
+        assert_eq!(*rect, inside(*rect, screen));
+        assert!(rects[..index].iter().all(|other| !other.intersects(rect)));
+    }
+}
+
 #[test]
 fn shake_requires_recent_backtracking_not_a_long_drag() {
     use std::time::{Instant, Duration};

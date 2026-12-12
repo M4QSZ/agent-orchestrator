@@ -103,9 +103,13 @@ pub(super) fn wait_delegated_child(
 /// Ejecuta cualquier motor (`Claude`, `Codex`, `Antigravity`, `OpenCode`) de forma síncrona
 /// como subagente delegado (`COCKPIT_DELEGATE_DEPTH=1`), extrayendo respuesta, uso y diffs.
 pub fn run_delegated_subagent(
-    spec: AgentLaunchSpec,
+    mut spec: AgentLaunchSpec,
     timeout_secs: u64,
 ) -> Result<DelegatedResult> {
+    // Oracle, reviews and summaries also use this entry point without a depth.
+    // Mark the child before building arguments, including inline Codex MCP config.
+    spec.env.retain(|(key, _)| !super::COORD_KEYS.contains(&key.as_str()) && key != "COCKPIT_DELEGATE_DEPTH");
+    spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     ensure_cli_installed(spec.kind)?;
     let hook_target = spec
         .model
@@ -268,15 +272,22 @@ pub fn run_delegated_subagent(
         if strip_offline_roblox {
             servers.retain(|s| s.id != "roblox-studio");
         }
-        if !servers.is_empty() {
-            cmd.env(
-                "OPENCODE_CONFIG_CONTENT",
-                crate::bridges::servers_to_opencode_json(&servers),
-            );
-        }
+        let mut cfg = serde_json::from_str(&crate::bridges::servers_to_opencode_json(&servers))
+            .unwrap_or_else(|_| serde_json::json!({}));
+        super::apply_opencode_policy(&mut cfg, &spec);
+        cmd.env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
+    }
+    for &key in super::COORD_KEYS {
+        cmd.env_remove(key);
+    }
+    for (key, value) in super::coordinator_env(&spec) {
+        cmd.env(key, value);
+    }
+    if kind == AgentKind::ClaudeCode && super::scoped_turn(&spec) && !super::coordinator_enabled(&spec) {
+        cmd.env("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "0");
     }
     let base_path = spec
         .env

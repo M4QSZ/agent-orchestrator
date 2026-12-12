@@ -20,6 +20,7 @@ pub(in crate::app) struct HeaderPanelMenuCtx {
     pub(in crate::app) account_active: bool,
     pub(in crate::app) timeline_open: bool,
     pub(in crate::app) user_turns: usize,
+    pub(in crate::app) clear_thread: Option<ThreadId>,
     pub(in crate::app) has_turns: bool,
     pub(in crate::app) is_split: bool,
     pub(in crate::app) wt_isolate: bool,
@@ -50,6 +51,7 @@ pub(in crate::app) fn attach_header_panel_menu(
         account_active,
         timeline_open,
         user_turns,
+        clear_thread,
         has_turns,
         is_split,
         wt_isolate,
@@ -182,7 +184,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                 }),
                                             ))
                                         })
-                                        .child(panel_row(
+                                        .when(!simple_mode, |col| col.child(panel_row(
                                             "rp-menu-timeline",
                                             LucideIconName::List,
                                             crate::i18n::t("Timeline", "Línea temporal").into(),
@@ -190,13 +192,14 @@ pub(in crate::app) fn attach_header_panel_menu(
                                             timeline_open,
                                             std::rc::Rc::new(move |_, cx| {
                                                 v2.update(cx, |this, cx| {
-                                                    this.reset_timeline_hover();
+                                                    if this.simple_mode { return; }
+                                                    this.reset_timeline_selection();
                                                     this.chat_timeline_open = !this.chat_timeline_open;
                                                     cx.notify();
                                                 });
                                             }),
-                                        ))
-                                        .when(has_turns, |col| {
+                                        )))
+                                        .when_some(clear_thread.filter(|_| !simple_mode), |col, id| {
                                             col.child(panel_row(
                                                 "rp-menu-clear-chat",
                                                 LucideIconName::List,
@@ -205,7 +208,7 @@ pub(in crate::app) fn attach_header_panel_menu(
                                                 false,
                                                 std::rc::Rc::new(move |window, cx| {
                                                     clear_view.update(cx, |this, cx| {
-                                                        if let Some(id) = this.active_thread {
+                                                        if !this.simple_mode && this.timeline_selection.is_empty() {
                                                             this.confirm_history_edit(id, chat_history::HistoryTarget::Conversation, window, cx);
                                                         }
                                                     });

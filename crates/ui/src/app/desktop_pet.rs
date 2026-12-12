@@ -1,6 +1,7 @@
 use super::*;
 use gpui::{AnyElement, WeakEntity};
 use orchestrator_runtime::approvals::{ApprovalDecision, PendingApproval};
+use orchestrator_runtime::assistant_bot::PersonalBotConfig;
 
 use crate::i18n::t;
 mod art;
@@ -13,6 +14,36 @@ use art::{ART, META, clip, decode};
 
 mod thumbnail;
 pub(super) use thumbnail::mobile_icon;
+
+// Icon-only profiles use Pit on the desktop. Compare the effective sprite
+// so streamed tokens do not invalidate a collapsed pet with no saved ID.
+fn same_desktop_pet(bot: &PersonalBotConfig, current: &str) -> bool {
+    match bot.pet_id() {
+        Some(id) => id == current,
+        None => simple::Simple::parse(current).is_some_and(|pet| {
+            pet.shape == 0 && pet.eyes == 0 && pet.color == bot.accent_rgb_u32()
+        }),
+    }
+}
+
+#[test]
+fn icon_only_desktop_pet_only_changes_with_its_appearance() {
+    let mut bot = PersonalBotConfig {
+        pet_id: None,
+        accent_hex: "#5984ff".into(),
+        ..Default::default()
+    };
+    let current = "simple:0:0:5984ff";
+    assert!(same_desktop_pet(&bot, current));
+    assert!(!same_desktop_pet(&bot, "simple:0:1:5984ff"));
+    assert!(!same_desktop_pet(&bot, "simple:2:0:5984ff"));
+    assert!(!same_desktop_pet(&bot, "rana"));
+    bot.accent_hex = "#ffaabb".into();
+    assert!(!same_desktop_pet(&bot, current));
+    bot.pet_id = Some("rana".into());
+    assert!(!same_desktop_pet(&bot, current));
+    assert!(same_desktop_pet(&bot, "rana"));
+}
 
 pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str {
     if approval {
@@ -139,6 +170,7 @@ pub(super) fn avatar(
 pub(super) struct Binding {
     pub(super) view: WeakEntity<DesktopPet>,
     handle: gpui::AnyWindowHandle,
+    slot: usize,
 }
 
 pub(super) struct DesktopPet {
@@ -147,6 +179,7 @@ pub(super) struct DesktopPet {
     thread: ThreadId,
     pet: String,
     name: String,
+    last_state: (&'static str, bool),
     input: Entity<InputState>,
     notice: Option<String>,
     reviewing: Option<PendingApproval>,
@@ -162,7 +195,7 @@ impl AgentCockpitApp {
         }
         let ids: Vec<_> = self.assistant_bots.iter()
             .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
-            .filter_map(|bot| bot.pet_id.clone()).collect();
+            .map(|bot| bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()))).collect();
         if ids.is_empty() { return None; }
         Some(embedded::overlay(player, ids, self.theme_monochrome_accent).into_any_element())
     }
@@ -170,7 +203,7 @@ impl AgentCockpitApp {
     pub(super) fn show_saved_pet(&mut self, profile: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(config) = self.assistant_bots.iter().find(|bot| bot.profile_id == profile && bot.enabled)
             else { return };
-        let Some(pet) = config.pet_id.clone() else { return };
+        let pet = config.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", config.accent_rgb_u32()));
         let name = config.display_name().to_owned();
         #[cfg(target_os = "linux")]
         if matches!(
@@ -201,7 +234,8 @@ impl AgentCockpitApp {
         window.defer(cx, move |window, cx| {
             let pets = &owner.read(cx).desktop_pets;
             if pets.contains_key(&thread) { return; }
-            let options = stage::options(window, cx, pets.len());
+            let slot = (0..).find(|i| !pets.values().any(|binding| binding.slot == *i)).unwrap_or_default();
+            let options = stage::options(window, cx, slot);
             let mut view = None;
             let result = cx.open_window(options, |window, cx| {
                 native::setup(window);
@@ -209,7 +243,19 @@ impl AgentCockpitApp {
                     cx.new(|cx| InputState::new(window, cx).placeholder(t("Message…", "Mensaje…")));
                 let panel = cx.new(|cx: &mut Context<DesktopPet>| {
                     DesktopPet::start(window, cx);
-                    cx.observe(&owner, |_, _, cx| cx.notify()).detach();
+                    cx.observe(&owner, |this, owner, cx| {
+                        let app = owner.read(cx);
+                        let pending = !app.pending_approvals.is_empty();
+                        let thread = app.threads.iter().find(|t| t.id == this.thread && !t.is_trashed());
+                        // A collapsed pet does not render the streamed transcript.
+                        if this.stage.open || this.reviewing.is_some() || thread.is_none()
+                            || this.last_state != (state(thread, pending), pending)
+                            || app.bot_for_thread(this.thread).is_none_or(|bot|
+                                !bot.enabled || bot.display_name() != this.name || !same_desktop_pet(bot, &this.pet))
+                        {
+                            cx.notify();
+                        }
+                    }).detach();
                     cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                         if matches!(event, InputEvent::PressEnter { .. }) {
                             this.send(window, cx);
@@ -222,6 +268,7 @@ impl AgentCockpitApp {
                         thread,
                         pet,
                         name,
+                        last_state: ("idle", false),
                         input,
                         notice: None,
                         reviewing: None,
@@ -241,6 +288,7 @@ impl AgentCockpitApp {
                             Binding {
                                 view,
                                 handle: handle.into(),
+                                slot,
                             },
                         );
                         app.active_modal = None;
@@ -262,7 +310,7 @@ impl AgentCockpitApp {
         text: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.bot_for_thread(id).is_some_and(|bot| bot.enabled && bot.pet_id.is_some()) {
+        if !self.bot_for_thread(id).is_some_and(|bot| bot.enabled) {
             return Err(t("Assistant unavailable", "Asistente no disponible").into());
         }
         let models = self.available_models();
@@ -428,15 +476,15 @@ impl Render for DesktopPet {
             .iter()
             .find(|item| item.id == self.thread && !item.is_trashed());
         let Some(bot) = app.bot_for_thread(self.thread)
-            .filter(|bot| thread.is_some() && bot.enabled && bot.pet_id.is_some()) else {
+            .filter(|bot| thread.is_some() && bot.enabled) else {
             window.remove_window();
             return div().into_any_element();
         };
         if self.name != bot.display_name() {
             self.name = bot.display_name().to_owned();
         }
-        if let Some(id) = &bot.pet_id && self.pet != *id {
-            self.pet.clone_from(id);
+        if !same_desktop_pet(bot, &self.pet) {
+            self.pet = bot.pet_id.clone().unwrap_or_else(|| format!("simple:0:0:{:06x}", bot.accent_rgb_u32()));
         }
         if let Some(request) = &self.reviewing {
             if app.pending_approvals.contains(request) {
@@ -446,6 +494,7 @@ impl Render for DesktopPet {
         }
         let global = !app.pending_approvals.is_empty();
         let action = state(thread, global);
+        self.last_state = (action, global);
         let mono = app.theme_monochrome_accent;
         let accent = if mono {
             cx.theme().muted_foreground

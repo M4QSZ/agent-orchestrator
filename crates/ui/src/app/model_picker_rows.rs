@@ -51,6 +51,8 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
     let v = (*ctx.view).clone();
     let _ = ctx.model_tips;
     let m_for_card = m.clone();
+    let compatible_effort = ctx.view.read(pop_cx).current_effort()
+        .filter(|e| m.efforts.iter().any(|s| s.as_str() == *e));
     let tel_for_card = ctx.telemetry_snap[kind_slot(m.kind)].clone().unwrap_or_default();
     let is_free = router::classify_cost_tier(m.kind, &m.id, m.is_free_hint)
         == router::CostTier::Free;
@@ -100,7 +102,7 @@ pub(in crate::app) fn render_model_picker_row<V: 'static>(
         .on_click(pop_cx.listener(move |pop, _, window, cx| {
             v.update(cx, |this, cx| {
                 this.model_picker_browse = false;
-                this.set_model_selection(Some(ix), false, None);
+                this.set_model_selection(Some(ix), false, compatible_effort);
                 cx.notify();
             });
             dismiss(pop, window, cx);

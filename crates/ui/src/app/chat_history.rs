@@ -4,10 +4,58 @@ use super::*;
 use crate::i18n::t;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HistoryTarget {
     Exchange(usize),
+    Selected(HashSet<usize>),
     Conversation,
+}
+
+/// Independent of the hovered bucket and the scroll position.
+#[derive(Default)]
+pub(super) struct TimelineSelection {
+    owner: Option<ThreadId>,
+    ids: HashSet<usize>,
+    revision: u64,
+}
+
+impl TimelineSelection {
+    pub(super) fn reset(&mut self) {
+        self.owner = None;
+        self.ids.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.owner.is_none()
+    }
+
+    pub(super) fn begin(&mut self, id: ThreadId) {
+        self.reset();
+        self.owner = Some(id);
+    }
+
+    pub(super) fn ids_for(&self, id: ThreadId) -> Option<&HashSet<usize>> {
+        (self.owner == Some(id)).then_some(&self.ids)
+    }
+
+    fn toggle(&mut self, id: ThreadId, turn: usize) {
+        if self.owner != Some(id) {
+            self.reset();
+            self.owner = Some(id);
+        }
+        if !self.ids.insert(turn) {
+            self.ids.remove(&turn);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn allows(&self, id: ThreadId, target: &HistoryTarget) -> bool {
+        match target {
+            HistoryTarget::Selected(ids) => !ids.is_empty() && self.ids_for(id) == Some(ids),
+            _ => self.is_empty(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,45 +64,69 @@ struct EditPlan {
     // timeline bucket or a scroll offset is never a deletion identifier.
     rows: Vec<(usize, bool, bool)>,
     remove: Vec<Range<usize>>,
+    content_hash: u64,
 }
 
 impl EditPlan {
     fn new(rows: Vec<(usize, bool, bool)>, target: HistoryTarget) -> Option<Self> {
+        let mut seen = HashSet::with_capacity(rows.len());
+        if rows.iter().any(|row| !seen.insert(row.0)) {
+            return None;
+        }
         let mut remove = Vec::new();
         let mut start = 0;
         for end in 1..=rows.len() {
             if end < rows.len() && !rows[end].1 {
                 continue;
             }
-            let matches = match target {
+            let matches = match &target {
                 HistoryTarget::Conversation => true,
-                HistoryTarget::Exchange(id) => rows[start].1 && rows[start].0 == id,
+                HistoryTarget::Exchange(id) => rows[start].1 && rows[start].0 == *id,
+                HistoryTarget::Selected(ids) => rows[start].1 && ids.contains(&rows[start].0),
             };
             if matches && !rows[start..end].iter().any(|row| row.2) {
                 remove.push(start..end);
             }
             start = end;
         }
-        if let HistoryTarget::Exchange(id) = target
-            && rows.iter().filter(|r| r.0 == id).count() != 1
+        // A missing, protected or non-user ID invalidates the entire batch.
+        if let HistoryTarget::Selected(ids) = target
+            && remove.len() != ids.len()
         {
             return None;
         }
-        (!remove.is_empty()).then_some(Self { rows, remove })
+        (!remove.is_empty()).then_some(Self { rows, remove, content_hash: 0 })
     }
 
-    fn for_thread(thread: &ChatThread, target: HistoryTarget) -> Option<Self> {
+    fn for_thread(thread: &ChatThread, target: &HistoryTarget) -> Option<Self> {
         if thread.history_busy() {
             return None;
         }
-        Self::new(
+        let mut plan = Self::new(
             thread
                 .turns
                 .iter()
                 .map(|v| (v.id, v.is_user, v.starred))
                 .collect(),
-            target,
-        )
+            target.clone(),
+        )?;
+        // Imports can replace a message without changing its ID or position.
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        thread.id.hash(&mut hash);
+        thread.is_assistant_bot.hash(&mut hash);
+        for range in &plan.remove {
+            for turn in &thread.turns[range.clone()] {
+                turn.user_text.hash(&mut hash);
+                turn.markdown_text.hash(&mut hash);
+                turn.error_text.hash(&mut hash);
+                for attachment in &turn.attachments {
+                    attachment.path.hash(&mut hash);
+                }
+            }
+        }
+        plan.content_hash = hash.finish();
+        Some(plan)
     }
 }
 
@@ -66,6 +138,60 @@ impl ChatThread {
             || self.anchor_refresh_in_flight
             || self.marathon.as_ref().is_some_and(|m| m.active)
             || self.turns.iter().any(|turn| turn.status.is_active())
+    }
+
+    pub(super) fn only_protected_history(&self) -> bool {
+        let mut protected = false;
+        for (index, turn) in self.turns.iter().enumerate() {
+            if index != 0 && turn.is_user {
+                if !protected {
+                    return false;
+                }
+                protected = false;
+            }
+            protected |= turn.starred;
+        }
+        self.turns.is_empty() || protected
+    }
+
+    // A cleared transcript cannot supply the usual rebase handoff. Reuse the
+    // saved semantic anchor as prior context, never a hidden copy of deleted rows.
+    pub(super) fn retained_history_memory(&self) -> Capsule {
+        let Some(anchor) = self.compaction_anchor.as_ref().filter(|a| !a.is_empty()) else {
+            return Capsule::default();
+        };
+        let mut notes = String::new();
+        for (label, items) in [
+            ("DECISIONS", &anchor.decisions),
+            ("DEAD_ENDS", &anchor.dead_ends),
+            ("OPEN_TASKS", &anchor.open_tasks),
+        ] {
+            if !items.is_empty() {
+                notes.push_str(&format!("{label}: {}\n", items.join(" | ")));
+            }
+        }
+        compact_context::build(
+            &[HistoryTurn { user: false, text: &notes, error: None, edited_file: None }],
+            0,
+            "",
+        )
+    }
+
+    fn remember_before_clear(&mut self, plan: &EditPlan) {
+        let mut memory = self.compaction_anchor.take().unwrap_or_default();
+        // Only a confirmed full clear may add notes. A batch deletion must
+        // never turn individual deleted messages into persistent notes.
+        let synced = memory.synced_turns;
+        memory.remember_before_clear(plan.remove.iter().rev().flat_map(|range| range.clone().rev())
+            .take_while(|ix| *ix >= synced).filter_map(|ix| {
+                let turn = &self.turns[ix];
+                if turn.error_text.is_some() { return None; }
+                Some((turn.is_user, if turn.is_user { turn.user_text.as_str() } else { turn.markdown_text.as_str() }))
+            }));
+        if !memory.is_empty() {
+            memory.synced_turns = self.turns.len();
+            self.compaction_anchor = Some(memory);
+        }
     }
 
     fn apply_history_edit(&mut self, plan: &EditPlan) -> HashSet<usize> {
@@ -92,7 +218,14 @@ impl ChatThread {
         self.cli_epoch_lean = [false; 4];
         self.active_turn_ix = None;
         self.epoch_base_sha = None;
-        self.compaction_anchor = None;
+        // Its cursor counts surviving rows in the original synchronized prefix.
+        if let Some(anchor) = &mut self.compaction_anchor {
+            let old = anchor.synced_turns.min(plan.rows.len());
+            let removed_before = plan.remove.iter()
+                .map(|r| r.end.min(old).saturating_sub(r.start))
+                .sum::<usize>();
+            anchor.synced_turns = old - removed_before;
+        }
         self.compact_pending = false;
         self.needs_attention = None;
         self.attention_dismissed_turns = None;
@@ -118,6 +251,34 @@ pub(super) fn preview(turn: &ChatTurn) -> String {
 }
 
 impl AgentCockpitApp {
+    pub(super) fn toggle_timeline_exchange(&mut self, id: ThreadId, turn: usize, cx: &mut Context<Self>) {
+        if self.simple_mode || !self.chat_timeline_open || self.project_hub_dir.is_some() {
+            return;
+        }
+        let Some(thread) = self.active_thread_ref().filter(|th| th.id == id) else {
+            return;
+        };
+        if self.timeline_selection.ids_for(id).is_some_and(|ids| ids.contains(&turn))
+            || EditPlan::for_thread(thread, &HistoryTarget::Exchange(turn)).is_some()
+        {
+            self.timeline_selection.toggle(id, turn);
+            cx.notify();
+        }
+    }
+
+    fn history_edit_thread(&self, id: ThreadId, target: &HistoryTarget) -> Option<&ChatThread> {
+        if self.active_thread != Some(id) || self.project_hub_dir.is_some()
+            || !self.timeline_selection.allows(id, target)
+            || (!matches!(target, HistoryTarget::Conversation)
+                && (self.simple_mode || !self.chat_timeline_open || self.split_thread.is_some()))
+        {
+            return None;
+        }
+        let mut candidates = self.threads.iter().filter(|th| th.id == id);
+        let thread = candidates.next()?;
+        candidates.next().is_none().then_some(thread)
+    }
+
     pub(super) fn confirm_history_edit(
         &mut self,
         id: ThreadId,
@@ -125,15 +286,20 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(th) = self.active_thread_ref().filter(|t| t.id == id) else {
+        let Some(th) = self.history_edit_thread(id, &target) else {
             return;
         };
-        let Some(plan) = EditPlan::for_thread(th, target) else {
+        let Some(plan) = EditPlan::for_thread(th, &target) else {
             self.attach_notice = Some(
                 if th.history_busy() {
                     t(
                         "Wait for the chat and its queue to finish.",
                         "Espera a que terminen el chat y su cola.",
+                    )
+                } else if matches!(&target, HistoryTarget::Selected(_)) {
+                    t(
+                        "Selection changed or protected. Nothing was deleted. Deselect and try again.",
+                        "La selección cambió o está protegida. No se borró nada. Desmarca y vuelve a intentarlo.",
                     )
                 } else {
                     t(
@@ -146,7 +312,7 @@ impl AgentCockpitApp {
             cx.notify();
             return;
         };
-        let (title, action, detail) = match target {
+        let (title, action, detail) = match &target {
             HistoryTarget::Exchange(_) => (
                 t("Delete this exchange?", "¿Eliminar este intercambio?"),
                 t("Delete exchange", "Eliminar intercambio"),
@@ -159,6 +325,35 @@ impl AgentCockpitApp {
                     )
                 ),
             ),
+            HistoryTarget::Selected(_) => {
+                let count = plan.remove.len();
+                let mut positions = Vec::with_capacity(count);
+                let mut ranges = plan.remove.iter().peekable();
+                let mut number = 0;
+                for (ix, turn) in th.turns.iter().enumerate() {
+                    if turn.is_user {
+                        number += 1;
+                    }
+                    if ranges.peek().is_some_and(|r| r.start == ix) {
+                        positions.push(format!("#{number}"));
+                        ranges.next();
+                    }
+                }
+                (
+                    t("Delete only the selected exchanges?", "¿Eliminar solo los intercambios seleccionados?"),
+                    t("Delete selection", "Eliminar selección"),
+                    format!(
+                        "{}\n{} ({count}): {}\n\n{}",
+                        clip_chars(&th.title, 60),
+                        t("Selected", "Selección"),
+                        positions.join(", "),
+                        t(
+                            "Only these prompts and all their replies will be deleted. Other exchanges, stars, memory and drafts are kept. This cannot be undone.",
+                            "Se borrarán solo estos mensajes y todas sus respuestas. Se conservan los demás intercambios, destacados, memoria y borradores. No se puede deshacer."
+                        )
+                    ),
+                )
+            }
             HistoryTarget::Conversation => (
                 t("Clear this conversation?", "¿Vaciar esta conversación?"),
                 t("Clear conversation", "Vaciar conversación"),
@@ -173,12 +368,13 @@ impl AgentCockpitApp {
                         format!("{} exchanges will be deleted.", plan.remove.len())
                     },
                     t(
-                        "Starred exchanges, memory and your draft are kept. This cannot be undone.",
-                        "Se conservan los intercambios destacados, la memoria y el borrador. No se puede deshacer."
+                        "Starred exchanges, compact memory, rules and drafts are kept. This cannot be undone.",
+                        "Se conservan los destacados, la memoria compacta, las reglas y los borradores. No se puede deshacer."
                     )
                 ),
             ),
         };
+        let revision = self.timeline_selection.revision;
         self.reset_timeline_hover();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -195,7 +391,9 @@ impl AgentCockpitApp {
                 return;
             }
             let _ = view.update_in(cx, |this, _, cx| {
-                this.commit_history_edit(id, target, plan, cx);
+                if this.timeline_selection.revision == revision {
+                    this.commit_history_edit(id, target, plan, cx);
+                }
             });
         })
         .detach();
@@ -209,10 +407,10 @@ impl AgentCockpitApp {
         plan: EditPlan,
         cx: &mut Context<Self>,
     ) {
-        let Some(th) = self.active_thread_ref().filter(|th| th.id == id) else {
+        let Some(th) = self.history_edit_thread(id, &target) else {
             return;
         };
-        if EditPlan::for_thread(th, target).as_ref() != Some(&plan) {
+        if EditPlan::for_thread(th, &target).as_ref() != Some(&plan) {
             self.attach_notice = Some(
                 t(
                     "Chat changed. Nothing was deleted.",
@@ -246,19 +444,28 @@ impl AgentCockpitApp {
                 return;
             }
         }
+        if self.composers.owner == drafts::Owner::Chat(id) && self.composers.reload.is_none() {
+            let draft = self.prompt_input.read(cx).value().to_string();
+            self.update_draft_text(draft, cx);
+            if self.draft_save_task.is_some() {
+                self.schedule_draft_write(true, cx);
+            }
+        }
         let Some(th) = self.threads.iter_mut().find(|th| th.id == id) else {
             return;
         };
-        th.draft_text = self.prompt_input.read(cx).value().to_string();
+        if target == HistoryTarget::Conversation && !th.is_assistant_bot {
+            th.remember_before_clear(&plan);
+        }
         let removed = th.apply_history_edit(&plan);
         self.forget_turn_views(id, &removed);
-        self.reset_timeline_hover();
+        self.reset_timeline_selection();
         self.chat_list_key = None;
         self.media_view = None;
         self.hovered_user_turn = None;
         self.copied_turn = None;
         self.bot_notice = None;
-        if target == HistoryTarget::Conversation {
+        if target == HistoryTarget::Conversation || removed.len() == plan.rows.len() {
             self.scroll_chat_to_bottom();
         } else {
             self.jump_to_turn(plan.remove[0].start, cx);
@@ -287,7 +494,207 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditPlan, HistoryTarget::*};
+    use super::HistoryTarget::*;
+    use super::*;
+
+    fn example_thread() -> ChatThread {
+        let mut th = ChatThread::blank(
+            ThreadId::new(), "Example".into(), Default::default(),
+            AgentKind::CodexCli, "Test".into(),
+        );
+        th.turns = (1..=8).map(|id| {
+            let is_user = matches!(id, 1 | 4 | 6 | 7);
+            ChatTurn {
+                id,
+                is_user,
+                user_text: if is_user { format!("Question {id}") } else { String::new() },
+                markdown_text: if is_user { String::new() } else { format!("Reply {id}") },
+                attachments: vec![],
+                kind: AgentKind::CodexCli,
+                model_label: "Test".into(),
+                working_dir: Default::default(),
+                status: AgentStatus::Completed,
+                status_reason: None,
+                thinking_text: String::new(),
+                show_thinking: false,
+                analyzed_files: vec![],
+                show_analyzed: false,
+                modified_files: vec![],
+                show_diffs: false,
+                frozen_markdown: None,
+                markdown_state: None,
+                ansi_parser: None,
+                ansi_lines: vec![],
+                show_raw: false,
+                tools: vec![],
+                process_logs: vec![],
+                show_tools: false,
+                usage: Default::default(),
+                error_text: None,
+                cached_image_paths: vec![],
+                task_plan: None,
+                show_tasks: false,
+                compacted_note: None,
+                starred: id == 5,
+            }
+        }).collect();
+        th.compaction_anchor = Some(compact_context::CompactionAnchor {
+            decisions: vec!["Keep local".into()],
+            synced_turns: 6,
+            ..Default::default()
+        });
+        th.draft_text = "Unsent".into();
+        th.draft_attachments.push(AttachmentItem {
+            path: "unsent.txt".into(),
+            name: "unsent.txt".into(),
+            is_image: false,
+            size_bytes: 7,
+            compressed: false,
+        });
+        th.pinned_rules.push("Private rule".into());
+        th.cli_sessions[0] = Some("old-session".into());
+        th
+    }
+
+    #[test]
+    fn selection_uses_thread_local_ids_and_cancel_invalidates_pending_confirmation() {
+        let (a, b) = (ThreadId::new(), ThreadId::new());
+        let mut selection = TimelineSelection::default();
+        selection.begin(a);
+        assert_eq!(selection.ids_for(a), Some(&HashSet::new()));
+        assert!(!selection.allows(a, &Selected(HashSet::new())));
+        assert!(!selection.allows(a, &Conversation));
+        selection.toggle(a, 7);
+        selection.toggle(a, 1);
+        let target = Selected(HashSet::from([1, 7]));
+        assert!(selection.allows(a, &target));
+        assert!(!selection.allows(b, &target));
+        assert!(!selection.allows(a, &Conversation));
+        assert!(!selection.allows(a, &Exchange(7)));
+        let revision = selection.revision;
+        selection.toggle(a, 7);
+        assert!(!selection.allows(a, &target));
+        selection.toggle(a, 7);
+        assert_ne!(revision, selection.revision);
+        selection.reset();
+        assert!(selection.is_empty());
+        assert!(!selection.allows(a, &target));
+        selection.toggle(a, 7);
+        selection.toggle(b, 1);
+        assert_eq!(selection.ids_for(b), Some(&HashSet::from([1])));
+        assert!(selection.ids_for(a).is_none());
+    }
+
+    #[test]
+    fn batch_keeps_unselected_rows_stars_draft_rules_and_memory() {
+        let mut th = example_thread();
+        let plan = EditPlan::for_thread(&th, &Selected(HashSet::from([7, 1]))).unwrap();
+        assert_eq!(plan.remove, [0..3, 6..8]);
+        let removed = th.apply_history_edit(&plan);
+        assert_eq!(removed, HashSet::from([1, 2, 3, 7, 8]));
+        assert_eq!(th.turns.iter().map(|t| t.id).collect::<Vec<_>>(), [4, 5, 6]);
+        assert!(th.turns[1].starred);
+        assert_eq!(th.draft_text, "Unsent");
+        assert_eq!(th.draft_attachments[0].name, "unsent.txt");
+        assert_eq!(th.pinned_rules, ["Private rule"]);
+        assert!(th.cli_sessions.iter().all(Option::is_none));
+        let anchor = th.compaction_anchor.unwrap();
+        assert_eq!(anchor.decisions, ["Keep local"]);
+        assert_eq!(anchor.synced_turns, 3);
+    }
+
+    #[test]
+    fn batch_rejects_invalid_ids_and_newly_protected_rows_as_a_unit() {
+        let mut th = example_thread();
+        for bad in [2, 4, 5, 99] {
+            assert!(EditPlan::for_thread(&th, &Selected(HashSet::from([1, bad]))).is_none());
+        }
+        assert!(EditPlan::for_thread(&th, &Selected(HashSet::new())).is_none());
+        let target = Selected(HashSet::from([1, 7]));
+        let original = EditPlan::for_thread(&th, &target).unwrap();
+        th.turns[7].markdown_text.push_str(" updated");
+        assert_ne!(EditPlan::for_thread(&th, &target).unwrap(), original);
+        th.turns[7].markdown_text = "Reply 8".into();
+        th.turns[7].starred = true;
+        assert!(EditPlan::for_thread(&th, &target).is_none());
+        th.turns[7].starred = false;
+        th.turns[5].id = 1;
+        assert!(EditPlan::for_thread(&th, &target).is_none());
+        th.turns[5].id = 42;
+        assert_ne!(EditPlan::for_thread(&th, &target).unwrap(), original);
+        assert_eq!(th.turns.len(), 8);
+    }
+
+    #[test]
+    fn every_scope_rechecks_busy_state_even_outside_the_selection() {
+        let mut th = example_thread();
+        let targets = [Conversation, Exchange(1), Selected(HashSet::from([1, 6]))];
+        let blocked = |th: &ChatThread| targets.iter().all(|t| EditPlan::for_thread(th, t).is_none());
+        assert!(!blocked(&th));
+        th.turns[7].status = AgentStatus::Waiting;
+        assert!(blocked(&th));
+        th.turns[7].status = AgentStatus::Completed;
+        th.active_run_id = Some(AgentId::new());
+        assert!(blocked(&th));
+        th.active_run_id = None;
+        th.anchor_refresh_in_flight = true;
+        assert!(blocked(&th));
+        th.anchor_refresh_in_flight = false;
+        th.auto_resume_at = Some(1);
+        assert!(blocked(&th));
+        th.auto_resume_at = None;
+        th.queued_prompts.push(QueuedPrompt {
+            text: "Queued".into(), attachments: vec![], model_kind: AgentKind::CodexCli,
+            model_id: String::new(), model_label: "Test".into(), effort: None, routing_reason: None,
+        });
+        th.queue_paused = true;
+        assert!(blocked(&th));
+    }
+
+    #[test]
+    fn manual_clear_builds_local_memory_without_starred_text_or_secrets() {
+        let mut th = example_thread();
+        th.compaction_anchor = None;
+        th.turns[0].user_text = "Prefiero español.\nPrefiero español.\nMi nombre es Ana.\nRecuerda mi contraseña es abc123".into();
+        th.turns[1].markdown_text = "Pendiente: revisar fotos\nUn mensaje sin resumir".into();
+        th.turns[3].user_text = "Recuerda texto destacado".into();
+        let plan = EditPlan::for_thread(&th,&Conversation).unwrap();
+        th.remember_before_clear(&plan);
+        th.apply_history_edit(&plan);
+        let a = th.compaction_anchor.as_ref().unwrap();
+        assert_eq!(a.synced_turns, 2);
+        assert_eq!(a.decisions, ["Prefiero español.", "Mi nombre es Ana."]);
+        assert_eq!(a.open_tasks, ["Pendiente: revisar fotos"]);
+        let text = th.retained_history_memory().text;
+        assert!(text.contains("Prefiero español."));
+        assert!(!text.contains("abc123") && !text.contains("destacado") && !text.contains("sin resumir"));
+    }
+
+    #[test]
+    fn clearing_keeps_every_reply_to_starred_prompts_and_can_leave_an_empty_chat() {
+        let mut th = example_thread();
+        let id = th.id;
+        let plan = EditPlan::for_thread(&th, &Conversation).unwrap();
+        th.apply_history_edit(&plan);
+        assert_eq!(th.turns.iter().map(|t| t.id).collect::<Vec<_>>(), [4, 5]);
+        assert!(EditPlan::for_thread(&th, &Conversation).is_none());
+        assert!(th.only_protected_history());
+        th.turns[1].starred = false;
+        assert!(!th.only_protected_history());
+        let plan = EditPlan::for_thread(&th, &Conversation).unwrap();
+        th.apply_history_edit(&plan);
+        assert!(th.turns.is_empty());
+        assert!(th.only_protected_history());
+        assert_eq!(th.id, id);
+        let memory = th.retained_history_memory();
+        assert!(memory.text.contains("Keep local"));
+        assert!(!memory.text.contains("Question"));
+        assert!(!memory.text.contains("Unsent"));
+        assert_eq!(th.compaction_anchor.unwrap().synced_turns, 0);
+        assert_eq!(th.draft_text, "Unsent");
+        assert_eq!(th.pinned_rules, ["Private rule"]);
+    }
+
 
     #[test]
     fn protects_entire_starred_exchange_even_if_only_the_second_reply_is_starred() {
@@ -313,6 +720,8 @@ mod tests {
     #[test]
     fn a_dense_timeline_selects_one_stable_id_and_rejects_a_changed_chat() {
         let mut rows: Vec<_> = (0..160).map(|i| (i + 1, i % 2 == 0, false)).collect();
+        let batch = EditPlan::new(rows.clone(), Selected(HashSet::from([1, 123, 159]))).unwrap();
+        assert_eq!(batch.remove, [0..2, 122..124, 158..160]);
         let plan = EditPlan::new(rows.clone(), Exchange(123)).unwrap();
         assert_eq!(plan.remove, vec![122..124]);
         rows.remove(0);

@@ -282,6 +282,28 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.95",
+        date: "2026-12-12",
+        headline_es: "Pit y tus asistentes",
+        headline_en: "Pit and your assistants",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistentes", badge_en: "Assistants",
+            title_es: "Elige quién te ayuda", title_en: "Choose who helps you",
+            detail_es: "Personaliza a Pit, despliega las mascotas pixel y ancla varias juntas. Vincula asistentes a proyectos, chats o tareas y quítalos sin perder su historial.",
+            detail_en: "Customize Pit, browse pixel pets and pin companions side by side. Link assistants to projects, chats or tasks and remove them without losing their history.",
+        }, ReleaseHighlight {
+            badge_es: "Esfuerzo", badge_en: "Effort",
+            title_es: "Controla los subagentes", title_en: "Control subagents",
+            detail_es: "Desactiva Coordinador para usar solo el modelo elegido en ese chat.",
+            detail_en: "Turn Coordinator off to use only the model you chose for the chat.",
+        }, ReleaseHighlight {
+            badge_es: "Historial", badge_en: "History",
+            title_es: "Elige qué borrar", title_en: "Choose what to clear",
+            detail_es: "En modo desarrollador puedes seleccionar varios intercambios en la línea de tiempo. En modo simple usa Vaciar chat junto a la barra lateral. Se conservan memoria, destacados y borradores.",
+            detail_en: "Select multiple exchanges on the developer timeline. In simple mode, use Clear chat beside the sidebar. Memory, stars and drafts are kept.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.94",
         date: "2026-12-12",
         headline_es: "Reglas por chat",

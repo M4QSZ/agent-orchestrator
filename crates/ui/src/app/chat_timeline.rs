@@ -7,6 +7,8 @@ use super::*;
 
 mod menu;
 
+pub(super) const MIN_CHAT_WIDTH: f32 = 520.;
+
 #[derive(Clone, Copy, PartialEq)]
 struct TimelineBarSpec {
     slot_key: usize,
@@ -394,6 +396,7 @@ impl AgentCockpitApp {
             out
         };
 
+        let selection = self.timeline_selection.ids_for(thread.id);
         let slot_count = slots.len().max(1);
         let hover_slot = self.timeline_hover_slot.filter(|idx| *idx < slots.len());
         let thread_salt = {
@@ -412,7 +415,10 @@ impl AgentCockpitApp {
 
         let mut bar_specs = Vec::with_capacity(slots.len());
         for (idx, slot) in slots.iter().enumerate() {
-            let is_act = slot.is_active;
+            let marked = selection.is_some_and(|ids| {
+                markers[slot.range_lo..slot.range_hi].iter().any(|(_, turn)| ids.contains(&turn.id))
+            });
+            let is_act = slot.is_active || marked;
             let is_slot_running = slot.kind == SlotKind::Running;
             let prox: f32 = match hover_slot {
                 Some(h_idx) => {
@@ -421,7 +427,9 @@ impl AgentCockpitApp {
                 }
                 None => 0.0,
             };
-            let base_w: f32 = if is_act {
+            let base_w: f32 = if marked {
+                21.0
+            } else if is_act {
                 15.0
             } else if is_slot_running {
                 13.5
@@ -623,6 +631,26 @@ impl AgentCockpitApp {
                     ),
             )
             .children(menu)
+            // A selection survives leaving a preview and moving across buckets.
+            .when_some(selection.filter(|_| hover_slot.is_none()), |rail, ids| {
+                rail.child(
+                    div()
+                        .id("timeline-selection-bar")
+                        .absolute()
+                        .top_0()
+                        .left(px(rail_width))
+                        .w(px(310.))
+                        .occlude()
+                        .px_2()
+                        .rounded(crate::theme::radius::surface())
+                        .bg(pal.popover)
+                        .border_1()
+                        .border_color(pal.hairline)
+                        .shadow(floating_card_shadow(is_dark, false))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.timeline_selection_actions(thread.id, ids, thread.history_busy(), cx)),
+                )
+            })
     }
 
     pub(in crate::app) fn recover_interrupted(&mut self, cx: &mut Context<Self>) {

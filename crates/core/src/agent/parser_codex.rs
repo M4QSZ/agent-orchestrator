@@ -88,15 +88,38 @@ pub(super) fn parse_codex_event(
                 .and_then(|m| m.as_str())
                 .unwrap_or("Unknown agent error")
                 .to_string();
-            events.push(AgentEvent::Error {
-                agent_id,
-                message: msg,
-                timestamp,
-            });
+            // Codex also emits "error" for each scheduled reconnect. A terminal
+            // event here detaches the live run and offers a duplicate retry.
+            if event_type == "error" && is_reconnect_notice(&msg) {
+                events.push(AgentEvent::StatusChanged {
+                    agent_id,
+                    status: AgentStatus::Thinking,
+                    reason: Some(msg),
+                    timestamp,
+                });
+            } else {
+                events.push(AgentEvent::Error {
+                    agent_id,
+                    message: msg,
+                    timestamp,
+                });
+            }
             true
         }
         _ => false,
     }
+}
+
+fn is_reconnect_notice(message: &str) -> bool {
+    let Some((attempt, limit)) = message
+        .trim_start()
+        .strip_prefix("Reconnecting...")
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.split_once('/'))
+    else {
+        return false;
+    };
+    matches!((attempt.parse::<u32>(), limit.parse::<u32>()), (Ok(n), Ok(max)) if n > 0 && n <= max)
 }
 
 fn handle_item_completed(

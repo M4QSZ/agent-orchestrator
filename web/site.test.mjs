@@ -128,13 +128,13 @@ test("the three pixel sheets are original, locally deferred and motion-aware", (
 test("news uses the local release headings and date in both languages", () => {
   assert.deepEqual([...page.matchAll(/<time datetime="([^"]+)"[^>]*>[^<]+<\/time><h3>([^<]+)<\/h3>/g)]
     .map(m => [m[1], m[2]]), [
-    ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.94"],
-    ["2026-12-12", "Cluster v0.2.41"], ["2026-12-12", "Kepler &amp; Tess v0.5.2"],
+    ["2026-12-12", "Cockpit Suite"], ["2026-12-12", "Cockpit v0.2.95"],
+    ["2026-12-12", "Cluster v0.2.42"], ["2026-12-12", "Kepler &amp; Tess v0.5.2"],
   ]);
-  assert.match(I18N.es.cpNews, /guardar reglas en un chat/);
-  assert.match(I18N.en.cpNews, /save rules for one chat/);
-  assert.match(I18N.es.clNews, /botones del asistente y Borradores/);
-  assert.match(I18N.en.clNews, /assistant and Drafts buttons/);
+  assert.match(I18N.es.cpNews, /proyectos, chats y tareas/);
+  assert.match(I18N.en.cpNews, /projects, chats and tasks/);
+  assert.match(I18N.es.clNews, /Ancla varias mascotas en fila/);
+  assert.match(I18N.en.clNews, /Pin several pets side by side/);
   assert.match(I18N.es.ktNews, /reducir movimiento/);
   assert.match(I18N.en.ktNews, /Reduce Motion/);
 });

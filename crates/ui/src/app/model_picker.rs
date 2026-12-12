@@ -6,11 +6,14 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_model_popover(
         &self,
         current: &ActiveModel,
-        _dot: gpui::Rgba,
+        dot: gpui::Rgba,
         compact: bool,
         tight: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::AnyElement {
+        if self.simple_mode {
+            return self.render_simple_model_popover(current, dot, compact, tight, cx).into_any_element();
+        }
         let is_dark_trig = cx.theme().is_dark();
         let auto_mode = self.automatic_model();
         let cur_effort = self.current_effort();
@@ -263,6 +266,7 @@ impl AgentCockpitApp {
                     )
                     .into_any_element()
             })
+            .into_any_element()
     }
 
 

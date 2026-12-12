@@ -19,9 +19,7 @@ impl AgentCockpitApp {
             return;
         }
         for req in requests {
-            let inherited_model = self.current_model();
-            let inherited_auto = self.automatic_model();
-            let inherited_effort = self.current_effort();
+            let inherited_model = self.new_chat_selection();
             let inherited_access = self.current_access();
             let existing = self.threads.iter().any(|t| t.id == req.thread_id);
             if !existing {
@@ -55,9 +53,9 @@ impl AgentCockpitApp {
                     kind: inherited_model.kind,
                     id: inherited_model.id.clone(),
                     label: inherited_model.label.clone(),
-                    automatic: inherited_auto,
-                    coordinator: self.coordinator_mode,
-                    effort: inherited_effort.map(str::to_owned),
+                    automatic: false,
+                    coordinator: false,
+                    effort: inherited_model.effort,
                 });
                 self.threads.insert(0, thread);
                 if req.focus {
@@ -93,8 +91,8 @@ impl AgentCockpitApp {
                     continue;
                 };
                 (m, None)
-            } else if explicit_auto || self.threads.iter().find(|t| t.id == req.thread_id)
-                .and_then(|th| th.model_selection.as_ref()).is_some_and(|s| s.automatic) {
+            } else if self.threads.iter().find(|t| t.id == req.thread_id)
+                .and_then(|th| th.model_selection.as_ref()).is_some_and(|s| s.coordinator && (explicit_auto || s.automatic)) {
                 if let Some(dec) = self.live_routing_preview(&req.prompt, false)
                     && let Some(found) = self
                         .available_models()
@@ -112,6 +110,12 @@ impl AgentCockpitApp {
                 .and_then(|th| th.model_selection.as_ref())
                 .and_then(|pin| saved_effort(pin.effort.as_deref()))).or(auto_eff);
 
+            if !existing && let Some(th) = self.threads.iter_mut().find(|t| t.id == req.thread_id) {
+                th.model_selection = Some(SavedModelSelection {
+                    kind: model.kind, id: model.id.clone(), label: model.label.clone(),
+                    automatic: false, coordinator: false, effort: effort.map(str::to_owned),
+                });
+            }
             let is_busy = self
                 .threads
                 .iter()
@@ -169,18 +173,44 @@ impl AgentCockpitApp {
         let mut bridges_dirty = false;
         let mut pc_dirty = false;
         let mut rules_dirty = false;
-        for patch in patches {
+        for mut patch in patches {
+            if let Some(raw) = patch.model_thread_id.take() {
+                let requested = patch.model.take();
+                let coordinator = patch.coordinator_mode.take();
+                let auto = patch.auto_mode.take();
+                let effort = patch.effort.take();
+                if let Some(tid) = AgentId::from_uuid_str(&raw)
+                    && let Some(ix) = self.threads.iter().position(|t| t.id == tid)
+                {
+                    let old = self.threads[ix].model_selection.as_ref();
+                    let new_model = requested.as_deref().and_then(|id| self.available_models().into_iter()
+                        .find(|m| m.id.eq_ignore_ascii_case(id) || m.label.eq_ignore_ascii_case(id)));
+                    let automatic = if new_model.is_some() {
+                        false
+                    } else if requested.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("auto")) {
+                        true
+                    } else {
+                        auto.unwrap_or_else(|| old.is_some_and(routing::auto_enabled))
+                    };
+                    let model = new_model.unwrap_or_else(|| self.thread_model(tid));
+                    let pin = SavedModelSelection {
+                        kind: model.kind, id: model.id, label: model.label, automatic,
+                        coordinator: coordinator.unwrap_or_else(|| old.is_some_and(|p| p.coordinator)),
+                        effort: effort.or_else(|| old.and_then(|p| p.effort.clone()))
+                            .filter(|e| !e.eq_ignore_ascii_case("auto")),
+                    };
+                    routing::apply_thread_selection(&mut self.threads[ix], pin);
+                }
+            }
             if let Some(v) = patch.simple_mode {
                 self.simple_mode = v;
             }
             if let Some(v) = patch.simple_fast_mode {
                 self.simple_fast_mode = v;
             }
-            if let Some(v) = patch.auto_mode {
-                self.set_model_selection(None, v, self.current_effort());
-            }
-            if let Some(v) = patch.coordinator_mode {
-                self.coordinator_mode = v;
+            if patch.coordinator_mode.is_some() || patch.auto_mode.is_some() {
+                self.set_composer_mode(None, patch.auto_mode.unwrap_or_else(|| self.automatic_model()),
+                    patch.coordinator_mode.unwrap_or_else(|| self.coordinating()), self.current_effort());
             }
             if let Some(v) = patch.auto_include_go {
                 self.auto_include_go = v;
@@ -591,8 +621,9 @@ impl AgentCockpitApp {
                             continue;
                         };
                         (m, None)
-                    } else if !desktop && (prompt.model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("auto"))
-                        || thread.model_selection.as_ref().is_none_or(|m| m.automatic)) {
+                    } else if !desktop && thread.model_selection.as_ref().is_some_and(|pin| {
+                        pin.coordinator && (pin.automatic || prompt.model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("auto")))
+                    }) {
                         // Android "Automático": route smartly honoring the 3-stop pace / effort.
                         if req_effort == Some("low")
                             && let Some((fast_m, fast_eff)) = self.pick_fast_healthy_model()
@@ -638,8 +669,8 @@ impl AgentCockpitApp {
                     if !desktop && let Some(choice) = prompt.model.as_deref().map(str::trim).filter(|m| !m.is_empty())
                         && let Some(target) = self.threads.iter_mut().find(|th| th.id == prompt.thread)
                     {
-                        let automatic = choice.eq_ignore_ascii_case("auto");
-                        let coordinator = target.model_selection.as_ref().map_or(self.coordinator_mode, |m| m.coordinator);
+                        let coordinator = target.model_selection.as_ref().is_some_and(|m| m.coordinator);
+                        let automatic = coordinator && choice.eq_ignore_ascii_case("auto");
                         target.model_selection = Some(SavedModelSelection {
                             kind, id: model.id.clone(), label: model.label.clone(), automatic, coordinator,
                             effort: if automatic { req_effort } else { effort }.map(str::to_owned),
@@ -708,6 +739,11 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn compact_with_model(&mut self, cx: &mut Context<Self>) {
         if self.compact_busy { return; }
+        if !self.coordinating() {
+            self.command_result(crate::i18n::t("Enable Coordinator for AI compaction, or use /compact.",
+                "Activa Coordinador para compactar con IA o usa /compact.").into(), cx);
+            return;
+        }
         let Some(thread) = self.active_thread_ref() else { return; };
         if thread.is_running() { self.command_result("Espera a que termine la respuesta para compactar.".into(), cx); return; }
         let cwd = thread.working_dir.clone();

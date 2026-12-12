@@ -191,6 +191,8 @@ pub struct SavedThread {
     pub trashed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_assistant_bot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_context: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_rules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

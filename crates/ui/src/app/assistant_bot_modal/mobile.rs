@@ -28,7 +28,7 @@ fn preview(request: &Value) -> Result<Value, String> {
 }
 
 fn catalog(current: Option<&PersonalBotConfig>) -> Value {
-    let color = current.map_or(COLORS[1], PersonalBotConfig::accent_rgb_u32);
+    let color = current.map_or(COLORS[4], PersonalBotConfig::accent_rgb_u32);
     let mut design = current
         .and_then(|b| b.pet_id())
         .and_then(Simple::parse)
@@ -62,8 +62,9 @@ fn catalog(current: Option<&PersonalBotConfig>) -> Value {
         .collect();
     json!({
         "name": current.map_or("",PersonalBotConfig::display_name),
-        "pet": current.map_or("simple:0:0:f56ba8", |b| b.pet_id().unwrap_or("")),
+        "pet": current.map_or("simple:0:0:5984ff", |b| b.pet_id().unwrap_or("")),
         "color": format!("{color:06x}"),
+        "removable": current.is_some_and(|bot| bot.profile_id != 0),
         "rev": current.map(revision).unwrap_or_default(),
         "shapes": shapes, "eyes":eyes, "pets":pets,
         "colors": COLORS.iter().map(|c| format!("{c:06x}")).collect::<Vec<_>>()
@@ -125,7 +126,7 @@ impl Save {
                 return Err("El perfil cambió. Vuelve a abrirlo.".into());
             }
             current
-        } else if self.create {
+        } else if self.create && !bots.retired_threads().any(|id| AgentId::from_uuid_str(id)==Some(self.thread)) {
             let mut fresh = PersonalBotConfig::new_profile(name.into())?;
             if let Some(p) = preset {
                 fresh.apply_preset(p);
@@ -139,7 +140,7 @@ impl Save {
         draft.accent_hex = format!("#{color}");
         draft.use_icon();
         draft.pet_id = pet;
-        bots.save_draft(&draft);
+        bots.save_draft(&draft, self.create)?;
         bots.get_mut(id)?.bot_thread_id = Some(self.thread.to_string());
         Ok(id)
     }
@@ -166,6 +167,23 @@ impl AgentCockpitApp {
                 None
             };
             return Ok(catalog(current));
+        }
+        if request["op"] == "remove" {
+            let tid = request["thread"].as_str().and_then(AgentId::from_uuid_str).ok_or("Chat no disponible")?;
+            if request["confirmed"] != true || !self.threads.iter().any(|th|
+                th.id == tid && th.is_assistant_bot && !th.history_busy() && !th.is_trashed() && !th.archived) {
+                return Err("Confirma la eliminación cuando el chat esté libre.".into());
+            }
+            let profiles = update_bot_profiles(&self.assistant_bots, |bots| {
+                let id = bots.additional_assistants.iter()
+                    .find(|bot| thread_of(bot) == Some(tid) && request["rev"] == revision(bot))
+                    .map(|b| b.profile_id).ok_or("Perfil no disponible")?;
+                bots.remove_secondary(id)
+            })?;
+            self.install_bot_profiles(profiles);
+            self.save_workspace_snapshot();
+            cx.notify();
+            return Ok(json!({"removed":tid}));
         }
         let form: Save = serde_json::from_value(request).map_err(|_| "Formulario inválido")?;
         if self
@@ -226,6 +244,8 @@ mod tests {
         let bot = bots.get_mut(id).unwrap();
         bot.memory_notes.push("private-fixture".into());
         let choices = catalog(Some(bot));
+        assert_eq!(choices["removable"], true);
+        assert_eq!(catalog(Some(&primary))["removable"], false);
         assert!(!choices.to_string().contains("private-fixture"));
         assert_eq!(choices["pets"].as_array().unwrap().len(), 16);
         assert_eq!(choices["shapes"].as_array().unwrap().len(), 12);

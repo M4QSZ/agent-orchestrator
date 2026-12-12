@@ -6,13 +6,13 @@ pub(super) fn depth_zero_domain_schemas() -> Vec<Value> {
     let mut tools = Vec::new();
         tools.push(json!({
             "name": "cockpit_delegate_agent",
-            "description": "Run a focused subtask. Auto selects a model using quota and observed performance. Supports `background: true` for long parallel tasks (>160s, up to 1200s with activity grace) tracked in `cockpit_tasks`, selective MCP `bridges`, and short model aliases (`hydrogen`, `hydrogen-low`, `neon`, `opus`, `sol`, `flash`).",
+            "description": "Run a focused subtask. Inherit a pinned model and effort unless explicitly overridden. Supports `background: true` for long parallel tasks (>160s, up to 1200s with activity grace) tracked in `cockpit_tasks`, selective MCP `bridges`, and short model aliases (`hydrogen`, `hydrogen-low`, `neon`, `opus`, `sol`, `flash`).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "read_only": {"type": "boolean", "description": "Default false: allows subagent to edit files inside the project and returns a verified change report. Use true for read-only inspection/verification (keeps `roblox-studio/execute_luau` and `blender/execute_blender_code` allowed for single-shot queries). A read-only parent always stays read-only."},
                     "permission_profile": {"type": "string", "enum": ["read_only", "edit", "full"], "description": "Optional permission level (Lectura / Escritura / Total). Never exceeds the parent chat's permission level."},
-                    "engine": { "type": "string", "enum": ["auto", "claude", "codex", "antigravity", "opencode"], "description": "Use 'auto' (recommended) so Cockpit picks the best subagent for the task & remaining token quota, or name a specific engine." },
+                    "engine": { "type": "string", "enum": ["auto", "claude", "codex", "antigravity", "opencode"], "description": "Auto uses the chat's pinned model when available. Specify an engine only if requested." },
                     "model": { "type": "string", "description": "Optional exact model ID or short alias (always honored even with engine='auto': e.g. 'hydrogen', 'hydrogen-low', 'neon', 'opus', 'sonnet', 'sol', 'astra', 'flash', 'gemini-4-hydrogen-medium', 'claude-haiku-5-5', 'gpt-6-luna', 'opencode/deepseek-v4.1-flash-free')." },
                     "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max", "ultra"], "description": "Defaults to the parent effort for the same pinned model." },
                     "task": { "type": "string", "description": "Objective, relevant files and acceptance check. Include only context the subagent needs." },

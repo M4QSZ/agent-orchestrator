@@ -170,6 +170,7 @@ impl AgentCockpitApp {
                         archived_at: st.archived_at,
                         trashed_at: st.trashed_at,
                         is_assistant_bot: st.is_assistant_bot,
+                        assistant_context: st.assistant_context.clone(),
                         pinned_rules: st.pinned_rules,
                         worktree: None,
                         needs_attention: None,

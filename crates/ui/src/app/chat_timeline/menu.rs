@@ -12,6 +12,11 @@ pub(super) struct PreviewRange {
 }
 
 impl AgentCockpitApp {
+    pub(in crate::app) fn reset_timeline_selection(&mut self) {
+        self.timeline_selection.reset();
+        self.reset_timeline_hover();
+    }
+
     pub(in crate::app) fn reset_timeline_hover(&mut self) {
         self.timeline_close_task = None;
         self.timeline_menu_hovered = false;
@@ -40,6 +45,48 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(super) fn timeline_selection_actions(
+        &self,
+        id: ThreadId,
+        ids: &HashSet<usize>,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let count = ids.len();
+        let selected = ids.clone();
+        let label = format!("{} ({count})", t("Delete selected", "Eliminar selección"));
+        h_flex()
+            .w_full()
+            .h(px(47.))
+            .items_center()
+            .justify_between()
+            .gap_1()
+            .child(
+                Button::new("timeline-cancel-selection")
+                    .small().ghost().tab_stop(true)
+                    .label(t("Cancel", "Cancelar"))
+                    .tooltip(t("Deselect all (Esc)", "Desmarcar todo (Esc)"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.timeline_selection.ids_for(id).is_some() {
+                            this.reset_timeline_selection();
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                Button::new("timeline-delete-selected")
+                    .small().danger().tab_stop(true)
+                    .label(label)
+                    .disabled(busy || count == 0)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.confirm_history_edit(id, HistoryTarget::Selected(selected.clone()), window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn timeline_menu(
         &self,
         thread: &ChatThread,
@@ -53,6 +100,7 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let id = thread.id;
+        let selection = self.timeline_selection.ids_for(id);
         let total = markers.len();
         let busy = thread.history_busy();
         let first = range.positions.start + 1;
@@ -92,6 +140,7 @@ impl AgentCockpitApp {
             let end = markers.get(pos + 1).map_or(thread.turns.len(), |(i, _)| *i);
             let starred = thread.turns[index..end].iter().any(|t| t.starred);
             let turn_id = turn.id;
+            let checked = selection.is_some_and(|ids| ids.contains(&turn_id));
             let snippet = preview(turn);
             let full = snippet.clone();
             h_flex()
@@ -100,6 +149,25 @@ impl AgentCockpitApp {
                 .h(px(row_height))
                 .items_center()
                 .gap_1()
+                .when(checked, |row| row.rounded(crate::theme::radius::control()).bg(pal.row_active))
+                .when(selection.is_some() && (checked || (!busy && !starred)), |row| {
+                    let tip = if checked {
+                        t("Deselect exchange", "Desmarcar intercambio")
+                    } else {
+                        t("Select exchange", "Seleccionar intercambio")
+                    };
+                    row.child(
+                        Button::new(("timeline-select", turn_id))
+                            .xsmall().size(px(30.)).px_0().ghost()
+                            .tab_stop(true)
+                            .accessibility_label(format!("{tip} {}", pos + 1))
+                            .icon(if checked { LucideIconName::Check } else { LucideIconName::Square })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_timeline_exchange(id, turn_id, cx);
+                            })),
+                    )
+                })
                 .child(
                     h_flex()
                         .id(("timeline-jump", turn_id))
@@ -132,6 +200,10 @@ impl AgentCockpitApp {
                         .tooltip(move |w, cx| make_wrapped_tooltip(full.clone(), w, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
+                            if this.timeline_selection.ids_for(id).is_some() {
+                                this.toggle_timeline_exchange(id, turn_id, cx);
+                                return;
+                            }
                             this.reset_timeline_hover();
                             if let Some(i) = this
                                 .active_thread_ref()
@@ -172,10 +244,15 @@ impl AgentCockpitApp {
                         })
                         .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
                         .into_any_element()
+                } else if selection.is_some() {
+                    div().into_any_element()
                 } else {
                     let tip = t("Delete exchange", "Eliminar intercambio");
                     h_flex()
                         .id(("timeline-delete", turn_id))
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("{tip} {}", pos + 1))
+                        .tab_stop(true)
                         .size(px(30.))
                         .items_center()
                         .justify_center()
@@ -235,7 +312,20 @@ impl AgentCockpitApp {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(label),
                     )
-                    .child(div().min_w_0().truncate().child(range.status)),
+                    .when(selection.is_some() || busy, |row| row.child(div().min_w_0().truncate().child(range.status)))
+                    .when(selection.is_none() && !busy, |row| row.child(
+                        Button::new("timeline-select-many")
+                            .xsmall().ghost().rounded_full().tab_stop(true)
+                            .h(px(24.)).px_2()
+                            .label(t("Select multiple", "Seleccionar varios"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if this.active_thread == Some(id) && !this.simple_mode && this.chat_timeline_open {
+                                    this.timeline_selection.begin(id);
+                                    cx.notify();
+                                }
+                            })),
+                    )),
             )
             .child(
                 v_flex()
@@ -246,9 +336,14 @@ impl AgentCockpitApp {
                     .children(rows),
             )
             .child(div().mx_2().my(px(3.)).h(px(1.)).bg(pal.hairline))
-            .child(
+            .child(if let Some(ids) = selection {
+                self.timeline_selection_actions(id, ids, busy, cx)
+            } else {
                 h_flex()
                     .id("timeline-clear")
+                    .role(gpui::Role::Button)
+                    .aria_label(t("Clear conversation", "Vaciar conversación"))
+                    .tab_stop(!busy)
                     .w_full()
                     .h(px(47.))
                     .items_center()
@@ -290,8 +385,9 @@ impl AgentCockpitApp {
                                     .child(t("Clear conversation", "Vaciar conversación")),
                             )
                             .child(div().truncate().text_xs().text_color(muted).child(summary)),
-                    ),
-            )
+                    )
+                    .into_any_element()
+            })
             .into_any_element()
     }
 }

@@ -319,7 +319,18 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             ok_text(to_toon_table("themes", &["id", "name", "category"], &rows))
         }
         "get" => {
-            let snap = app_settings::load_snapshot();
+            let mut snap = app_settings::load_snapshot();
+            if let Ok(tid) = std::env::var("COCKPIT_THREAD_ID")
+                && let Some(pin) = crate::workspace_state::load_workspace_state()
+                    .and_then(|ws| ws.threads.into_iter().find(|th| th.id == tid))
+                    .and_then(|th| th.model_selection)
+            {
+                snap.coordinator_mode = pin.coordinator;
+                snap.auto_mode = pin.coordinator && pin.automatic;
+                snap.effort = pin.effort.unwrap_or_else(|| "auto".into());
+                snap.model_id = pin.id;
+                snap.model_label = pin.label;
+            }
             let state = bridges::load_state();
             let mut enabled: Vec<String> = bridges::CATALOG
                 .iter()
@@ -498,6 +509,11 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
                 }
             }
 
+            if patch.coordinator_mode.is_some() || patch.auto_mode.is_some()
+                || patch.model.is_some() || patch.effort.is_some()
+            {
+                patch.model_thread_id = std::env::var("COCKPIT_THREAD_ID").ok().filter(|id| !id.is_empty());
+            }
             if !patch.is_empty() {
                 if let Err(e) = app_settings::enqueue_patch(&patch) {
                     return err_text(e);

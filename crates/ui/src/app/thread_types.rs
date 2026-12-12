@@ -208,6 +208,7 @@ pub(in crate::app) struct ChatThread {
     pub(in crate::app) archived_at: Option<i64>,
     pub(in crate::app) trashed_at: Option<i64>,
     pub(in crate::app) is_assistant_bot: bool,
+    pub(in crate::app) assistant_context: Option<String>,
     pub(in crate::app) pinned_rules: Vec<String>,
     pub(in crate::app) worktree: Option<orchestrator_runtime::worktree::WorktreeInfo>,
     pub(in crate::app) needs_attention: Option<String>,
@@ -253,6 +254,7 @@ impl ChatThread {
             archived_at: None,
             trashed_at: None,
             is_assistant_bot: false,
+            assistant_context: None,
             pinned_rules: Vec::new(),
             worktree: None,
             needs_attention: None,
@@ -462,7 +464,17 @@ impl ChatThread {
         let capsule = if rebase.is_some() && !self.turns.is_empty() {
             self.rebase_handoff_capsule(model, request, true)
         } else {
-            self.history_capsule(synced, request)
+            let mut history = self.history_capsule(synced, request);
+            // The first fresh session after clearing can have zero visible turns
+            // or just protected exchanges. Never restore an old CLI transcript.
+            if resume_id.is_none() && self.compaction_anchor.is_some()
+                && self.only_protected_history()
+            {
+                let memory = self.retained_history_memory();
+                history.original_bytes = history.original_bytes.saturating_add(memory.original_bytes);
+                history.text.insert_str(0, &memory.text);
+            }
+            history
         };
         TurnContext { resume_id, capsule, rebase }
     }

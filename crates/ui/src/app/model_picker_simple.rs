@@ -130,7 +130,7 @@ impl AgentCockpitApp {
                                 )
                             })
                         })
-                        .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
+                        .when(!tight, |row| row.child(Icon::new(LucideIconName::ChevronDown).xsmall())),
                 ),
         )
         .content(move |_, _, pop_cx| {
@@ -142,7 +142,8 @@ impl AgentCockpitApp {
                 let connected: Vec<(usize, ActiveModel)> = all
                     .into_iter()
                     .enumerate()
-                    .filter(|(_, m)| app.is_model_connected_for_picker(m, true))
+                    .filter(|(_, m)| (app.coordinating() || routing::single_model(m))
+                        && app.is_model_connected_for_picker(m, true))
                     .collect();
                 let pace = app.simple_pace_index();
                 let preview = if app.automatic_model() {

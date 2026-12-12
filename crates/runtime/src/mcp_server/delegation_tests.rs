@@ -4,6 +4,34 @@ use super::*;
 use orchestrator_core::AgentKind;
 
 #[test]
+fn coordinator_policy_covers_discovery_direct_calls_batches_and_hooks() {
+    let catalog = |depth| tool_definitions_for_depth_full(false, depth).into_iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let plain = catalog(0);
+    assert!(plain.iter().any(|name| name == "cockpit_tasks"));
+    for name in ["cockpit_delegate_agent", "cockpit_offload", "cockpit_open_chat",
+        "cockpit_message_peer", "cockpit_ask_oracle", "cockpit_gemini_plan",
+        "cockpit_retrace", "cockpit_benchmark_models"] {
+        assert!(!plain.iter().any(|n| n == name));
+        let blocked = dispatch_tool_with_depth(name, &json!({"action":"dispatch"}), false, 0);
+        assert!(blocked["content"][0]["text"].as_str().unwrap().contains("Coordinator disabled"));
+    }
+    let search = handle_tool_search(&json!({"query":"cockpit_delegate_agent"}), false, 0);
+    assert!(!search["content"][0]["text"].as_str().unwrap().contains("cockpit_delegate_agent"));
+    let batch = handle_batch(&json!({"steps":[{"tool":"cockpit_delegate_agent","args":{}}]}), false, 0);
+    assert_eq!(batch["isError"], true);
+    assert!(batch["content"][0]["text"].as_str().unwrap().contains("Coordinator disabled"));
+    TEST_COORDINATOR.with(|flag| {
+        flag.set(true);
+        assert!(catalog(0).iter().any(|n| n == "cockpit_delegate_agent"));
+        assert!(!catalog(1).iter().any(|n| coordinator_tool(n)));
+        assert_eq!(call_tool_from_hook("cockpit_delegate_agent", &json!({}))["isError"], true);
+        with_remote_run_for_test(true, || assert!(!coordination_allowed(0)));
+        flag.set(false);
+    });
+}
+
+#[test]
 fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
     for (engine, kind) in [("claude", AgentKind::ClaudeCode), ("codex", AgentKind::CodexCli),
         ("agy", AgentKind::Antigravity), ("opencode", AgentKind::OpenCode)] {

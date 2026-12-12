@@ -22,12 +22,21 @@ use super::tooltips_hover::make_wrapped_tooltip;
 /// renders Cockpit's sleek rounded hover tooltip (`make_wrapped_tooltip`) instead of the
 /// legacy flat `Tooltip::new` box.
 #[derive(IntoElement)]
-pub(crate) struct Button(KitButton);
+pub(crate) struct Button(KitButton, Option<Box<dyn Fn(&mut Window, &mut App) -> AnyView>>);
 
 #[allow(dead_code)]
 impl Button {
     pub(crate) fn new(id: impl Into<ElementId>) -> Self {
-        Self(KitButton::new(id).rounded(ButtonRounded::Size(gpui::px(999.))))
+        Self(KitButton::new(id).rounded(ButtonRounded::Size(gpui::px(999.))), None)
+    }
+
+    // The popover sets open() after the trigger was built. A hover card on
+    // that same trigger would cover the menu the user has just opened.
+    fn into_button(mut self) -> KitButton {
+        if !self.0.is_open() && let Some(build) = self.1 {
+            self.0.interactivity().tooltip(build);
+        }
+        self.0
     }
 
     pub(crate) fn outline(mut self) -> Self {
@@ -100,9 +109,7 @@ impl Button {
     pub(crate) fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
         let tip = tooltip.into().to_string();
         if !tip.trim().is_empty() {
-            self.0
-                .interactivity()
-                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx));
+            self.1 = Some(Box::new(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)));
         }
         self
     }
@@ -112,7 +119,7 @@ impl Button {
         mut self,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.0.interactivity().tooltip(build);
+        self.1 = Some(Box::new(build));
         self
     }
 }
@@ -183,7 +190,7 @@ impl InteractiveElement for Button {
 
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        self.0
+        self.into_button()
     }
 }
 

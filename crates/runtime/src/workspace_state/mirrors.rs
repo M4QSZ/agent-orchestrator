@@ -108,7 +108,8 @@ pub fn merge_workspace_threads_with_trust(
             }
             // Completar slots de sesiones CLI vacíos sin sobrescribir los ya enlazados.
             for i in 0..4 {
-                if existing.cli_sessions[i].is_none() && inc.cli_sessions[i].is_some() {
+                if existing.assistant_context == inc.assistant_context
+                    && existing.cli_sessions[i].is_none() && inc.cli_sessions[i].is_some() {
                     existing.cli_sessions[i] = inc.cli_sessions[i].clone();
                     existing.cli_synced_turns[i] = inc.cli_synced_turns[i];
                     existing.cli_epoch_start[i] = inc.cli_epoch_start[i];

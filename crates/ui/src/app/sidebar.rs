@@ -301,6 +301,9 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
+                            .when(self.sidebar_open, |row| {
+                                row.children(self.simple_clear_chat_button("sidebar-clear-chat", cx))
+                            })
                             .child(
                                 Button::new("sidebar-collapse-btn")
                                     .xsmall().size(px(HEADER_SIZE)).px_0()
@@ -437,8 +440,10 @@ impl AgentCockpitApp {
                             .child(self.drafts_shortcut(true, cx)),
                     )
                     .child({
-                        let bot_name = self.assistant_bots.primary.display_name().to_string();
-                        let bot_tagline = self.assistant_bots.primary.role_tagline.trim().to_string();
+                        let current_bot = self.active_bot();
+                        let profile = current_bot.profile_id;
+                        let bot_name = current_bot.display_name().to_string();
+                        let bot_tagline = current_bot.role_tagline.trim().to_string();
                         let bot_active = self
                             .active_thread_ref()
                             .is_some_and(|t| t.is_assistant_bot);
@@ -486,8 +491,8 @@ impl AgentCockpitApp {
                                                 };
                                                 move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
                                             })
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_bot_chat(0, window, cx);
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_bot_chat(profile, window, cx);
                                             }))
                                             .child(
                                                 h_flex()
@@ -496,8 +501,8 @@ impl AgentCockpitApp {
                                                     .items_center()
                                                     .gap(px(ICON_GAP))
                                                     .child(desktop_pet::icon(
-                                                        self.assistant_bots.primary.pet_id.as_deref(),
-                                                        self.assistant_bots.primary.accent_rgb_u32(),
+                                                        current_bot.pet_id.as_deref(),
+                                                        current_bot.accent_rgb_u32(),
                                                         NAV_ICON,
                                                     ))
                                                     .child(

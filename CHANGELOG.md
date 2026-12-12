@@ -2,6 +2,14 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.95] - 2026-12-12
+
+- Start new profiles with Pit. Pick a shape and eyes, expand the pixel grid or pin multiple pets side by side.
+- Assign extra assistants to projects, chats and tasks. Removing one archives its history and keeps private notes separate.
+- Control subagents from the effort selector. Turn Coordinator off to keep the selected model.
+- Select multiple exchanges on the developer timeline. Simple mode offers Clear chat and preserves memory, stars and drafts.
+- Keep the current turn active while Codex reconnects so a temporary disconnect cannot prompt a duplicate run.
+
 ## [0.2.94] - 2026-12-12
 
 - Match the assistant shortcut to the other sidebar buttons and pause embedded pet animation in inactive windows.

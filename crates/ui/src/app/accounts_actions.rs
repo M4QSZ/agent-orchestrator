@@ -8,13 +8,14 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn mode_label_for_thread(&self, tid: Option<ThreadId>) -> String {
-        let automatic = match tid.and_then(|id| self.threads.iter().find(|t| t.id == id)) {
-            Some(thread) => thread.model_selection.as_ref().is_some_and(|m| m.automatic),
-            None => self.auto_mode,
+        let (automatic, coordinator) = match tid.and_then(|id| self.threads.iter().find(|t| t.id == id)) {
+            Some(thread) => thread.model_selection.as_ref()
+                .map_or((false, false), |pin| (routing::auto_enabled(pin), pin.coordinator)),
+            None => (self.auto_mode && self.coordinator_mode, self.coordinator_mode),
         };
         let access = tid.map(|id| self.thread_access(id)).unwrap_or_else(|| self.current_access());
         let mut parts = vec![if automatic { "Automático" } else { "Manual" }];
-        if self.coordinating() {
+        if coordinator {
             parts.push("Coordinador");
         }
         parts.push(match access {

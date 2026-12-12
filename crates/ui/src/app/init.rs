@@ -897,7 +897,7 @@ impl AgentCockpitApp {
             _project_hub_cloud_url_sub,
             project_hub_cached_files: (None, Vec::new()),
             selected_model_ix,
-            auto_mode,
+            auto_mode: auto_mode && coordinator_mode,
             coordinator_mode,
             auto_include_go,
             simple_mode,
@@ -1234,6 +1234,7 @@ impl AgentCockpitApp {
             hovered_section_ix: None,
             hovered_user_turn: None,
             hovered_queue_item: None,
+            timeline_selection: Default::default(),
             timeline_hovered: false,
             timeline_hover_slot: None,
             timeline_menu_hovered: false,
@@ -1283,6 +1284,11 @@ impl AgentCockpitApp {
             bot_tagline_input,
             bot_persona_input,
             bot_notice: None,
+            bot_form_scroll: Default::default(),
+            pixel_pets_open: false,
+            creating_bot: false,
+            bot_links_open: false,
+            bot_original_links: Default::default(),
             bot_draft: Default::default(),
             #[cfg(target_os = "linux")]
             embedded_pet: None,
@@ -1302,7 +1308,7 @@ impl AgentCockpitApp {
                 // First run starts calm & distraction-free (no empty sidebar/dev chrome)
                 // and checks installed CLIs asynchronously off the UI thread.
                 app.simple_mode = true;
-                app.auto_mode = true;
+                app.auto_mode = app.coordinator_mode;
                 app.sidebar_open = false;
                 cx.spawn(async move |weak_self, cx| {
                     let status = cx

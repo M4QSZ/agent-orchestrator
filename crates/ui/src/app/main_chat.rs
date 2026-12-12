@@ -87,6 +87,7 @@ impl AgentCockpitApp {
             trashed_at: None,
             // Explicit forks are regular chats, never a second owner of an assistant profile.
             is_assistant_bot: false,
+            assistant_context: None,
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
             needs_attention: None,
@@ -376,7 +377,9 @@ impl AgentCockpitApp {
             .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
 
         let personal = active.is_some_and(|thread| thread.is_assistant_bot);
-        let show_timeline = if split_peer.is_some() || chat_area_width < 520.0 {
+        let show_timeline = if self.simple_mode || split_peer.is_some()
+            || chat_area_width < chat_timeline::MIN_CHAT_WIDTH
+        {
             None
         } else {
             active.filter(|thread| {

@@ -23,6 +23,11 @@ impl AgentCockpitApp {
         prompt_override: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.threads.iter().find(|t| t.id == thread_id)
+            .and_then(|t| t.model_selection.as_ref()).is_some_and(routing::auto_enabled)
+        {
+            return false;
+        }
         // Never hot-failover between paid engines (e.g. Gemini <-> Sol) on a network/power outage:
         // when the user's internet drops, switching providers only burns both quotas blindly.
         if is_transient_network_drop(err_text) {

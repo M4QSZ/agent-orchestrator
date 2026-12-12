@@ -627,7 +627,7 @@ impl AgentCockpitApp {
                                 let next_step = step_count + 1;
                                 let need_rebase = (next_step % rebase_every == 0) || input_tok > 110_000;
                                 let automatic = self.threads.iter().find(|t| t.id == t_id)
-                                    .and_then(|t| t.model_selection.as_ref()).is_some_and(|m| m.automatic);
+                                    .and_then(|t| t.model_selection.as_ref()).is_some_and(routing::auto_enabled);
                                 let next_model = automatic.then(|| self.live_routing_preview(&goal, false)).flatten()
                                     .and_then(|dec| {
                                         self.available_models()
@@ -906,7 +906,10 @@ impl AgentCockpitApp {
                 t.markdown_text.len()
             })
         });
+        // The optional semantic summary chooses a separate provider. Manual
+        // chats keep their saved memory and use local context compaction.
         let need_anchor = !game_mode
+            && th.model_selection.as_ref().is_some_and(routing::auto_enabled)
             && compact_context::should_refresh_anchor(
                 th.compaction_anchor.as_ref(),
                 total_turns,
@@ -967,10 +970,14 @@ impl AgentCockpitApp {
                 })
                 .await;
 
-            let _ = weak.update(cx, |this, _cx| {
+            let _ = weak.update(cx, |this, cx| {
                 let mut changed = false;
                 if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id) {
                     th.anchor_refresh_in_flight = false;
+                    // History controls also wait for a no-op or failed refresh.
+                    if this.active_thread == Some(thread_id) {
+                        cx.notify();
+                    }
                     if th.epoch_base_sha.is_none() && head_sha.is_some() {
                         th.epoch_base_sha = head_sha;
                         changed = true;

@@ -55,8 +55,8 @@ fn mcp_initialize_and_tool_list_toggle_pc_control() {
     assert!(read["content"][0]["text"].as_str().unwrap().contains("2| hello cockpit"));
     let _ = std::fs::remove_dir_all(&root);
 
-    assert!(names_on.contains(&"cockpit_delegate_agent"));
-    assert!(names_on.contains(&"cockpit_benchmark_models"));
+    assert!(!names_on.contains(&"cockpit_delegate_agent"));
+    assert!(!names_on.contains(&"cockpit_benchmark_models"));
     assert!(names_on.contains(&"cockpit_app_status"));
     assert!(names_on.contains(&"cockpit_self_rebuild"));
     let status_res = call_tool(

@@ -98,7 +98,7 @@ impl AgentCockpitApp {
                         &this.custom_bridges,
                         this.pc_control,
                     );
-                    if free_zero_config && this.simple_mode {
+                    if free_zero_config && this.simple_mode && this.coordinator_mode && this.active_thread.is_none() {
                         this.auto_mode = true;
                     }
                 }
@@ -246,7 +246,9 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn simple_pace_index(&self) -> usize {
-        if self.simple_fast_mode || self.current_effort() == Some("low") {
+        if self.current_effort() == Some("low")
+            || (self.active_thread.is_none() && self.current_effort().is_none() && self.simple_fast_mode)
+        {
             0
         } else if matches!(
             self.current_effort(),
@@ -262,15 +264,18 @@ impl AgentCockpitApp {
         let auto = self.automatic_model();
         match pace {
             0 => {
-                self.simple_fast_mode = true;
+                if self.active_thread.is_none() { self.simple_fast_mode = true; }
                 self.set_model_selection(None, auto, Some("low"));
             }
             2 => {
-                self.simple_fast_mode = false;
-                self.set_model_selection(None, auto, Some("high"));
+                if self.active_thread.is_none() { self.simple_fast_mode = false; }
+                let effort = if auto { Some("high") } else {
+                    Self::map_simple_pace_effort(&self.current_model(), pace)
+                };
+                self.set_model_selection(None, auto, effort);
             }
             _ => {
-                self.simple_fast_mode = false;
+                if self.active_thread.is_none() { self.simple_fast_mode = false; }
                 self.set_model_selection(None, auto, None);
             }
         }

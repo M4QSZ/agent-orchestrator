@@ -1,6 +1,60 @@
 //! Lanzador y gestor de procesos para los agentes CLI (`Claude Code`, `Codex CLI`,
 //! `Antigravity` y `OpenCode`) en modo headless asíncrono, PTY interactivo y subagente delegado.
 
+use orchestrator_core::{AgentLaunchSpec, PermissionProfile};
+
+/// Only the local root of an explicitly coordinated turn may fan out.
+/// Never infer this permission from the desktop's environment or UI settings.
+fn nested(spec: &AgentLaunchSpec) -> bool {
+    spec.env.iter().any(|(key, value)| key == "COCKPIT_DELEGATE_DEPTH" && value != "0")
+}
+
+fn coordinator_enabled(spec: &AgentLaunchSpec) -> bool {
+    !nested(spec)
+        && !spec.env.iter().any(|(key, _)| key == "COCKPIT_REMOTE_RUN")
+        && spec.env.iter().rev().find(|(key, _)| key == "COCKPIT_COORDINATOR")
+            .is_some_and(|(_, value)| value == "1")
+}
+
+fn scoped_turn(spec: &AgentLaunchSpec) -> bool {
+    spec.env.iter().any(|(key, _)| matches!(key.as_str(),
+        "COCKPIT_COORDINATOR" | "COCKPIT_THREAD_ID" | "COCKPIT_REMOTE_RUN" | "COCKPIT_DELEGATE_DEPTH"))
+}
+
+const COORD_KEYS: &[&str] = &[
+    "COCKPIT_COORDINATOR", "COCKPIT_COORD_PROJECT", "COCKPIT_COORD_WRITE",
+    "COCKPIT_PIN_ENGINE", "COCKPIT_PIN_MODEL", "COCKPIT_PIN_EFFORT",
+];
+
+fn coordinator_env(spec: &AgentLaunchSpec) -> Vec<(String, String)> {
+    let enabled = coordinator_enabled(spec);
+    let mut env = vec![("COCKPIT_COORDINATOR".into(), if enabled { "1" } else { "0" }.into())];
+    if enabled {
+        env.push(("COCKPIT_COORD_PROJECT".into(), spec.working_dir.to_string_lossy().into_owned()));
+        let writable = spec.permission_profile != PermissionProfile::SafeReadOnly;
+        env.push(("COCKPIT_COORD_WRITE".into(), if writable { "1" } else { "0" }.into()));
+        for key in ["COCKPIT_PIN_ENGINE", "COCKPIT_PIN_MODEL", "COCKPIT_PIN_EFFORT"] {
+            if let Some(pair) = spec.env.iter().rev().find(|(k, _)| k == key) {
+                env.push(pair.clone());
+            }
+        }
+    }
+    env
+}
+
+// OpenCode --auto governs approvals, not model routing. Its native Task tool
+// is controlled through the per-process permission map in every access profile.
+fn apply_opencode_policy(cfg: &mut serde_json::Value, spec: &AgentLaunchSpec) {
+    if scoped_turn(spec) && !coordinator_enabled(spec) {
+        cfg["permission"]["task"] = serde_json::json!("deny");
+    }
+    if cfg["mcp"]["servers"]["cockpit"].is_object() {
+        for (key, value) in coordinator_env(spec) {
+            cfg["mcp"]["servers"]["cockpit"]["environment"][key] = serde_json::Value::String(value);
+        }
+    }
+}
+
 mod agy_settings;
 mod context_expand;
 mod delegated;

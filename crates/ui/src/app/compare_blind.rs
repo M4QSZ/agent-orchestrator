@@ -41,6 +41,11 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn start_blind_compare(&mut self, prompt: &str, cx: &mut Context<Self>) {
+        if !self.coordinating() {
+            self.command_result(crate::i18n::t("Enable Coordinator to compare models.",
+                "Activa Coordinador para comparar modelos.").into(), cx);
+            return;
+        }
         let clean = prompt.trim().to_string();
         if clean.is_empty() {
             return;
