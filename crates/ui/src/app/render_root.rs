@@ -179,6 +179,9 @@ impl Render for AgentCockpitApp {
             self.sidebar_auto_collapsed = false;
         }
         self.last_viewport_w = vp_w;
+        if self.active_modal != self.prev_active_modal || vp_w >= extras_overlay::HUB_INLINE_WIDTH {
+            self.compact_modal_menu_open = false;
+        }
 
         let cur_view_key = (self.active_thread, self.project_hub_dir.clone());
         if !self.transitions_seeded {
@@ -1262,7 +1265,11 @@ impl Render for AgentCockpitApp {
                 }
                 // Escape -> close any open floating modal, sidebar menu, or worktree drawer.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
-                    this.active_modal = None;
+                    if this.compact_modal_menu_open {
+                        this.compact_modal_menu_open = false;
+                    } else {
+                        this.active_modal = None;
+                    }
                     cx.notify();
                     cx.stop_propagation();
                     return;

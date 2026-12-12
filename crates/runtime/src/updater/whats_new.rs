@@ -282,6 +282,25 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.92",
+        date: "2026-12-12",
+        headline_es: "Actualizaciones y navegador",
+        headline_en: "Updates and browser",
+        items: &[ReleaseHighlight {
+            badge_es: "Actualizaciones", badge_en: "Updates",
+            title_es: "Comprueba tu versión",
+            title_en: "Check your version",
+            detail_es: "Novedades y Ajustes muestran el resultado de la búsqueda. El botón de reinicio sigue visible cuando hay una versión lista.",
+            detail_en: "What’s New and Settings show the result of your check. The restart button stays visible when an update is ready.",
+        }, ReleaseHighlight {
+            badge_es: "Navegador", badge_en: "Browser",
+            title_es: "Continúa en Canva",
+            title_en: "Continue in Canva",
+            detail_es: "Si se repite la verificación, abre Canva en tu navegador habitual. Tu pestaña de Cockpit queda abierta.",
+            detail_en: "If verification repeats, open Canva in your usual browser. Your Cockpit tab stays open.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.91",
         date: "2026-12-12",
         headline_es: "Tus borradores en un solo lugar",

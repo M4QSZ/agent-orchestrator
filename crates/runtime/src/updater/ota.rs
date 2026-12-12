@@ -392,22 +392,31 @@ fn fetch_text_with_curl(url: &str) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+fn checksum_urls(asset_url: &str) -> Option<[String; 3]> {
+    let (base_dir, _) = asset_url.rsplit_once('/')?;
+    Some([
+        format!("{asset_url}.sha256"),
+        format!("{base_dir}/SHA256SUMS.txt"),
+        format!("{base_dir}/SHA256SUMS"),
+    ])
+}
+
 fn fetch_release_expected_sha256(asset_url: &str, asset_name: &str) -> Option<String> {
-    if let Some((base_dir, _)) = asset_url.rsplit_once('/') {
-        let sums_url = format!("{base_dir}/SHA256SUMS");
-        if let Some(text) = fetch_text_with_curl(&sums_url)
-            && let Some(hash) = parse_sha256_for_asset(&text, asset_name)
-        {
-            return Some(hash);
-        }
-    }
-    let sidecar_url = format!("{asset_url}.sha256");
-    if let Some(text) = fetch_text_with_curl(&sidecar_url)
-        && let Some(hash) = parse_sha256_for_asset(&text, asset_name)
-    {
-        return Some(hash);
-    }
-    None
+    checksum_urls(asset_url)?.into_iter().find_map(|url| {
+        let text = fetch_text_with_curl(&url)?;
+        parse_sha256_for_asset(&text, asset_name)
+    })
+}
+
+#[test]
+fn use_published_checksum_names_before_legacy_manifest() {
+    let root = "https://github.com/M4QSZ/agent-orchestrator/releases/download/v0.2.91";
+    let asset = format!("{root}/Cockpit-windows-x86_64.zip");
+    assert_eq!(checksum_urls(&asset).unwrap(), [
+        format!("{asset}.sha256"),
+        format!("{root}/SHA256SUMS.txt"),
+        format!("{root}/SHA256SUMS"),
+    ]);
 }
 
 pub(super) fn verify_archive_sha256(

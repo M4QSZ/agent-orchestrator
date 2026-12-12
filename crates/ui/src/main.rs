@@ -114,6 +114,22 @@ fn main() {
             &args[pos + 1..],
         ));
     }
+    if args.len() == 2 && args[1] == "--check-update" {
+        match orchestrator_runtime::updater::check_github_release() {
+            Ok(info) => {
+                println!(
+                    "OK current=v{} latest=v{} update_available={} asset={}",
+                    info.current_version, info.latest_version, info.update_available,
+                    info.install_asset_name.as_deref().unwrap_or("none"),
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("ERR {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--open-lan-firewall") {
         std::process::exit(orchestrator_runtime::remote_server::run_open_lan_firewall_cli());
     }

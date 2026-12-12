@@ -34,16 +34,75 @@ impl AgentCockpitApp {
         let pending_update = self
             .available_update
             .as_ref()
-            .filter(|u| u.update_available)
+            .filter(|u| u.update_available && !self.disk_binary_updated)
             .cloned();
         let has_disk_update = self.disk_binary_updated;
 
         v_flex()
             .w_full()
             .gap_3p5()
+            .when_some(self.update_check_status.clone(), |col, text| {
+                col.child(div().text_xs().whitespace_normal().text_color(cx.theme().primary).child(text))
+            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .w_full()
+                    .pb_2()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(pal.hairline)
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("whats-new-releases-link")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::ExternalLink)
+                                    .tooltip(tr(lang, "Full changelog", "Historial completo"))
+                                    .label(tr(lang, "History", "Historial"))
+                                    .on_click(move |_, _, _| {
+                                        let _ = orchestrator_runtime::browser_open::open_url(
+                                            &releases_url,
+                                        );
+                                    }),
+                            )
+                            .child(
+                                Button::new("whats-new-check-updates")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(if self.checking_update.requested() {
+                                        tr(lang, "Checking…", "Buscando…")
+                                    } else {
+                                        tr(lang, "Check updates", "Buscar actualizaciones")
+                                    })
+                                    .disabled(self.checking_update.requested() || self.update_installing)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.check_for_updates(true, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Button::new("whats-new-got-it")
+                            .small()
+                            .primary()
+                            .icon(LucideIconName::Check)
+                            .label(tr(lang, "Got it", "Entendido"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dismiss_whats_new_modal(cx);
+                            })),
+                    ),
+            )
             .when(has_disk_update, |col| {
                 col.child(
                     h_flex()
+                        .flex_wrap()
                         .w_full()
                         .p_3()
                         .gap_2p5()
@@ -111,6 +170,7 @@ impl AgentCockpitApp {
                         .border_color(cx.theme().primary)
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .w_full()
                                 .items_center()
                                 .justify_between()
@@ -132,6 +192,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     h_flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap_1()
                                         .when(can_ota, |row| {
@@ -171,11 +232,13 @@ impl AgentCockpitApp {
                     .border_color(pal.hairline)
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_2()
                             .child(
                                 h_flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -236,6 +299,7 @@ impl AgentCockpitApp {
                             .border_color(pal.hairline)
                             .child(
                                 h_flex()
+                                    .flex_wrap()
                                     .w_full()
                                     .items_center()
                                     .gap_2()
@@ -316,12 +380,14 @@ impl AgentCockpitApp {
                                 .border_color(pal.hairline)
                                 .child(
                                     h_flex()
+                                        .flex_wrap()
                                         .w_full()
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
                                         .child(
                                             h_flex()
+                                                .flex_wrap()
                                                 .items_center()
                                                 .gap_1p5()
                                                 .child(
@@ -372,57 +438,5 @@ impl AgentCockpitApp {
                         })),
                 )
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .pt_2()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(pal.hairline)
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("whats-new-releases-link")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::ExternalLink)
-                                    .label(tr(lang, "Full changelog", "Historial completo"))
-                                    .on_click(move |_, _, _| {
-                                        let _ = orchestrator_runtime::browser_open::open_url(
-                                            &releases_url,
-                                        );
-                                    }),
-                            )
-                            .child(
-                                Button::new("whats-new-check-updates")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(if self.checking_update {
-                                        tr(lang, "Checking…", "Buscando…")
-                                    } else {
-                                        tr(lang, "Check updates", "Buscar actualizaciones")
-                                    })
-                                    .disabled(self.checking_update)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.check_for_updates(true, cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        Button::new("whats-new-got-it")
-                            .small()
-                            .primary()
-                            .icon(LucideIconName::Check)
-                            .label(tr(lang, "Got it", "Entendido"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dismiss_whats_new_modal(cx);
-                            })),
-                    ),
-            )
     }
 }

@@ -2,6 +2,9 @@
 
 use super::*;
 
+// Reserve enough space for a settings page alongside the 268px rail.
+pub(super) const HUB_INLINE_WIDTH: f32 = 720.;
+
 /// Returns `true` for all submenu/settings/workspace windows that display the persistent
 /// left profile menu sidebar so users can jump between any menu option in one click
 /// without closing the window and re-opening the profile dropdown.
@@ -50,7 +53,8 @@ impl AgentCockpitApp {
         let row_hover = pal.row_hover;
 
         v_flex()
-            .w(px(268.))
+            .when(self.last_viewport_w < HUB_INLINE_WIDTH, |col| col.w_full())
+            .when(self.last_viewport_w >= HUB_INLINE_WIDTH, |col| col.w(px(268.)))
             .flex_shrink_0()
             .h_full()
             .min_h_0()
@@ -270,6 +274,8 @@ impl AgentCockpitApp {
 
         let modal_seq = self.modal_anim_seq;
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
+        let compact_hub = show_hub_sidebar && self.last_viewport_w < HUB_INLINE_WIDTH;
+        let menu_visible = compact_hub && self.compact_modal_menu_open;
         let (modal_max_w, modal_max_h) = if modal == ActiveModal::Drafts {
             let rows = self.draft_count().clamp(1, 6) as f32;
             (620.0, 152.0 + 70.0 * rows)
@@ -361,7 +367,32 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .items_center()
                                     .gap_2p5()
-                                    .child(
+                                    .when(compact_hub, |row| {
+                                        let label = if menu_visible {
+                                            crate::i18n::tr(lang, "Back", "Volver")
+                                        } else {
+                                            crate::i18n::tr(lang, "Settings menu", "Menú de ajustes")
+                                        };
+                                        row.child(
+                                            div().id("compact-menu-control").flex_shrink_0().child(
+                                                Button::new("toggle-compact-menu")
+                                                    .small()
+                                                    .ghost()
+                                                    .icon(if menu_visible {
+                                                        LucideIconName::ChevronLeft
+                                                    } else {
+                                                        LucideIconName::List
+                                                    })
+                                                    .tooltip(label)
+                                                    .accessibility_label(label)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.compact_modal_menu_open = !this.compact_modal_menu_open;
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                        )
+                                    })
+                                    .when(!compact_hub, |row| row.child(
                                         div()
                                             .size(px(26.))
                                             .rounded_full()
@@ -426,7 +457,7 @@ impl AgentCockpitApp {
                                                         .into_any_element()
                                                 }
                                             }),
-                                    )
+                                    ))
                                     .child(
                                         div()
                                             .flex_1()
@@ -435,7 +466,11 @@ impl AgentCockpitApp {
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(fg)
-                                            .child(title),
+                                            .child(if menu_visible {
+                                                crate::i18n::tr(lang, "Settings", "Ajustes").to_owned()
+                                            } else {
+                                                title
+                                            }),
                                     ),
                             )
                             .child(
@@ -476,10 +511,12 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(show_hub_sidebar, |row| {
+                            .when(show_hub_sidebar && !compact_hub, |row| {
                                 row.child(self.render_modal_hub_sidebar(modal, is_fullscreen, cx))
                             })
-                            .child(if modal == ActiveModal::AssistantBot {
+                            .child(if menu_visible {
+                                self.render_modal_hub_sidebar(modal, is_fullscreen, cx).into_any_element()
+                            } else if modal == ActiveModal::AssistantBot {
                                 self.render_assistant_bot_modal(cx).into_any_element()
                             } else if modal == ActiveModal::Drafts {
                                 self.render_drafts(cx).into_any_element()
@@ -494,7 +531,7 @@ impl AgentCockpitApp {
                                     .into_any_element()
                             } else {
                                 div()
-                                    .id("modal-scroll-body")
+                                    .id(("modal-scroll-body", modal as usize))
                                     .flex_1()
                                     .h_full()
                                     .min_w_0()

@@ -70,6 +70,84 @@ pub fn normalize_omnibox_input(raw: &str) -> Result<String, String> {
     Ok(format!("https://www.google.com/search?q={encoded}"))
 }
 
+/// Only hand off the destination selected by the user. An embedded login,
+/// challenge or OAuth callback belongs to its original browser session.
+pub(super) fn canva_browser_target(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || !matches!(url.host_str(), Some("www.canva.com" | "canva.com"))
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || raw.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    let simple_id = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    let keep_path = match parts.as_slice() {
+        ["design", id, "edit" | "view"] | ["folder", id] => simple_id(id),
+        ["design", id, key, "edit" | "view"] => simple_id(id) && simple_id(key),
+        ["projects" | "templates" | "brand"] => true,
+        _ => false,
+    };
+    let path = if keep_path { url.path() } else { "/" };
+    Some(format!("https://www.canva.com{path}"))
+}
+
+#[cfg(test)]
+mod canva_tests {
+    use super::canva_browser_target as target;
+
+    #[test]
+    fn handoff_preserves_design_and_folder_without_session_parameters() {
+        for path in [
+            "/design/D-01/edit",
+            "/design/A_B/key-a/view",
+            "/folder/F01",
+            "/projects/",
+        ] {
+            let raw = format!("https://canva.com{path}?state=local#fragment");
+            assert_eq!(target(&raw), Some(format!("https://www.canva.com{path}")));
+        }
+    }
+
+    #[test]
+    fn verification_and_sign_in_restart_at_canva_without_tokens() {
+        for path in [
+            "/login/?redirect=private",
+            "/oauth/authorize?code=private",
+            "/cdn-cgi/challenge-platform/",
+            "/design/a%2fb/edit",
+        ] {
+            assert_eq!(
+                target(&format!("https://www.canva.com{path}")).as_deref(),
+                Some("https://www.canva.com/")
+            );
+        }
+    }
+
+    #[test]
+    fn no_branded_action_on_unrelated_sites() {
+        for url in [
+            "https://canva.com.example.org",
+            "http://canva.com",
+            "https://canva.com@other.site/",
+            "https://user@canva.com",
+            "https://canva.com:444/",
+            "https://fakecanva.com",
+            "file:///canva.com",
+        ] {
+            assert_eq!(target(url), None, "{url}");
+        }
+    }
+}
+
 fn compact_title_from_url(url: &str) -> String {
     if let Ok(parsed) = url::Url::parse(url)
         && let Some(host) = parsed.host_str()
@@ -748,27 +826,16 @@ mod imp {
             let title_meta = Arc::clone(&meta);
             let newwin_meta = Arc::clone(&meta);
 
-            let mut builder = WebViewBuilder::new_with_web_context(web_context)
+            // Use the actual WebView2 / WebKit version. Keep the named, persistent
+            // website store for each profile when the system engine updates.
+            let builder = WebViewBuilder::new_with_web_context(web_context)
                 .with_url(&self.url)
                 .with_bounds(rect)
                 .with_visible(false)
                 .with_devtools(true)
                 .with_clipboard(true)
                 .with_autoplay(true);
-            builder = storage::configure(builder, profile);
-            // Keep the existing browser user agents used by the embedded login flows.
-            #[cfg(target_os = "macos")]
-            {
-                builder = builder.with_user_agent(
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
-                );
-            }
-            #[cfg(target_os = "windows")]
-            {
-                builder = builder.with_user_agent(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
-                );
-            }
+            let builder = storage::configure(builder, profile);
             let webview = builder
                 .with_navigation_handler(move |next_url| {
                     if let Ok(mut g) = nav_meta.lock()

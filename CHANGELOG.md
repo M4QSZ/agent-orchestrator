@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.92] - 2026-12-12
+
+- Show update results in Settings and What's New, keep restart available, and save the live composer before restarting.
+- Use the system WebView identity and offer a manual browser handoff for Canva, including Linux.
+
 ## [0.2.91] - 2026-12-12
 
 - Open Drafts from the sidebar to resume unsent messages. Save chat text automatically and keep new conversations separate by project.

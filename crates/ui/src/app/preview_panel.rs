@@ -1172,6 +1172,38 @@ impl AgentCockpitApp {
             })
     }
 
+    fn open_browser_destination(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.preview_notice = orchestrator_runtime::browser_open::open_url(url).err();
+        cx.notify();
+    }
+
+    fn canva_browser_action(&self, destination: String, cx: &Context<Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .px_1()
+            .child(
+                div().text_size(px(11.)).text_color(cx.theme().muted_foreground)
+                    .child(crate::i18n::t("Verification repeating?", "¿Se repite la verificación?")),
+            )
+            .child(
+                Button::new("canva-system-browser")
+                    .xsmall()
+                    .outline()
+                    .icon(LucideIconName::ExternalLink)
+                    .label(crate::i18n::t("Open Canva in browser", "Abrir Canva en el navegador"))
+                    .tooltip(crate::i18n::t(
+                        "Continue in your default browser. Your Cockpit tab stays open.",
+                        "Continúa en tu navegador habitual. Tu pestaña de Cockpit queda abierta.",
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_browser_destination(&destination, cx);
+                    })),
+            )
+    }
+
     fn render_native_browser_body(
         &self,
         border: gpui::Rgba,
@@ -1290,7 +1322,7 @@ impl AgentCockpitApp {
             })
             .collect();
 
-        let ext_url = active_url.clone();
+        let canva = native_browser::canva_browser_target(&active_url);
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
         let close_on_left = cfg!(target_os = "windows") || win_ctrl_pad > 0.0;
         let close_btn = || {
@@ -1407,23 +1439,24 @@ impl AgentCockpitApp {
                                 this.native_browser.active.host.toggle_devtools();
                             })),
                     )
-                    .child(
-                        Button::new("nb-open-external-btn")
-                            .xsmall()
-                            .ghost()
-                            .icon(LucideIconName::ExternalLink)
-                            .tooltip(crate::i18n::t(
-                                "Open in external browser",
-                                "Abrir en navegador externo",
-                            ))
-                            .on_click(cx.listener(move |_, _, _, _| {
-                                let _ = orchestrator_runtime::live_preview::detach_preview_url(
-                                    &ext_url,
-                                );
-                            })),
-                    ),
+                    .when(canva.is_none(), |row| {
+                        row.child(
+                            Button::new("nb-open-external-btn")
+                                .xsmall()
+                                .ghost()
+                                .icon(LucideIconName::ExternalLink)
+                                .tooltip(crate::i18n::t(
+                                    "Open in external browser",
+                                    "Abrir en navegador externo",
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_browser_destination(&active_url, cx);
+                                })),
+                        )
+                    }),
             )
             .child(self.browser_profile_bar(cx))
+            .when_some(canva, |col, target| col.child(self.canva_browser_action(target, cx)))
             .when(self.native_browser.show_sign_in_hint, |col| {
                 col.child(
                     div()
@@ -1577,6 +1610,7 @@ impl AgentCockpitApp {
         } else {
             current_url.clone()
         };
+        let canva = native_browser::canva_browser_target(&current_url);
         let bounds_ref = Arc::clone(&self.cdp_canvas_bounds);
         #[cfg(target_os = "linux")]
         let can_close_linux_tab = self.cdp_pages.len() > 1;
@@ -1713,6 +1747,7 @@ impl AgentCockpitApp {
                     ),
             )
             .child(self.browser_profile_bar(cx))
+            .when_some(canva.clone(), |col, target| col.child(self.canva_browser_action(target, cx)))
             .child(
                 // Fila de estado + acciones rápidas (Abrir Chrome, Al chat, Desacoplar)
                 h_flex()
@@ -1774,7 +1809,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
-                            .child(
+                            .when(!cfg!(target_os = "linux") || canva.is_none(), |row| row.child(
                                 Button::new("cdp-detach")
                                     .xsmall()
                                     .ghost()
@@ -1797,10 +1832,10 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         #[cfg(target_os = "linux")]
                                         {
-                                            let _ = orchestrator_runtime::live_preview::detach_preview_url(
-                                                &detach_url_linux,
-                                            );
-                                            this.close_preview_panel(cx);
+                                            this.open_browser_destination(&detach_url_linux, cx);
+                                            if this.preview_notice.is_none() {
+                                                this.close_preview_panel(cx);
+                                            }
                                         }
                                         #[cfg(not(target_os = "linux"))]
                                         {
@@ -1808,7 +1843,7 @@ impl AgentCockpitApp {
                                             this.close_preview_panel(cx);
                                         }
                                     })),
-                            )
+                            ))
                             .when(!cfg!(target_os = "windows"), |row| row.child(panel_close())),
                     ),
             )

@@ -15,17 +15,18 @@ pub(super) const NOTICE_LIFETIME: std::time::Duration = std::time::Duration::fro
 impl AgentCockpitApp {
     fn show_update_notice(&mut self, cx: &mut Context<Self>) {
         self.update_banner_dismissed = false;
-        self.update_notice_timer = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(NOTICE_LIFETIME).await;
-            let _ = weak.update(cx, |app, cx| {
-                // The installer and restart controls still live in Settings and What's New.
-                app.update_banner_dismissed = true;
-                cx.notify();
-            });
-        }));
+        // A restart is actionable until the user applies or dismisses it.
+        cx.notify();
     }
 
     pub(in crate::app) fn check_for_updates(&mut self, show_status: bool, cx: &mut Context<Self>) {
+        if self.disk_binary_updated || self.update_installing {
+            if show_status {
+                self.show_update_notice(cx);
+            }
+            return;
+        }
+        let start = self.checking_update.begin(show_status);
         if show_status {
             self.update_check_status = Some(
                 tr(
@@ -38,10 +39,9 @@ impl AgentCockpitApp {
             cx.notify();
         }
         // A manual request can use an in-flight startup check and still display its result.
-        if self.checking_update {
+        if !start {
             return;
         }
-        self.checking_update = true;
 
         cx.spawn(async move |weak, cx| {
             let result = cx
@@ -49,21 +49,31 @@ impl AgentCockpitApp {
                 .spawn(async { check_github_release() })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                this.checking_update = false;
-                if this.update_check_status.is_some() {
-                    let lang = this.ui_language;
-                    this.update_check_status = match &result {
-                        Ok(update) if update.update_available => None,
-                        Ok(_) => Some(tr(lang, "You're up to date.", "Estás al día.").into()),
-                        Err(_) => Some(
-                            tr(
-                                lang,
-                                "Could not check for updates. Try again.",
-                                "No se pudo buscar actualizaciones. Inténtalo de nuevo.",
-                            )
-                            .into(),
-                        ),
-                    };
+                let requested = this.checking_update.finish();
+                if this.disk_binary_updated || this.update_installing {
+                    cx.notify();
+                    return;
+                }
+                let lang = this.ui_language;
+                match &result {
+                    Ok(info) if info.update_available => {
+                        if requested {
+                            this.show_update_notice(cx);
+                        }
+                        this.update_check_status = None;
+                    }
+                    Ok(_) if requested || this.update_check_status.is_some() => {
+                        this.update_check_status = Some(format!(
+                            "{} · v{CURRENT_VERSION}", tr(lang, "You’re up to date", "Estás al día"),
+                        ));
+                    }
+                    Err(err) if requested => {
+                        this.update_check_status = Some(format!(
+                            "{} {err}",
+                            tr(lang, "Could not check for updates.", "No se pudieron buscar actualizaciones."),
+                        ));
+                    }
+                    _ => {}
                 }
                 if let Ok(update) = result {
                     let changed_version = this
@@ -115,7 +125,7 @@ impl AgentCockpitApp {
         let Some(update) = self.available_update.clone() else {
             return;
         };
-        if !update.update_available {
+        if self.disk_binary_updated || !update.update_available {
             return;
         }
         let lang = self.ui_language;
@@ -136,13 +146,11 @@ impl AgentCockpitApp {
             return;
         }
         self.update_installing = true;
-        if apply_immediately {
-            self.update_check_status = Some(format!(
-                "{} v{}…",
-                tr(lang, "Downloading update", "Descargando actualización"),
-                update.latest_version,
-            ));
-        }
+        self.update_check_status = Some(format!(
+            "{} v{}…",
+            tr(lang, "Downloading update", "Descargando actualización"),
+            update.latest_version,
+        ));
         cx.notify();
 
         cx.spawn(async move |weak, cx| {
@@ -152,6 +160,10 @@ impl AgentCockpitApp {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.update_installing = false;
+                if this.disk_binary_updated {
+                    cx.notify();
+                    return;
+                }
                 let lang = this.ui_language;
                 match staged_res {
                     Ok(staged) => {
@@ -163,19 +175,19 @@ impl AgentCockpitApp {
                             this.apply_staged_update(staged, cx);
                         } else {
                             this.update_check_status = Some(format!(
-                                "{} v{} — {}",
+                                "{} v{}",
                                 tr(lang, "Ready to install", "Lista para instalar"),
                                 ver,
-                                tr(lang, "click Restart to update.", "haz clic en Reiniciar y actualizar."),
                             ));
                         }
                     }
                     Err(err) => {
+                        this.update_check_status = Some(format!(
+                            "{}: {err}",
+                            tr(lang, "Update failed", "Error al actualizar"),
+                        ));
                         if apply_immediately {
-                            this.update_check_status = Some(format!(
-                                "{}: {err}",
-                                tr(lang, "Update failed", "Error al actualizar"),
-                            ));
+                            this.active_modal = Some(ActiveModal::WhatsNew);
                         }
                     }
                 }
@@ -191,7 +203,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let lang = self.ui_language;
-        self.save_workspace_snapshot();
+        self.save_workspace_on_close(cx);
         match spawn_release_update_installer(&staged) {
             Ok(_) => {
                 self.update_check_status = Some(
@@ -206,6 +218,8 @@ impl AgentCockpitApp {
                 cx.quit();
             }
             Err(err) => {
+                self.staged_update = None;
+                self.active_modal = Some(ActiveModal::WhatsNew);
                 self.update_check_status = Some(format!(
                     "{}: {err}",
                     tr(lang, "Could not launch updater", "No se pudo iniciar el actualizador"),
@@ -232,15 +246,9 @@ impl AgentCockpitApp {
             self.disk_binary_updated = true;
             self.disk_binary_pending_confirm = None;
             self.show_update_notice(cx);
-            let lang = self.ui_language;
-            self.update_check_status = Some(
-                tr(
-                    lang,
-                    "New build installed on disk — click Restart to update.",
-                    "Nueva versión instalada — haz clic en Reiniciar y actualizar.",
-                )
-                .into(),
-            );
+            self.available_update = None;
+            self.staged_update = None;
+            self.update_check_status = None;
             cx.notify();
         } else {
             self.disk_binary_pending_confirm = Some(current_meta);
@@ -250,7 +258,7 @@ impl AgentCockpitApp {
     /// Guarda la sesión actual, lanza un relanzador desacoplado de Cockpit y cierra para reiniciar actualizado.
     pub(in crate::app) fn restart_to_apply_disk_update(&mut self, cx: &mut Context<Self>) {
         let lang = self.ui_language;
-        self.save_workspace_snapshot();
+        self.save_workspace_on_close(cx);
         match spawn_relaunch_current_app() {
             Ok(()) => {
                 self.update_check_status = Some(
@@ -265,6 +273,8 @@ impl AgentCockpitApp {
                 cx.quit();
             }
             Err(err) => {
+                self.staged_update = None;
+                self.active_modal = Some(ActiveModal::WhatsNew);
                 self.update_check_status = Some(format!(
                     "{}: {err}",
                     tr(lang, "Could not restart Cockpit", "No se pudo reiniciar Cockpit"),
@@ -390,7 +400,12 @@ impl AgentCockpitApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(installing, |d| d.opacity(0.65))
+                .when(installing, |d| {
+                    d.opacity(0.65).cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                        this.active_modal = Some(ActiveModal::WhatsNew);
+                        cx.notify();
+                    }))
+                })
                 .when(!installing, |d| {
                     d.cursor_pointer()
                         .hover(move |s| s.bg(row_hover))
@@ -459,6 +474,7 @@ impl AgentCockpitApp {
             .border_color(crate::theme::current_palette().border)
             .child(
                 h_flex()
+                    .flex_wrap()
                     .justify_between()
                     .gap_2()
                     .child(
@@ -472,6 +488,7 @@ impl AgentCockpitApp {
                     )
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_1()
                             .child(
@@ -490,8 +507,18 @@ impl AgentCockpitApp {
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let next = !this.auto_update_enabled;
-                                        this.auto_update_enabled = next;
-                                        let _ = set_auto_update_enabled(next);
+                                        match set_auto_update_enabled(next) {
+                                            Ok(()) => {
+                                                this.auto_update_enabled = next;
+                                                if next && is_packaged_install()
+                                                    && this.staged_update.is_none()
+                                                    && this.available_update.as_ref().is_some_and(|u| u.install_asset_url.is_some())
+                                                {
+                                                    this.start_update_install(false, cx);
+                                                }
+                                            }
+                                            Err(err) => this.update_check_status = Some(err),
+                                        }
                                         cx.notify();
                                     })),
                             )
@@ -515,10 +542,13 @@ impl AgentCockpitApp {
                                 Button::new("check-for-updates")
                                     .xsmall()
                                     .outline()
-                                    .label(tr(lang, "Check for updates", "Buscar actualizaciones"))
-                                    .disabled(
-                                        self.checking_update && self.update_check_status.is_some(),
-                                    )
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(if self.checking_update.requested() {
+                                        tr(lang, "Checking…", "Buscando…")
+                                    } else {
+                                        tr(lang, "Check for updates", "Buscar actualizaciones")
+                                    })
+                                    .disabled(self.checking_update.requested() || self.update_installing)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.check_for_updates(true, cx);
                                     })),
@@ -526,11 +556,12 @@ impl AgentCockpitApp {
                     ),
             )
             .when_some(self.update_check_status.clone(), |card, status| {
-                card.child(div().text_xs().text_color(muted).child(status))
+                card.child(div().text_xs().whitespace_normal().text_color(muted).child(status))
             })
             .when(self.disk_binary_updated, |card| {
                 card.child(
                     h_flex()
+                        .flex_wrap()
                         .justify_between()
                         .items_center()
                         .gap_2()
@@ -559,6 +590,7 @@ impl AgentCockpitApp {
                 let can_ota = update.install_asset_url.is_some();
                 card.child(
                     h_flex()
+                        .flex_wrap()
                         .justify_between()
                         .items_center()
                         .gap_2()
@@ -569,6 +601,7 @@ impl AgentCockpitApp {
                         )))
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_1()
                                 .when(can_ota, |row| {
@@ -639,4 +672,50 @@ impl AgentCockpitApp {
                 let _ = orchestrator_runtime::browser_open::open_url(&url);
             })
     }
+}
+
+/// A manual click can join a background request. Result delivery must not
+/// depend on the lifetime of a toast or the first caller's intent.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) enum ReleaseCheck {
+    #[default]
+    Idle,
+    Background,
+    Requested,
+}
+
+impl ReleaseCheck {
+    pub fn begin(&mut self, requested: bool) -> bool {
+        let start = *self == Self::Idle;
+        if requested {
+            *self = Self::Requested;
+        } else if start {
+            *self = Self::Background;
+        }
+        start
+    }
+
+    pub fn requested(&self) -> bool {
+        *self == Self::Requested
+    }
+
+    pub fn finish(&mut self) -> bool {
+        std::mem::take(self).requested()
+    }
+}
+
+#[test]
+fn manual_update_check_can_join_a_silent_request_and_retry() {
+    let mut check = ReleaseCheck::default();
+    assert!(check.begin(false));
+    assert!(!check.requested());
+    assert!(!check.begin(true));
+    assert!(!check.begin(false));
+    assert!(!check.begin(true));
+    assert!(check.requested());
+    assert!(check.finish());
+    assert!(check.begin(true));
+    assert!(check.finish());
+    assert!(check.begin(false));
+    assert!(!check.finish());
 }

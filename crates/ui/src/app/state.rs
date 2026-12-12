@@ -279,11 +279,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) license_notice: Option<String>,
     pub(in crate::app) available_update: Option<orchestrator_runtime::updater::UpdateInfo>,
     pub(in crate::app) update_banner_dismissed: bool,
-    pub(in crate::app) update_notice_timer: Option<Task<()>>,
     pub(in crate::app) notice_timers: HashMap<&'static str, (String, Task<()>)>,
     pub(in crate::app) vpn_setup_notified: bool,
     pub(in crate::app) update_check_status: Option<String>,
-    pub(in crate::app) checking_update: bool,
+    pub(in crate::app) checking_update: super::updates::ReleaseCheck,
     pub(in crate::app) update_installing: bool,
     pub(in crate::app) staged_update: Option<orchestrator_runtime::updater::StagedRelease>,
     pub(in crate::app) auto_update_enabled: bool,
@@ -331,6 +330,7 @@ pub struct AgentCockpitApp {
     /// (e.g. sidebar To-Do, Personal Assistant edit, Starred, Trash) and omits the
     /// left settings hub sidebar.
     pub(in crate::app) modal_standalone: bool,
+    pub(in crate::app) compact_modal_menu_open: bool,
     pub(in crate::app) prev_view_key: (Option<ThreadId>, Option<PathBuf>),
     pub(in crate::app) view_anim_seq: u64,
     pub(in crate::app) view_anim_at: Option<std::time::Instant>,

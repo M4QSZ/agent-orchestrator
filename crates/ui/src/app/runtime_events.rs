@@ -56,7 +56,7 @@ impl AgentCockpitApp {
         expire!(worktree_status_msg, attach_notice, prompt_opt_notice, git_publish_notice,
             terminal_notice, preview_notice, bot_notice, skill_notice, model_notice, profile_notice,
             account_notice, remote_notice, cloud_notice, privacy_notice, bridge_notice, colab_notice,
-            bench_notice, license_notice, bug_notice, onboarding_notice, update_check_status);
+            bench_notice, license_notice, bug_notice, onboarding_notice);
     }
 
     pub(in crate::app) fn apply_runtime_events(&mut self, events: Vec<RuntimeEvent>, cx: &mut Context<Self>) {

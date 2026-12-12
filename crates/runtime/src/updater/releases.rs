@@ -73,6 +73,13 @@ pub(super) fn configured_repo_slug() -> String {
 }
 
 pub(super) fn matches_os_and_arch(lower_name: &str, os: &str, arch: &str) -> bool {
+    // A ZIP without a desktop platform can be an iOS simulator. Never
+    // offer mobile packages or their checksums to a desktop installer.
+    if lower_name.split(['-', '_', '.']).any(|part| {
+        matches!(part, "ios" | "iphoneos" | "iphonesimulator" | "android" | "simulator")
+    }) {
+        return false;
+    }
     let mentions_arm = lower_name.contains("arm64") || lower_name.contains("aarch64");
     let mentions_x64 = lower_name.contains("x86_64")
         || lower_name.contains("amd64")
@@ -95,6 +102,9 @@ pub(super) fn matches_os_and_arch(lower_name: &str, os: &str, arch: &str) -> boo
             lower_name.ends_with(".exe")
                 || lower_name.ends_with(".msi")
                 || (lower_name.ends_with(".zip")
+                    && lower_name.split(['-', '_', '.']).any(|part| {
+                        matches!(part, "win" | "windows" | "win64" | "win32")
+                    })
                     && !lower_name.contains("macos")
                     && !lower_name.contains("darwin")
                     && !lower_name.contains("linux"))
@@ -105,11 +115,12 @@ pub(super) fn matches_os_and_arch(lower_name: &str, os: &str, arch: &str) -> boo
                 || ((lower_name.contains("macos") || lower_name.contains("darwin"))
                     && (lower_name.ends_with(".tar.gz") || lower_name.ends_with(".zip")))
         }
-        _ => {
+        "linux" => {
             lower_name.ends_with(".appimage")
                 || lower_name.ends_with(".deb")
                 || (lower_name.contains("linux") && lower_name.ends_with(".tar.gz"))
         }
+        _ => false,
     }
 }
 
@@ -191,7 +202,13 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
     let tag = val
         .get("tag_name")
         .and_then(|v| v.as_str())
-        .unwrap_or(CURRENT_VERSION);
+        .filter(|tag| {
+            let version = tag.strip_prefix('v').unwrap_or(tag);
+            version.split('.').count() == 3 && version.split('.').all(|p| {
+                !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u64>().is_ok()
+            })
+        })
+        .ok_or("GitHub no devolvió una versión estable válida.")?;
     super::whats_new::record_publication(tag, val.get("published_at").and_then(|v| v.as_str()));
     let fallback_url = format!("https://github.com/{repo}/releases");
     let release_url = val
@@ -254,5 +271,32 @@ mod unit_tests {
         assert!(!is_valid_repo_slug("owner/repo#frag"));
         assert!(!is_valid_repo_slug("owner/repo@evil"));
         assert!(!is_valid_repo_slug("owner/repo with space"));
+    }
+
+    #[test]
+    fn mixed_release_never_offers_mobile_packages_on_desktop() {
+        let assets: Vec<_> = [
+            "Cockpit-android-debug.apk",
+            "Cockpit-ios-simulator.zip",
+            "Cockpit-iOS.ipa",
+            "Cockpit-linux-x86_64.tar.gz",
+            "Cockpit-macos-arm64.dmg",
+            "Cockpit-macos-arm64.tar.gz",
+            "Cockpit-windows-x86_64.zip",
+            "Cockpit-windows-x86_64.zip.sha256",
+        ].into_iter().map(|name| serde_json::json!({
+            "name": name, "browser_download_url": format!("https://example.org/{name}")
+        })).collect();
+        for (os, arch, file) in [
+            ("windows", "x86_64", "Cockpit-windows-x86_64.zip"),
+            ("linux", "x86_64", "Cockpit-linux-x86_64.tar.gz"),
+            ("macos", "aarch64", "Cockpit-macos-arm64.tar.gz"),
+        ] {
+            assert_eq!(select_install_asset(&assets, os, arch).unwrap().0, file);
+        }
+        assert!(!matches_os_and_arch("cockpit-ios-simulator.zip", "windows", "x86_64"));
+        assert!(select_install_asset(&assets[..3], "windows", "x86_64").is_none());
+        assert!(select_install_asset(&assets, "windows", "aarch64").is_none());
+        assert!(select_install_asset(&assets, "macos", "x86_64").is_none());
     }
 }
