@@ -1,6 +1,8 @@
 //! GPUI exposes resizing and interactive drags, but no cross-platform move-to.
 //! Touch only this companion's live native handle, on the UI thread.
-use gpui::{Bounds, Pixels, Window, WindowBackgroundAppearance};
+use gpui::{Bounds, DisplayId, Pixels, Window, WindowBackgroundAppearance};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use gpui::{point, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(super) fn setup(window: &mut Window) {
@@ -13,14 +15,25 @@ pub(super) fn maintain(window: &Window) {
     os::maintain(window);
 }
 pub(super) fn place(window: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
-    if !os::place(window, rect, cx) && rect.size != window.bounds().size {
+    if !os::place(window, rect, cx, false) && rect.size != window.bounds().size {
         window.resize(rect.size);
     }
+}
+// Absolute desktop space is Quartz points, Win32 device pixels, or X11 root
+// logical pixels. Never convert a destination using the panel's previous DPI.
+pub(super) fn mapping(id: DisplayId) -> Option<(gpui::Point<Pixels>, f32)> {
+    os::mapping(id)
+}
+pub(super) fn global_bounds(w: &Window) -> Bounds<Pixels> {
+    os::global_bounds(w)
+}
+pub(super) fn place_global(w: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
+    os::place(w, rect, cx, true);
 }
 pub(super) fn drag_pointer(window: &Window) -> Option<(bool, f32, f32)> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        let (x, y) = cursor(window);
+        let (x, y) = os::global_cursor(window)?;
         Some((os::left_down(), x, y))
     }
     #[cfg(target_os = "linux")]
@@ -53,6 +66,8 @@ mod os {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGWindowLevelForKey(key: i32) -> i32;
+        fn CGDisplayBounds(id: u32) -> Rect;
+        fn CGMainDisplayID() -> u32;
     }
     #[link(name = "objc")]
     unsafe extern "C" {
@@ -99,13 +114,33 @@ mod os {
             }
         }
     }
-    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App) -> bool {
+    pub fn mapping(id: DisplayId) -> Option<(gpui::Point<Pixels>, f32)> {
+        let frame = unsafe { CGDisplayBounds(u64::from(id) as u32) };
+        (frame.width > 0. && frame.height > 0.).then(|| {
+            // Both APIs already use points, even on a mixed Retina desktop.
+            (point(px(frame.origin.x as f32), px(frame.origin.y as f32)), 1.)
+        })
+    }
+    fn flip(y: f64) -> f64 {
+        // AppKit's origin is the bottom left of the menu-bar display.
+        unsafe { CGDisplayBounds(CGMainDisplayID()).height - y }
+    }
+    pub fn global_cursor(_: &Window) -> Option<(f32, f32)> {
+        let pos = unsafe { send!(objc_getClass(c"NSEvent".as_ptr()), c"mouseLocation", Point) };
+        Some((pos.x as f32, flip(pos.y) as f32))
+    }
+    pub fn global_bounds(w: &Window) -> Bounds<Pixels> {
+        let mut r = w.bounds();
+        if let Some(p) = panel(w) {
+            let top = Point { x: 0., y: r.size.height.as_f32() as f64 };
+            let at = unsafe { send!(p, c"convertPointToScreen:", Point, top=>Point) };
+            r.origin = point(px(at.x as f32), px(flip(at.y) as f32));
+        }
+        r
+    }
+    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App, global: bool) -> bool {
         let Some(p) = panel(w) else { return false };
         let old = w.bounds();
-        let delta = Point {
-            x: (r.origin.x - old.origin.x).as_f32() as f64,
-            y: (old.origin.y + old.size.height - r.origin.y - r.size.height).as_f32() as f64,
-        };
         // AppKit synchronously emits move/resize events. As with GPUI's own
         // resize implementation, dispatch after the current app borrow ends.
         struct Panel(Id);
@@ -118,7 +153,18 @@ mod os {
         }
         // Resolve against the frame observed now. Another queued move may
         // already have run by the time AppKit receives this absolute target.
-        let origin = unsafe { send!(p,c"convertPointToScreen:",Point,delta=>Point) };
+        let origin = if global {
+            Point {
+                x: r.left().as_f32() as f64,
+                y: flip(r.bottom().as_f32() as f64),
+            }
+        } else {
+            let delta = Point {
+                x: (r.left() - old.left()).as_f32() as f64,
+                y: (old.bottom() - r.bottom()).as_f32() as f64,
+            };
+            unsafe { send!(p,c"convertPointToScreen:",Point,delta=>Point) }
+        };
         let hold = Panel(unsafe { send!(p, c"retain", Id) });
         _cx.foreground_executor()
             .spawn(async move {
@@ -168,8 +214,21 @@ mod os {
         x: i32,
         y: i32,
     }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "shcore")]
+    unsafe extern "system" {
+        fn GetDpiForMonitor(h: isize, kind: i32, x: *mut u32, y: *mut u32) -> i32;
+    }
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
         fn GetWindowLongW(h: isize, index: i32) -> i32;
         fn SetWindowLongW(h: isize, index: i32, value: i32) -> i32;
         fn SetWindowPos(
@@ -210,9 +269,33 @@ mod os {
             SetWindowPos(h, -1, 0, 0, 0, 0, 0x33);
         }
     }
-    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App) -> bool {
+    pub fn mapping(id: DisplayId) -> Option<(gpui::Point<Pixels>, f32)> {
+        // GPUI CE uses the HMONITOR as DisplayId and divides both the virtual
+        // origin and size by MDT_EFFECTIVE_DPI / 96 for each monitor.
+        let (mut x, mut y) = (0, 0);
+        let status = unsafe { GetDpiForMonitor(u64::from(id) as isize, 0, &mut x, &mut y) };
+        (status == 0 && x > 0).then(|| (gpui::Point::default(), x as f32 / 96.))
+    }
+    pub fn global_cursor(_: &Window) -> Option<(f32, f32)> {
+        let mut p = Point { x: 0, y: 0 };
+        (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x as f32, p.y as f32))
+    }
+    pub fn global_bounds(w: &Window) -> Bounds<Pixels> {
+        let mut r = Rect::default();
+        if let Some(h) = hwnd(w)
+            && unsafe { GetWindowRect(h, &mut r) } != 0
+        {
+            return Bounds::new(
+                point(px(r.left as f32), px(r.top as f32)),
+                gpui::size(px((r.right - r.left) as f32), px((r.bottom - r.top) as f32)),
+            );
+        }
+        w.bounds().map(|v| v * w.scale_factor())
+    }
+    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App, global: bool) -> bool {
         let Some(h) = hwnd(w) else { return false };
-        let dev = |p: Pixels| (p.as_f32() * w.scale_factor()).round() as i32;
+        let scale = if global { 1. } else { w.scale_factor() };
+        let dev = |p: Pixels| (p.as_f32() * scale).round() as i32;
         unsafe {
             SetWindowPos(
                 h,
@@ -272,6 +355,14 @@ mod os {
         })
     }
 
+    // X11's single GPUI screen spans the root. Keep its existing logical
+    // coordinate system. Wayland still delegates placement to the compositor.
+    pub fn mapping(_: DisplayId) -> Option<(gpui::Point<Pixels>, f32)> {
+        Some((gpui::Point::default(), 1.))
+    }
+    pub fn global_bounds(w: &Window) -> Bounds<Pixels> {
+        w.bounds()
+    }
     pub fn drag_pointer(w: &Window) -> Option<(bool, f32, f32)> {
         use x11rb::protocol::xproto::{ConnectionExt, KeyButMask};
         let RawWindowHandle::Xcb(h) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
@@ -281,8 +372,8 @@ mod os {
             let p = conn.query_pointer(h.window.get()).ok()?.reply().ok()?;
             Some((
                 p.mask.contains(KeyButMask::BUTTON1),
-                p.win_x as f32 / w.scale_factor(),
-                p.win_y as f32 / w.scale_factor(),
+                p.root_x as f32 / w.scale_factor(),
+                p.root_y as f32 / w.scale_factor(),
             ))
         })
     }
@@ -316,7 +407,7 @@ mod os {
     pub fn cursor(_: &Window) -> Option<(f32, f32)> {
         None
     }
-    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App) -> bool {
+    pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App, _global: bool) -> bool {
         // Wayland compositors own placement. Keep native move/resize there.
         let Ok(handle) = HasWindowHandle::window_handle(w) else {
             return false;

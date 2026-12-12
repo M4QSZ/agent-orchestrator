@@ -35,7 +35,7 @@ impl AgentCockpitApp {
                 .tooltip(tip)
                 .disabled(busy || protected)
                 .child(Icon::empty().data(todo_trash_modals::TRASH_ICON_SVG)
-                    .size(px(HEADER_ICON_SIZE)).text_color(cx.theme().muted_foreground))
+                    .size(px(HEADER_ICON_SIZE)).text_color(crate::duotone_icons::glass_icon(&crate::theme::current_palette(), cx.theme().muted_foreground)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if this.simple_mode {
@@ -54,7 +54,7 @@ impl AgentCockpitApp {
         chat_area_w: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let muted = cx.theme().muted_foreground;
+        let muted = crate::duotone_icons::glass_icon(&crate::theme::current_palette(), cx.theme().muted_foreground);
         let thread = self.active_thread_ref();
         let cur_proj = self
             .project_hub_dir
@@ -179,7 +179,7 @@ impl AgentCockpitApp {
                                     Icon::empty()
                                         .data(COCKPIT_LOGO_SVG)
                                         .size(px(18.))
-                                        .text_color(cx.theme().foreground),
+                                        .text_color(crate::duotone_icons::glass_icon(&pal, cx.theme().foreground)),
                                 )
                                 .child(
                                     Button::new("toggle-sidebar-btn")

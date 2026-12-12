@@ -17,6 +17,7 @@ impl DesktopPet {
     }
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.stage;
+        s.desktop.cancel();
         s.reaction = None;
         s.hello.clear();
         s.ledges.detach();
@@ -99,6 +100,7 @@ impl DesktopPet {
     ) -> AnyElement {
         self.stage.awaiting_permission = pending || action == "permission";
         if self.stage.awaiting_permission && self.stage.play.motion != Motion::Rest {
+            self.stage.desktop.cancel();
             self.stage.ledges.detach();
             self.stage.play.rest();
         }
@@ -118,7 +120,11 @@ impl DesktopPet {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                cx.listener(|this, ev: &MouseDownEvent, w, cx| {
+                    this.stage.desktop.cancel();
+                    this.stage.drag_pos = native::drag_pointer(w)
+                        .map(|(_, x, y)| point(px(x), px(y)))
+                        .unwrap_or_else(|| native::global_bounds(w).origin + ev.position);
                     this.stage.hello.clear();
                     this.stage.position = None;
                     this.stage.travel = motion::Travel::default();
@@ -133,13 +139,7 @@ impl DesktopPet {
                 if ev.pressed_button == Some(MouseButton::Left)
                     && ((ev.position.x - p.x).abs() + (ev.position.y - p.y).abs()) > px(4.)
                 {
-                    this.stage.pressed = None;
-                    this.stage.perched = false;
-                    this.stage.blocked = false;
-                    this.stage.dragging = true;
-                    this.stage.drag_pos = w.bounds().origin + p;
-                    this.stage.anchor = p;
-                    this.stage.react("drag");
+                    this.stage.begin_drag(p);
                     cx.notify();
                     if native::drag_pointer(w).is_none() {
                         w.start_window_move();
@@ -148,7 +148,16 @@ impl DesktopPet {
             }))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.stage.pressed = None),
+                cx.listener(|this, ev: &MouseUpEvent, w, cx| {
+                    if let Some(p) = this.stage.pressed.take()
+                        && (ev.position.x - p.x).abs() + (ev.position.y - p.y).abs() > px(4.)
+                        && native::drag_pointer(w).is_some()
+                    {
+                        // A complete flick can fit between two clock ticks.
+                        this.stage.begin_drag(p);
+                        cx.notify();
+                    }
+                }),
             )
             .on_mouse_up(
                 MouseButton::Left,

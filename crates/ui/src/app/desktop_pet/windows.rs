@@ -87,7 +87,6 @@ mod os {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGWindowListCopyWindowInfo(options: u32, relative: u32) -> Id;
-        fn CGDisplayBounds(id: u32) -> Rect;
         fn CGRectMakeWithDictionaryRepresentation(info: Id, out: *mut Rect) -> bool;
         static kCGWindowBounds: Id;
         static kCGWindowNumber: Id;
@@ -124,12 +123,14 @@ mod os {
         let mut frames = Vec::new();
         // On-screen, excluding desktop elements. Quartz uses global top-left
         // coordinates while GPUI's Mac window bounds are display-relative.
+        let Some((origin, _)) = super::super::super::native::mapping(s.display.into()) else {
+            return frames;
+        };
         unsafe {
             let list = CGWindowListCopyWindowInfo(1 | 16, 0);
             if list.is_null() {
                 return frames;
             }
-            let display = CGDisplayBounds(s.display as u32);
             for index in 0..CFArrayGetCount(list) {
                 let dict = CFArrayGetValueAtIndex(list, index);
                 let value = |key: Id| {
@@ -152,8 +153,8 @@ mod os {
                     && CGRectMakeWithDictionaryRepresentation(raw, &mut r)
                     && let Some(frame) = s.rect(
                         id as u64,
-                        (r.x - display.x) as f32,
-                        (r.y - display.y) as f32,
+                        r.x as f32 - origin.x.as_f32(),
+                        r.y as f32 - origin.y.as_f32(),
                         r.width as f32,
                         r.height as f32,
                     )

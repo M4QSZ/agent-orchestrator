@@ -27,6 +27,15 @@ pub(crate) enum IconRole {
     Trash,
 }
 
+/// Neutral glyphs are white on translucent chrome. Preserve contrast overrides.
+pub(crate) fn glass_icon(pal: &ActivePalette, fallback: Hsla) -> Hsla {
+    if pal.glass && !pal.high_contrast {
+        gpui::hsla(0., 0., 1., 1.)
+    } else {
+        fallback
+    }
+}
+
 /// Resuelve el color de un ícono desde la paleta del tema activo (`ActivePalette`), garantizando
 /// armonía en los 18 presets, modo Claro/Oscuro, Monocromo y Alto Contraste (WCAG AAA).
 pub(crate) fn theme_icon_color(
@@ -36,6 +45,9 @@ pub(crate) fn theme_icon_color(
     fg: Hsla,
     muted: Hsla,
 ) -> Hsla {
+    if pal.glass && !pal.high_contrast && (!active || role == IconRole::Neutral || pal.monochrome) {
+        return glass_icon(pal, fg);
+    }
     if !active {
         return Hsla {
             alpha: if pal.high_contrast { 0.92 } else { 0.80 },
@@ -542,7 +554,15 @@ mod tests {
     fn theme_icon_colors_adapt_across_presets_and_monochrome() {
         use crate::theme::{ActivePalette, ThemePreset};
 
-        let tokyo = ActivePalette::from_preset(ThemePreset::TokyoNight, false);
+        let mut tokyo = ActivePalette::from_preset(ThemePreset::TokyoNight, false);
+        let dark = gpui::hsla(0., 0., 0., 1.);
+        tokyo.glass = true;
+        assert_eq!(theme_icon_color(&tokyo, IconRole::Neutral, true, dark, dark).lightness, 1.);
+        assert_eq!(theme_icon_color(&tokyo, IconRole::Folder, false, dark, dark).lightness, 1.);
+        tokyo.high_contrast = true;
+        assert_eq!(glass_icon(&tokyo, dark), dark);
+        tokyo.high_contrast = false;
+        tokyo.glass = false;
         let everforest = ActivePalette::from_preset(ThemePreset::EverforestDark, false);
         let mono = ActivePalette::from_preset(ThemePreset::TokyoNight, true);
 

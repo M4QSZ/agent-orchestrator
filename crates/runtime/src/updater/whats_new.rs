@@ -282,6 +282,23 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.96",
+        date: "2026-12-12",
+        headline_es: "Mascotas en todas tus pantallas",
+        headline_en: "Pets on all your displays",
+        items: &[ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "De una pantalla a otra", title_en: "From screen to screen",
+            detail_es: "Tus mascotas recorren los monitores conectados y vuelven a una pantalla visible si desconectas una.",
+            detail_en: "Pets explore connected displays and return to a visible screen when you unplug a monitor.",
+        }, ReleaseHighlight {
+            badge_es: "Interfaz", badge_en: "Interface",
+            title_es: "Controles sobre cristal", title_en: "Controls on glass",
+            detail_es: "Los iconos neutros de las barras transparentes usan blanco y respetan el modo de alto contraste.",
+            detail_en: "Neutral icons on transparent toolbars use white and respect high contrast mode.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.95",
         date: "2026-12-12",
         headline_es: "Pit y tus asistentes",

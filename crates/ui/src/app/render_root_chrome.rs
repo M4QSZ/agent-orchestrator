@@ -164,7 +164,7 @@ impl AgentCockpitApp {
         let can_min = is_windows || wc.minimize;
         let can_max = is_windows || wc.maximize;
         let pal = crate::theme::current_palette();
-        let fg = cx.theme().foreground;
+        let fg = crate::duotone_icons::glass_icon(&pal, cx.theme().foreground);
         let icon_color = gpui::Hsla {
             alpha: if is_active { 0.86 } else { 0.48 },
             ..fg

@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.96] - 2026-12-12
+
+- Desktop pets move between connected monitors and recover when a display disconnects.
+- Use white neutral icons on transparent toolbars and keep high contrast overrides.
+
 ## [0.2.95] - 2026-12-12
 
 - Start new profiles with Pit. Pick a shape and eyes, expand the pixel grid or pin multiple pets side by side.

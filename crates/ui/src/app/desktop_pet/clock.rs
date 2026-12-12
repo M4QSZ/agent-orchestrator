@@ -1,4 +1,5 @@
 //! Independent movement clock for inactive floating windows.
+use super::monitors::needs_move;
 use super::*;
 
 // Use the actual display for motion, including when the window crosses screens.
@@ -35,15 +36,18 @@ impl DesktopPet {
                 let Ok(state) = weak.update_in(cx, |this, w, cx| {
                     let s = &this.stage;
                     let choosing_action = s.open && !s.paused && !s.perched && !s.awaiting_permission;
-                    if !(s.free() || s.dragging || choosing_action) || (cx.reduce_motion() && !s.ledges.attached()) {
+                    if s.desktop.empty() || s.desktop.crossing() || s.desktop.settling()
+                        || !(s.free() || s.dragging || choosing_action)
+                        || (cx.reduce_motion() && !s.ledges.attached())
+                    {
                         return None;
                     }
                     let idle = !s.dragging && (choosing_action || s.play.motion == Motion::Rest || s.hello.pose().is_some());
-                    Some((windows::Screen::for_window(w, cx), s.app_only, idle))
+                    Some((windows::Screen::for_window(w, cx), s.app_only, idle, s.desktop.revision))
                 }) else {
                     break;
                 };
-                if let Some((screen, app_only, _)) = state {
+                if let Some((screen, app_only, _, revision)) = state {
                     let mut frames = if let Some(screen) = screen.filter(|_| !app_only) {
                         let samples = samples.clone();
                         cx.background_executor()
@@ -56,6 +60,8 @@ impl DesktopPet {
                         .update_in(cx, |this, w, cx| {
                             if windows::Screen::for_window(w, cx) != screen
                                 || this.stage.app_only != app_only
+                                || this.stage.desktop.revision != revision
+                                || this.stage.desktop.crossing() || this.stage.desktop.settling()
                             {
                                 return;
                             }
@@ -73,6 +79,7 @@ impl DesktopPet {
                             }) {
                                 crate::pet_surfaces::merge(&mut frames, host, edges);
                             }
+                            this.stage.frames_display = display;
                             this.stage.ledges.frames = frames;
                         })
                         .is_err()
@@ -82,8 +89,8 @@ impl DesktopPet {
                 }
                 cx.background_executor()
                     .timer(Duration::from_millis(match state {
-                        Some((_, _, false)) => 160,
-                        Some((_, _, true)) => 550,
+                        Some((_, _, false, _)) => 160,
+                        Some((_, _, true, _)) => 550,
                         None => 360,
                     }))
                     .await;
@@ -112,9 +119,52 @@ impl DesktopPet {
                         native::maintain(w);
                         next_stack_check = last + Duration::from_millis(1250);
                     }
+                    let reduced = cx.reduce_motion();
+                    if (reduced || !s.free()) && s.desktop.crossing() {
+                        s.play.rest();
+                        s.desktop.cancel();
+                    }
+                    // Refit even a paused pet, an open bubble or a stalled
+                    // panel after monitor removal or work area / DPI changes.
+                    let revision = s.desktop.revision;
+                    let crossing = s.desktop.crossing();
+                    if s.desktop.refresh(w, cx, last, false) {
+                        if crossing || s.ledges.attached() { s.play.rest(); }
+                        s.clear_surface();
+                        if s.desktop.revision != revision { s.blocked = false; }
+                        blocked_steps = 0;
+                        previous = None;
+                        if !s.dragging && s.pressed.is_none() {
+                            let actual = native::global_bounds(w);
+                            if let Some(screen) = s.desktop.nearest(actual.center()) {
+                                let fit = screen.fit(actual, s.panel_size());
+                                if needs_move(actual, fit) {
+                                    s.desktop.land(screen.id, fit);
+                                    native::place_global(w, fit, cx);
+                                    return cadence(16, || w.refresh_interval(cx));
+                                }
+                            }
+                        }
+                    }
+                    // No active displays during sleep. Don't invent a primary
+                    // screen or integrate a long step on wake.
+                    if s.desktop.empty() {
+                        return Duration::from_millis(200);
+                    }
+                    if s.desktop.settling() {
+                        let actual = native::global_bounds(w);
+                        let display = w.display(cx).map(|d| d.id());
+                        if let Some(target) = s.desktop.settle(display, actual) {
+                            if needs_move(actual, target) {
+                                native::place_global(w, target, cx);
+                            }
+                            return cadence(16, || w.refresh_interval(cx));
+                        }
+                    }
                     // AppKit can report the old chat window for one event-loop turn.
                     // Never move or feed a 332px bubble back into sprite physics.
-                    let resizing = !s.open && w.bounds().size.width > s.side() + px(1.);
+                    let resizing = !s.open && !s.dragging && !s.desktop.crossing()
+                        && w.bounds().size.width > s.side() + px(1.);
                     if !resizing {
                         resize_ticks = 0;
                     } else if resize_ticks < 6 {
@@ -124,7 +174,6 @@ impl DesktopPet {
                         }
                         return cadence(16, || w.refresh_interval(cx));
                     }
-                    let reduced = cx.reduce_motion();
                     let walking = matches!(s.play.motion, Motion::Walk(_))
                         && s.reaction.is_none() && s.hello.pose().is_none();
                     let mut changed = !reduced && !walking && s.clock.tick();
@@ -132,64 +181,82 @@ impl DesktopPet {
                         s.reaction = None;
                         changed = true;
                     }
+                    // A fast movement can leave the tiny panel before GPUI's
+                    // first mouse-move. Poll the same global point.
+                    if let Some(anchor) = s.pressed
+                        && let Some((true, x, y)) = native::drag_pointer(w)
+                    {
+                        let delta = point(px(x), px(y)) - s.drag_pos;
+                        let scale = s.desktop.nearest(s.drag_pos).map_or(1., |d| d.scale);
+                        if delta.x.abs() + delta.y.abs() > px(4. * scale) {
+                            s.begin_drag(anchor);
+                            changed = true;
+                        }
+                    }
                     if s.dragging {
-                        // A native drag can consume the mouse-up event. On compositors
-                        // without button state, wait for placement to settle.
-                        let pos = w.bounds().origin;
+                        let actual = native::global_bounds(w);
                         let pointer = native::drag_pointer(w);
-                        let at = pointer.map_or(pos + s.anchor, |(_, x, y)| pos + point(px(x), px(y)));
+                        let at = pointer.map_or_else(
+                            || {
+                                let scale = s.desktop.nearest(actual.center()).map_or(1., |d| d.scale);
+                                actual.origin + s.anchor * scale
+                            },
+                            |(_, x, y)| point(px(x), px(y)),
+                        );
                         let delta = at - s.drag_pos;
                         s.drag_pos = at;
+                        let (prev, since) = drag_sample.get_or_insert((actual.origin, last));
+                        if *prev != actual.origin {
+                            *prev = actual.origin;
+                            *since = last;
+                        }
+                        let held = pointer.map_or_else(|| since.elapsed() < Duration::from_millis(220), |p| p.0);
+                        if !held {
+                            // The last pointer sample decides the release monitor,
+                            // even if GPUI hasn't delivered the screen change yet.
+                            s.desktop.refresh(w, cx, last, true);
+                        }
+                        let Some(screen) = s.desktop.nearest(at) else {
+                            return Duration::from_millis(200);
+                        };
+                        let delta = delta / screen.scale;
                         if !reduced && !s.paused && !s.dizzy
                             && s.shake.sample(last, delta.x.as_f32(), delta.y.as_f32()) {
                             s.dizzy = true;
                             changed = true;
                         }
-                        let (prev, since) = drag_sample.get_or_insert((pos, Instant::now()));
-                        if *prev != pos {
-                            *prev = pos;
-                            *since = Instant::now();
-                        }
-                        if pointer.map_or_else(|| since.elapsed() < Duration::from_millis(220), |p| p.0) {
-                            // Native modal move loops can swallow all intermediate events.
-                            // Follow the pointer from our own timer where button state is available.
+                        if held {
                             if pointer.is_some() {
-                                let mut r = w.bounds();
-                                r.origin = at - s.anchor;
-                                if r.origin != pos { native::place(w, r, cx); }
+                                let r = screen.dragged(at, s.anchor, s.panel_size());
+                                if needs_move(actual, r) { native::place_global(w, r, cx); }
                             }
                             if changed { cx.notify(); }
                             return cadence(16, || w.refresh_interval(cx));
                         }
                         drag_sample = None;
+                        previous = None;
+                        blocked_steps = 0;
                         s.release_drag(last, reduced);
                         s.travel = motion::Travel::default();
-                        let mut released = w.bounds();
-                        if pointer.is_some() {
-                            released.origin = at - s.anchor;
+                        if s.frames_display != Some(screen.id) {
+                            s.clear_surface();
                         }
-                        if s.open {
-                            let rect = s.layout(released, work_area(w, cx), false, s.large);
-                            native::place(w, rect, cx);
-                            w.blur(cx);
-                            cx.notify();
-                            return cadence(16, || w.refresh_interval(cx));
+                        let was_open = s.open;
+                        let rect = s.drop_on(screen, at);
+                        s.desktop.land(screen.id, rect);
+                        if needs_move(actual, rect) {
+                            native::place_global(w, rect, cx);
                         }
-                        if released.origin != pos {
-                            let rect = inside(released, work_area(w, cx));
-                            native::place(w, rect, cx);
-                            cx.notify();
-                            return cadence(16, || w.refresh_interval(cx));
-                        }
-                        changed = true;
+                        if was_open { w.blur(cx); }
+                        cx.notify();
+                        return cadence(16, || w.refresh_interval(cx));
                     }
                     // Pausing animation does not release a pinned slot.
                     if s.perched && !s.open && s.pressed.is_none() {
-                        let display = w.display(cx).map(|d| d.id());
-                        if let Ok(Some(main)) = cx.update_window(this.main, |_, main, cx| {
-                            (main.is_visible() && main.display(cx).map(|d| d.id()) == display)
-                                .then(|| main.bounds())
-                        }) {
+                        if let Ok(Some((main, display))) = cx.update_window(this.main, |_, main, cx| {
+                            if !main.is_visible() { return None; }
+                            Some((main.bounds(), main.display(cx)?.id()))
+                        }) && let Some(screen) = s.desktop.screen(display) {
                             let pets = cx.global::<Companions>().pets.iter().filter_map(|(view, _)| {
                                 if view.entity_id() == cx.entity_id() {
                                     return Some((true, s.side()));
@@ -199,10 +266,11 @@ impl DesktopPet {
                                 (other.main == this.main && other.stage.perched)
                                     .then(|| (false, other.stage.side()))
                             });
-                            if let Some(rect) = pinned_bounds(main, work_area(w, cx), pets)
-                                && rect.origin != w.bounds().origin
-                            {
-                                native::place(w, rect, cx);
+                            if let Some(rect) = pinned_bounds(main, screen.area(), pets) {
+                                let rect = screen.global(inside(rect, screen.area()));
+                                if needs_move(native::global_bounds(w), rect) {
+                                    native::place_global(w, rect, cx);
+                                }
                             }
                         }
                     }
@@ -216,6 +284,53 @@ impl DesktopPet {
                     };
                     let area = work_area(w, cx);
                     let above_floor = current.bottom() + px(0.75) < area.bottom();
+                    // During a crossing, never feed a half-visible frame to
+                    // the single-screen collision solver or stale window ledges.
+                    if !reduced && s.free() && s.desktop.multiple()
+                        && s.reaction.is_none() && s.hello.pose().is_none()
+                        && (s.desktop.crossing() || (matches!(s.play.motion, Motion::Rest | Motion::Walk(_))
+                            && !above_floor && !s.ledges.attached()))
+                    {
+                        let actual = native::global_bounds(w);
+                        let side = s.side();
+                        let continuing = s.desktop.crossing();
+                        // Detect the edge on the same fractional step as Play.
+                        // The native frame can lag the last requested position.
+                        let predicted = s.travel.origin(current);
+                        let origin = if !continuing && predicted != current {
+                            s.desktop.nearest(actual.center()).map_or(actual, |m| m.global(predicted))
+                        } else {
+                            actual
+                        };
+                        if let Some(step) = s.desktop.advance(origin, side, s.play.motion, dt) {
+                            if !continuing {
+                                s.clear_surface();
+                                previous = None;
+                            }
+                            blocked_steps = if previous == Some(actual.origin) { blocked_steps + 1 } else { 0 };
+                            if blocked_steps >= 24 {
+                                s.desktop.cancel();
+                                s.play.rest();
+                                s.blocked = true;
+                                cx.notify();
+                                return Duration::from_millis(120);
+                            }
+                            let before = s.play.pose();
+                            s.play.motion = step.motion;
+                            changed |= s.stride.advance(step.stride, side.as_f32());
+                            changed |= before != s.play.pose();
+                            if needs_move(actual, step.rect) {
+                                native::place_global(w, step.rect, cx);
+                            }
+                            previous = (!step.arrived).then_some(actual.origin);
+                            if step.arrived {
+                                s.clear_surface();
+                                blocked_steps = 0;
+                            }
+                            if changed { cx.notify(); }
+                            return cadence(16, || w.refresh_interval(cx));
+                        }
+                    }
                     if reduced || !s.free() {
                         s.position = None;
                         s.hello.clear();

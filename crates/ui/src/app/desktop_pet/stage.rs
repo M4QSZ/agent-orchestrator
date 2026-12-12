@@ -22,12 +22,16 @@ fn sprite_bounds(layout: Bounds<Pixels>, side: Pixels) -> Bounds<Pixels> {
 
 fn work_area(w: &Window, cx: &App) -> Bounds<Pixels> {
     w.display(cx)
-        .or_else(|| cx.primary_display())
+        // A disconnected panel can temporarily have no display. Enumerating
+        // also handles sleep, when AppKit may have no primary NSScreen.
+        .or_else(|| cx.displays().into_iter().next())
         .map(|d| d.visible_bounds())
         .unwrap_or_else(|| w.bounds())
 }
 #[path = "ledges.rs"]
 mod ledges;
+#[path = "monitors.rs"]
+mod monitors;
 #[path = "motion.rs"]
 mod motion;
 #[path = "windows.rs"]
@@ -160,6 +164,7 @@ pub(super) struct Stage {
     reaction: Option<(&'static str, Instant)>,
     play: Play,
     ledges: ledges::Ledges,
+    frames_display: Option<DisplayId>,
     app_only: bool,
     awaiting_permission: bool,
     blocked: bool,
@@ -171,6 +176,7 @@ pub(super) struct Stage {
     clock: art::Playback,
     stride: motion::Stride,
     travel: motion::Travel,
+    desktop: monitors::Desktop,
     hello: motion::Hello,
     position: Option<(DisplayId, Bounds<Pixels>)>,
 }
@@ -186,6 +192,44 @@ impl Stage {
     fn side(&self) -> Pixels {
         px(if self.large { 144. } else { SMALL })
     }
+    fn panel_size(&self) -> Size<Pixels> {
+        let side = self.side();
+        if self.open {
+            size(px(WIDTH), side + px(HEIGHT))
+        } else {
+            size(side, side)
+        }
+    }
+
+    fn clear_surface(&mut self) {
+        self.ledges.detach();
+        self.ledges.frames.clear();
+        self.frames_display = None;
+        self.travel = motion::Travel::default();
+        self.hello.clear();
+        self.position = None;
+    }
+
+    fn begin_drag(&mut self, anchor: Point<Pixels>) {
+        self.pressed = None;
+        self.perched = false;
+        self.blocked = false;
+        self.dragging = true;
+        self.anchor = anchor;
+        self.desktop.cancel();
+        self.react("drag");
+    }
+
+    fn drop_on(&mut self, screen: monitors::Monitor, at: Point<Pixels>) -> Bounds<Pixels> {
+        let r = screen.dragged(at, self.anchor, self.panel_size());
+        if self.open {
+            let closed = self.layout(screen.local(r), screen.area(), false, self.large);
+            screen.global(closed)
+        } else {
+            screen.fit(r, self.panel_size())
+        }
+    }
+
     fn react(&mut self, action: &'static str) {
         self.hello.clear();
         if action != "drag" {
