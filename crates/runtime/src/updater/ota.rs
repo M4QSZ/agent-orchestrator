@@ -880,10 +880,13 @@ fn extract_zip_safe(archive_path: &Path, extracted_dir: &Path) -> Result<(), Str
         let mut entry = archive
             .by_index(idx)
             .map_err(|e| format!("Error leyendo entrada .zip #{idx}: {e}"))?;
+        let name = entry.name()
+            .map_err(|e| format!("Nombre inválido en la entrada ZIP #{idx}: {e}"))?
+            .into_owned();
         let Some(enclosed) = entry.enclosed_name() else {
             return Err(format!(
                 "Ruta zip-slip rechazada en .zip: `{}`",
-                entry.name()
+                name
             ));
         };
         if let Some(mode) = entry.unix_mode() {
@@ -891,7 +894,7 @@ fn extract_zip_safe(archive_path: &Path, extracted_dir: &Path) -> Result<(), Str
             if file_type == 0o120000 {
                 return Err(format!(
                     "Symlink rechazado en archivo .zip: `{}`",
-                    entry.name()
+                    name
                 ));
             }
         }
@@ -911,7 +914,7 @@ fn extract_zip_safe(archive_path: &Path, extracted_dir: &Path) -> Result<(), Str
         loop {
             let n = entry
                 .read(&mut buf)
-                .map_err(|e| format!("read zip entry `{}`: {e}", entry.name()))?;
+                .map_err(|e| format!("read zip entry `{}`: {e}", name))?;
             if n == 0 {
                 break;
             }

@@ -471,8 +471,9 @@ impl AgentCockpitApp {
                 }
             },
         );
+        let [task_hint, project_hint, chat_hint] = Self::task_placeholders(crate::i18n::current());
         let todo_title_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add a task (e.g. Buy materials)…")
+            InputState::new(window, cx).placeholder(task_hint)
         });
         let _todo_title_sub = cx.subscribe_in(
             &todo_title_input,
@@ -484,7 +485,7 @@ impl AgentCockpitApp {
             },
         );
         let project_hub_todo_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add a project task or chat subtask…")
+            InputState::new(window, cx).placeholder(project_hint)
         });
         let _project_hub_todo_sub = cx.subscribe_in(
             &project_hub_todo_input,
@@ -496,7 +497,7 @@ impl AgentCockpitApp {
             },
         );
         let chat_todo_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add a subtask to this chat…")
+            InputState::new(window, cx).placeholder(chat_hint)
         });
         let _chat_todo_sub = cx.subscribe_in(
             &chat_todo_input,

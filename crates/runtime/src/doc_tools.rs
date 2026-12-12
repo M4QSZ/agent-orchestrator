@@ -130,7 +130,7 @@ fn extract_pptx_markdown(path: &Path) -> Result<String, String> {
     let mut slide_names: Vec<(usize, String)> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            let name = entry.name().to_string();
+            let name = entry.name().map_err(|e| format!("Nombre inválido en la entrada PPTX #{i}: {e}"))?.into_owned();
             if let Some(rest) = name.strip_prefix("ppt/slides/slide")
                 && let Some(num_s) = rest.strip_suffix(".xml")
                 && let Ok(num) = num_s.parse::<usize>()

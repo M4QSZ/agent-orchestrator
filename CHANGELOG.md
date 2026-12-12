@@ -4,6 +4,7 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 
 ## [0.2.86] - 2026-12-11
 
+- Use a single patched ZIP library for office files and desktop updates.
 - Add and edit assistants from a trusted iPhone or Android phone with a live character preview. Each assistant keeps its own conversation.
 - Show a conversation in just one place when its folder is expanded. Keep archived and trashed conversations out of the mobile drawer.
 - Apply the selected model and effort to the intended chat. Avoid loading extra tools when common words happen to contain short tool names.

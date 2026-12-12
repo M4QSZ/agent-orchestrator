@@ -129,6 +129,15 @@ impl AgentCockpitApp {
         self.set_theme_preset(next, self.theme_monochrome_accent, window, cx);
     }
 
+    pub(in crate::app) fn task_placeholders(lang: crate::i18n::UiLanguage) -> [&'static str; 3] {
+        use crate::i18n::tr;
+        [
+            tr(lang, "Add a task…", "Añade una tarea…"),
+            tr(lang, "Add a project task or chat subtask…", "Añade una tarea de proyecto o una subtarea del chat…"),
+            tr(lang, "Add a subtask to this chat…", "Añade una subtarea a este chat…"),
+        ]
+    }
+
     pub(in crate::app) fn toggle_ui_language(
         &mut self,
         window: &mut Window,
@@ -159,6 +168,10 @@ impl AgentCockpitApp {
             "E.g. Use realistic materials, never low poly",
             "Ej. Usar materiales realistas, nunca low poly",
         );
+        let task_fields = [&self.todo_title_input, &self.project_hub_todo_input, &self.chat_todo_input];
+        for (field, hint) in task_fields.into_iter().zip(Self::task_placeholders(self.ui_language)) {
+            field.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+        }
         self.quick_search_input.update(cx, |s, cx| {
             s.set_placeholder(quick_ph, window, cx);
         });

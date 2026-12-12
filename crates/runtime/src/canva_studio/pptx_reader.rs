@@ -998,7 +998,7 @@ pub fn import_pptx(
         let Ok(entry) = zip.by_index(i) else {
             continue;
         };
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| format!("Nombre inválido en la entrada PPTX #{i}: {e}"))?.into_owned();
         if let Some(rest) = name.strip_prefix("ppt/slides/slide")
             && let Some(num_s) = rest.strip_suffix(".xml")
             && let Ok(n) = num_s.parse::<usize>()
