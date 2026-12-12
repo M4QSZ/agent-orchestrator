@@ -1290,6 +1290,11 @@ impl Render for AgentCockpitApp {
                 this.drop_external_paths(paths, cx);
             }))
             .child(div().size_full().child(body))
+            .map(|root| {
+                #[cfg(target_os = "linux")]
+                let root = root.children(self.embedded_pet_view());
+                root
+            })
             .when_some(custom_traffic_lights, |root, lights| root.child(lights))
             .when_some(self.render_worktree_diff_drawer(cx), |root, drawer| root.child(drawer))
             .when_some(self.render_vpn_banner(cx), |root, toast| root.child(toast))

@@ -390,6 +390,7 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .id("sidebar-personal-bot-btn")
+                                    .aria_label(bot_name.clone())
                                     .group(bot_grp.clone())
                                     .relative()
                                     .w_full()
@@ -446,14 +447,16 @@ impl AgentCockpitApp {
                                                     .justify_center()
                                                     .text_size(px(16.))
                                                     .text_color(bot_accent)
-                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 28.)),
+                                                    .child(self.assistant_bot.pet_id.as_deref()
+                                                        .and_then(|id| desktop_pet::button_head(id, self.theme_monochrome_accent, 28.))
+                                                        .unwrap_or_else(|| desktop_pet::avatar(None, bot_emoji, bot_state, self.theme_monochrome_accent, 28.))),
                                             )
                                             .child(
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_xs()
+                                                    .text_size(px(14.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(cx.theme().foreground)
                                                     .child(bot_name),

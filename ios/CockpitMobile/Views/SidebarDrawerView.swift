@@ -14,7 +14,11 @@ struct SidebarDrawerView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return store.snapshot.threads }
         return store.snapshot.threads.filter {
-            $0.title.lowercased().contains(q) || $0.project.lowercased().contains(q)
+            thread in
+            let fields = [thread.title, thread.project, thread.assistant ?? ""].map { $0.lowercased() }
+            return q.split(whereSeparator: { $0.isWhitespace }).allSatisfy { word in
+                fields.contains { $0.contains(word) }
+            }
         }
     }
 

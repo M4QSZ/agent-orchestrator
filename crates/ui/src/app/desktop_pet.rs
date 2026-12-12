@@ -5,12 +5,14 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::i18n::t;
 mod art;
+#[cfg(target_os = "linux")]
+pub(super) mod embedded;
 mod native;
 mod stage;
-pub(super) use art::portrait;
+pub(super) use art::{button_head, portrait};
 use art::{ART, META, clip, decode};
 
-// Send just one transparent 48px frame to paired clients, never the private persona or memory.
+// Send transparent thumbnails to paired clients, never the private persona or memory.
 pub(super) fn mobile_icon(id: &str, action: &'static str) -> Option<String> {
     use base64::Engine;
     static ICONS: LazyLock<Mutex<HashMap<(String, &'static str), String>>> =
@@ -20,13 +22,14 @@ pub(super) fn mobile_icon(id: &str, action: &'static str) -> Option<String> {
     if let Some(icon) = cache.get(&key) {
         return Some(icon.clone());
     }
-    let row = META["states"]
-        .as_array()?
-        .iter()
-        .position(|s| s["id"] == action)?;
-    let side = META["frame"].as_u64()? as u32;
     let sheet = decode(&ART["pets"][id]["atlas"])?;
-    let sprite = image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image();
+    let sprite = if action == "head" {
+        art::mobile_head(id, &sheet)?
+    } else {
+        let row = META["states"].as_array()?.iter().position(|s| s["id"] == action)?;
+        let side = META["frame"].as_u64()? as u32;
+        image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image()
+    };
     let mut bytes = std::io::Cursor::new(Vec::new());
     sprite.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
     let icon = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
@@ -44,6 +47,17 @@ pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str
         Some(AgentStatus::Error) => "error",
         Some(AgentStatus::Completed) => "done",
         _ => "idle",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mobile_heads_keep_transparency() {
+    for id in ART["pets"].as_object().unwrap().keys() {
+        let png = mobile_icon(id, "head").unwrap();
+        let image = decode(&serde_json::Value::String(png)).unwrap();
+        assert_eq!(image.dimensions(), (128, 128));
+        assert_eq!(image.get_pixel(0, 0)[3], 0);
     }
 }
 
@@ -165,6 +179,16 @@ impl AgentCockpitApp {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn embedded_pet_view(&self) -> Option<AnyElement> {
+        let player = self.embedded_pet.clone()?;
+        if !self.assistant_bot.enabled || !self.pending_approvals.is_empty() {
+            return None;
+        }
+        let id = self.assistant_bot.pet_id.clone()?;
+        Some(embedded::overlay(player, id, self.theme_monochrome_accent).into_any_element())
+    }
+
     // The sidebar belongs to the personal bot even while a project is in focus.
     pub(super) fn show_saved_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let config = &self.assistant_bot;
@@ -176,6 +200,18 @@ impl AgentCockpitApp {
             cx.notify();
             return;
         };
+        #[cfg(target_os = "linux")]
+        if matches!(
+            raw_window_handle::HasWindowHandle::window_handle(window)
+                .ok().map(|h| h.as_raw()),
+            Some(raw_window_handle::RawWindowHandle::Wayland(_))
+        ) {
+            if self.embedded_pet.take().is_none() && !cx.reduce_motion() {
+                self.embedded_pet = Some(Default::default());
+            }
+            cx.notify();
+            return;
+        }
         let name = config.display_name().to_string();
         let thread = self.ensure_single_personal_bot_thread();
         self.save_workspace_snapshot();

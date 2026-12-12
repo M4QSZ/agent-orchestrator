@@ -22,8 +22,12 @@ fn work_area(w: &Window, cx: &App) -> Bounds<Pixels> {
         .map(|d| d.visible_bounds())
         .unwrap_or_else(|| w.bounds())
 }
+#[path = "ledges.rs"]
+mod ledges;
 #[path = "motion.rs"]
 mod motion;
+#[path = "windows.rs"]
+mod windows;
 use motion::{Motion, Play, inside};
 
 pub(super) fn options(w: &Window, cx: &App) -> WindowOptions {
@@ -66,6 +70,8 @@ pub(super) struct Stage {
     pressed: Option<Point<Pixels>>,
     reaction: Option<(&'static str, Instant)>,
     play: Play,
+    ledges: ledges::Ledges,
+    app_only: bool,
     awaiting_permission: bool,
     blocked: bool,
     dragging: bool,
@@ -150,6 +156,71 @@ impl Stage {
 
 impl DesktopPet {
     pub(super) fn start(w: &Window, cx: &mut Context<Self>) {
+        // Keep climb targets current while the menu is open. Sample off the UI thread.
+        cx.spawn_in(w, async move |weak, cx| {
+            loop {
+                let Ok(state) = weak.update_in(cx, |this, w, cx| {
+                    let s = &this.stage;
+                    let choosing_action = s.open && !s.paused && !s.perched && !s.awaiting_permission;
+                    if !(s.free() || choosing_action) || (cx.reduce_motion() && !s.ledges.attached()) {
+                        return None;
+                    }
+                    Some((windows::Screen::for_window(w, cx), s.app_only, choosing_action))
+                }) else {
+                    break;
+                };
+                if let Some((screen, app_only, _)) = state {
+                    let mut frames = if let Some(screen) = screen.filter(|_| !app_only) {
+                        cx.background_executor()
+                            .spawn(async move { screen.sample() })
+                            .await
+                    } else {
+                        Vec::new()
+                    };
+                    if weak
+                        .update_in(cx, |this, w, cx| {
+                            if windows::Screen::for_window(w, cx) != screen
+                                || this.stage.app_only != app_only
+                            {
+                                return;
+                            }
+                            let area = work_area(w, cx);
+                            frames.retain(|(_, r)| r.intersects(&area));
+                            if frames.is_empty() {
+                                let display = w.display(cx).map(|d| d.id());
+                                if let Ok(Some(main)) =
+                                    cx.update_window(this.main, |_, main, cx| {
+                                        (main.is_visible()
+                                            && main.display(cx).map(|d| d.id()) == display)
+                                            .then(|| {
+                                                (
+                                                    windows::Screen::for_window(main, cx)
+                                                        .map_or(0, |s| s.pet),
+                                                    main.bounds(),
+                                                )
+                                            })
+                                    })
+                                {
+                                    frames.push(main);
+                                }
+                            }
+                            this.stage.ledges.frames = frames;
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(match state {
+                        Some((_, _, false)) => 160,
+                        Some((_, _, true)) => 550,
+                        None => 360,
+                    }))
+                    .await;
+            }
+        })
+        .detach();
         cx.spawn_in(w, async move |weak, cx| {
             let mut delay = 120;
             let mut previous = None;
@@ -195,12 +266,18 @@ impl DesktopPet {
                         }
                         changed = true;
                     }
-                    // Follow only this app's own window. Never inspect other applications.
+                    // Pin mode follows the owning window alone.
                     if s.perched && !s.open && !s.paused && s.pressed.is_none() {
                         let display = w.display(cx).map(|d| d.id());
-                        if let Ok(Some(main)) = cx.update_window(this.main, |_, main, cx| {
-                            (main.is_visible() && main.display(cx).map(|d| d.id()) == display)
-                                .then(|| main.bounds())
+                        if let Ok(Some((_, main))) = cx.update_window(this.main, |_, main, cx| {
+                            (main.is_visible() && main.display(cx).map(|d| d.id()) == display).then(
+                                || {
+                                    (
+                                        windows::Screen::for_window(main, cx).map_or(0, |s| s.pet),
+                                        main.bounds(),
+                                    )
+                                },
+                            )
                         }) {
                             let area = work_area(w, cx);
                             let mut r = w.bounds();
@@ -217,8 +294,12 @@ impl DesktopPet {
                         }
                     }
                     let mut moving = false;
-                    if s.free() && (!cx.reduce_motion() || s.play.motion != Motion::Rest) {
-                        let current = w.bounds();
+                    let current = w.bounds();
+                    let area = work_area(w, cx);
+                    let above_floor = current.bottom() + px(0.75) < area.bottom();
+                    if s.free()
+                        && (!cx.reduce_motion() || s.play.motion != Motion::Rest || above_floor)
+                    {
                         // Stop retrying if a compositor forbids programmatic placement.
                         if previous == Some(current.origin) {
                             blocked_steps += 1;
@@ -226,12 +307,13 @@ impl DesktopPet {
                             blocked_steps = 0;
                         }
                         if blocked_steps >= 24 {
+                            s.ledges.detach();
                             s.play.rest();
                             s.blocked = true;
                             changed = true;
                         } else {
                             let before = s.play.pose();
-                            let next = s.play.step(current, work_area(w, cx), dt);
+                            let next = s.ledges.step(&mut s.play, current, area, dt);
                             moving = s.play.motion != Motion::Rest;
                             changed |= before != s.play.pose();
                             if next != current {
@@ -291,6 +373,7 @@ impl DesktopPet {
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.stage;
         s.reaction = None;
+        s.ledges.detach();
         s.play.rest();
         let large = s.large;
         match act {
@@ -299,6 +382,10 @@ impl DesktopPet {
             "pause" => s.paused = !s.paused,
             "size" => self.layout(true, !large, w, cx),
             "hide" => self.layout(false, large, w, cx),
+            "windows" => {
+                s.app_only = !s.app_only;
+                s.ledges.frames.clear();
+            }
             "pin" => {
                 s.perched = !s.perched;
                 s.paused = false;
@@ -313,15 +400,37 @@ impl DesktopPet {
                 let left = r.center().x < a.center().x;
                 s.paused = false;
                 s.blocked = false;
+                // If the chat was just opened, the last sample can be stale.
+                // The app's live frame also works without window-list support.
+                if act == "climb" && (s.app_only || s.ledges.frames.is_empty()) {
+                    let display = w.display(cx).map(|d| d.id());
+                    s.ledges.frames.clear();
+                    if let Ok(Some(main)) = cx.update_window(self.main, |_, main, cx| {
+                        (main.is_visible() && main.display(cx).map(|d| d.id()) == display).then(
+                            || {
+                                (
+                                    windows::Screen::for_window(main, cx).map_or(0, |s| s.pet),
+                                    main.bounds(),
+                                )
+                            },
+                        )
+                    }) {
+                        s.ledges.frames.push(main);
+                    }
+                }
                 match act {
                     "walk" => s.play.motion = Motion::Walk(if left { 126. } else { -126. }),
                     "climb" => {
-                        r.origin.x = if left {
-                            a.left()
+                        if let Some(edge) = s.ledges.climb(&mut s.play, r, a) {
+                            r = edge;
                         } else {
-                            a.right() - r.size.width
-                        };
-                        s.play.climb(left, (r.top() - a.top()).as_f32());
+                            r.origin.x = if left {
+                                a.left()
+                            } else {
+                                a.right() - r.size.width
+                            };
+                            s.play.climb(left, (r.top() - a.top()).as_f32());
+                        }
                     }
                     _ => s.play.motion = Motion::Air { vx: 0., vy: -570. },
                 }
@@ -343,6 +452,7 @@ impl DesktopPet {
     ) -> AnyElement {
         self.stage.awaiting_permission = pending || action == "permission";
         if self.stage.awaiting_permission && self.stage.play.motion != Motion::Rest {
+            self.stage.ledges.detach();
             self.stage.play.rest();
         }
         let s = &self.stage;
@@ -350,6 +460,7 @@ impl DesktopPet {
         let side = s.side();
         let sprite = div()
             .id("desk-sprite")
+            .aria_label(self.name.clone())
             .size(side)
             .ml(s.offset)
             .flex_shrink_0()
@@ -362,6 +473,7 @@ impl DesktopPet {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.stage.pressed = Some(ev.position);
+                    this.stage.ledges.detach();
                     this.stage.play.rest();
                     cx.notify();
                 }),
@@ -407,6 +519,18 @@ impl DesktopPet {
             ("jump", I::ArrowUp, t("Jump", "Saltar")),
             ("walk", I::Footprints, t("Walk", "Caminar")),
             ("climb", I::Mountain, t("Climb", "Trepar")),
+            (
+                "windows",
+                I::Monitor,
+                if s.app_only {
+                    t("Allow other windows", "Permitir otras ventanas")
+                } else {
+                    t(
+                        "Use only this app’s window",
+                        "Usar solo la ventana de esta app",
+                    )
+                },
+            ),
             (
                 "pin",
                 I::Pin,
@@ -471,6 +595,7 @@ impl DesktopPet {
             "eat" => t("Yum!", "¡Ñam!"),
             "pet" => "♥",
             _ if s.perched => t("Pinned", "Anclado"),
+            _ if s.app_only => t("This app only", "Solo esta app"),
             _ => "",
         };
         let bubble = v_flex()
@@ -494,6 +619,7 @@ impl DesktopPet {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.name.clone()),
                     )
@@ -550,11 +676,15 @@ impl DesktopPet {
                 h_flex()
                     .justify_center()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(4.))
                     .children(controls.into_iter().map(|(id, icon, label)| {
                         btn(id, icon, label)
-                            .when((id == "pin" && s.perched) || (id == "pause" && s.paused),
-                                |b| b.bg(accent.opacity(0.23)))
+                            .when(
+                                (id == "pin" && s.perched)
+                                    || (id == "pause" && s.paused)
+                                    || (id == "windows" && s.app_only),
+                                |b| b.bg(accent.opacity(0.23)),
+                            )
                             .on_click(cx.listener(move |this, _, w, cx| this.play(id, w, cx)))
                     })),
             )

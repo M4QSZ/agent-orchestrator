@@ -125,7 +125,8 @@ struct ChatView: View {
         let turns = store.activeThread?.turns ?? []
         if let thread = store.activeThread, let name = thread.assistant {
             HStack(spacing: 10) {
-                if let encoded = thread.assistantIcon, let data = Data(base64Encoded: encoded),
+                let portrait = turns.isEmpty ? thread.assistantIcon : (thread.assistantHead ?? thread.assistantIcon)
+                if let encoded = portrait, let data = Data(base64Encoded: encoded),
                    let image = UIImage(data: data) {
                     let side: CGFloat = turns.isEmpty ? 96 : 44
                     Button {
@@ -142,8 +143,6 @@ struct ChatView: View {
                                     Image(systemName: "heart.fill").foregroundColor(.pink)
                                 }
                             }
-                            .background(RadialGradient(colors: [Color.accentColor.opacity(0.18), .clear],
-                                                       center: .center, startRadius: 0, endRadius: side * 0.55))
                             .animation(reduceMotion ? nil : .spring(response: 0.32), value: petTouched)
                     }
                     .buttonStyle(.plain)
@@ -159,7 +158,7 @@ struct ChatView: View {
                     Text(thread.assistantEmoji ?? "✦").font(.title)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.headline).foregroundColor(CockpitTheme.ink)
+                    Text(name).font(.title3.weight(.semibold)).foregroundColor(CockpitTheme.ink)
                     Text(thread.running ? "Trabajando…" : "Asistente personal")
                         .font(.caption).foregroundColor(CockpitTheme.muted)
                 }

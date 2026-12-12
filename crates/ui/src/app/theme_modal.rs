@@ -147,10 +147,10 @@ impl AgentCockpitApp {
         };
         let palette_ph = match self.ui_language {
             crate::i18n::UiLanguage::En => {
-                format!("Type a command or chat name ({mod_key}K)…")
+                format!("Find a command, project, chat or assistant ({mod_key}K)…")
             }
             crate::i18n::UiLanguage::Es => {
-                format!("Escribe un comando o nombre de chat ({mod_key}K)…")
+                format!("Busca un comando, proyecto, chat o asistente ({mod_key}K)…")
             }
         };
         let prompt_ph = crate::i18n::tr(self.ui_language, "Write a message…", "Escribe un mensaje…");

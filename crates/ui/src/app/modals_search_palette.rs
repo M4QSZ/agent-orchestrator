@@ -41,6 +41,38 @@ pub(in crate::app) fn extract_search_snippet(hay: &str, query: &str) -> Option<S
     )
 }
 
+pub(super) fn assistant_shortcut(query: &str, name: &str) -> bool {
+    let query = query.trim();
+    !query.is_empty() && query.to_lowercase() == name.trim().to_lowercase()
+}
+
+fn palette_chat_matches(title: &str, project: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let title = title.to_lowercase();
+    let project = project.to_lowercase();
+    query.split_whitespace().all(|word| title.contains(word) || project.contains(word))
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{assistant_shortcut, palette_chat_matches};
+
+    #[test]
+    fn search_can_combine_project_and_title() {
+        assert!(palette_chat_matches("Campaña enero", "Diseño", "diseño enero"));
+        assert!(!palette_chat_matches("Campaña enero", "Diseño", "diseño mayo"));
+    }
+
+    #[test]
+    fn only_a_full_nonempty_name_is_an_assistant_shortcut() {
+        assert!(assistant_shortcut("  CLÉO ", "Cléo"));
+        assert!(!assistant_shortcut("Cl", "Cléo"));
+        assert!(!assistant_shortcut("  ", ""));
+    }
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_quick_search_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query_raw = self.quick_search_input.read(cx).value().to_string();
@@ -68,7 +100,7 @@ impl AgentCockpitApp {
         {
             for fh in fts_hits {
                 if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
-                    && self.threads.iter().any(|t| t.id == tid)
+                    && self.threads.iter().any(|t| t.id == tid && !t.is_trashed())
                     && seen_fts.insert((tid, fh.turn_idx))
                 {
                     hits.push(Hit {
@@ -86,6 +118,7 @@ impl AgentCockpitApp {
             }
         }
         for th in &self.threads {
+            if th.is_trashed() { continue; }
             let proj = th
                 .working_dir
                 .file_name()
@@ -244,6 +277,7 @@ impl AgentCockpitApp {
         #[derive(Clone, Copy)]
         enum PaletteCmd {
             NewChat,
+            PersonalAssistant,
             SearchChats,
             ForkLatest,
             OpenUsage,
@@ -263,6 +297,11 @@ impl AgentCockpitApp {
                 crate::i18n::t("New chat", "Nuevo chat"),
                 crate::i18n::t("Opens a fresh conversation in the active folder", "Abre una conversación limpia en la carpeta activa"),
                 PaletteCmd::NewChat,
+            ),
+            (
+                crate::i18n::t("Personal assistant", "Asistente personal"),
+                crate::i18n::t("Open chat", "Abrir chat"),
+                PaletteCmd::PersonalAssistant,
             ),
             (
                 crate::i18n::t("Search across all chats (Ctrl+F)", "Buscar en todos los chats (Ctrl+F)"),
@@ -329,7 +368,11 @@ impl AgentCockpitApp {
         let matched_actions: Vec<(&str, &str, PaletteCmd)> = actions
             .iter()
             .copied()
-            .filter(|(label, desc, _)| {
+            .filter(|(label, desc, cmd)| {
+                if matches!(cmd, PaletteCmd::PersonalAssistant) {
+                    if !self.assistant_bot.enabled { return false; }
+                    if self.assistant_bot.display_name().to_lowercase().contains(&query) { return true; }
+                }
                 query.is_empty()
                     || label.to_lowercase().contains(&query)
                     || desc.to_lowercase().contains(&query)
@@ -339,18 +382,13 @@ impl AgentCockpitApp {
         let matched_threads: Vec<(ThreadId, String, String)> = self
             .threads
             .iter()
-            .filter(|th| {
-                query.is_empty() || th.title.to_lowercase().contains(&query)
+            .filter(|th| !th.is_trashed() && !th.is_assistant_bot)
+            .filter_map(|th| {
+                let project = th.working_dir.file_name().unwrap_or_default().to_string_lossy();
+                palette_chat_matches(&th.title, &project, &query)
+                    .then(|| (th.id, th.title.clone(), project.into_owned()))
             })
             .take(10)
-            .map(|th| {
-                let proj = th
-                    .working_dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                (th.id, th.title.clone(), proj)
-            })
             .collect();
 
         v_flex()
@@ -361,6 +399,7 @@ impl AgentCockpitApp {
             .children(matched_actions.into_iter().enumerate().map(|(i, (label, desc, cmd))| {
                 div()
                     .id(("palette-cmd", i))
+                    .aria_label(label)
                     .w_full()
                     .px_3()
                     .py_2()
@@ -374,6 +413,7 @@ impl AgentCockpitApp {
                         this.active_modal = None;
                         match cmd {
                             PaletteCmd::NewChat => this.new_chat(window, cx),
+                            PaletteCmd::PersonalAssistant => this.open_or_create_personal_bot_chat(window, cx),
                             PaletteCmd::SearchChats => {
                                 this.active_modal = Some(ActiveModal::QuickSearch);
                                 this.quick_search_input.update(cx, |s, cx| s.focus(window, cx));
@@ -407,7 +447,13 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_2()
                             .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(label))
-                            .child(div().text_size(px(11.)).text_color(muted).truncate().child(desc)),
+                            .child(div().text_size(px(11.)).text_color(muted).truncate().child(
+                                if matches!(cmd, PaletteCmd::PersonalAssistant) {
+                                    self.assistant_bot.display_name().to_string()
+                                } else {
+                                    desc.to_string()
+                                },
+                            )),
                     )
             }))
             .when(!matched_threads.is_empty(), |col| {

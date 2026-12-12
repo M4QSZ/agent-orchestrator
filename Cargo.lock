@@ -6408,6 +6408,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "wry",
+ "x11rb",
 ]
 
 [[package]]

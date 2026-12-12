@@ -392,6 +392,9 @@ impl AgentCockpitApp {
                     "title": thread.title,
                     "assistant": thread.is_assistant_bot.then(|| self.assistant_bot.display_name()),
                     "assistant_emoji": thread.is_assistant_bot.then(|| self.assistant_bot.display_emoji()),
+                    "assistant_head": if thread.is_assistant_bot {
+                        self.assistant_bot.pet_id.as_deref().and_then(|id| desktop_pet::mobile_icon(id, "head"))
+                    } else { None },
                     "assistant_icon": if thread.is_assistant_bot {
                         self.assistant_bot.pet_id.as_deref().and_then(|id|
                             desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false)))

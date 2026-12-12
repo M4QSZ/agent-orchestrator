@@ -252,7 +252,7 @@ impl AgentCockpitApp {
                 )
             ))
         });
-        let _quick_search_sub = cx.subscribe_in(
+        cx.subscribe_in(
             &quick_search_input,
             window,
             |_this, _, event: &InputEvent, _window, cx| {
@@ -260,25 +260,33 @@ impl AgentCockpitApp {
                     cx.notify();
                 }
             },
-        );
+        ).detach();
         let palette_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(format!(
                 "{} ({mod_key}K)…",
                 crate::i18n::t(
-                    "Type a command or chat name",
-                    "Escribe un comando o nombre de chat",
+                    "Find a command, project, chat or assistant",
+                    "Busca un comando, proyecto, chat o asistente",
                 )
             ))
         });
-        let _palette_sub = cx.subscribe_in(
+        cx.subscribe_in(
             &palette_input,
             window,
-            |_this, _, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
+                } else if matches!(event, InputEvent::PressEnter { .. })
+                    && this.active_modal == Some(ActiveModal::CommandPalette)
+                    && this.assistant_bot.enabled
+                    && modals_search_palette::assistant_shortcut(
+                        input.read(cx).value().as_ref(), this.assistant_bot.display_name(),
+                    )
+                {
+                    this.open_or_create_personal_bot_chat(window, cx);
                 }
             },
-        );
+        ).detach();
         let new_skill_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
                 "Command name (without /)",
@@ -1254,6 +1262,8 @@ impl AgentCockpitApp {
             bot_persona_input,
             bot_notice: None,
             bot_draft: Default::default(),
+            #[cfg(target_os = "linux")]
+            embedded_pet: None,
             desktop_pets: HashMap::new(),
             roblox_explorer,
             colab_status: orchestrator_runtime::colab_runner::cached_status_snapshot(),

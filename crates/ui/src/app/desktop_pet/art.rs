@@ -1,4 +1,7 @@
 //! Pixel art shared by the desktop companion and the assistant preview.
+#[path = "head.rs"]
+mod head;
+pub(crate) use head::{button_head, mobile_head};
 use gpui::{AnyElement, InteractiveElement, IntoElement, RenderImage, Styled, div, img, px};
 use std::{
     collections::HashMap,

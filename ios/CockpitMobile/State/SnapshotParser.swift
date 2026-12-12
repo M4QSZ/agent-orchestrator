@@ -138,7 +138,8 @@ enum SnapshotParser {
                     turns: turns,
                     assistant: nonNullString(t["assistant"]),
                     assistantEmoji: nonNullString(t["assistant_emoji"]),
-                    assistantIcon: nonNullString(t["assistant_icon"])
+                    assistantIcon: nonNullString(t["assistant_icon"]),
+                    assistantHead: nonNullString(t["assistant_head"])
                 )
             }
         }

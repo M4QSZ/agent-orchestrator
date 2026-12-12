@@ -123,6 +123,7 @@ struct ChatThread: Identifiable, Equatable {
     var assistant: String? = nil
     var assistantEmoji: String? = nil
     var assistantIcon: String? = nil
+    var assistantHead: String? = nil
 }
 
 struct DeviceRequest: Identifiable, Equatable {
