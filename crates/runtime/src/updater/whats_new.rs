@@ -282,6 +282,27 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.86",
+        date: "2026-12-11",
+        headline_es: "Crea asistentes desde tu teléfono",
+        headline_en: "Create assistants from your phone",
+        items: &[ReleaseHighlight {
+            badge_es: "Móvil",
+            badge_en: "Mobile",
+            title_es: "Un perfil para cada conversación",
+            title_en: "A profile for each conversation",
+            detail_es: "Desde un teléfono de confianza, usa + para añadir un asistente. Elige su nombre, figura y color sin cambiar el historial de los demás.",
+            detail_en: "Use + on a trusted phone to add an assistant. Pick a name, character and color while keeping other conversations intact.",
+        }, ReleaseHighlight {
+            badge_es: "Mascotas",
+            badge_en: "Pets",
+            title_es: "Movimiento al cambiar de ventana",
+            title_en: "Motion across windows",
+            detail_es: "Las mascotas reutilizan los tiempos de cada paso. En Mac y Windows recuperan su posición sobre las ventanas normales sin interrumpir la escritura.",
+            detail_en: "Pets reuse frame timings. On Mac and Windows they recover their position above regular windows without taking focus.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.85",
         date: "2026-12-11",
         headline_es: "Varios asistentes y controles más claros",

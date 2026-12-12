@@ -109,6 +109,35 @@ impl Remote {
         let Some(value) = body_value else {
             return reply(StatusCode::BAD_REQUEST, Value::Null);
         };
+        if path == "/v1/assistant" {
+            // The pairing and trust checks are the same over LAN and encrypted mesh.
+            // Do not hold the device lock while waiting for the workspace.
+            let (send, receive) = tokio::sync::oneshot::channel();
+            {
+                let mut state = self.lock_state();
+                let Some(caller) = device(&state, token) else {
+                    return reply(StatusCode::UNAUTHORIZED, Value::Null);
+                };
+                if !caller.trusted {
+                    return reply(StatusCode::FORBIDDEN, Value::Null);
+                }
+                let device = caller.id;
+                if value.to_string().len() > 2048
+                    || !matches!(value["op"].as_str(), Some("catalog" | "preview" | "save"))
+                {
+                    return reply(StatusCode::BAD_REQUEST, Value::Null);
+                }
+                if state.actions.len() >= 48 {
+                    return reply(StatusCode::TOO_MANY_REQUESTS, Value::Null);
+                }
+                state.actions.push_front(Action::Assistant { device, request: value, respond: send });
+            }
+            return match tokio::time::timeout(Duration::from_secs(3), receive).await {
+                Ok(Ok(Ok(result))) => reply(StatusCode::OK, result),
+                Ok(Ok(Err(message))) => reply(StatusCode::CONFLICT, json!({"error":message})),
+                _ => reply(StatusCode::SERVICE_UNAVAILABLE, Value::Null),
+            };
+        }
         if path == "/v1/sync/push" {
             return self.handle_sync_push(token, value).await;
         }

@@ -3,6 +3,7 @@ import Foundation
 /// Instantánea decodificada de `GET /v1/state` para alimentar todas las vistas SwiftUI.
 struct ParsedSnapshot: Equatable {
     var host: String = ""
+    var assistantEditor = false
     var activeThreadId: String = ""
     var resources: String = ""
     var threads: [ChatThread] = []
@@ -17,6 +18,7 @@ struct ParsedSnapshot: Equatable {
 enum SnapshotParser {
     static func parse(_ json: [String: Any]) -> ParsedSnapshot {
         var snap = ParsedSnapshot()
+        snap.assistantEditor = json["assistant_editor"] as? Bool ?? false
         snap.host = (json["host"] as? String) ?? ""
         snap.activeThreadId = (json["active"] as? String) ?? ""
         snap.resources = (json["resources"] as? String) ?? ""

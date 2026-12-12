@@ -2,6 +2,19 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.86] - 2026-12-11
+
+- Add and edit assistants from a trusted iPhone or Android phone with a live character preview. Each assistant keeps its own conversation.
+- Show a conversation in just one place when its folder is expanded. Keep archived and trashed conversations out of the mobile drawer.
+- Apply the selected model and effort to the intended chat. Avoid loading extra tools when common words happen to contain short tool names.
+- Keep walking animations in time and restore desktop pet stacking on macOS and Windows without taking focus.
+
+## [0.2.85] - 2026-12-11
+
+- Add multiple assistants, individual chat histories, original character shapes and pet interactions.
+- Restore deleted tasks using Undo and dismiss transient notices after 20 seconds.
+- Display the local date of a release and keep manually selected models when the list changes.
+
 ## [0.2.6] - 2026-12-09
 
 ### Added

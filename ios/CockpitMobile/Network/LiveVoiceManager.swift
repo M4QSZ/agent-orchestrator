@@ -500,10 +500,15 @@ final class LiveVoiceManager: ObservableObject {
     private func startAudioEngine() throws {
         teardownAudio()
         let session = AVAudioSession.sharedInstance()
+        #if compiler(>=6.2)
+        let handsFree: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+        #else
+        let handsFree: AVAudioSession.CategoryOptions = .allowBluetooth
+        #endif
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.defaultToSpeaker, .allowBluetooth]
+            options: [.defaultToSpeaker, handsFree]
         )
         try session.setPreferredSampleRate(24_000)
         try session.setActive(true)

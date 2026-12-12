@@ -277,6 +277,11 @@ internal fun CockpitActivity.openChatsDrawer() {
         }
 
         val matches = assistants.filter { it.assistantName().orEmpty().lowercase().contains(q) }
+        val editable = isTrustedDevice == true && snapshot.optBoolean("assistant_editor")
+        fun editProfile(thread: String?) {
+            dialog.dismiss()
+            openAssistantEditor(thread)
+        }
         fun addThreadRow(t: JSONObject, showProject: Boolean, group: List<JSONObject> = emptyList()) {
             val tid = t.optString("id")
             val title = t.assistantName() ?: t.optString("title").ifBlank { "Chat sin título" }
@@ -326,11 +331,43 @@ internal fun CockpitActivity.openChatsDrawer() {
             if (meta.isNotBlank()) {
                 r.addView(text(meta, 11, if (running) CockpitTheme.workingAmber else CockpitTheme.dim))
             }
-            listContainer.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            val entry = if (!editable || group.isEmpty()) r else row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(r, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(iconView(CockpitIcon.PENCIL, 17, CockpitTheme.ink).apply {
+                    contentDescription = "Editar asistente"
+                    scaleType = ImageView.ScaleType.CENTER
+                    setOnClickListener { anchor ->
+                        if (group.size == 1) editProfile(tid)
+                        else android.widget.PopupMenu(this@openChatsDrawer, anchor).apply {
+                            group.forEachIndexed { i, chat -> menu.add(0, i + 1, i, chat.assistantName().orEmpty()) }
+                            setOnMenuItemClickListener { item -> editProfile(group[item.itemId - 1].getString("id")); true }
+                            show()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(iconView(CockpitIcon.PLUS, 17, CockpitTheme.ink).apply {
+                    contentDescription = "Añadir asistente"
+                    scaleType = ImageView.ScaleType.CENTER
+                    setOnClickListener { editProfile(null) }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            }
+            listContainer.addView(entry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
         }
 
         matches.firstOrNull()?.let { addThreadRow(it, false, matches) }
-        val pinned = filtered.filter { it.optBoolean("pinned") }
+        if (editable && matches.isEmpty() && q.isEmpty()) {
+            listContainer.addView(row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(48)
+                addView(iconView(CockpitIcon.PLUS, 16, CockpitTheme.ink), LinearLayout.LayoutParams(dp(36), dp(16)))
+                addView(text("Añadir asistente", 14, CockpitTheme.ink))
+                setOnClickListener { editProfile(null) }
+            })
+        }
+        val expanded = expandedProjects.filter { q.isEmpty() || it.lowercase().contains(q) }.map { it.lowercase() }.toSet()
+        val outsideFolders = filtered.filterNot { it.optString("project").lowercase() in expanded }
+        val pinned = outsideFolders.filter { it.optBoolean("pinned") }
         if (pinned.isNotEmpty()) {
             listContainer.addView(sectionHeader("Fijados", "${pinned.size}"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
             for (t in pinned) addThreadRow(t, showProject = false)
@@ -400,11 +437,11 @@ internal fun CockpitActivity.openChatsDrawer() {
                     newInProj.addView(text("Nuevo chat en $pName", 13, CockpitTheme.muted))
                     projBox.addView(newInProj, LinearLayout.LayoutParams(-1, -2))
 
-                    val projThreads = allThreads.filter { it.optString("project").equals(pName, ignoreCase = true) }
+                    val projThreads = filtered.filter { it.optString("project").equals(pName, ignoreCase = true) }
                     if (projThreads.isEmpty()) {
                         projBox.addView(text("Sin chats en esta carpeta.", 12, CockpitTheme.dim).apply { setPadding(dp(10), dp(4), dp(10), dp(6)) })
                     } else {
-                        for (pt in projThreads.take(20)) {
+                        for (pt in projThreads) {
                             val ptId = pt.optString("id")
                             val ptTitle = pt.optString("title").ifBlank { "Chat sin título" }
                             val ptRun = pt.optBoolean("running")
@@ -440,11 +477,11 @@ internal fun CockpitActivity.openChatsDrawer() {
             }
         }
 
-        val recents = filtered.filter { !it.optBoolean("pinned") }
+        val recents = outsideFolders.filter { !it.optBoolean("pinned") }
         if (recents.isNotEmpty()) {
             listContainer.addView(sectionHeader("Recientes", "${recents.size}"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(2) })
             for (t in recents.take(24)) addThreadRow(t, showProject = true)
-        } else if (pinned.isEmpty() && matches.isEmpty()) {
+        } else if (filtered.isEmpty() && matches.isEmpty()) {
             listContainer.addView(text("Sin chats todavía.", 13, CockpitTheme.muted).apply { setPadding(dp(10), dp(18), dp(10), dp(12)) })
         }
 

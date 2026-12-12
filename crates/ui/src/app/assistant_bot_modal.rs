@@ -8,6 +8,7 @@ use orchestrator_runtime::assistant_bot::{
 use super::*;
 
 mod switcher;
+mod mobile;
 
 fn thread_of(bot: &PersonalBotConfig) -> Option<ThreadId> {
     bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str)
@@ -28,6 +29,7 @@ impl AgentCockpitApp {
         let profiles = load_bot_profiles();
         if profiles != self.assistant_bots {
             self.install_bot_profiles(profiles);
+            self.restore_bot_threads();
         }
     }
 
@@ -161,19 +163,14 @@ impl AgentCockpitApp {
             th.trashed_at = None;
             th.title = title;
         } else {
-            let model = self.current_model();
+            // A new assistant is a separate chat. Do not inherit settings from
+            // an unrelated foreground conversation or force editing permission.
+            let pin = self.new_chat_selection();
             let mut thread =
-                ChatThread::blank(id, title, general_chat_dir(), model.kind, model.label.clone());
+                ChatThread::blank(id, title, general_chat_dir(), pin.kind, pin.label.clone());
             thread.is_assistant_bot = true;
-            thread.permission_profile = PermissionProfile::AcceptEdits;
-            thread.model_selection = Some(SavedModelSelection {
-                kind: model.kind,
-                id: model.id.clone(),
-                label: model.label.clone(),
-                automatic: self.automatic_model(),
-                coordinator: self.coordinator_mode,
-                effort: self.current_effort().map(str::to_owned),
-            });
+            thread.permission_profile = self.access;
+            thread.model_selection = Some(pin);
             self.threads.push(thread);
         }
         Some(id)
@@ -184,6 +181,9 @@ impl AgentCockpitApp {
         let ids = self.assistant_bots.iter().filter(|bot| bot.profile_id != 0
             || !self.assistant_bots.additional_assistants.is_empty()
             || thread_of(bot).is_none() && self.legacy_bot_thread().is_some())
+            // Refresh only missing chats. A profile edit on a different device
+            // must never restore another user's archived or trashed thread.
+            .filter(|bot| !thread_of(bot).is_some_and(|id| self.threads.iter().any(|t| t.id == id)))
             .map(|bot| bot.profile_id).collect::<Vec<_>>();
         for id in ids {
             self.ensure_bot_thread(id);
@@ -377,17 +377,13 @@ impl AgentCockpitApp {
                                             .text_color(cx.theme().foreground)
                                             .child(preview_name.clone()),
                                     )
-                                    .child(
+                                    .when(!preview_tagline.is_empty(), |el| el.child(
                                         div()
                                             .truncate()
                                             .text_xs()
                                             .text_color(muted)
-                                            .child(if preview_tagline.is_empty() {
-                                                crate::i18n::tr(lang, "Personal assistant", "Asistente personal").to_string()
-                                            } else {
-                                                preview_tagline
-                                            }),
-                                    ),
+                                            .child(preview_tagline),
+                                    )),
                             ),
                     )
                     .child(
@@ -395,9 +391,9 @@ impl AgentCockpitApp {
                             .xsmall()
                             .outline()
                             .label(if enabled {
-                                crate::i18n::tr(lang, "Persona ON", "Personaje activo")
+                                crate::i18n::tr(lang, "Active", "Activo")
                             } else {
-                                crate::i18n::tr(lang, "Persona OFF", "Personaje pausado")
+                                crate::i18n::tr(lang, "Paused", "En pausa")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bot_draft.enabled = !this.bot_draft.enabled;

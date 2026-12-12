@@ -123,7 +123,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showLiveVoiceSettingsSheet) {
             LiveVoiceSettingsSheetView(liveVoice: liveVoice).environmentObject(store)
         }
-        .onAppear {
+        .onAppear { [weak store] in
             liveVoice.onDispatchPrompt = { [weak store] prompt, model, newChat in
                 store?.dispatchFromLiveVoice(prompt: prompt, modelOverride: model, newChat: newChat)
                     ?? ["ok": false, "error": "Store unavailable"]

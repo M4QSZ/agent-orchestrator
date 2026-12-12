@@ -350,9 +350,11 @@ impl AgentCockpitApp {
             let active = self.active_thread;
             let pending = remote.pending_counts();
             // Preserve every dedicated assistant even after the 50-chat cutoff.
-            let extra_assistant = self.threads.iter().skip(50)
-                .filter(|t| t.is_assistant_bot && !t.archived && !t.is_trashed());
-            let threads = self.threads.iter().take(50).chain(extra_assistant).map(|thread| {
+            let threads = self.threads.iter()
+                .filter(|t| !t.archived && !t.is_trashed())
+                .enumerate()
+                .filter(|(i, t)| *i < 50 || t.is_assistant_bot || Some(t.id) == active)
+                .map(|(_, thread)| {
                 let turns = thread.turns.iter().rev().take(if Some(thread.id) == active { 18 } else { 6 }).collect::<Vec<_>>()
                     .into_iter().rev().map(|turn| {
                         let mods: Vec<_> = turn.modified_files.iter().take(12).map(|mf| serde_json::json!({
@@ -478,6 +480,7 @@ impl AgentCockpitApp {
                 "active": active,
                 "host": host,
                 "simple_mode": self.simple_mode,
+                "assistant_editor": true,
                 "theme": {
                     "id": self.theme_preset.id(),
                     "monochrome_accent": self.theme_monochrome_accent,
@@ -514,6 +517,11 @@ impl AgentCockpitApp {
         for _ in 0..8 {
             let Some(action) = remote.next(&deferred) else { break; };
             match action {
+                Action::Assistant { request, respond, .. } => {
+                    if !respond.is_closed() {
+                        let _ = respond.send(self.mobile_assistant(request, cx));
+                    }
+                }
                 Action::Steer { thread, text } => {
                     self.push_steer_chat_bubble(thread, text.clone(), Vec::new(), true, cx);
                     if self.active_thread == Some(thread) {
@@ -544,9 +552,11 @@ impl AgentCockpitApp {
                         let Some(folder) = folder else {
                             let _ = remote.acknowledge(prompt.id); continue;
                         };
-                        let model = self.current_model();
+                        let pin = self.new_chat_selection();
                         self.ensure_project_open(&folder);
-                        self.threads.insert(0, ChatThread::blank(prompt.thread, make_chat_title(&prompt.text), folder, model.kind, model.label.to_string()));
+                        let mut thread = ChatThread::blank(prompt.thread, make_chat_title(&prompt.text), folder, pin.kind, pin.label.clone());
+                        thread.model_selection = Some(pin);
+                        self.threads.insert(0, thread);
                         self.save_workspace_snapshot();
                     }
                     let Some(thread) = self.threads.iter().find(|thread| thread.id == prompt.thread) else {
@@ -617,8 +627,20 @@ impl AgentCockpitApp {
                         "Desde Android"
                     };
                     let effort = req_effort
-                        .or(auto_eff)
-                        .or_else(|| thread.model_selection.as_ref().and_then(|model| saved_effort(model.effort.as_deref())));
+                        .or_else(|| thread.model_selection.as_ref().and_then(|model| saved_effort(model.effort.as_deref())))
+                        .or(auto_eff);
+                    // Keep an explicit mobile selection on this chat only. Auto
+                    // may route each turn, so never pin its transient choice.
+                    if !desktop && let Some(choice) = prompt.model.as_deref().map(str::trim).filter(|m| !m.is_empty())
+                        && let Some(target) = self.threads.iter_mut().find(|th| th.id == prompt.thread)
+                    {
+                        let automatic = choice.eq_ignore_ascii_case("auto");
+                        let coordinator = target.model_selection.as_ref().map_or(self.coordinator_mode, |m| m.coordinator);
+                        target.model_selection = Some(SavedModelSelection {
+                            kind, id: model.id.clone(), label: model.label.clone(), automatic, coordinator,
+                            effort: if automatic { req_effort } else { effort }.map(str::to_owned),
+                        });
+                    }
                     self.dispatch_turn_in_thread(Some(prompt.thread), format!("{marker}\n{}", prompt.text), model, kind, kind_slot(kind), Vec::new(), effort, Some(hint.into()), cx);
                     deferred.insert(prompt.thread);
                     self.remote_profile = None;

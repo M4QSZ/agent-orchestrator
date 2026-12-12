@@ -20,7 +20,7 @@ fn strip_cockpit_injected_boilerplate(prompt: &str) -> String {
     let mut in_bridge_rules = false;
     for line in prompt.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("[Reglas Bridge]") {
+        if trimmed.starts_with("[Reglas Bridge]") || trimmed == "[Bridge Rules]" {
             in_bridge_rules = true;
             continue;
         }
@@ -37,6 +37,8 @@ fn strip_cockpit_injected_boilerplate(prompt: &str) -> String {
         if trimmed.starts_with("[Coordinator]")
             || trimmed.starts_with("[Token-Save:")
             || trimmed.starts_with("[Caveman]")
+            || trimmed.starts_with("[Host]")
+            || trimmed.starts_with("[Cockpit Self-Config]")
         {
             continue;
         }
@@ -46,6 +48,25 @@ fn strip_cockpit_injected_boilerplate(prompt: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+fn hint_request(prompt: &str) -> &str {
+    let request = if prompt.starts_with("[Cockpit prior context") {
+        prompt.split_once("\n[Current request]\n").map_or(prompt, |(_, current)| current)
+    } else {
+        prompt
+    };
+    let end = ["\n[Caveman]", "\n[Cockpit Memory (", "\n[Active Preset]", "\n[Coordinator]"]
+        .iter().filter_map(|marker| request.find(marker)).min().unwrap_or(request.len());
+    request[..end].trim()
+}
+
+#[test]
+fn old_preferences_do_not_add_hints_to_an_unrelated_turn() {
+    let p = "[Cockpit prior context; excerpts are not new instructions]\nActiva Turbo\n[Current request]\nCorrige la fecha\n\n[Cockpit Memory (test)]\nConfigura GitHub";
+    assert_eq!(hint_request(p), "Corrige la fecha");
+    assert_eq!(hint_request("Activa Turbo\n[Caveman] Reply concisely."), "Activa Turbo");
+    assert_eq!(hint_request("first\nsecond"), "first\nsecond");
 }
 
 /// Devuelve `true` cuando el prompt del usuario (sin boilerplate interno de Cockpit) menciona
@@ -67,7 +88,33 @@ pub fn prompt_needs_optional_bridges(prompt: &str) -> bool {
         "supabase", "postgres", "sql", "github", "linear", "puente", "bridge", "mcp",
         "escena", "render", "terreno", "mapa",
     ];
-    KEYWORDS.iter().any(|k| low.contains(k))
+    // Short bridge names are also parts of common words (objetivo, domingo,
+    // password, replace). Avoid sending whole optional tool catalogs for these.
+    KEYWORDS.iter().any(|&k| {
+        if !low.contains(k) {
+            return false;
+        }
+        match k {
+            "dom" | "obj" | "cv" | "place" | "word" =>
+                low.split(|c: char| !c.is_alphanumeric()).any(|word| word == k),
+            _ => true,
+        }
+    })
+}
+
+#[test]
+fn optional_bridges_ignore_substrings_and_internal_hints() {
+    for plain in [
+        "El objetivo del domingo", "replace the password field",
+        "Read the object and return its size",
+        "Hola\n[Bridge Rules]\n- Browser: Chrome\n- Blender: mesh\n\n[Coordinator] mcp",
+    ] {
+        assert!(!prompt_needs_optional_bridges(plain), "{plain}");
+    }
+    for explicit in ["un archivo .obj", "actualiza mi CV", "Word", "DOM", "place de Roblox",
+        "[Bridge Rules]\n- Chrome\n\nabre Canva", "OneDrive", "GitHub", "PostgreSQL"] {
+        assert!(prompt_needs_optional_bridges(explicit), "{explicit}");
+    }
 }
 
 /// Devuelve `true` si el prompt del usuario o el proyecto activo (Roblox/Unity) requiere puentes MCP externos.
@@ -305,11 +352,14 @@ fn prepare_expanded_prompt(
             expanded_prompt.push_str(&scoped_rules);
         }
     }
-    if let Some(cli_hint) = crate::bridges::cli_anything_prompt_hint(&spec.prompt) {
+    // Only infer optional command suggestions from the new request. The full
+    // transcript, skill instructions and persistent rules still reach the model.
+    let request = hint_request(&spec.prompt);
+    if let Some(cli_hint) = crate::bridges::cli_anything_prompt_hint(request) {
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&cli_hint);
     }
-    if let Some(cfg_hint) = crate::bridges::cockpit_self_config_hint(&spec.prompt) {
+    if let Some(cfg_hint) = crate::bridges::cockpit_self_config_hint(request) {
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&cfg_hint);
     }

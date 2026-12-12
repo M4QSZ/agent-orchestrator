@@ -50,8 +50,13 @@ impl Prompt {
 }
 
 /// Acción encolada por clientes remotos para consumo del hilo principal de la UI.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Action {
+    Assistant {
+        device: AgentId,
+        request: serde_json::Value,
+        respond: tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>,
+    },
     Prompt(Prompt),
     Stop(AgentId),
     Steer { thread: AgentId, text: String },

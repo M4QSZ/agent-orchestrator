@@ -7,6 +7,12 @@ pub(super) fn setup(window: &mut Window) {
     window.set_background_appearance(WindowBackgroundAppearance::Transparent);
     os::setup(window);
 }
+// Verify stacking on an existing pet clock, never make the pet key or
+// reorder it every frame. X11 delegates stacking to its EWMH window manager.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn maintain(window: &Window) {
+    os::maintain(window);
+}
 pub(super) fn place(window: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
     if !os::place(window, rect, cx) && rect.size != window.bounds().size {
         window.resize(rect.size);
@@ -73,14 +79,22 @@ mod os {
             send!(p,c"setHasShadow:",(),0=>i8);
             send!(p,c"setHidesOnDeactivate:",(),0=>i8);
             send!(p,c"setExcludedFromWindowsMenu:",(),1=>i8);
-            // kCGStatusWindowLevelKey, above ordinary and floating app windows.
-            // Leave system menus, protected surfaces and the pointer to AppKit.
-            let level = CGWindowLevelForKey(9) as isize;
-            send!(p,c"setLevel:",(),level=>isize);
+            send!(p,c"setCanHide:",(),0=>i8);
+            maintain(w);
             // All Spaces, skip window cycling, allow alongside full-screen apps.
             send!(p,c"setCollectionBehavior:",(),1|64|256=>usize);
             let clear = send!(objc_getClass(c"NSColor".as_ptr()), c"clearColor", Id);
             send!(p,c"setBackgroundColor:",(),clear=>Id);
+        }
+    }
+    pub fn maintain(w: &Window) {
+        let Some(p) = panel(w) else { return };
+        unsafe {
+            // Just above status panels. Keep pop-up menus and system surfaces usable.
+            let target = CGWindowLevelForKey(9) as isize + 1;
+            if send!(p, c"level", isize) < target {
+                send!(p, c"setLevel:", (), target=>isize);
+            }
         }
     }
     pub fn place(w: &Window, r: Bounds<Pixels>, _cx: &gpui::App) -> bool {
@@ -172,6 +186,15 @@ mod os {
             return None;
         };
         Some(h.hwnd.get())
+    }
+    pub fn maintain(w: &Window) {
+        let Some(h) = hwnd(w) else { return };
+        unsafe {
+            // WS_EX_TOPMOST may be cleared after a display or owner change.
+            if GetWindowLongW(h, -20) & 0x8 == 0 {
+                SetWindowPos(h, -1, 0, 0, 0, 0, 0x13);
+            }
+        }
     }
     pub fn setup(w: &Window) {
         let Some(h) = hwnd(w) else { return };

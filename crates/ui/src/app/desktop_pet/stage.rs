@@ -306,6 +306,8 @@ impl DesktopPet {
             let mut previous = None;
             let mut drag_sample = None;
             let mut next_meeting = Instant::now();
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let mut next_stack_check = Instant::now();
             let mut blocked_steps = 0;
             let mut last = Instant::now();
             loop {
@@ -316,6 +318,11 @@ impl DesktopPet {
                 last = Instant::now();
                 let Ok(moving) = weak.update_in(cx, |this, w, cx| {
                     let s = &mut this.stage;
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
+                    if last >= next_stack_check {
+                        native::maintain(w);
+                        next_stack_check = last + Duration::from_millis(700);
+                    }
                     let mut changed = s.clock.tick();
                     let reduced = cx.reduce_motion();
                     if s.reaction.is_some_and(|(_, until)| Instant::now() >= until) {

@@ -383,6 +383,25 @@ async fn untrusted_device_blocked_from_privileged_routes_and_logout_revokes_self
     let remote = Remote(Arc::new(Mutex::new(st)));
     let ip: IpAddr = "192.168.1.20".parse().unwrap();
 
+    for (token, status) in [(None, StatusCode::UNAUTHORIZED),
+        (Some(untrusted_tok.as_str()), StatusCode::FORBIDDEN)] {
+        let result = remote.dispatch_api(Method::POST, "/v1/assistant", "", token,
+            Some(json!({"op":"save"})), None, ip).await;
+        assert_eq!(result.status(), status);
+        assert!(remote.lock_state().actions.is_empty());
+    }
+    let worker = async {
+        tokio::task::yield_now().await;
+        let Some(Action::Assistant { request, respond, .. }) = remote.next(&HashSet::new()) else {
+            panic!("expected a trusted profile request");
+        };
+        assert_eq!(request["op"], "catalog");
+        respond.send(Ok(json!({"pets":[]}))).unwrap();
+    };
+    let (result, _) = tokio::join!(remote.dispatch_api(Method::POST, "/v1/assistant", "",
+        Some(&trusted_tok), Some(json!({"op":"catalog"})), None, ip), worker);
+    assert_eq!(result.status(), StatusCode::OK);
+
     // Untrusted device MUST be denied on approvals/decide, peers/dispatch, sync/push, push/register.
     let r_ap = remote
         .dispatch_api(

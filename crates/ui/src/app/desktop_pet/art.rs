@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(crate) struct Playback {
     clip: Option<(Arc<RenderImage>, Instant)>,
+    frame_ends: Vec<u128>,
     frame: usize,
 }
 
@@ -24,6 +25,14 @@ impl Playback {
             self.clip = None;
             self.frame = 0;
         } else if self.clip.as_ref().is_none_or(|(old, _)| old.id != pic.id) {
+            // Frame lengths are immutable. Share the same boundaries between
+            // display refreshes, even while the app is in the background.
+            self.frame_ends.clear();
+            let mut end = 0;
+            for i in 0..pic.frame_count() {
+                end += Duration::from(pic.delay(i)).as_millis().max(1);
+                self.frame_ends.push(end);
+            }
             self.clip = Some((pic.clone(), Instant::now()));
             self.frame = 0;
         } else {
@@ -33,16 +42,10 @@ impl Playback {
     }
 
     pub(crate) fn tick(&mut self) -> bool {
-        let Some((clip, start)) = &self.clip else { return false };
-        let delay = |i| Duration::from(clip.delay(i)).as_millis().max(1);
-        let count = clip.frame_count();
-        if count <= 1 { return false; }
-        let mut elapsed = start.elapsed().as_millis() % (0..count).map(delay).sum::<u128>();
-        let mut frame = 0;
-        while elapsed >= delay(frame) {
-            elapsed -= delay(frame);
-            frame += 1;
-        }
+        let Some((_, start)) = &self.clip else { return false };
+        if self.frame_ends.len() < 2 { return false; }
+        let elapsed = start.elapsed().as_millis() % self.frame_ends.last().unwrap();
+        let frame = self.frame_ends.partition_point(|end| *end <= elapsed);
         std::mem::replace(&mut self.frame, frame) != frame
     }
 }

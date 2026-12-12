@@ -10,6 +10,7 @@ struct SidebarDrawerView: View {
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
     @State private var expandedFull = false
+    @State private var editor: AssistantEditorTarget?
 
     private var filteredThreads: [ChatThread] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -196,6 +197,9 @@ struct SidebarDrawerView: View {
         .frame(width: expandedFull ? UIScreen.main.bounds.width : min(UIScreen.main.bounds.width * 0.76, 320))
         .frame(maxHeight: .infinity)
         .background(CockpitTheme.sidebarBg.ignoresSafeArea())
+        .sheet(item: $editor) { target in
+            MobilePetEditor(target: target).environmentObject(store)
+        }
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: expandedFull)
         .gesture(
             DragGesture(minimumDistance: 24)
@@ -324,37 +328,65 @@ struct SidebarDrawerView: View {
     private var remoteDrawerList: some View {
         let visible = filteredThreads
         let assistants = visible.filter { $0.assistant != nil }.sorted { $0.assistantOrder < $1.assistantOrder }
+        let editable = store.isTrustedDevice == true && store.snapshot.assistantEditor
         if let first = assistants.first {
-            if assistants.count == 1 {
-                threadRow(first, showProject: false)
-            } else {
-                Menu {
-                    ForEach(assistants) { chat in
-                        Button { store.selectThread(chat.id) } label: {
-                            if store.activeThread?.id == chat.id {
-                                Label(chat.assistant ?? chat.title, systemImage: "checkmark")
-                            } else {
-                                Text(chat.assistant ?? chat.title)
+            HStack(spacing: 2) {
+                if assistants.count == 1 {
+                    threadRow(first, showProject: false)
+                } else {
+                    Menu {
+                        ForEach(assistants) { chat in
+                            Button { store.selectThread(chat.id) } label: {
+                                if store.activeThread?.id == chat.id {
+                                    Label(chat.assistant ?? chat.title, systemImage: "checkmark")
+                                } else {
+                                    Text(chat.assistant ?? chat.title)
+                                }
                             }
                         }
+                    } label: {
+                        HStack(spacing: 8) {
+                            assistantGlyph(first)
+                            Text(first.assistant ?? first.title).lineLimit(1)
+                            Spacer()
+                            Text("+\(assistants.count - 1)").monospacedDigit()
+                            Image(systemName: "chevron.down").font(.caption)
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(CockpitTheme.ink)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(CockpitTheme.elevated))
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        assistantGlyph(first)
-                        Text(first.assistant ?? first.title).lineLimit(1)
-                        Spacer()
-                        Text("+\(assistants.count - 1)").monospacedDigit()
-                        Image(systemName: "chevron.down").font(.caption)
+                }
+                if editable {
+                    if assistants.count == 1 {
+                        Button { editor = AssistantEditorTarget(thread: first.id) } label: {
+                            Image(systemName: "pencil").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Editar asistente")
+                    } else {
+                        Menu {
+                            ForEach(assistants) { chat in
+                                Button(chat.assistant ?? chat.title) { editor = AssistantEditorTarget(thread: chat.id) }
+                            }
+                        } label: {
+                            Image(systemName: "pencil").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Elegir asistente para editar")
                     }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(CockpitTheme.ink)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(CockpitTheme.elevated))
+                    Button { editor = AssistantEditorTarget(thread: nil) } label: {
+                        Image(systemName: "plus").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Añadir asistente")
                 }
             }
+            .foregroundColor(CockpitTheme.ink)
+        } else if editable && query.isEmpty {
+            Button { editor = AssistantEditorTarget(thread: nil) } label: {
+                Label("Añadir asistente", systemImage: "plus").frame(minHeight: 44)
+            }.foregroundColor(CockpitTheme.ink)
         }
-        let pinned = visible.filter { $0.pinned && $0.assistant == nil }
+        let expanded = Set(projectCounts.filter { expandedProjects.contains($0.name) }.map { $0.name.lowercased() })
+        let outsideFolders = visible.filter { $0.assistant == nil && !expanded.contains($0.project.lowercased()) }
+        let pinned = outsideFolders.filter { $0.pinned }
         if !pinned.isEmpty {
             sectionHeader("Fijados", badge: "\(pinned.count)")
             ForEach(pinned) { t in threadRow(t, showProject: false) }
@@ -418,7 +450,7 @@ struct SidebarDrawerView: View {
                             .padding(.vertical, 7)
                         }
 
-                        let projThreads = store.snapshot.threads.filter {
+                        let projThreads = visible.filter {
                             $0.assistant == nil && $0.project.caseInsensitiveCompare(item.name) == .orderedSame
                         }
                         if projThreads.isEmpty {
@@ -428,7 +460,7 @@ struct SidebarDrawerView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                         } else {
-                            ForEach(projThreads.prefix(20)) { pt in
+                            ForEach(projThreads) { pt in
                                 let ptCur = pt.id == store.activeThread?.id && !store.localAiMode
                                 Button {
                                     store.selectThread(pt.id, project: item.name)
@@ -458,12 +490,12 @@ struct SidebarDrawerView: View {
             }
         }
 
-        let recents = visible.filter { !$0.pinned && $0.assistant == nil }
+        let recents = outsideFolders.filter { !$0.pinned }
         if !recents.isEmpty {
             sectionHeader("Recientes", badge: "\(recents.count)")
                 .padding(.top, 6)
             ForEach(recents.prefix(24)) { t in threadRow(t, showProject: true) }
-        } else if pinned.isEmpty && assistants.isEmpty {
+        } else if visible.isEmpty {
             Text("Sin chats todavía.")
                 .font(.system(size: 13))
                 .foregroundColor(CockpitTheme.muted)

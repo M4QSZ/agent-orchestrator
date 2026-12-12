@@ -10,8 +10,10 @@ permissions:
   contents: write
 
 jobs:
+  # A tag published with verified local assets already has its notes and checksums.
+  # Manual workflow dispatch remains available for an explicit rebuild.
   publish-release-notes:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +84,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   build-windows:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,6 +137,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/Cockpit-windows-x86_64.zip
 
   build-linux:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +193,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/Cockpit-linux-x86_64.tar.gz
 
   build-macos:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -298,6 +303,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/Cockpit-macos-arm64.dmg dist/Cockpit-macos-arm64.tar.gz
 
   build-ios:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -351,6 +357,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/Cockpit-iOS.ipa
 
   build-android:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

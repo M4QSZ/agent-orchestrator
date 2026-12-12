@@ -350,7 +350,15 @@ impl Remote {
     /// Extrae la siguiente acción elegible sin bloquear por hilos ocupados en `deferred`.
     pub fn next(&self, deferred: &HashSet<AgentId>) -> Option<Action> {
         let mut state = self.lock_state();
-        next_action(&mut state.actions, deferred)
+        loop {
+            let action = next_action(&mut state.actions, deferred)?;
+            if let Action::Assistant { device, respond, .. } = &action {
+                // The device may have been unpaired while the host was busy.
+                if respond.is_closed() || !state.devices.iter().any(|d| d.id == *device
+                    && d.trusted && d.expires_at > chrono::Utc::now().timestamp()) { continue; }
+            }
+            return Some(action);
+        }
     }
 
     /// Cuenta cuántos prompts remotos esperan por cada hilo.
@@ -392,11 +400,13 @@ impl Remote {
 }
 
 pub(super) fn next_action(actions: &mut VecDeque<Action>, deferred: &HashSet<AgentId>) -> Option<Action> {
-    if matches!(actions.front(), Some(Action::Stop(_) | Action::Steer { .. })) {
+    if matches!(actions.front(), Some(Action::Stop(_) | Action::Steer { .. } | Action::Assistant { .. })) {
         return actions.pop_front();
     }
     actions
         .iter()
-        .find(|action| matches!(action, Action::Prompt(p) if !deferred.contains(&p.thread)))
-        .cloned()
+        .find_map(|action| match action {
+            Action::Prompt(p) if !deferred.contains(&p.thread) => Some(Action::Prompt(p.clone())),
+            _ => None,
+        })
 }
