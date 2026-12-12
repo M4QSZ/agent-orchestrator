@@ -330,7 +330,8 @@ struct SidebarDrawerView: View {
         let assistants = visible.filter { $0.assistant != nil }.sorted { $0.assistantOrder < $1.assistantOrder }
         let editable = store.isTrustedDevice == true && store.snapshot.assistantEditor
         if let first = assistants.first {
-            HStack(spacing: 2) {
+            let active = !store.localAiMode && assistants.contains { $0.id == store.activeThread?.id }
+            HStack(spacing: 0) {
                 if assistants.count == 1 {
                     threadRow(first, showProject: false)
                 } else {
@@ -357,12 +358,7 @@ struct SidebarDrawerView: View {
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
                         .contentShape(Capsule())
-                        .background {
-                            if !store.localAiMode && assistants.contains(where: { $0.id == store.activeThread?.id }) {
-                                Capsule().fill(CockpitTheme.elevated)
-                                    .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
-                            }
-                        }
+
                     }
                 }
                 if editable {
@@ -385,10 +381,19 @@ struct SidebarDrawerView: View {
                 }
             }
             .foregroundColor(CockpitTheme.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Capsule().fill(active ? CockpitTheme.elevated : CockpitTheme.inputBg))
+            .overlay(Capsule().strokeBorder(CockpitTheme.border, lineWidth: 1).allowsHitTesting(false))
         } else if editable && query.isEmpty {
             Button { editor = AssistantEditorTarget(thread: nil) } label: {
-                Label("Añadir asistente", systemImage: "plus").frame(minHeight: 44)
-            }.foregroundColor(CockpitTheme.ink)
+                Label("Añadir asistente", systemImage: "plus")
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Capsule())
+            }
+            .foregroundColor(CockpitTheme.ink)
+            .background(Capsule().fill(CockpitTheme.inputBg))
+            .overlay(Capsule().strokeBorder(CockpitTheme.border, lineWidth: 1).allowsHitTesting(false))
         }
         let expanded = Set(projectCounts.filter { expandedProjects.contains($0.name) }.map { $0.name.lowercased() })
         let outsideFolders = visible.filter { $0.assistant == nil && !expanded.contains($0.project.lowercased()) }
@@ -603,7 +608,7 @@ struct SidebarDrawerView: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .background {
-                if isCur {
+                if isCur && t.assistant == nil {
                     Capsule().fill(CockpitTheme.elevated)
                         .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
                 }

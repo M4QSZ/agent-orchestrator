@@ -443,6 +443,7 @@ impl AgentCockpitApp {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(row_hover))
+                                    .focus_visible(move |s| s.bg(row_hover))
                                     .tooltip(move |w, cx| {
                                         make_wrapped_tooltip(
                                             crate::i18n::tr(lang, "Close", "Cerrar").into(),

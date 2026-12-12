@@ -292,8 +292,6 @@ internal fun CockpitActivity.openChatsDrawer() {
             val r = row().apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(48)
-                background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT,
-                    if (isCur) CockpitTheme.border else Color.TRANSPARENT, 24)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 setOnClickListener { anchor ->
                     if (group.size < 2) openThread(t)
@@ -352,6 +350,11 @@ internal fun CockpitActivity.openChatsDrawer() {
                     setOnClickListener { editProfile(null) }
                 }, LinearLayout.LayoutParams(dp(48), dp(48)))
             }
+            if (group.isNotEmpty() || isCur) {
+                entry.background = cardDrawable(
+                    if (isCur) CockpitTheme.elevated else CockpitTheme.card, CockpitTheme.border, 24
+                )
+            }
             listContainer.addView(entry, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
         }
 
@@ -360,6 +363,7 @@ internal fun CockpitActivity.openChatsDrawer() {
             listContainer.addView(row().apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(48)
+                background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 24)
                 addView(iconView(CockpitIcon.PLUS, 16, CockpitTheme.ink), LinearLayout.LayoutParams(dp(36), dp(16)))
                 addView(text("Añadir asistente", 14, CockpitTheme.ink))
                 setOnClickListener { editProfile(null) }

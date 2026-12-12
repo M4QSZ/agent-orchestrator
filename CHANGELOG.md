@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.89] - 2026-12-12
+
+- Keep the edit and add buttons inside one assistant pill on iOS and Android, including with multiple profiles.
+- Highlight the dialog close button when it receives keyboard focus.
+
 ## [0.2.88] - 2026-12-12
 
 - Center the assistant editor in the full window, align choices to the left and keep Save visible while scrolling.

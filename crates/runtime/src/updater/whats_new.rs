@@ -282,6 +282,19 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.89",
+        date: "2026-12-12",
+        headline_es: "La misma barra para tus asistentes en el móvil",
+        headline_en: "One assistant row on your phone",
+        items: &[ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Editar y añadir desde la misma píldora",
+            title_en: "Edit and add from the same pill",
+            detail_es: "En iOS y Android, el lápiz y el botón para añadir quedan dentro de la fila del asistente, incluso con varios perfiles. En escritorio, el botón de cierre se resalta al navegar con el teclado.",
+            detail_en: "On iOS and Android, the edit and add buttons sit inside the assistant pill, even with multiple profiles. The desktop close button highlights when you reach it by keyboard.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.88",
         date: "2026-12-12",
         headline_es: "Tu asistente en el centro de la ventana",
