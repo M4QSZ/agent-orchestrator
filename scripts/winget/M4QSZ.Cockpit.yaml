@@ -1,6 +1,6 @@
 ﻿# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: M4QSZ.Cockpit
-PackageVersion: 0.2.1
+PackageVersion: 0.2.76
 PackageLocale: en-US
 Publisher: M4QSZ
 PublisherUrl: https://github.com/M4QSZ/agent-orchestrator
@@ -18,7 +18,7 @@ Tags:
   - gemini
   - rust
   - gpui
-ReleaseNotesUrl: https://github.com/M4QSZ/agent-orchestrator/releases/tag/v0.2.1
+ReleaseNotesUrl: https://github.com/M4QSZ/agent-orchestrator/releases/tag/v0.2.76
 Installers:
   - Architecture: x64
     InstallerType: zip
@@ -26,7 +26,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: orchestrator-ui.exe
         PortableCommandAlias: cockpit
-    InstallerUrl: https://github.com/M4QSZ/agent-orchestrator/releases/download/v0.2.1/Cockpit-windows-x86_64.zip
-    InstallerSha256: 19F521C6693878287DED7A0732C430BEE5DF25949A03DFCB215AF807EBE57F25
+    InstallerUrl: https://github.com/M4QSZ/agent-orchestrator/releases/download/v0.2.76/Cockpit-windows-x86_64.zip
+    InstallerSha256: 37E709DED958BD6C0533C46704461D677F4120C47CEE9683B989134963D9FC75
 ManifestType: singleton
 ManifestVersion: 1.6.0
