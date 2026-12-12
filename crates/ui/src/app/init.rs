@@ -363,8 +363,9 @@ impl AgentCockpitApp {
             s
         });
         let bot_persona_input = cx.new(|cx| {
+            // Keep the preset visible before the first wrap measurement in narrow windows.
             let mut s = TextareaState::new(window, cx)
-                .auto_grow(4, 10)
+                .auto_grow(5, 10)
                 .placeholder(crate::i18n::t(
                     "Describe your personal assistant's persona, tone, style, and rules…",
                     "Describe el personaje, tono, estilo y reglas de tu asistente personal…",
