@@ -1,6 +1,7 @@
 //! Menú principal compacto del pie de barra lateral con grupos plegables y ajustes de sesión.
 
 use super::*;
+use crate::theme::controls::{MENU_ROW, MENU_ICON, MENU_GAP};
 
 impl AgentCockpitApp {
     /// Menú de cuenta y ajustes abierto directamente sobre la barra lateral existente
@@ -150,7 +151,7 @@ impl AgentCockpitApp {
                 .id((id, id_scope))
                 .w_full()
                 .px_2p5()
-                .py(px(6.))
+                .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
                 .rounded_full()
                 .when(is_active_row, |d| {
                     d.bg(pal.row_active)
@@ -188,10 +189,10 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap_2()
+                                .gap(px(MENU_GAP))
                                 .child(
                                     Icon::new(icon)
-                                        .size(px(13.))
+                                        .size(px(MENU_ICON)).flex_shrink_0()
                                         .flex_shrink_0()
                                         .text_color(if is_active_row { pfg } else { pm }),
                                 )
@@ -232,9 +233,10 @@ impl AgentCockpitApp {
                 .id((id, id_scope))
                 .w_full()
                 .px_2p5()
-                .py(px(6.))
+                .min_h(px(MENU_ROW)).flex().items_center().flex_shrink_0()
                 .rounded_full()
-                .when(is_open, |d| d.bg(pal.row_active))
+                .border_1().border_color(rgba(0x00000000))
+                .when(is_open, |d| d.bg(pal.row_active).border_color(pal.row_active_border))
                 .cursor_pointer()
                 .hover(move |s| s.bg(row_hover))
                 .on_click(move |_, _, cx| {
@@ -258,10 +260,10 @@ impl AgentCockpitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap_2()
+                                .gap(px(MENU_GAP))
                                 .child(
                                     Icon::new(icon)
-                                        .size(px(13.))
+                                        .size(px(MENU_ICON)).flex_shrink_0()
                                         .text_color(if is_open { primary } else { pm }),
                                 )
                                 .child(
@@ -316,12 +318,7 @@ impl AgentCockpitApp {
                 .w_full()
                 .mt(px(2.))
                 .mb(px(3.))
-                .p(px(3.))
-                .gap(px(1.))
-                .rounded(crate::theme::radius::control())
-                .bg(pal.pill_bg)
-                .border_1()
-                .border_color(pal.hairline)
+                .gap(px(2.))
         };
 
         let v_profile = view.clone();

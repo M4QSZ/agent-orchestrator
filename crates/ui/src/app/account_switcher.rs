@@ -32,8 +32,6 @@ impl AgentCockpitApp {
         let pal = floating_palette(is_dark);
         let theme_pal = crate::theme::current_palette();
         let surface = modal_surface_bg(is_dark);
-        let seg_track_bg = pal.pill_bg;
-        let seg_track_border = pal.hairline;
         let seg_active_bg = pal.pill_active_bg;
         let seg_hover_bg = pal.row_hover;
 
@@ -42,14 +40,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .w_full()
-                    .p(px(3.))
-                    .gap(px(2.))
-                    .when(compact, |r| r.flex_wrap())
-                    .rounded(crate::theme::radius::surface())
-                    .rounded_smoothing_ios()
-                    .bg(seg_track_bg)
-                    .border_1()
-                    .border_color(seg_track_border)
+                    .gap(px(4.)).items_center().flex_wrap()
                     .children(
                         [
                             AgentKind::ClaudeCode,
@@ -64,10 +55,9 @@ impl AgentCockpitApp {
                             let tip = self.exact_engine_hover_summary(k);
                             div()
                                 .id((prefix, ix))
-                                .when(!compact, |d| d.flex_1().min_w_0())
+                                .when(!compact, |d| d.flex_grow(1.).min_w(px(118.)))
                                 .px_2p5()
-                                .py(px(5.))
-                                .rounded(crate::theme::radius::control())
+                                .min_h(px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
                                 .cursor_pointer()
                                 .text_size(if compact { px(11.) } else { px(12.) })
                                 .when(active, |d| d.bg(seg_active_bg).text_color(fg).font_weight(gpui::FontWeight::SEMIBOLD))
@@ -82,7 +72,7 @@ impl AgentCockpitApp {
                                     h_flex()
                                         .w_full()
                                         .items_center()
-                                        .when(!compact, |r| r.justify_center())
+                                        .justify_center()
                                         .gap_1p5()
                                         .child(if self.simple_mode && k == AgentKind::Antigravity {
                                             crate::usage_ring::provider_mark_by_slug("gemini", kind_accent(k, is_dark), 14.)
@@ -276,14 +266,11 @@ impl AgentCockpitApp {
                                 div()
                                     .id((prefix, 2000 + ix))
                                     .px_2p5()
-                                    .py(px(3.5))
-                                    .rounded(crate::theme::radius::control())
+                                    .min_h(px(crate::theme::controls::ROW_H)).flex().items_center().justify_center().rounded_full()
                                     .cursor_pointer()
                                     .text_size(px(11.))
                                     .when(active, |d| {
                                         d.bg(seg_active_bg)
-                                            .border_1()
-                                            .border_color(pal.hairline)
                                             .text_color(fg)
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                     })

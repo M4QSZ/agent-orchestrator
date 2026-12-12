@@ -739,8 +739,6 @@ pub(crate) fn apply_theme_preset_full(
         theme.colors.sidebar_border = hex(s.sidebar_border);
         theme.colors.sidebar_accent = hex(s.sidebar_accent);
         theme.colors.sidebar_accent_foreground = hex(s.fg);
-        theme.colors.sidebar_primary = hex(eff_primary);
-        theme.colors.sidebar_primary_foreground = hex(eff_primary_fg);
         theme.colors.muted = hex(s.card);
         theme.colors.muted_foreground = hex(s.muted);
         theme.colors.secondary = hex(s.secondary);
@@ -754,9 +752,6 @@ pub(crate) fn apply_theme_preset_full(
         theme.tokens.popover = hex(popover_hex).into();
         theme.colors.border = hex(s.border);
         theme.colors.input = hex(s.border);
-        theme.colors.ring = hex(eff_primary);
-        theme.colors.caret = hex(eff_primary);
-        theme.colors.drag_border = hex(eff_primary);
         theme.colors.list = hex_hsla(s.bg, bg_alpha);
         theme.colors.list_hover = hex(s.sidebar_accent);
         theme.colors.list_active = hex(sec_hover);
@@ -792,7 +787,6 @@ pub(crate) fn apply_theme_preset_full(
         theme.colors.link = hex(eff_primary);
         theme.colors.link_hover = hex(prim_hover);
         theme.colors.link_active = hex(prim_active);
-        theme.colors.progress_bar = hex(eff_primary);
         theme.colors.scrollbar_thumb = hex_hsla(s.fg, if high_contrast { 0.48 } else { 0.22 });
         theme.colors.scrollbar_thumb_hover = hex_hsla(s.fg, if high_contrast { 0.68 } else { 0.36 });
         theme.colors.table = hex(table_bg);
@@ -802,6 +796,7 @@ pub(crate) fn apply_theme_preset_full(
         theme.colors.table_hover = hex(table_hover);
         theme.colors.table_row_border = hex(s.border);
         theme.colors.selection = hex_hsla(s.sel, sel_alpha);
+        sync_control_colors(theme);
     });
 }
 
@@ -809,6 +804,37 @@ pub(crate) fn apply_theme_preset_full(
 pub(crate) fn apply_codex_dark_theme(cx: &mut gpui::App) {
     store_current_palette(ActivePalette::from_preset(ThemePreset::CockpitGraphite, false));
     apply_codex_dark_theme_exact(cx, 1.0, 1.0);
+}
+
+// GPUI buttons read their own variant tokens, independently of the status colors.
+fn sync_control_colors(theme: &mut Theme) {
+    let c = &mut theme.colors;
+    c.sidebar_primary = c.primary;
+    c.sidebar_primary_foreground = c.primary_foreground;
+    c.ring = c.primary;
+    c.caret = c.primary;
+    c.drag_border = c.primary;
+    c.progress_bar = c.primary;
+    c.button_secondary = c.secondary;
+    c.button_secondary_foreground = c.secondary_foreground;
+    c.button_secondary_hover = c.secondary_hover;
+    c.button_secondary_active = c.secondary_active;
+    c.button_danger = c.danger;
+    c.button_danger_foreground = c.danger_foreground;
+    c.button_danger_hover = c.danger_hover;
+    c.button_danger_active = c.danger_active;
+    c.button_warning = c.warning;
+    c.button_warning_foreground = c.warning_foreground;
+    c.button_warning_hover = c.warning_hover;
+    c.button_warning_active = c.warning_active;
+    c.button_success = c.success;
+    c.button_success_foreground = c.success_foreground;
+    c.button_success_hover = c.success_hover;
+    c.button_success_active = c.success_active;
+    c.button_info = c.info;
+    c.button_info_foreground = c.info_foreground;
+    c.button_info_hover = c.info_hover;
+    c.button_info_active = c.info_active;
 }
 
 fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha: f32) {
@@ -860,5 +886,23 @@ fn apply_codex_dark_theme_exact(cx: &mut gpui::App, bg_alpha: f32, sidebar_alpha
         theme.colors.table_hover = hex(0x242632);
         theme.colors.table_row_border = hex(0x2a2c37);
         theme.colors.selection = hex_hsla(0x528bff, 0.24);
+        let base = ThemePreset::CockpitGraphite.spec();
+        theme.colors.danger = hex(base.err);
+        theme.colors.danger_hover = hex(blend_hex(base.err, base.bg, 0.12));
+        theme.colors.danger_active = hex(blend_hex(base.err, base.bg, 0.22));
+        theme.colors.danger_foreground = hex(contrasting_fg_for(base.err, base.bg));
+        theme.colors.warning = hex(base.warn);
+        theme.colors.warning_hover = hex(blend_hex(base.warn, base.bg, 0.12));
+        theme.colors.warning_active = hex(blend_hex(base.warn, base.bg, 0.22));
+        theme.colors.warning_foreground = hex(contrasting_fg_for(base.warn, base.bg));
+        theme.colors.success = hex(base.ok);
+        theme.colors.success_hover = hex(blend_hex(base.ok, base.bg, 0.12));
+        theme.colors.success_active = hex(blend_hex(base.ok, base.bg, 0.22));
+        theme.colors.success_foreground = hex(contrasting_fg_for(base.ok, base.bg));
+        theme.colors.info = theme.colors.primary;
+        theme.colors.info_foreground = theme.colors.primary_foreground;
+        theme.colors.info_hover = theme.colors.primary_hover;
+        theme.colors.info_active = theme.colors.primary_active;
+        sync_control_colors(theme);
     });
 }

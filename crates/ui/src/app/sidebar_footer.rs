@@ -1,6 +1,7 @@
 //! Pie de barra lateral con perfil activo, menú de ajustes y controles rápidos.
 
 use super::*;
+use crate::theme::controls::{ACTION_SIZE, BODY_INSET, CAPTION, inset, label_gap};
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_sidebar_footer(&self, _is_fullscreen: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -26,14 +27,14 @@ impl AgentCockpitApp {
         div()
             .w_full()
             .flex_shrink_0()
-            .px_2p5()
+            .px(px(BODY_INSET))
             .py_2()
             .child(
                 h_flex()
                     .id("sidebar-account-options-btn")
                     .w_full()
                     .h(px(44.))
-                    .px_3()
+                    .pl(px(inset(28.))).pr(px(inset(12.)))
                     .py_1()
                     .rounded_full()
                     .items_center()
@@ -51,7 +52,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_2()
+                            .gap(px(label_gap(28.)))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -152,7 +153,9 @@ pub(in crate::app) fn render_cockpit_plan_badge(
     div()
         .flex_shrink_0()
         .px_1p5()
-        .py(px(0.5))
+        .min_h(px(ACTION_SIZE))
+        .line_height(px(14.))
+        .flex().items_center().justify_center()
         .rounded_full()
         .bg(if is_paid {
             ok_col.opacity(if dark_now { 0.18 } else { 0.14 })
@@ -165,7 +168,7 @@ pub(in crate::app) fn render_cockpit_plan_badge(
         } else {
             gpui::rgb_to_hsla(pal.hairline)
         })
-        .text_size(px(9.5))
+        .text_size(px(CAPTION))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(if is_paid { ok_col } else { muted })
         .child(cockpit_plan_short_label(tier))

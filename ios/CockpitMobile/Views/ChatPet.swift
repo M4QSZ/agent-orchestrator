@@ -5,6 +5,7 @@ import UIKit
 struct ChatPet: View {
     let image: UIImage
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pet = PetMotion()
     private let side: CGFloat = 48
 
@@ -12,11 +13,12 @@ struct ChatPet: View {
         GeometryReader { proxy in
             let width = max(0, proxy.size.width - side)
             let height = max(0, proxy.size.height - side)
-            if width > 0, height > 0, phase == .active {
+            if width > 0, height > 0, phase == .active, !reduceMotion {
                 Image(uiImage: image).interpolation(.none).resizable()
                     .frame(width: side, height: side)
                     .rotationEffect(pet.angle)
                     .offset(x: pet.x, y: pet.y)
+                    .accessibilityHidden(true)
                     .task(id: proxy.size) {
                         pet = PetMotion(x: width * 0.75)
                         var last = ProcessInfo.processInfo.systemUptime
@@ -24,7 +26,11 @@ struct ChatPet: View {
                             do { try await Task.sleep(nanoseconds: 25_000_000) }
                             catch { return }
                             let now = ProcessInfo.processInfo.systemUptime
-                            pet.advance(width, height, CGFloat(min(now - last, 0.06)))
+                            let elapsed = min(now - last, 0.15)
+                            let steps = max(1, Int(ceil(elapsed * 60)))
+                            for _ in 0..<steps {
+                                pet.advance(width, height, CGFloat(elapsed) / CGFloat(steps))
+                            }
                             last = now
                         }
                     }

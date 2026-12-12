@@ -2,11 +2,16 @@
 
 use super::*;
 
-// Match Cluster's 27px icon axis and 44px label axis with a 10px body inset.
-pub(super) const ICON_PAD: f32 = 10.;
-pub(super) const NAV_ICON: f32 = 14.;
-pub(super) const ICON_GAP: f32 = 10.;
-pub(super) const ROW_H: f32 = 30.;
+pub(super) use crate::theme::controls::{
+    ACTION_CENTER, ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H,
+};
+use crate::theme::controls::{
+    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, PILL_H, ROW_GAP, inset, label_gap,
+};
+
+pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
+    Button::new(id).xsmall().size(px(ACTION_SIZE)).px_0()
+}
 
 fn assistant_action(id: &'static str, icon: LucideIconName, tooltip: &'static str) -> Button {
     Button::new(id)
@@ -161,10 +166,10 @@ impl AgentCockpitApp {
                 h_flex()
                     .id("sidebar-window-header")
                     .w_full()
-                    .h(px(36.))
+                    .h(px(HEADER_HEIGHT))
                     .flex_shrink_0()
-                    .pl(if left_traffic_inset { px(74.) } else { px(16.) })
-                    .pr(px(14.))
+                    .pl(if left_traffic_inset { px(76.) } else { px(ACTION_CENTER - NAV_ICON / 2.) })
+                    .pr(px(HEADER_INSET))
                     .gap_1p5()
                     .items_center()
                     .justify_between()
@@ -173,26 +178,26 @@ impl AgentCockpitApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap_2()
+                                .gap(px(ICON_GAP))
                                 .window_control_area(gpui::WindowControlArea::Drag)
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .size(px(22.))
+                                        .size(px(NAV_ICON))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .child(
                                             Icon::empty()
                                                 .data(COCKPIT_LOGO_SVG)
-                                                .size(px(22.))
+                                                .size(px(NAV_ICON))
                                                 .flex_shrink_0()
                                                 .text_color(cx.theme().foreground),
                                         ),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(16.5))
+                                        .text_size(px(14.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(cx.theme().foreground)
                                         .child("Cockpit"),
@@ -246,11 +251,11 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap_0p5()
+                            .gap_1()
                             .when(self.sidebar_menu_open, |row| {
                                 row.child(
                                     Button::new("sidebar-menu-close-btn")
-                                        .xsmall()
+                                        .xsmall().size(px(HEADER_SIZE)).px_0()
                                         .ghost()
                                         .icon(LucideIconName::Close)
                                         .tooltip(crate::i18n::tr(lang, "Close menu (Esc)", "Cerrar menú (Esc)"))
@@ -263,7 +268,7 @@ impl AgentCockpitApp {
                             .when(!self.sidebar_menu_open, |row| {
                                 row.child(
                                     Button::new("sidebar-search-btn")
-                                        .xsmall()
+                                        .xsmall().size(px(HEADER_SIZE)).px_0()
                                         .ghost()
                                         .icon(LucideIconName::Search)
                                         .tooltip(format!(
@@ -281,13 +286,13 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 Button::new("sidebar-collapse-btn")
-                                    .xsmall()
+                                    .xsmall().size(px(HEADER_SIZE)).px_0()
                                     .ghost()
                                     .tooltip(crate::i18n::tr(lang, "Hide chats sidebar", "Ocultar panel de chats"))
                                     .child(
                                         Icon::empty()
                                             .data(PANEL_LEFT_OPEN_SVG)
-                                            .size(px(14.5))
+                                            .size(px(NAV_ICON))
                                             .text_color(muted),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -379,7 +384,7 @@ impl AgentCockpitApp {
                         let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
                         h_flex()
                             .w_full()
-                            .px_2p5()
+                            .px(px(BODY_INSET))
                             .pb_2()
                             .items_center()
                             .child(
@@ -389,9 +394,9 @@ impl AgentCockpitApp {
                                     .relative()
                                     .w_full()
                                     .flex_1()
-                                    .h(px(46.))
-                                    .pl(px(4.))
-                                    .pr(px(5.))
+                                    .h(px(44.))
+                                    .pl(px(inset(28.) - 1.))
+                                    .pr(px(ACTION_PAD - 2.))
                                     .rounded_full()
                                     .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
                                     .border_1()
@@ -429,11 +434,11 @@ impl AgentCockpitApp {
                                             .flex_1()
                                             .min_w_0()
                                             .items_center()
-                                            .gap_2()
+                                            .gap(px(label_gap(28.)))
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
-                                                    .size(px(36.))
+                                                    .size(px(28.))
                                                     .when(!has_pet, |d| d.rounded_full()
                                                         .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 })))
                                                     .flex()
@@ -441,7 +446,7 @@ impl AgentCockpitApp {
                                                     .justify_center()
                                                     .text_size(px(16.))
                                                     .text_color(bot_accent)
-                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 36.)),
+                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(), bot_emoji, bot_state, self.theme_monochrome_accent, 28.)),
                                             )
                                             .child(
                                                 div()
@@ -492,7 +497,7 @@ impl AgentCockpitApp {
                         // Gemini-style pill "New chat" CTA button (exact same width as Personal Assistant pill)
                         h_flex()
                             .w_full()
-                            .px_2p5()
+                            .px(px(BODY_INSET))
                             .pb_1p5()
                             .items_center()
                             .child(
@@ -500,7 +505,7 @@ impl AgentCockpitApp {
                                     .id("new-chat-btn")
                                     .w_full()
                                     .flex_1()
-                                    .h(px(34.))
+                                    .h(px(PILL_H))
                                     .pl(px(ICON_PAD - 1.)).pr_3()
                                     .rounded_full()
                                     .bg(new_chat_pill_bg)
@@ -551,7 +556,7 @@ impl AgentCockpitApp {
                         let count_col = gpui::Hsla { alpha: 0.65, ..muted };
                         h_flex()
                             .w_full()
-                            .px_2p5()
+                            .px(px(BODY_INSET))
                             .pb_1p5()
                             .items_center()
                             .child(
@@ -559,7 +564,7 @@ impl AgentCockpitApp {
                                     .id("sidebar-todo-list-row")
                                     .w_full()
                                     .flex_1()
-                                    .h(px(30.))
+                                    .h(px(ROW_H))
                                     .pl(px(ICON_PAD))
                                     .pr_3()
                                     .rounded_full()
@@ -636,7 +641,7 @@ impl AgentCockpitApp {
                             )
                     })
                     .child({
-                        let section_label_col = gpui::Hsla { alpha: 0.68, ..muted };
+                        let section_label_col = muted;
                         let has_pinned = !pinned_threads.is_empty();
                         let show_projects = true;
                         let err_col = gpui::rgb_to_hsla(pal.err);
@@ -691,7 +696,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px_2p5()
+                            .px(px(BODY_INSET))
                             .py_1()
                             .child(
                                 v_flex()
@@ -700,7 +705,7 @@ impl AgentCockpitApp {
                                     .when(show_attention, |col| {
                                         col.child(
                                             v_flex()
-                                                .gap(px(1.5))
+                                                .gap(px(ROW_GAP))
                                                 .pb(px(4.))
                                                 .border_b_1()
                                                 .border_color(pal.hairline)
@@ -760,7 +765,7 @@ impl AgentCockpitApp {
                                                     box_v.child(
                                                         h_flex()
                                                             .id("attn-pending-approval-row")
-                                                            .h(px(28.))
+                                                            .h(px(ROW_H))
                                                             .px_3()
                                                             .rounded_full()
                                                             .items_center()
@@ -815,8 +820,8 @@ impl AgentCockpitApp {
                                                     |(a_ix, (_prio, tid, title, tag, dot_col))| {
                                                         h_flex()
                                                             .id(("attn-inbox-row", a_ix))
-                                                            .h(px(28.))
-                                                            .px_3()
+                                                            .h(px(ROW_H))
+                                                            .pl_3().pr(px(ACTION_PAD))
                                                             .rounded_full()
                                                             .items_center()
                                                             .justify_between()
@@ -863,7 +868,7 @@ impl AgentCockpitApp {
                                                                     .child(
                                                                         div()
                                                                             .id(("attn-dismiss-btn", a_ix))
-                                                                            .size(px(18.))
+                                                                            .size(px(ACTION_SIZE))
                                                                             .rounded_full()
                                                                             .flex()
                                                                             .items_center()
@@ -888,7 +893,7 @@ impl AgentCockpitApp {
                                     .when(has_pinned, |col| {
                                         col.child(
                                             v_flex()
-                                                .gap(px(1.5))
+                                                .gap(px(ROW_GAP))
                                                 .child(
                                                     div()
                                                         .id("pinned-section-header-drop")
@@ -967,8 +972,8 @@ impl AgentCockpitApp {
                                                     h_flex()
                                                         .id("projects-section-header-drop")
                                                         .pl(px(ICON_PAD + NAV_ICON + ICON_GAP))
-                                                        .pr_2()
-                                                        .h(px(26.))
+                                                        .pr(px(ACTION_PAD))
+                                                        .h(px(HEADER_SIZE))
                                                         .rounded_full()
                                                         .items_center()
                                                         .justify_between()
@@ -993,8 +998,7 @@ impl AgentCockpitApp {
                                                                 .items_center()
                                                                 .gap(px(1.))
                                                                 .child(
-                                                                    Button::new("projects-add-section")
-                                                                        .xsmall()
+                                                                    sidebar_action("projects-add-section")
                                                                         .ghost()
                                                                         .icon(LucideIconName::FolderPlus)
                                                                         .tooltip(crate::i18n::tr(
@@ -1007,8 +1011,7 @@ impl AgentCockpitApp {
                                                                         })),
                                                                 )
                                                                 .child(
-                                                                    Button::new("projects-add-inline")
-                                                                        .xsmall()
+                                                                    sidebar_action("projects-add-inline")
                                                                         .ghost()
                                                                         .icon(LucideIconName::Plus)
                                                                         .tooltip(crate::i18n::tr(lang, "Add project folder", "Agregar carpeta de proyecto"))
@@ -1021,7 +1024,7 @@ impl AgentCockpitApp {
                                                 .when(self.adding_section, |box_v| {
                                                     box_v.child(
                                                         h_flex()
-                                                            .px_1()
+                                                            .pl_1().pr(px(ACTION_PAD))
                                                             .py(px(2.))
                                                             .gap_1()
                                                             .items_center()
@@ -1032,8 +1035,7 @@ impl AgentCockpitApp {
                                                                     .child(Input::new(&self.new_section_input).xsmall()),
                                                             )
                                                             .child(
-                                                                Button::new("new-section-save")
-                                                                    .xsmall()
+                                                                sidebar_action("new-section-save")
                                                                     .ghost()
                                                                     .icon(LucideIconName::Check)
                                                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1041,8 +1043,7 @@ impl AgentCockpitApp {
                                                                     })),
                                                             )
                                                             .child(
-                                                                Button::new("new-section-cancel")
-                                                                    .xsmall()
+                                                                sidebar_action("new-section-cancel")
                                                                     .ghost()
                                                                     .icon(LucideIconName::Close)
                                                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1113,7 +1114,7 @@ impl AgentCockpitApp {
                                         col.child(
                                             v_flex()
                                                 .id("recents-drop-zone")
-                                                .gap(px(1.5))
+                                                .gap(px(ROW_GAP))
                                                 .rounded(crate::theme::radius::surface())
                                                 .rounded_smoothing_ios()
                                                 .drag_over::<DraggedThread>(|style, _, _, cx| {
@@ -1128,7 +1129,7 @@ impl AgentCockpitApp {
                                                 .child(
                                                     h_flex()
                                                         .id("recents-section-toggle")
-                                                        .h(px(26.))
+                                                        .h(px(HEADER_SIZE))
                                                         .px(px(ICON_PAD))
                                                         .rounded_full()
                                                         .items_center()
@@ -1167,7 +1168,7 @@ impl AgentCockpitApp {
                                                 .when(!recents_collapsed, |list| {
                                                     list.child(
                                                         v_flex()
-                                                            .gap(px(1.5))
+                                                            .gap(px(ROW_GAP))
                                                             .children(
                                                                 recent_threads
                                                                     .into_iter()
@@ -1178,7 +1179,7 @@ impl AgentCockpitApp {
                                                                 inner.child(
                                                                     div()
                                                                         .id("recents-show-more")
-                                                                        .h(px(26.))
+                                                                        .h(px(HEADER_SIZE))
                                                                         .flex()
                                                                         .items_center()
                                                                         .px_3()
@@ -1244,11 +1245,11 @@ impl AgentCockpitApp {
                                         let row_fg = gpui::Hsla { alpha: 0.84, ..fg_col };
                                         let count_col = gpui::Hsla { alpha: 0.62, ..muted };
                                         v_flex()
-                                            .gap(px(1.5))
+                                            .gap(px(ROW_GAP))
                                             .child(
                                                 h_flex()
                                                     .id("sidebar-more-toggle")
-                                                    .h(px(26.))
+                                                    .h(px(HEADER_SIZE))
                                                     .px(px(ICON_PAD))
                                                     .rounded_full()
                                                     .items_center()
@@ -1283,12 +1284,12 @@ impl AgentCockpitApp {
                                             .when(more_open, |col| {
                                                 col.child(
                                                     v_flex()
-                                                        .gap(px(1.5))
+                                                        .gap(px(ROW_GAP))
                                                         .child(
                                                             h_flex()
                                                                 .id("sidebar-more-archived-row")
                                                                 .h(px(ROW_H))
-                                                                .px(px(ICON_PAD))
+                                                                .pl(px(ICON_PAD)).pr(px(ACTION_CENTER - BODY_INSET - 5.))
                                                                 .rounded_full()
                                                                 .items_center()
                                                                 .justify_between()
@@ -1345,7 +1346,7 @@ impl AgentCockpitApp {
                                                                             } else {
                                                                                 LucideIconName::ChevronRight
                                                                             })
-                                                                            .size(px(10.5))
+                                                                            .size(px(10.))
                                                                             .text_color(count_col),
                                                                         ),
                                                                 ),
@@ -1369,7 +1370,7 @@ impl AgentCockpitApp {
                                                                 box_v.child(
                                                                     v_flex()
                                                                         .pl(px(10.))
-                                                                        .gap(px(1.5))
+                                                                        .gap(px(ROW_GAP))
                                                                         .children(archived_threads.into_iter().map(|t| {
                                                                             self.render_sidebar_thread_row(t, 3, is_dark, cx)
                                                                         })),

@@ -47,14 +47,16 @@ internal fun CockpitActivity.openChatsDrawer() {
     var expandedFull = false
     val panel = column().apply {
         setBackgroundColor(CockpitTheme.sidebarBg)
-        setPadding(dp(16), dp(18), dp(14), dp(18))
+        setPadding(dp(16), dp(18), dp(16), dp(18))
         isClickable = true
     }
 
     lateinit var expandIcon: android.widget.ImageView
     lateinit var closeFullBtn: View
+    var widthAnimation: android.animation.ValueAnimator? = null
     fun setDrawerExpanded(full: Boolean, animate: Boolean = true) {
         if (expandedFull == full) return
+        widthAnimation?.cancel()
         expandedFull = full
         val targetW = if (full) screenWidth else compactWidth
         expandIcon.setImageDrawable(
@@ -72,7 +74,7 @@ internal fun CockpitActivity.openChatsDrawer() {
             return
         }
         val startW = if (lp.width > 0) lp.width else compactWidth
-        android.animation.ValueAnimator.ofInt(startW, targetW).apply {
+        widthAnimation = android.animation.ValueAnimator.ofInt(startW, targetW).apply {
             duration = 180L
             interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { anim ->
@@ -284,9 +286,10 @@ internal fun CockpitActivity.openChatsDrawer() {
                     renderState()
                 }
             }
-            if (running) {
-                r.addView(View(this).apply { background = circle(CockpitTheme.workingAmber) }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
-            }
+            r.addView(View(this).apply {
+                background = circle(CockpitTheme.workingAmber)
+                visibility = if (running) View.VISIBLE else View.INVISIBLE
+            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
             r.addView(text(title, 14, CockpitTheme.ink).apply {
                 if (isCur) typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
@@ -326,7 +329,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 val isExpanded = expandedProjects.contains(pName)
                 val pRow = row().apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    background = cardDrawable(if (isExpanded) CockpitTheme.card else Color.TRANSPARENT, Color.TRANSPARENT, 11)
+                    minimumHeight = dp(44)
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     setOnClickListener {
                         if (isExpanded) expandedProjects.remove(pName) else expandedProjects.add(pName)
@@ -397,9 +400,10 @@ internal fun CockpitActivity.openChatsDrawer() {
                                     renderState()
                                 }
                             }
-                            if (ptRun) {
-                                ptRow.addView(View(this).apply { background = circle(CockpitTheme.workingAmber) }, LinearLayout.LayoutParams(dp(6), dp(6)).apply { rightMargin = dp(7) })
-                            }
+                            ptRow.addView(View(this).apply {
+                                background = circle(CockpitTheme.workingAmber)
+                                visibility = if (ptRun) View.VISIBLE else View.INVISIBLE
+                            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
                             ptRow.addView(text(ptTitle, 13, CockpitTheme.ink).apply {
                                 if (ptCur) typeface = Typeface.DEFAULT_BOLD
                                 maxLines = 1

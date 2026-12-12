@@ -426,37 +426,30 @@ impl AgentCockpitApp {
                                     ),
                             )
                             .child(
-                                h_flex()
-                                    .flex_shrink_0()
+                                div()
+                                    .id("close-modal-btn")
+                                    .size(px(26.))
+                                    .rounded_full()
+                                    .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .child(menu_pill_badge("Esc", false, false, is_dark, fg, muted))
-                                    .child(
-                                        div()
-                                            .id("close-modal-btn")
-                                            .size(px(26.))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(row_hover))
-                                            .tooltip(move |w, cx| {
-                                                make_wrapped_tooltip(
-                                                    crate::i18n::tr(lang, "Close (Esc)", "Cerrar (Esc)").into(),
-                                                    w,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if this.active_modal == Some(ActiveModal::WhatsNew) {
-                                                    orchestrator_runtime::updater::mark_current_version_seen();
-                                                }
-                                                this.active_modal = None;
-                                                cx.notify();
-                                            }))
-                                            .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
-                                    ),
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(
+                                            crate::i18n::tr(lang, "Close (Esc)", "Cerrar (Esc)").into(),
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.active_modal == Some(ActiveModal::WhatsNew) {
+                                            orchestrator_runtime::updater::mark_current_version_seen();
+                                        }
+                                        this.active_modal = None;
+                                        cx.notify();
+                                    }))
+                                    .child(Icon::new(LucideIconName::Close).size(px(13.5)).text_color(muted)),
                             ),
                     )
                     .child(

@@ -122,7 +122,9 @@ pub(in crate::app) fn menu_pill_badge(
     div()
         .flex_shrink_0()
         .px_2()
-        .py(px(1.5))
+        .min_h(px(crate::theme::controls::ACTION_SIZE))
+        .line_height(px(14.))
+        .flex().items_center().justify_center()
         .rounded_full()
         .bg(bg)
         .when(theme_pal.high_contrast, |d| {
@@ -132,7 +134,7 @@ pub(in crate::app) fn menu_pill_badge(
                 theme_pal.border
             })
         })
-        .text_size(px(10.))
+        .text_size(px(crate::theme::controls::CAPTION))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(col)
         .child(text.into())
@@ -152,16 +154,16 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
         .shadow(floating_card_shadow(is_dark, false))
 }
 
-/// Smooth critically-damped macOS-style spring for sliding sidebars & panels (~380ms).
+/// Smooth critically-damped macOS-style spring for sliding sidebars & panels .
 #[inline]
 pub(in crate::app) fn panel_slide_spring() -> gpui::SpringConfig {
-    gpui::spring(190., 25.0, 1.)
+    gpui::spring(256., 32., 1.)
 }
 
-/// Refined ease-out spring for overlays, menus, view swaps & popovers (~320ms, clearly visible, zero wobble).
+/// Refined ease-out spring for overlays, menus, view swaps & popovers (critically damped).
 #[inline]
 pub(in crate::app) fn snappy_ui_spring() -> gpui::SpringConfig {
-    gpui::spring(240., 27.5, 1.)
+    gpui::spring(400., 40., 1.)
 }
 
 /// Graceful spring for the New Chat -> Active Chat composer dock glide (~440ms).

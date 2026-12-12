@@ -2,6 +2,7 @@
 //! y soporte de arrastrar y soltar (chats dentro/fuera de proyectos y proyectos entre secciones).
 
 use super::*;
+use super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
 use super::sidebar::{ICON_GAP, ICON_PAD, NAV_ICON, ROW_H};
 
 /// Vista flotante minimalista mientras se arrastra un chat en la barra lateral.
@@ -545,15 +546,15 @@ impl AgentCockpitApp {
         let section_label_col = gpui::Hsla { alpha: 0.78, ..muted };
 
         v_flex()
-            .gap(px(1.5))
+            .gap(px(crate::theme::controls::ROW_GAP))
             .mt(px(3.))
             .child(
                 h_flex()
                     .id(("proj-sec-hdr", s_ix))
                     .group(grp_name.clone())
                     .relative()
-                    .h(px(26.))
-                    .pl(px(ICON_PAD)).pr_3()
+                    .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
+                    .pl(px(ICON_PAD)).pr(px(ACTION_PAD))
                     .rounded_full()
                     .items_center()
                     .justify_between()
@@ -638,7 +639,8 @@ impl AgentCockpitApp {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(9.5))
+                                        .min_w(px(ACTION_SIZE)).text_center()
+                                            .text_size(px(9.5))
                                         .text_color(gpui::Hsla { alpha: 0.55, ..muted })
                                         .child(format!("{proj_count}")),
                                 )
@@ -651,8 +653,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_0p5()
                                 .child(
-                                    Button::new(("sec-save-rename", s_ix))
-                                        .xsmall()
+                                    sidebar_action(("sec-save-rename", s_ix))
                                         .ghost()
                                         .icon(LucideIconName::Check)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -661,8 +662,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new(("sec-cancel-rename", s_ix))
-                                        .xsmall()
+                                    sidebar_action(("sec-cancel-rename", s_ix))
                                         .ghost()
                                         .icon(LucideIconName::Close)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -680,8 +680,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap(px(1.))
                                 .child(
-                                    Button::new(("sec-rename", s_ix))
-                                        .xsmall()
+                                    sidebar_action(("sec-rename", s_ix))
                                         .ghost()
                                         .icon(LucideIconName::Pencil)
                                         .tooltip(crate::i18n::tr(lang, "Rename section", "Renombrar sección"))
@@ -691,8 +690,7 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new(("sec-delete", s_ix))
-                                        .xsmall()
+                                    sidebar_action(("sec-delete", s_ix))
                                         .ghost()
                                         .icon(LucideIconName::Close)
                                         .tooltip(crate::i18n::tr(
@@ -740,7 +738,7 @@ impl AgentCockpitApp {
                     let sec_id_for_items = section.id.clone();
                     col.child(
                         v_flex()
-                            .gap(px(1.5))
+                            .gap(px(crate::theme::controls::ROW_GAP))
                             .children(section_folders.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
                                 self.render_sidebar_project_folder(
                                     f_ix,
@@ -848,7 +846,7 @@ impl AgentCockpitApp {
         let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
         v_flex()
-            .gap(px(1.5))
+            .gap(px(crate::theme::controls::ROW_GAP))
             .child(
                 h_flex()
                     .id(("folder-grp", f_ix))
@@ -856,7 +854,7 @@ impl AgentCockpitApp {
                     .relative()
                     .h(px(ROW_H))
                     .pl(px(ICON_PAD))
-                    .pr(if is_folder_hovered { px(6.) } else { px(12.) })
+                    .pr(px(ACTION_PAD))
                     .rounded_full()
                     .items_center()
                     .justify_between()
@@ -1052,8 +1050,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_0p5()
                             .child(
-                                Button::new(("folder-pin-proj", f_ix))
-                                    .xsmall()
+                                sidebar_action(("folder-pin-proj", f_ix))
                                     .when(is_pinned_folder, |b| b.primary())
                                     .when(!is_pinned_folder, |b| b.ghost())
                                     .icon(LucideIconName::Pin)
@@ -1068,8 +1065,7 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
-                                Button::new(("folder-open-hub", f_ix))
-                                    .xsmall()
+                                sidebar_action(("folder-open-hub", f_ix))
                                     .ghost()
                                     .icon(LucideIconName::SlidersHorizontal)
                                     .tooltip(crate::i18n::tr(
@@ -1083,8 +1079,7 @@ impl AgentCockpitApp {
                                     })),
                             )
                             .child(
-                                Button::new(("folder-new-chat", f_ix))
-                                    .xsmall()
+                                sidebar_action(("folder-new-chat", f_ix))
                                     .ghost()
                                     .icon(LucideIconName::Plus)
                                     .tooltip(crate::i18n::tr(
@@ -1099,8 +1094,7 @@ impl AgentCockpitApp {
                             )
                             .when(can_close_project, |r| {
                                 r.child(
-                                    Button::new(("folder-close-proj", f_ix))
-                                        .xsmall()
+                                    sidebar_action(("folder-close-proj", f_ix))
                                         .ghost()
                                         .icon(LucideIconName::Close)
                                         .tooltip(crate::i18n::tr(
@@ -1129,7 +1123,7 @@ impl AgentCockpitApp {
                         .pl(px(14.))
                         .mt(px(1.5))
                         .mb(px(3.))
-                        .gap(px(1.5))
+                        .gap(px(crate::theme::controls::ROW_GAP))
                         .children(visible_iter.into_iter().map(|t| {
                             self.render_sidebar_thread_row(t, 1, is_dark, cx)
                         }))

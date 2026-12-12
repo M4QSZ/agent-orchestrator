@@ -7,6 +7,7 @@
 //! - [`tests`]: verificación de las 18 paletas, redondeos de ID y contraste WCAG >= 4.5:1.
 
 mod apply;
+pub(crate) mod controls;
 mod presets;
 mod presets_catalog;
 mod presets_catalog_warm;

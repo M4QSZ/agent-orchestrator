@@ -1,6 +1,8 @@
 //! Banner de estado VPN y renderizado de filas individuales de hilos en la barra lateral.
 
 use super::*;
+use super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
+use crate::theme::controls::{BODY_INSET, HEADER_CTRL_SIZE, ICON_GAP, ICON_PAD, LABEL_X, ROW_H};
 
 pub(in crate::app) const ARCHIVE_ICON_SVG: &[u8] = crate::duotone_icons::INBOX_DUOTONE_SVG;
 pub(in crate::app) const ARCHIVE_FILLED_ICON_SVG: &[u8] = crate::duotone_icons::INBOX_SOLID_SVG;
@@ -161,7 +163,7 @@ impl AgentCockpitApp {
         &self,
         t: &ChatThread,
         section: usize,
-        is_dark: bool,
+        _is_dark: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let muted = cx.theme().muted_foreground;
@@ -213,7 +215,7 @@ impl AgentCockpitApp {
         let is_archived = t.archived;
         let is_renaming = self.renaming_thread == Some((tid, section));
         let ready_dot_col: gpui::Hsla = if attention_is_err {
-            gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) })
+            gpui::rgb_to_hsla(pal.err)
         } else {
             gpui::Hsla {
                 alpha: 0.85,
@@ -232,7 +234,7 @@ impl AgentCockpitApp {
         let actions_mask_bg = cx.theme().sidebar_accent;
         let del_hover_col = gpui::rgb_to_hsla(pal.err);
         let nested_in_folder = section == 1;
-        let row_h = if nested_in_folder { px(27.) } else { px(28.) };
+        let row_h = px(if nested_in_folder { HEADER_CTRL_SIZE } else { ROW_H });
         let text_px = if nested_in_folder { px(11.5) } else { px(12.) };
         let row_grp: gpui::SharedString = format!("sb-row-{row_id_key}").into();
         let is_hovered = self.hovered_sidebar_row == Some(row_id_key);
@@ -244,8 +246,8 @@ impl AgentCockpitApp {
             .h(row_h)
             .flex()
             .items_center()
-            .pl_3()
-            .pr(if is_hovered && !is_renaming { px(6.) } else { px(12.) })
+            .pl(px(if is_bot_thread && !is_renaming { ICON_PAD } else { LABEL_X - BODY_INSET }))
+            .pr(px(ACTION_PAD))
             .rounded_full()
             .cursor_pointer()
             .when(selected, |d| d.bg(row_active_bg))
@@ -309,7 +311,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_1p5()
+                            .gap(px(ICON_GAP))
                             .when(is_bot_thread && !is_renaming, |row| {
                                 let bot_col = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
                                 row.child(
@@ -382,11 +384,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_0p5()
                                 .child(
-                                    Button::new((
-                                        "save-rename-btn",
-                                        row_id_key,
-                                    ))
-                                    .xsmall()
+                                    sidebar_action(("save-rename-btn", row_id_key))
                                     .ghost()
                                     .tooltip(crate::i18n::tr(lang, "Save name (Enter)", "Guardar nombre (Enter)"))
                                     .child(
@@ -400,11 +398,7 @@ impl AgentCockpitApp {
                                     })),
                                 )
                                 .child(
-                                    Button::new((
-                                        "cancel-rename-btn",
-                                        row_id_key,
-                                    ))
-                                    .xsmall()
+                                    sidebar_action(("cancel-rename-btn", row_id_key))
                                     .ghost()
                                     .tooltip(crate::i18n::tr(lang, "Cancel (Esc)", "Cancelar (Esc)"))
                                     .child(
@@ -431,7 +425,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("rename-thread-btn", row_id_key))
-                                        .size(px(20.))
+                                        .size(px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -460,7 +454,7 @@ impl AgentCockpitApp {
                                     acts.child(
                                         div()
                                             .id(("pin-thread-btn", row_id_key))
-                                            .size(px(20.))
+                                            .size(px(ACTION_SIZE))
                                             .rounded_full()
                                             .flex()
                                             .items_center()
@@ -498,7 +492,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("archive-thread-btn", row_id_key))
-                                        .size(px(20.))
+                                        .size(px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
@@ -540,7 +534,7 @@ impl AgentCockpitApp {
                                 .child(
                                     div()
                                         .id(("del-thread-btn", row_id_key))
-                                        .size(px(20.))
+                                        .size(px(ACTION_SIZE))
                                         .rounded_full()
                                         .flex()
                                         .items_center()

@@ -561,7 +561,7 @@ impl AgentCockpitApp {
             h_flex()
                 .id("header-colab-gpu-pill")
                 .flex_shrink_0()
-                .h(px(24.))
+                .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
                 .px_1p5()
                 .gap_1p5()
                 .rounded_full()

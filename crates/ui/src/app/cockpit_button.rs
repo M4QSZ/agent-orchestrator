@@ -27,7 +27,7 @@ pub(crate) struct Button(KitButton);
 #[allow(dead_code)]
 impl Button {
     pub(crate) fn new(id: impl Into<ElementId>) -> Self {
-        Self(KitButton::new(id))
+        Self(KitButton::new(id).rounded(ButtonRounded::Size(gpui::px(999.))))
     }
 
     pub(crate) fn outline(mut self) -> Self {
@@ -72,6 +72,11 @@ impl Button {
 
     pub(crate) fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.0 = self.0.tab_stop(tab_stop);
+        self
+    }
+
+    pub(crate) fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.0 = self.0.accessibility_label(label);
         self
     }
 

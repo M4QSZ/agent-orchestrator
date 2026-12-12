@@ -73,6 +73,20 @@ impl Play {
     }
 
     pub fn step(&mut self, mut r: Bounds<Pixels>, a: Bounds<Pixels>, dt: f32) -> Bounds<Pixels> {
+        // Integrate short steps after a slow frame. Keep elapsed time without
+        // tunnelling through corners or fast-forwarding after a long sleep.
+        if !dt.is_finite() || dt <= 0. {
+            return inside(r, a);
+        }
+        let dt = dt.min(0.15);
+        let steps = (dt * 60.).ceil() as u32;
+        for _ in 0..steps {
+            r = self.integrate(r, a, dt / steps as f32);
+        }
+        r
+    }
+
+    fn integrate(&mut self, mut r: Bounds<Pixels>, a: Bounds<Pixels>, dt: f32) -> Bounds<Pixels> {
         let width = (a.size.width - r.size.width).as_f32().max(0.);
         let height = (a.size.height - r.size.height).as_f32().max(0.);
         let floor = a.top() + px(height);
@@ -81,8 +95,6 @@ impl Play {
             r.origin.y = floor;
             return inside(r, a);
         }
-        let elapsed = dt.clamp(0., 0.15);
-        let dt = elapsed.min(0.06);
         if matches!(self.motion, Motion::Rest | Motion::Walk(_)) {
             if r.top() < floor - px(0.75) {
                 // Released from a drag, unpinned, or the work area grew.
@@ -93,7 +105,7 @@ impl Play {
         }
         match self.motion {
             Motion::Rest => {
-                self.wait -= elapsed;
+                self.wait -= dt;
                 if self.wait <= 0. {
                     let toward_center = if r.center().x < a.center().x { 1. } else { -1. };
                     let dir = if self.between(0., 1.) < 0.75 {
@@ -113,7 +125,7 @@ impl Play {
             }
             Motion::Walk(vx) => {
                 r.origin.x += px(vx * dt);
-                if r.left() <= a.left() || r.right() >= a.right() {
+                if (vx < 0. && r.left() <= a.left()) || (vx > 0. && r.right() >= a.right()) {
                     self.climb(vx < 0., height);
                 }
             }
@@ -184,6 +196,19 @@ mod tests {
     }
 
     #[test]
+    fn slow_frames_travel_as_far_as_short_frames() {
+        let mut a = Play::default();
+        let mut b = Play::default();
+        let slow = a.step(pet(), area(), 0.12);
+        let mut fast = pet();
+        for _ in 0..12 {
+            fast = b.step(fast, area(), 0.01);
+        }
+        assert!((slow.top() - fast.top()).abs() < px(0.01));
+        assert_eq!(a.step(slow, area(), f32::NAN), slow);
+    }
+
+    #[test]
     fn released_pet_accelerates_bounces_and_settles() {
         let mut play = Play::default();
         let first = play.step(pet(), area(), 0.02);
@@ -220,15 +245,16 @@ mod tests {
             match before {
                 Motion::Wall { left, .. } => {
                     walls[left as usize] = true;
-                    assert!(if left {
-                        r.left() == area().left()
-                    } else {
-                        r.right() == area().right()
-                    });
+                    if matches!(play.motion, Motion::Wall { .. }) {
+                        assert_eq!(if left { r.left() } else { r.right() },
+                            if left { area().left() } else { area().right() });
+                    }
                     slipped |= matches!(play.motion, Motion::Air { .. });
                 }
                 Motion::Ceiling { .. } => {
-                    assert_eq!(r.top(), area().top());
+                    if matches!(play.motion, Motion::Ceiling { .. }) {
+                        assert_eq!(r.top(), area().top());
+                    }
                     if matches!(play.motion, Motion::Air { .. }) {
                         drops.insert(r.left().as_f32() as i32);
                     }

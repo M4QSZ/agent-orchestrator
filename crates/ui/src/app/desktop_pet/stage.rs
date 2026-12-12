@@ -83,7 +83,9 @@ impl Stage {
         px(if self.large { 144. } else { SMALL })
     }
     fn react(&mut self, action: &'static str) {
-        self.paused = false;
+        if action != "drag" {
+            self.paused = false;
+        }
         match action {
             "eat" => self.energy = (self.energy + 15).min(100),
             "pet" => self.joy = (self.joy + 8).min(100),
@@ -215,7 +217,7 @@ impl DesktopPet {
                         }
                     }
                     let mut moving = false;
-                    if s.free() {
+                    if s.free() && (!cx.reduce_motion() || s.play.motion != Motion::Rest) {
                         let current = w.bounds();
                         // Stop retrying if a compositor forbids programmatic placement.
                         if previous == Some(current.origin) {
@@ -268,7 +270,7 @@ impl DesktopPet {
                 }) else {
                     break;
                 };
-                delay = if moving { 20 } else { 120 };
+                delay = if moving { 16 } else { 120 };
             }
         })
         .detach();
@@ -353,6 +355,10 @@ impl DesktopPet {
             .flex_shrink_0()
             .cursor_pointer()
             .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, w, cx| this.play("pause", w, cx)),
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.stage.pressed = Some(ev.position);
@@ -429,9 +435,10 @@ impl DesktopPet {
             Button::new(id)
                 .xsmall()
                 .ghost()
-                .size(px(25.))
+                .size(px(30.))
                 .px_0()
                 .rounded_full()
+                .accessibility_label(label)
                 .icon(icon)
                 .tooltip(label)
         };
@@ -542,10 +549,12 @@ impl DesktopPet {
             .child(
                 h_flex()
                     .justify_center()
-                    .gap_2()
+                    .items_center()
+                    .gap(px(6.))
                     .children(controls.into_iter().map(|(id, icon, label)| {
                         btn(id, icon, label)
-                            .when(id == "pin" && s.perched, |b| b.bg(accent.opacity(0.23)))
+                            .when((id == "pin" && s.perched) || (id == "pause" && s.paused),
+                                |b| b.bg(accent.opacity(0.23)))
                             .on_click(cx.listener(move |this, _, w, cx| this.play(id, w, cx)))
                     })),
             )
@@ -592,6 +601,8 @@ mod tests {
         assert_eq!(stage.energy, 100);
         assert_eq!(stage.pose("idle"), "eat");
         stage.paused = true;
+        stage.react("drag");
+        assert!(stage.paused);
         assert_eq!(stage.pose("permission"), "permission");
         assert_eq!(stage.pose("idle"), "paused");
     }
