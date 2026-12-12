@@ -306,7 +306,7 @@ impl AgentCockpitApp {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right_0()
+                        .right(px(104.))
                         .h(px(44.))
                         .window_control_area(gpui::WindowControlArea::Drag)
                         .on_mouse_down(
@@ -566,7 +566,9 @@ impl AgentCockpitApp {
                                             self.render_onboarding_modal(cx).into_any_element()
                                         }
                                         ActiveModal::Appearance => {
-                                            self.render_appearance_modal(cx).into_any_element()
+                                            let rail = if show_hub_sidebar && !compact_hub { 268. } else { 0. };
+                                            let width = (self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.;
+                                            self.render_appearance_modal(width, cx).into_any_element()
                                         }
                                         ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),
                                         ActiveModal::GitPublish => {

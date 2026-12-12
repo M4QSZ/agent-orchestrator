@@ -50,6 +50,15 @@ impl Playback {
     }
 }
 
+fn canonical_action(action: &'static str) -> &'static str {
+    match action {
+        "wall-left" | "wall-right" => "climb",
+        "ceiling" | "ceiling-right" | "walk-left" => "walk",
+        "greet-left" => "greet",
+        other => other,
+    }
+}
+
 pub(crate) fn orient(mut pixels: image::RgbaImage, pose: &str) -> image::RgbaImage {
     use image::imageops;
     if matches!(pose, "wall-left" | "walk-left" | "ceiling-right" | "greet-left") {
@@ -157,12 +166,7 @@ fn cached_clip(
     };
     drop(sheets);
     let surface = action;
-    let action = match action {
-        "wall-left" | "wall-right" => "climb",
-        "ceiling" | "ceiling-right" | "walk-left" => "walk",
-        "greet-left" => "greet",
-        other => other,
-    };
+    let action = canonical_action(action);
     let gaze = action
         .strip_prefix("look-")
         .and_then(|n| n.parse::<usize>().ok());

@@ -71,8 +71,11 @@ fn oval(x: f32, y: f32, rx: f32, ry: f32) -> Path {
     PathBuilder::from_oval(Rect::from_xywh(x - rx, y - ry, rx * 2., ry * 2.).unwrap()).unwrap()
 }
 
+#[path = "gestures.rs"]
+mod gestures;
 #[path = "silhouettes.rs"]
 mod silhouettes;
+use gestures::Beat;
 use silhouettes::outline;
 
 fn tint(rgb: u32, light: f32) -> Color {
@@ -286,10 +289,10 @@ fn eye(canvas: &mut Pixmap, style: usize, x: f32, y: f32, side: f32, ink: Color,
 
 impl Simple {
     pub fn render(self, look: usize, blink: bool, lift: u32, grounded: bool) -> RgbaImage {
-        self.pose(look, blink, lift, grounded, None)
+        self.pose(look, blink, lift, grounded, Beat::new("idle", 0, 1))
     }
 
-    fn pose(self, look: usize, blink: bool, lift: u32, grounded: bool, dizzy: Option<f32>) -> RgbaImage {
+    fn pose(self, look: usize, blink: bool, lift: u32, grounded: bool, beat: Beat) -> RgbaImage {
         let mut canvas = Pixmap::new(128, 128).unwrap();
         let mut body = Paint::default();
         body.shader = LinearGradient::new(
@@ -331,7 +334,7 @@ impl Simple {
             fill(&mut canvas, &nose.finish().unwrap(), ink);
         }
         if !matches!(self.shape, 4 | 7) {
-            arc(&mut canvas, cx, cy + 15., 4.5, 5., 2.8, ink);
+            beat.mouth(&mut canvas, cx, cy + 15., ink);
         }
         let dx = ((look % 3) as f32 - 1.) * 3.;
         let dy = (((look / 3) % 3) as f32 - 1.) * 2.5;
@@ -347,7 +350,8 @@ impl Simple {
             fill(&mut canvas, &lens(anchor, cy, dir, 11.9), lens_color);
             let x = anchor + dx;
             let y = cy + dy;
-            if let Some(phase) = dizzy {
+            if beat.action == "dizzy" {
+                let phase = beat.phase;
                 let mut spiral = PathBuilder::new();
                 spiral.move_to(x, y);
                 for i in 1..=48 {
@@ -357,9 +361,17 @@ impl Simple {
                 }
                 let mut paint = Paint::default();
                 paint.set_color(ink);
-                canvas.stroke_path(&spiral.finish().unwrap(), &paint,
-                    &Stroke { width: 3.4, line_cap: tiny_skia::LineCap::Round, ..Default::default() },
-                    Transform::identity(), None);
+                canvas.stroke_path(
+                    &spiral.finish().unwrap(),
+                    &paint,
+                    &Stroke {
+                        width: 3.4,
+                        line_cap: tiny_skia::LineCap::Round,
+                        ..Default::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
                 continue;
             }
             if blink {
@@ -368,8 +380,15 @@ impl Simple {
             }
             eye(&mut canvas, self.eyes, x, y, dir, ink, glint);
         }
-        let image = pixels(canvas);
-        let base = if grounded {
+        let image = pixels(beat.animate(self, canvas));
+        // Use a common baseline across a gesture so a hop remains visible.
+        let base = if grounded
+            && matches!(
+                beat.action,
+                "done" | "pet" | "permission" | "thinking" | "dizzy" | "greet"
+            ) {
+            9
+        } else if grounded {
             (0..128)
                 .find(|n| (0..128).any(|x| image.get_pixel(x, 127 - n)[3] > 0))
                 .unwrap_or(0)
@@ -403,39 +422,33 @@ pub(super) fn animation(
     if let Some(pic) = clips.get(&key) {
         return pic;
     }
-    let look = action
-        .strip_prefix("look-")
-        .and_then(|i| i.parse::<usize>().ok())
-        .filter(|i| *i < 9)
-        .unwrap_or(4);
-    let steps: &[(bool, u32, u32)] = match action {
-        "paused" => &[(false, 0, 1000)],
-        "sleep" => &[(true, 0, 1300), (true, 1, 1300)],
-        "dizzy" => &[(false, 1, 115), (false, 3, 115), (false, 2, 115), (false, 0, 115)],
-        "walk" | "wall-left" | "wall-right" | "ceiling" | "pet" | "done" => {
-            &[(false, 0, 90), (false, 3, 70), (false, 5, 90), (false, 4, 65), (false, 2, 70)]
-        }
-        _ => &[
-            (false, 0, 1800),
-            (false, 2, 1350),
-            (true, 1, 110),
-            (false, 1, 240),
-        ],
-    };
-    let frames = steps
+    let pose = super::canonical_action(action);
+    let spec = super::META["states"]
+        .as_array()
+        .unwrap()
         .iter()
-        .enumerate()
-        .map(|(i, &(blink, lift, ms))| {
-            let phase = (action == "dizzy").then_some(i as f32 / steps.len() as f32);
-            let mut rgba = pet.pose(look, blink, lift, grounded, phase);
-            if grounded {
-                rgba = match action {
-                    "wall-left" => imageops::rotate90(&rgba),
-                    "wall-right" => imageops::rotate270(&rgba),
-                    "ceiling" => imageops::rotate180(&rgba),
-                    _ => rgba,
-                };
-            }
+        .find(|s| s["id"] == pose);
+    let count = match pose {
+        "paused" => 1,
+        "sleep" => 2,
+        _ => spec.and_then(|s| s["frames"].as_u64()).unwrap_or(4) as usize,
+    };
+    let delay = spec.and_then(|s| s["ms"].as_u64()).unwrap_or(185) as u32;
+    let frames = (0..count)
+        .map(|i| {
+            let beat = Beat::new(pose, i, count);
+            let (look, blink) = beat.gaze();
+            let idle = matches!(pose, "idle" | "portrait") || pose.starts_with("look-");
+            let lift = if idle { [0, 2, 1, 1][i] } else { 0 };
+            let ms = match (pose, i) {
+                ("paused" | "sleep", _) => 1300,
+                ("walk" | "climb", _) => 105,
+                ("done", 9) => 2000,
+                (_, 0) if idle => 1850,
+                (_, 3) if idle => 100,
+                _ => delay,
+            };
+            let mut rgba = super::orient(pet.pose(look, blink, lift, grounded, beat), action);
             for p in rgba.pixels_mut() {
                 if mono {
                     let gray =

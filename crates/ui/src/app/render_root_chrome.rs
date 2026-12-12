@@ -194,7 +194,9 @@ impl AgentCockpitApp {
                 .text_color(icon_color)
                 .hover(move |s| s.bg(h_bg).text_color(h_fg))
                 .active(move |s| s.bg(a_bg).text_color(h_fg))
-                .when(is_windows, |d| d.window_control_area(area))
+                // GPUI checks window control areas in registration order. Block the
+                // earlier drag hitbox, but let the native press/release pair through.
+                .when(is_windows, |d| d.occlude().window_control_area(area))
                 .when(is_linux, move |d| {
                     d.cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -216,6 +218,7 @@ impl AgentCockpitApp {
 
         h_flex()
             .id("cockpit-right-window-controls")
+            .occlude()
             .absolute()
             .top(px(13.))
             .right(px(14.))

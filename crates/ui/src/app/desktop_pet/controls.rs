@@ -20,6 +20,7 @@ impl DesktopPet {
         s.reaction = None;
         s.hello.clear();
         s.ledges.detach();
+        s.travel = motion::Travel::default();
         s.play.rest();
         let large = s.large;
         match act {
@@ -168,11 +169,15 @@ impl DesktopPet {
                     s.clock.show(&pic, reduced)
                 };
                 el.child(canvas(|_, _, _| (), move |bounds, _, w, _| {
-                    let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, frame, false);
+                    // The root can still have the chat bubble's dimensions during a
+                    // native resize. A sprite always paints into its own fixed square.
+                    let square = super::sprite_bounds(bounds, side);
+                    let _ = w.paint_image(bounds, square, Default::default(), 0., pic, frame, false);
                 }).size(side))
             });
         if !s.open {
-            return sprite.into_any_element();
+            return div().size_full().overflow_hidden()
+                .child(sprite.absolute().left_0().top_0()).into_any_element();
         }
         let controls = [
             ("pet", I::Heart, t("Pet", "Acariciar")),

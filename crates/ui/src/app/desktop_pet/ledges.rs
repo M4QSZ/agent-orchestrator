@@ -1,9 +1,16 @@
 //! Window contacts use local offsets so the pet rides a moving or resized frame.
-use super::{
-    motion::{Motion, Play, inside},
-    windows::Surface,
-};
+use super::motion::{Motion, Play, inside};
+use crate::pet_surfaces::{Surface, local};
 use gpui::{Bounds, Pixels, px};
+
+fn enough_space(id: u64, w: Bounds<Pixels>, pet: Bounds<Pixels>) -> bool {
+    w.size.width
+        >= if local(id) {
+            pet.size.width * 0.5
+        } else {
+            pet.size.width
+        }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Path {
@@ -28,11 +35,17 @@ impl Ledges {
     }
 
     // A stationary greeting or dizzy pose still rides its supporting window.
-    pub fn follow_roof(&self, mut r: Bounds<Pixels>, area: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
-        let (id, Path::Roof { x, .. }) = self.contact? else { return None };
+    pub fn follow_roof(
+        &self,
+        mut r: Bounds<Pixels>,
+        area: Bounds<Pixels>,
+    ) -> Option<Bounds<Pixels>> {
+        let (id, Path::Roof { x, .. }) = self.contact? else {
+            return None;
+        };
         let i = self.frames.iter().position(|frame| frame.0 == id)?;
         let w = self.frames[i].1;
-        if w.size.width < r.size.width || x > w.size.width || x < -r.size.width {
+        if !enough_space(id, w, r) || x > w.size.width || x < -r.size.width {
             return None;
         }
         r.origin.x = w.left() + x;
@@ -49,10 +62,11 @@ impl Ledges {
             center.y.clamp(frame.top(), frame.bottom()),
         );
         inside(rect, area) == rect
-            && !self.frames[..index].iter().any(|(_, w)| {
-                [center, foothold].iter().any(|p| {
-                    p.x > w.left() && p.x < w.right() && p.y > w.top() && p.y < w.bottom()
-                })
+            && !self.frames[..index].iter().any(|(id, w)| {
+                !local(*id)
+                    && [center, foothold].iter().any(|p| {
+                        p.x > w.left() && p.x < w.right() && p.y > w.top() && p.y < w.bottom()
+                    })
             })
     }
     fn side_rect(
@@ -80,7 +94,8 @@ impl Ledges {
         let mut best = None;
         let mut score = f32::INFINITY;
         for (i, &(id, w)) in self.frames.iter().enumerate() {
-            if w.top() < a.top() + r.size.height
+            if local(id)
+                || w.top() < a.top() + r.size.height
                 || w.top() >= a.bottom()
                 || w.size.width < r.size.width
             {
@@ -109,6 +124,47 @@ impl Ledges {
         };
         Some(edge)
     }
+    fn snap(
+        &mut self,
+        play: &mut Play,
+        r: Bounds<Pixels>,
+        area: Bounds<Pixels>,
+    ) -> Option<Bounds<Pixels>> {
+        let mut best = None;
+        let mut gap = px(13.);
+        for (i, &(id, w)) in self.frames.iter().enumerate() {
+            let dy = (w.top() - r.bottom()).abs();
+            if dy >= gap
+                || !enough_space(id, w, r)
+                || r.center().x < w.left()
+                || r.center().x > w.right()
+            {
+                continue;
+            }
+            let mut candidate = r;
+            candidate.origin.y = w.top() - r.size.height;
+            if self.clear(i, candidate, area) {
+                gap = dy;
+                best = Some((id, candidate, w));
+            }
+        }
+        let (id, top, w) = best?;
+        let vx = match play.motion {
+            Motion::Walk(v) => v,
+            _ if top.center().x < w.center().x => 133.,
+            _ => -133.,
+        };
+        self.contact = Some((
+            id,
+            Path::Roof {
+                x: top.left() - w.left(),
+                vx,
+            },
+        ));
+        play.motion = Motion::Walk(vx);
+        Some(top)
+    }
+
     pub fn step(
         &mut self,
         play: &mut Play,
@@ -123,7 +179,7 @@ impl Ledges {
         if let Some((id, path)) = self.contact.take() {
             if let Some((i, &(_, w))) = self.frames.iter().enumerate().find(|(_, f)| f.0 == id)
                 && w.top() >= a.top() + r.size.height
-                && w.size.width >= r.size.width
+                && enough_space(id, w, r)
             {
                 let mut next = r;
                 let next_path = match path {
@@ -162,7 +218,11 @@ impl Ledges {
                             }
                         }
                         Path::Roof { x, vx } => {
-                            if x > w.size.width || x < -r.size.width
+                            let beyond_edge = local(id)
+                                && (next.center().x < w.left() || next.center().x > w.right());
+                            if beyond_edge
+                                || x > w.size.width
+                                || x < -r.size.width
                                 || (vx > 0. && x == w.size.width)
                                 || (vx < 0. && x == -r.size.width)
                             {
@@ -184,6 +244,13 @@ impl Ledges {
             return play.step(r, a, dt);
         }
 
+        // A release may put the feet a few pixels below a 1px separator.
+        // Snap only once, never pull an airborne pet back to a ledge it left.
+        if matches!(play.motion, Motion::Rest | Motion::Walk(_))
+            && let Some(top) = self.snap(play, r, a)
+        {
+            return top;
+        }
         let before = play.motion;
         let mut next = play.step(r, a, dt);
         if next.top() >= r.top()
@@ -195,7 +262,7 @@ impl Ledges {
                     || next.bottom() < w.top()
                     || next.center().x < w.left()
                     || next.center().x > w.right()
-                    || w.size.width < r.size.width
+                    || !enough_space(id, w, r)
                 {
                     continue;
                 }
@@ -229,7 +296,8 @@ impl Ledges {
         {
             let right = vx < 0.;
             for (i, &(id, w)) in self.frames.iter().enumerate() {
-                if w.top() < a.top() + r.size.height
+                if local(id)
+                    || w.top() < a.top() + r.size.height
                     || w.size.width < r.size.width
                     || w.bottom() < next.center().y
                     || w.top() > r.bottom()
@@ -266,6 +334,49 @@ mod tests {
     use gpui::{Bounds, point, px, size};
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<gpui::Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+    #[test]
+    fn drop_onto_a_line_walk_scroll_and_remove_it() {
+        let area = rect(0., 0., 1200., 800.);
+        let line = 1 << 63;
+        let mut scene = Ledges {
+            frames: vec![
+                (line, rect(220., 310., 85., 1.)),
+                (8, rect(80., 60., 840., 640.)),
+            ],
+            ..Default::default()
+        };
+        let mut play = Play::default();
+        let r = scene.step(&mut play, rect(174., 175., 144., 144.), area, 0.016);
+        assert_eq!(scene.support(), Some(line));
+        assert_eq!(r.bottom(), px(310.));
+        scene.frames[0].1.origin.y -= px(24.);
+        let next = scene.step(&mut play, r, area, 0.04);
+        assert!(next.left() > r.left());
+        assert_eq!(next.bottom(), px(286.));
+        scene.frames.remove(0);
+        let falling = scene.step(&mut play, next, area, 0.04);
+        assert!(falling.top() > next.top() && !scene.attached());
+    }
+    #[test]
+    fn walking_across_a_divider_does_not_climb_the_end_or_an_occluded_line() {
+        let area = rect(0., 0., 1200., 800.);
+        let line = 1 << 63;
+        let mut scene = Ledges {
+            frames: vec![(line, rect(220., 310., 130., 1.))],
+            ..Default::default()
+        };
+        let mut play = Play::default();
+        play.motion = Motion::Walk(126.);
+        let mut r = scene.step(&mut play, rect(298., 214., 96., 96.), area, 0.02);
+        assert_eq!(scene.support(), Some(line));
+        r = scene.step(&mut play, r, area, 0.1);
+        assert!(!scene.attached() && matches!(play.motion, Motion::Air { .. }));
+        assert!(scene.climb(&mut play, r, area).is_none());
+        scene.frames.insert(0, (3, rect(50., 90., 810., 410.)));
+        play.rest();
+        scene.step(&mut play, rect(226., 214., 96., 96.), area, 0.02);
+        assert!(!scene.attached());
     }
     #[test]
     fn climbs_either_side_walks_across_then_falls() {

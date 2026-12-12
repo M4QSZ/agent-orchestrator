@@ -35,10 +35,10 @@ impl DesktopPet {
                 let Ok(state) = weak.update_in(cx, |this, w, cx| {
                     let s = &this.stage;
                     let choosing_action = s.open && !s.paused && !s.perched && !s.awaiting_permission;
-                    if !(s.free() || choosing_action) || (cx.reduce_motion() && !s.ledges.attached()) {
+                    if !(s.free() || s.dragging || choosing_action) || (cx.reduce_motion() && !s.ledges.attached()) {
                         return None;
                     }
-                    let idle = choosing_action || s.play.motion == Motion::Rest || s.hello.pose().is_some();
+                    let idle = !s.dragging && (choosing_action || s.play.motion == Motion::Rest || s.hello.pose().is_some());
                     Some((windows::Screen::for_window(w, cx), s.app_only, idle))
                 }) else {
                     break;
@@ -64,23 +64,14 @@ impl DesktopPet {
                             frames.retain(|(id, r)| {
                                 r.intersects(&area) && !pets.iter().any(|(_, panel)| *panel == Some(*id))
                             });
-                            if frames.is_empty() {
-                                let display = w.display(cx).map(|d| d.id());
-                                if let Ok(Some(main)) =
-                                    cx.update_window(this.main, |_, main, cx| {
-                                        (main.is_visible()
-                                            && main.display(cx).map(|d| d.id()) == display)
-                                            .then(|| {
-                                                (
-                                                    windows::Screen::for_window(main, cx)
-                                                        .map_or(0, |s| s.pet),
-                                                    main.bounds(),
-                                                )
-                                            })
-                                    })
-                                {
-                                    frames.push(main);
-                                }
+                            let display = w.display(cx).map(|d| d.id());
+                            if let Ok(Some((host, edges))) = cx.update_window(this.main, |_, main, cx| {
+                                (main.is_visible() && main.display(cx).map(|d| d.id()) == display).then(|| {
+                                    let id = windows::Screen::for_window(main, cx).map_or(0, |s| s.pet);
+                                    ((id, main.bounds()), crate::pet_surfaces::edges(main, cx))
+                                })
+                            }) {
+                                crate::pet_surfaces::merge(&mut frames, host, edges);
                             }
                             this.stage.ledges.frames = frames;
                         })
@@ -107,6 +98,7 @@ impl DesktopPet {
             let mut next_meeting = Instant::now();
             let mut next_stack_check = Instant::now();
             let mut blocked_steps = 0;
+            let mut resize_ticks = 0;
             let mut last = Instant::now();
             loop {
                 cx.background_executor()
@@ -120,6 +112,18 @@ impl DesktopPet {
                     if last >= next_stack_check {
                         native::maintain(w);
                         next_stack_check = last + Duration::from_millis(1250);
+                    }
+                    // AppKit can report the old chat window for one event-loop turn.
+                    // Never move or feed a 332px bubble back into sprite physics.
+                    let resizing = !s.open && w.bounds().size.width > s.side() + px(1.);
+                    if !resizing {
+                        resize_ticks = 0;
+                    } else if resize_ticks < 6 {
+                        resize_ticks += 1;
+                        if resize_ticks == 4 {
+                            native::place(w, super::sprite_bounds(w.bounds(), s.side()), cx);
+                        }
+                        return cadence(16, refresh);
                     }
                     let reduced = cx.reduce_motion();
                     let walking = matches!(s.play.motion, Motion::Walk(_))
@@ -160,6 +164,7 @@ impl DesktopPet {
                         }
                         drag_sample = None;
                         s.release_drag(last, reduced);
+                        s.travel = motion::Travel::default();
                         let mut released = w.bounds();
                         if pointer.is_some() {
                             released.origin = at - s.anchor;
@@ -207,7 +212,13 @@ impl DesktopPet {
                         }
                     }
                     let mut moving = false;
-                    let current = w.bounds();
+                    // Some window managers enforce a minimum panel width.
+                    // Keep the physics square even if the OS retains extra padding.
+                    let current = if resizing {
+                        super::sprite_bounds(w.bounds(), s.side())
+                    } else {
+                        w.bounds()
+                    };
                     let area = work_area(w, cx);
                     let above_floor = current.bottom() + px(0.75) < area.bottom();
                     if reduced || !s.free() {

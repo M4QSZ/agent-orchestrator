@@ -32,6 +32,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .id("sidebar-account-options-btn")
+                    .child(crate::pet_surfaces::edge("sidebar-account-options-btn"))
                     .w_full()
                     .h(px(44.))
                     .pl(px(inset(28.))).pr(px(inset(12.)))

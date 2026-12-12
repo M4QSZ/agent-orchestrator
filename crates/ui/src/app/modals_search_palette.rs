@@ -315,7 +315,7 @@ impl AgentCockpitApp {
             ),
             (
                 crate::i18n::t("Appearance & palettes (18 themes)", "Apariencia y paletas (18 temas)"),
-                crate::i18n::t("Switch theme (Graphite, Tokyo Night, Catppuccin, Gruvbox, Paper Light…) and monochrome accent", "Cambiar tema (Graphite, Tokyo Night, Catppuccin, Gruvbox, Paper Light…) y acento monocromo"),
+                crate::i18n::t("Switch theme (Nadir, Vega, Lyra, Helios, Luna) and monochrome accent", "Cambiar tema (Nadir, Vega, Lyra, Helios, Luna) y acento monocromo"),
                 PaletteCmd::OpenAppearance,
             ),
             (

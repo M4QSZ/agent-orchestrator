@@ -52,7 +52,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
         val monoNow = CockpitTheme.monochromeAccent
         val monoRow = sheetOptionCard(
             title = "Acento monocromo",
-            subtitle = "Botones y CTA neutros estilo Graphite sobre cualquier paleta",
+            subtitle = "Botones y CTA neutros estilo Nadir sobre cualquier paleta",
             selectedItem = monoNow,
             badgeText = if (monoNow) "ON" else "OFF",
             badgeFg = if (monoNow) CockpitTheme.accent else CockpitTheme.muted,
@@ -67,13 +67,24 @@ internal fun CockpitActivity.openThemePickerSheet() {
         body.addView(monoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         // 3. Las 18 paletas agrupadas en las 4 categorías exactas de Desktop
-        for (cat in ThemeCategory.entries) {
+        val tabs = row()
+        val collections = column()
+        body.addView(tabs, LinearLayout.LayoutParams(-1, -2))
+        body.addView(collections, LinearLayout.LayoutParams(-1, -2))
+        fun browse(cat: ThemeCategory) {
+            collections.removeAllViews()
+            for ((index, option) in ThemeCategory.entries.withIndex()) {
+                val tab = tabs.getChildAt(index)
+                tab.isSelected = option == cat
+                tab.background = if (tab.isSelected)
+                    cardDrawable(CockpitTheme.activeBg, CockpitTheme.accentBorder, 18) else null
+            }
             val items = CockpitTheme.presets.filter { it.category == cat }
-            body.addView(
+            collections.addView(
                 sectionHeader(cat.title, "${items.size}"),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(2) },
             )
-            body.addView(
+            collections.addView(
                 text(cat.subtitle, 11, CockpitTheme.muted).apply {
                     setPadding(dp(2), 0, dp(2), dp(6))
                 },
@@ -146,8 +157,15 @@ internal fun CockpitActivity.openThemePickerSheet() {
                         if (isCur) CockpitTheme.accentBorder else CockpitTheme.border,
                     ),
                 )
-                body.addView(cardRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                collections.addView(cardRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
         }
+        for (category in ThemeCategory.entries) {
+            tabs.addView(text(category.title, 12, CockpitTheme.ink).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { browse(category) }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        browse(activeSpec.category)
     }
 }

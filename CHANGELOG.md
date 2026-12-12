@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.93] - 2026-12-12
+
+- Group the 18 existing palettes into four collections and keep saved IDs on desktop, web, iOS and Android.
+- Place Drafts beside New chat, group assistant actions and isolate Windows caption controls from drag regions.
+- Give custom pets action-specific animations and support walking on visible message and composer edges.
+
 ## [0.2.92] - 2026-12-12
 
 - Show update results in Settings and What's New, keep restart available, and save the live composer before restarting.

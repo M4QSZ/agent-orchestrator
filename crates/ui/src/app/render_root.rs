@@ -91,6 +91,7 @@ impl AgentCockpitApp {
 
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::pet_surfaces::begin(window, cx, self.active_modal.is_none());
         let render_start = std::time::Instant::now();
         self.sync_notices(cx);
         crate::thumb_cache::drain_gpu_drops(window);

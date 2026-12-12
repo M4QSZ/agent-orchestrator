@@ -1136,6 +1136,7 @@ impl AgentCockpitApp {
                                     let completed = sub.completed;
                                     h_flex()
                                         .id(("chat-subtask-row", ix))
+                                        .child(crate::pet_surfaces::edge(("chat-subtask-row", ix)))
                                         .w_full()
                                         .px_1p5()
                                         .py(px(3.))

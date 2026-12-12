@@ -433,24 +433,24 @@
 const BASE=location.pathname.replace(/\/$/,"");
 const K="cockpit_web_token_v1:"+BASE, TK="cockpit_web_theme_v1", $=id=>document.getElementById(id);
 const THEMES={
-  "cockpit-graphite":{n:"Cockpit Graphite",dark:1,bg:"#0d0d0f",bar:"#09090b",card:"#151518",elev:"#1c1c20",bd:"#27272d",fg:"#f4f4f6",mut:"#8e8e98",pri:"#fafafa",pfg:"#0b0b0d",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
-  "obsidian-oled":{n:"Obsidian OLED",dark:1,bg:"#000000",bar:"#000000",card:"#0c0c0e",elev:"#16161a",bd:"#24242a",fg:"#ffffff",mut:"#888892",pri:"#ffffff",pfg:"#000000",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
-  "github-dimmed":{n:"GitHub Dark Dimmed",dark:1,bg:"#22272e",bar:"#1c2128",card:"#272d36",elev:"#2d333b",bd:"#3d444d",fg:"#cdd9e5",mut:"#8b949e",pri:"#539bf5",pfg:"#0d1117",ok:"#57ab5a",warn:"#c69026",err:"#e5534b",sel:"#539bf5"},
-  "tokyo-night":{n:"Tokyo Night",dark:1,bg:"#1a1b26",bar:"#16161e",card:"#1f2335",elev:"#24283b",bd:"#323850",fg:"#c0caf5",mut:"#828bb8",pri:"#7aa2f7",pfg:"#131520",ok:"#9ece6a",warn:"#e0af68",err:"#f7768e",sel:"#7aa2f7"},
-  "tokyo-storm":{n:"Tokyo Storm",dark:1,bg:"#24283b",bar:"#1f2335",card:"#292e42",elev:"#313750",bd:"#3e4666",fg:"#c0caf5",mut:"#8d98c0",pri:"#7dcfff",pfg:"#161926",ok:"#9ece6a",warn:"#e0af68",err:"#f7768e",sel:"#7aa2f7"},
-  "catppuccin-mocha":{n:"Catppuccin Mocha",dark:1,bg:"#1e1e2e",bar:"#181825",card:"#242436",elev:"#2c2c40",bd:"#3b3d52",fg:"#cdd6f4",mut:"#9399b2",pri:"#cba6f7",pfg:"#181825",ok:"#a6e3a1",warn:"#f9e2af",err:"#f38ba8",sel:"#89b4fa"},
-  "one-dark-pro":{n:"One Dark Pro",dark:1,bg:"#282c34",bar:"#21252b",card:"#2d323b",elev:"#333842",bd:"#3e4451",fg:"#dcdfe4",mut:"#8a919e",pri:"#61afef",pfg:"#1b1e24",ok:"#98c379",warn:"#e5c07b",err:"#e06c75",sel:"#61afef"},
-  "dracula":{n:"Dracula",dark:1,bg:"#282a36",bar:"#21222c",card:"#2e3140",elev:"#373a4c",bd:"#484c63",fg:"#f8f8f2",mut:"#9aa4c4",pri:"#bd93f9",pfg:"#1b1c24",ok:"#50fa7b",warn:"#f1fa8c",err:"#ff6e6e",sel:"#bd93f9"},
-  "nord":{n:"Nord",dark:1,bg:"#2e3440",bar:"#242933",card:"#353c4a",elev:"#3b4252",bd:"#495266",fg:"#eceff4",mut:"#9aa6bc",pri:"#88c0d0",pfg:"#1d222b",ok:"#a3be8c",warn:"#ebcb8b",err:"#d06f79",sel:"#81a1c1"},
-  "gruvbox-dark":{n:"Gruvbox Dark",dark:1,bg:"#282828",bar:"#1d2021",card:"#302e2d",elev:"#3c3836",bd:"#4d4743",fg:"#ebdbb2",mut:"#a89984",pri:"#fabd2f",pfg:"#1d2021",ok:"#b8bb26",warn:"#fe8019",err:"#fb4934",sel:"#83a598"},
-  "kanagawa-wave":{n:"Kanagawa Wave",dark:1,bg:"#1f1f28",bar:"#16161d",card:"#252531",elev:"#2d2d3b",bd:"#3b3b4d",fg:"#dcd7ba",mut:"#9893a8",pri:"#7e9cd8",pfg:"#16161d",ok:"#98bb6c",warn:"#e6c384",err:"#ff5d62",sel:"#7e9cd8"},
-  "rose-pine":{n:"Rosé Pine",dark:1,bg:"#191724",bar:"#14121f",card:"#1f1d2e",elev:"#26233a",bd:"#373352",fg:"#e0def4",mut:"#9591b0",pri:"#ebbcba",pfg:"#191724",ok:"#9ccfd8",warn:"#f6c177",err:"#eb6f92",sel:"#c4a7e7"},
-  "everforest-dark":{n:"Everforest Dark",dark:1,bg:"#2d353b",bar:"#232a2e",card:"#333d43",elev:"#3b464d",bd:"#4b565c",fg:"#d3c6aa",mut:"#9ea9a0",pri:"#7fbbb3",pfg:"#1e2326",ok:"#a7c080",warn:"#dbbc7f",err:"#e67e80",sel:"#7fbbb3"},
-  "ayu-mirage":{n:"Ayu Mirage",dark:1,bg:"#1f2430",bar:"#171b24",card:"#242a38",elev:"#2c3344",bd:"#394257",fg:"#d8d6ce",mut:"#8c96ab",pri:"#ffcc66",pfg:"#171b24",ok:"#87d96c",warn:"#ffad66",err:"#f28779",sel:"#73d0ff"},
-  "monokai-pro":{n:"Monokai Pro",dark:1,bg:"#2d2a2e",bar:"#221f22",card:"#333035",elev:"#3d393f",bd:"#4d484f",fg:"#fcfcfa",mut:"#9e9a9f",pri:"#ffd866",pfg:"#221f22",ok:"#a9dc76",warn:"#fc9867",err:"#ff6188",sel:"#ab9df2"},
-  "paper-light":{n:"Paper Light",dark:0,bg:"#ffffff",bar:"#f3f4f6",card:"#f8f9fb",elev:"#eff1f5",bd:"#d5dae4",fg:"#18181b",mut:"#5a6170",pri:"#18181b",pfg:"#ffffff",ok:"#15803d",warn:"#b45309",err:"#dc2626",sel:"#2563eb"},
-  "tokyo-day":{n:"Tokyo Day",dark:0,bg:"#e1e2e7",bar:"#d5d6db",card:"#f2f3f7",elev:"#d6d9e4",bd:"#b0b6cc",fg:"#293252",mut:"#4f5c87",pri:"#246bd1",pfg:"#ffffff",ok:"#2d6a62",warn:"#8c6122",err:"#c64343",sel:"#246bd1"},
-  "catppuccin-latte":{n:"Catppuccin Latte",dark:0,bg:"#eff1f5",bar:"#e6e9ef",card:"#f8f9fc",elev:"#e4e7ef",bd:"#c2c8d6",fg:"#4c4f69",mut:"#62667d",pri:"#8839ef",pfg:"#ffffff",ok:"#2e8b22",warn:"#b56d0b",err:"#d20f39",sel:"#1e66f5"}
+  "cockpit-graphite":{collection:"Eclipse",n:"Nadir",dark:1,bg:"#0d0d0f",bar:"#09090b",card:"#151518",elev:"#1c1c20",bd:"#27272d",fg:"#f4f4f6",mut:"#8e8e98",pri:"#fafafa",pfg:"#0b0b0d",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
+  "obsidian-oled":{collection:"Eclipse",n:"Umbra",dark:1,bg:"#000000",bar:"#000000",card:"#0c0c0e",elev:"#16161a",bd:"#24242a",fg:"#ffffff",mut:"#888892",pri:"#ffffff",pfg:"#000000",ok:"#4ade80",warn:"#fbbf24",err:"#f87171",sel:"#e4e4e7"},
+  "github-dimmed":{collection:"Eclipse",n:"Ceres",dark:1,bg:"#22272e",bar:"#1c2128",card:"#272d36",elev:"#2d333b",bd:"#3d444d",fg:"#cdd9e5",mut:"#8b949e",pri:"#539bf5",pfg:"#0d1117",ok:"#57ab5a",warn:"#c69026",err:"#e5534b",sel:"#539bf5"},
+  "tokyo-night":{collection:"Órbita",n:"Vega",dark:1,bg:"#1a1b26",bar:"#16161e",card:"#1f2335",elev:"#24283b",bd:"#323850",fg:"#c0caf5",mut:"#828bb8",pri:"#7aa2f7",pfg:"#131520",ok:"#9ece6a",warn:"#e0af68",err:"#f7768e",sel:"#7aa2f7"},
+  "tokyo-storm":{collection:"Órbita",n:"Triton",dark:1,bg:"#24283b",bar:"#1f2335",card:"#292e42",elev:"#313750",bd:"#3e4666",fg:"#c0caf5",mut:"#8d98c0",pri:"#7dcfff",pfg:"#161926",ok:"#9ece6a",warn:"#e0af68",err:"#f7768e",sel:"#7aa2f7"},
+  "catppuccin-mocha":{collection:"Órbita",n:"Lyra",dark:1,bg:"#1e1e2e",bar:"#181825",card:"#242436",elev:"#2c2c40",bd:"#3b3d52",fg:"#cdd6f4",mut:"#9399b2",pri:"#cba6f7",pfg:"#181825",ok:"#a6e3a1",warn:"#f9e2af",err:"#f38ba8",sel:"#89b4fa"},
+  "one-dark-pro":{collection:"Órbita",n:"Altair",dark:1,bg:"#282c34",bar:"#21252b",card:"#2d323b",elev:"#333842",bd:"#3e4451",fg:"#dcdfe4",mut:"#8a919e",pri:"#61afef",pfg:"#1b1e24",ok:"#98c379",warn:"#e5c07b",err:"#e06c75",sel:"#61afef"},
+  "dracula":{collection:"Órbita",n:"Pulsar",dark:1,bg:"#282a36",bar:"#21222c",card:"#2e3140",elev:"#373a4c",bd:"#484c63",fg:"#f8f8f2",mut:"#9aa4c4",pri:"#bd93f9",pfg:"#1b1c24",ok:"#50fa7b",warn:"#f1fa8c",err:"#ff6e6e",sel:"#bd93f9"},
+  "nord":{collection:"Órbita",n:"Polaris",dark:1,bg:"#2e3440",bar:"#242933",card:"#353c4a",elev:"#3b4252",bd:"#495266",fg:"#eceff4",mut:"#9aa6bc",pri:"#88c0d0",pfg:"#1d222b",ok:"#a3be8c",warn:"#ebcb8b",err:"#d06f79",sel:"#81a1c1"},
+  "gruvbox-dark":{collection:"Solsticio",n:"Io",dark:1,bg:"#282828",bar:"#1d2021",card:"#302e2d",elev:"#3c3836",bd:"#4d4743",fg:"#ebdbb2",mut:"#a89984",pri:"#fabd2f",pfg:"#1d2021",ok:"#b8bb26",warn:"#fe8019",err:"#fb4934",sel:"#83a598"},
+  "kanagawa-wave":{collection:"Solsticio",n:"Nereida",dark:1,bg:"#1f1f28",bar:"#16161d",card:"#252531",elev:"#2d2d3b",bd:"#3b3b4d",fg:"#dcd7ba",mut:"#9893a8",pri:"#7e9cd8",pfg:"#16161d",ok:"#98bb6c",warn:"#e6c384",err:"#ff5d62",sel:"#7e9cd8"},
+  "rose-pine":{collection:"Solsticio",n:"Rosetta",dark:1,bg:"#191724",bar:"#14121f",card:"#1f1d2e",elev:"#26233a",bd:"#373352",fg:"#e0def4",mut:"#9591b0",pri:"#ebbcba",pfg:"#191724",ok:"#9ccfd8",warn:"#f6c177",err:"#eb6f92",sel:"#c4a7e7"},
+  "everforest-dark":{collection:"Solsticio",n:"Borealis",dark:1,bg:"#2d353b",bar:"#232a2e",card:"#333d43",elev:"#3b464d",bd:"#4b565c",fg:"#d3c6aa",mut:"#9ea9a0",pri:"#7fbbb3",pfg:"#1e2326",ok:"#a7c080",warn:"#dbbc7f",err:"#e67e80",sel:"#7fbbb3"},
+  "ayu-mirage":{collection:"Solsticio",n:"Helios",dark:1,bg:"#1f2430",bar:"#171b24",card:"#242a38",elev:"#2c3344",bd:"#394257",fg:"#d8d6ce",mut:"#8c96ab",pri:"#ffcc66",pfg:"#171b24",ok:"#87d96c",warn:"#ffad66",err:"#f28779",sel:"#73d0ff"},
+  "monokai-pro":{collection:"Solsticio",n:"Solaris",dark:1,bg:"#2d2a2e",bar:"#221f22",card:"#333035",elev:"#3d393f",bd:"#4d484f",fg:"#fcfcfa",mut:"#9e9a9f",pri:"#ffd866",pfg:"#221f22",ok:"#a9dc76",warn:"#fc9867",err:"#ff6188",sel:"#ab9df2"},
+  "paper-light":{collection:"Alba",n:"Luna",dark:0,bg:"#ffffff",bar:"#f3f4f6",card:"#f8f9fb",elev:"#eff1f5",bd:"#d5dae4",fg:"#18181b",mut:"#5a6170",pri:"#18181b",pfg:"#ffffff",ok:"#15803d",warn:"#b45309",err:"#dc2626",sel:"#2563eb"},
+  "tokyo-day":{collection:"Alba",n:"Atlas",dark:0,bg:"#e1e2e7",bar:"#d5d6db",card:"#f2f3f7",elev:"#d6d9e4",bd:"#b0b6cc",fg:"#293252",mut:"#4f5c87",pri:"#246bd1",pfg:"#ffffff",ok:"#2d6a62",warn:"#8c6122",err:"#c64343",sel:"#246bd1"},
+  "catppuccin-latte":{collection:"Alba",n:"Nova",dark:0,bg:"#eff1f5",bar:"#e6e9ef",card:"#f8f9fc",elev:"#e4e7ef",bd:"#c2c8d6",fg:"#4c4f69",mut:"#62667d",pri:"#8839ef",pfg:"#ffffff",ok:"#2e8b22",warn:"#b56d0b",err:"#d20f39",sel:"#1e66f5"}
 };
 
 function blendHex(a,b,k){
@@ -497,7 +497,16 @@ function applyTheme(id, mono){
 (function initThemeSelect(){
   const s=$("thm");
   const ao=document.createElement("option"); ao.value="sync"; ao.textContent="Sincronizar con PC"; s.appendChild(ao);
-  Object.entries(THEMES).forEach(([k,v])=>{ const o=document.createElement("option"); o.value=k; o.textContent=v.n; s.appendChild(o); });
+  const groups = {};
+  for (const [id, spec] of Object.entries(THEMES)) {
+    const group = groups[spec.collection] ||= document.createElement("optgroup");
+    group.label = spec.collection;
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = spec.n;
+    group.appendChild(opt);
+  }
+  for (const group of Object.values(groups)) s.appendChild(group);
   s.value=themePref;
   s.onchange=()=>{
     themePref=s.value; localStorage.setItem(TK,themePref);

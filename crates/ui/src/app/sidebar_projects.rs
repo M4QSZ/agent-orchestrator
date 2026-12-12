@@ -551,6 +551,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .id(("proj-sec-hdr", s_ix))
+                    .child(crate::pet_surfaces::edge(("proj-sec-hdr", s_ix)))
                     .group(grp_name.clone())
                     .relative()
                     .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
@@ -850,6 +851,7 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .id(("folder-grp", f_ix))
+                    .child(crate::pet_surfaces::edge(("folder-grp", f_ix)))
                     .group(grp_name.clone())
                     .relative()
                     .h(px(ROW_H))

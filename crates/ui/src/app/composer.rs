@@ -41,6 +41,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .id("composer-drop-zone")
+            .child(crate::pet_surfaces::edge("composer-drop-zone"))
             .relative()
             .occlude()
             .w_full()

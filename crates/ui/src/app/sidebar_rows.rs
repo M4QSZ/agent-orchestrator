@@ -225,6 +225,7 @@ impl AgentCockpitApp {
 
         div()
             .id(("thread-row", row_id_key))
+            .child(crate::pet_surfaces::edge(("thread-row", row_id_key)))
             .group(row_grp.clone())
             .relative()
             .h(row_h)

@@ -100,3 +100,75 @@ fn all_designs_round_trip_and_track_without_clipping() {
         assert_eq!(Simple::parse(bad), None);
     }
 }
+
+#[test]
+fn custom_gestures_follow_the_catalog_and_are_not_idle_loops() {
+    let pet = Simple::parse("simple:4:1:f56ba8").unwrap();
+    let mut signatures = std::collections::HashSet::new();
+    for state in super::super::META["states"].as_array().unwrap() {
+        let name = state["id"].as_str().unwrap();
+        let clip = animation(pet, name, false, true);
+        assert_eq!(
+            clip.frame_count(),
+            state["frames"].as_u64().unwrap() as usize,
+            "{name}"
+        );
+        assert!(
+            (1..clip.frame_count()).any(|i| clip.as_bytes(i) != clip.as_bytes(0)),
+            "{name}"
+        );
+        assert!(
+            signatures.insert(clip.as_bytes(0).unwrap().to_vec()),
+            "{name}"
+        );
+        for i in 0..clip.frame_count() {
+            let bytes = clip.as_bytes(i).unwrap();
+            assert_eq!(bytes.len(), 128 * 128 * 4);
+            assert!(
+                bytes.chunks_exact(4).filter(|c| c[3] > 0).count() > 1000,
+                "{name}"
+            );
+        }
+    }
+}
+#[test]
+fn custom_walkers_mirror_and_touch_floor_walls_and_ceiling() {
+    for shape in 0..SHAPES.len() {
+        let pet = Simple {
+            shape,
+            eyes: shape % EYES.len(),
+            color: COLORS[3],
+        };
+        let walk = animation(pet, "walk", false, true);
+        let left = animation(pet, "walk-left", false, true);
+        for i in 0..walk.frame_count() {
+            let a = walk.as_bytes(i).unwrap();
+            let b = left.as_bytes(i).unwrap();
+            for (x, y) in a.chunks_exact(512).zip(b.chunks_exact(512)) {
+                assert!(x.chunks_exact(4).eq(y.chunks_exact(4).rev()));
+            }
+        }
+        for (action, edge) in [
+            ("walk", 0),
+            ("ceiling", 1),
+            ("ceiling-right", 1),
+            ("wall-left", 2),
+            ("wall-right", 3),
+        ] {
+            let clip = animation(pet, action, false, true);
+            let data = clip.as_bytes(0).unwrap();
+            assert!(
+                (0..128).any(|i| {
+                    let n = match edge {
+                        0 => 127 * 128 + i,
+                        1 => i,
+                        2 => i * 128,
+                        _ => i * 128 + 127,
+                    };
+                    data[n * 4 + 3] != 0
+                }),
+                "{shape} {action}"
+            );
+        }
+    }
+}

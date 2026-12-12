@@ -116,6 +116,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) simple_mode: bool,
     pub(in crate::app) simple_fast_mode: bool,
     pub(in crate::app) enter_starts_new_line: bool,
+    pub(in crate::app) theme_group: Option<crate::theme::ThemeCategory>,
     pub(in crate::app) theme_preset: crate::theme::ThemePreset,
     pub(in crate::app) theme_monochrome_accent: bool,
     pub(in crate::app) theme_high_contrast: bool,

@@ -108,6 +108,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .max_w(px(780.))
                     .overflow_x_hidden()
+                    .child(crate::pet_surfaces::edge(("turn", turn.id)))
                     .child(
                         if turn.is_user {
                             self.render_feed_user_turn(

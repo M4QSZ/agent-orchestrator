@@ -11,19 +11,19 @@ enum ThemeCategory: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .neutral: return "Neutros"
-        case .classic: return "Clásicos Dev"
-        case .warm: return "Cálidos / Retro"
-        case .light: return "Claros"
+        case .neutral: return "Eclipse"
+        case .classic: return "Órbita"
+        case .warm: return "Solsticio"
+        case .light: return "Alba"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .neutral: return "Sin distracción cromática, minimalistas y de alto contraste"
-        case .classic: return "Los favoritos de IDEs y terminales modernos"
-        case .warm: return "Menos luz azul; ideales para sesiones largas"
-        case .light: return "Superficies tipo papel con contraste limpio de día"
+        case .neutral: return "Negros y grises con acentos discretos"
+        case .classic: return "Azules y violetas sobre fondos oscuros"
+        case .warm: return "Ámbar, rosa y verde sobre fondos oscuros"
+        case .light: return "Fondos claros con acentos de tinta, azul o lavanda"
         }
     }
 }
@@ -56,64 +56,64 @@ struct ThemeSpec: Identifiable, Equatable {
 enum CockpitTheme {
     static let presets: [ThemeSpec] = [
         // 1. Neutros (3)
-        ThemeSpec(id: "cockpit-graphite", name: "Cockpit Graphite", shortName: "Graphite", category: .neutral, isDark: true, tag: "Base B/N",
+        ThemeSpec(id: "cockpit-graphite", name: "Nadir", shortName: "Nadir", category: .neutral, isDark: true, tag: "Base B/N",
                   sidebar: 0x09090b, sidebarBorder: 0x1f1f24, sidebarAccent: 0x1c1c20, bg: 0x0d0d0f, card: 0x151518, secondary: 0x1c1c20, border: 0x27272d,
                   fg: 0xf4f4f6, muted: 0x8e8e98, primary: 0xfafafa, primaryFg: 0x0b0b0d, ok: 0x4ade80, warn: 0xfbbf24, err: 0xf87171, sel: 0xe4e4e7),
-        ThemeSpec(id: "obsidian-oled", name: "Obsidian OLED", shortName: "Obsidian", category: .neutral, isDark: true, tag: "OLED",
+        ThemeSpec(id: "obsidian-oled", name: "Umbra", shortName: "Umbra", category: .neutral, isDark: true, tag: "OLED",
                   sidebar: 0x000000, sidebarBorder: 0x1a1a1f, sidebarAccent: 0x141418, bg: 0x000000, card: 0x0c0c0e, secondary: 0x16161a, border: 0x24242a,
                   fg: 0xffffff, muted: 0x888892, primary: 0xffffff, primaryFg: 0x000000, ok: 0x4ade80, warn: 0xfbbf24, err: 0xf87171, sel: 0xe4e4e7),
-        ThemeSpec(id: "github-dimmed", name: "GitHub Dark Dimmed", shortName: "GH Dimmed", category: .neutral, isDark: true, tag: "Suave 8h+",
+        ThemeSpec(id: "github-dimmed", name: "Ceres", shortName: "Ceres", category: .neutral, isDark: true, tag: "Suave 8h+",
                   sidebar: 0x1c2128, sidebarBorder: 0x2d333b, sidebarAccent: 0x2b313a, bg: 0x22272e, card: 0x272d36, secondary: 0x2d333b, border: 0x3d444d,
                   fg: 0xcdd9e5, muted: 0x8b949e, primary: 0x539bf5, primaryFg: 0x0d1117, ok: 0x57ab5a, warn: 0xc69026, err: 0xe5534b, sel: 0x539bf5),
 
         // 2. Clásicos Dev (6)
-        ThemeSpec(id: "tokyo-night", name: "Tokyo Night", shortName: "Tokyo", category: .classic, isDark: true, tag: "Favorito",
+        ThemeSpec(id: "tokyo-night", name: "Vega", shortName: "Vega", category: .classic, isDark: true, tag: "Favorito",
                   sidebar: 0x16161e, sidebarBorder: 0x25293b, sidebarAccent: 0x23283d, bg: 0x1a1b26, card: 0x1f2335, secondary: 0x24283b, border: 0x323850,
                   fg: 0xc0caf5, muted: 0x828bb8, primary: 0x7aa2f7, primaryFg: 0x131520, ok: 0x9ece6a, warn: 0xe0af68, err: 0xf7768e, sel: 0x7aa2f7),
-        ThemeSpec(id: "tokyo-storm", name: "Tokyo Night Storm", shortName: "Tokyo Storm", category: .classic, isDark: true, tag: "Cian",
+        ThemeSpec(id: "tokyo-storm", name: "Triton", shortName: "Triton", category: .classic, isDark: true, tag: "Cian",
                   sidebar: 0x1f2335, sidebarBorder: 0x323954, sidebarAccent: 0x2c324a, bg: 0x24283b, card: 0x292e42, secondary: 0x313750, border: 0x3e4666,
                   fg: 0xc0caf5, muted: 0x8d98c0, primary: 0x7dcfff, primaryFg: 0x161926, ok: 0x9ece6a, warn: 0xe0af68, err: 0xf7768e, sel: 0x7aa2f7),
-        ThemeSpec(id: "catppuccin-mocha", name: "Catppuccin Mocha", shortName: "Mocha", category: .classic, isDark: true, tag: "Mauve",
+        ThemeSpec(id: "catppuccin-mocha", name: "Lyra", shortName: "Lyra", category: .classic, isDark: true, tag: "Mauve",
                   sidebar: 0x181825, sidebarBorder: 0x2b2c3d, sidebarAccent: 0x28283b, bg: 0x1e1e2e, card: 0x242436, secondary: 0x2c2c40, border: 0x3b3d52,
                   fg: 0xcdd6f4, muted: 0x9399b2, primary: 0xcba6f7, primaryFg: 0x181825, ok: 0xa6e3a1, warn: 0xf9e2af, err: 0xf38ba8, sel: 0x89b4fa),
-        ThemeSpec(id: "one-dark-pro", name: "One Dark Pro", shortName: "One Dark", category: .classic, isDark: true, tag: "Clásico",
+        ThemeSpec(id: "one-dark-pro", name: "Altair", shortName: "Altair", category: .classic, isDark: true, tag: "Clásico",
                   sidebar: 0x21252b, sidebarBorder: 0x30353f, sidebarAccent: 0x2c313a, bg: 0x282c34, card: 0x2d323b, secondary: 0x333842, border: 0x3e4451,
                   fg: 0xdcdfe4, muted: 0x8a919e, primary: 0x61afef, primaryFg: 0x1b1e24, ok: 0x98c379, warn: 0xe5c07b, err: 0xe06c75, sel: 0x61afef),
-        ThemeSpec(id: "dracula", name: "Dracula", shortName: "Dracula", category: .classic, isDark: true, tag: "Vibrante",
+        ThemeSpec(id: "dracula", name: "Pulsar", shortName: "Pulsar", category: .classic, isDark: true, tag: "Vibrante",
                   sidebar: 0x21222c, sidebarBorder: 0x363848, sidebarAccent: 0x323446, bg: 0x282a36, card: 0x2e3140, secondary: 0x373a4c, border: 0x484c63,
                   fg: 0xf8f8f2, muted: 0x9aa4c4, primary: 0xbd93f9, primaryFg: 0x1b1c24, ok: 0x50fa7b, warn: 0xf1fa8c, err: 0xff6e6e, sel: 0xbd93f9),
-        ThemeSpec(id: "nord", name: "Nord", shortName: "Nord", category: .classic, isDark: true, tag: "Ártico",
+        ThemeSpec(id: "nord", name: "Polaris", shortName: "Polaris", category: .classic, isDark: true, tag: "Ártico",
                   sidebar: 0x242933, sidebarBorder: 0x38404f, sidebarAccent: 0x343b49, bg: 0x2e3440, card: 0x353c4a, secondary: 0x3b4252, border: 0x495266,
                   fg: 0xeceff4, muted: 0x9aa6bc, primary: 0x88c0d0, primaryFg: 0x1d222b, ok: 0xa3be8c, warn: 0xebcb8b, err: 0xd06f79, sel: 0x81a1c1),
 
         // 3. Cálidos / Retro (6)
-        ThemeSpec(id: "gruvbox-dark", name: "Gruvbox Dark", shortName: "Gruvbox", category: .warm, isDark: true, tag: "Retro",
+        ThemeSpec(id: "gruvbox-dark", name: "Io", shortName: "Io", category: .warm, isDark: true, tag: "Retro",
                   sidebar: 0x1d2021, sidebarBorder: 0x383533, sidebarAccent: 0x32302f, bg: 0x282828, card: 0x302e2d, secondary: 0x3c3836, border: 0x4d4743,
                   fg: 0xebdbb2, muted: 0xa89984, primary: 0xfabd2f, primaryFg: 0x1d2021, ok: 0xb8bb26, warn: 0xfe8019, err: 0xfb4934, sel: 0x83a598),
-        ThemeSpec(id: "kanagawa-wave", name: "Kanagawa Wave", shortName: "Kanagawa", category: .warm, isDark: true, tag: "Editorial",
+        ThemeSpec(id: "kanagawa-wave", name: "Nereida", shortName: "Nereida", category: .warm, isDark: true, tag: "Editorial",
                   sidebar: 0x16161d, sidebarBorder: 0x2a2a37, sidebarAccent: 0x262633, bg: 0x1f1f28, card: 0x252531, secondary: 0x2d2d3b, border: 0x3b3b4d,
                   fg: 0xdcd7ba, muted: 0x9893a8, primary: 0x7e9cd8, primaryFg: 0x16161d, ok: 0x98bb6c, warn: 0xe6c384, err: 0xff5d62, sel: 0x7e9cd8),
-        ThemeSpec(id: "rose-pine", name: "Rosé Pine", shortName: "Rosé Pine", category: .warm, isDark: true, tag: "Elegante",
+        ThemeSpec(id: "rose-pine", name: "Rosetta", shortName: "Rosetta", category: .warm, isDark: true, tag: "Elegante",
                   sidebar: 0x14121f, sidebarBorder: 0x29263b, sidebarAccent: 0x252236, bg: 0x191724, card: 0x1f1d2e, secondary: 0x26233a, border: 0x373352,
                   fg: 0xe0def4, muted: 0x9591b0, primary: 0xebbcba, primaryFg: 0x191724, ok: 0x9ccfd8, warn: 0xf6c177, err: 0xeb6f92, sel: 0xc4a7e7),
-        ThemeSpec(id: "everforest-dark", name: "Everforest Dark", shortName: "Everforest", category: .warm, isDark: true, tag: "Anti-fatiga",
+        ThemeSpec(id: "everforest-dark", name: "Borealis", shortName: "Borealis", category: .warm, isDark: true, tag: "Anti-fatiga",
                   sidebar: 0x232a2e, sidebarBorder: 0x394348, sidebarAccent: 0x333d42, bg: 0x2d353b, card: 0x333d43, secondary: 0x3b464d, border: 0x4b565c,
                   fg: 0xd3c6aa, muted: 0x9ea9a0, primary: 0x7fbbb3, primaryFg: 0x1e2326, ok: 0xa7c080, warn: 0xdbbc7f, err: 0xe67e80, sel: 0x7fbbb3),
-        ThemeSpec(id: "ayu-mirage", name: "Ayu Mirage", shortName: "Ayu Mirage", category: .warm, isDark: true, tag: "Ámbar",
+        ThemeSpec(id: "ayu-mirage", name: "Helios", shortName: "Helios", category: .warm, isDark: true, tag: "Ámbar",
                   sidebar: 0x171b24, sidebarBorder: 0x293040, sidebarAccent: 0x242b3a, bg: 0x1f2430, card: 0x242a38, secondary: 0x2c3344, border: 0x394257,
                   fg: 0xd8d6ce, muted: 0x8c96ab, primary: 0xffcc66, primaryFg: 0x171b24, ok: 0x87d96c, warn: 0xffad66, err: 0xf28779, sel: 0x73d0ff),
-        ThemeSpec(id: "monokai-pro", name: "Monokai Pro", shortName: "Monokai", category: .warm, isDark: true, tag: "Clásico",
+        ThemeSpec(id: "monokai-pro", name: "Solaris", shortName: "Solaris", category: .warm, isDark: true, tag: "Clásico",
                   sidebar: 0x221f22, sidebarBorder: 0x383439, sidebarAccent: 0x353136, bg: 0x2d2a2e, card: 0x333035, secondary: 0x3d393f, border: 0x4d484f,
                   fg: 0xfcfcfa, muted: 0x9e9a9f, primary: 0xffd866, primaryFg: 0x221f22, ok: 0xa9dc76, warn: 0xfc9867, err: 0xff6188, sel: 0xab9df2),
 
         // 4. Claros (3)
-        ThemeSpec(id: "paper-light", name: "Paper Light", shortName: "Paper", category: .light, isDark: false, tag: "Claro base",
+        ThemeSpec(id: "paper-light", name: "Luna", shortName: "Luna", category: .light, isDark: false, tag: "Claro base",
                   sidebar: 0xf3f4f6, sidebarBorder: 0xe2e5ec, sidebarAccent: 0xe5e7ee, bg: 0xffffff, card: 0xf8f9fb, secondary: 0xeff1f5, border: 0xd5dae4,
                   fg: 0x18181b, muted: 0x5a6170, primary: 0x18181b, primaryFg: 0xffffff, ok: 0x15803d, warn: 0xb45309, err: 0xdc2626, sel: 0x2563eb),
-        ThemeSpec(id: "tokyo-day", name: "Tokyo Night Day", shortName: "Tokyo Day", category: .light, isDark: false, tag: "Claro técnico",
+        ThemeSpec(id: "tokyo-day", name: "Atlas", shortName: "Atlas", category: .light, isDark: false, tag: "Claro técnico",
                   sidebar: 0xd5d6db, sidebarBorder: 0xb5bad0, sidebarAccent: 0xc6cada, bg: 0xe1e2e7, card: 0xf2f3f7, secondary: 0xd6d9e4, border: 0xb0b6cc,
                   fg: 0x293252, muted: 0x4f5c87, primary: 0x246bd1, primaryFg: 0xffffff, ok: 0x2d6a62, warn: 0x8c6122, err: 0xc64343, sel: 0x246bd1),
-        ThemeSpec(id: "catppuccin-latte", name: "Catppuccin Latte", shortName: "Latte", category: .light, isDark: false, tag: "Claro pastel",
+        ThemeSpec(id: "catppuccin-latte", name: "Nova", shortName: "Nova", category: .light, isDark: false, tag: "Claro pastel",
                   sidebar: 0xe6e9ef, sidebarBorder: 0xcbd0de, sidebarAccent: 0xdce0e8, bg: 0xeff1f5, card: 0xf8f9fc, secondary: 0xe4e7ef, border: 0xc2c8d6,
                   fg: 0x4c4f69, muted: 0x62667d, primary: 0x8839ef, primaryFg: 0xffffff, ok: 0x2e8b22, warn: 0xb56d0b, err: 0xd20f39, sel: 0x1e66f5),
     ]

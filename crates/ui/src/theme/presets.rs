@@ -1,7 +1,7 @@
 ﻿//! Catálogo de las 18 paletas de Cockpit agrupadas en 4 categorías.
 //!
 //! Todas las paletas preservan la jerarquía de 3 superficies (`sidebar` < `bg` < `card`) y
-//! mantienen `Cockpit Graphite (Base)` como tema original exacto por defecto.
+//! mantienen `Nadir` como tema original exacto por defecto.
 
 use super::presets_catalog::{spec_classic, spec_neutral};
 use super::presets_catalog_warm::{spec_light, spec_warm};
@@ -20,31 +20,19 @@ impl ThemeCategory {
 
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Neutral => crate::i18n::t("Neutral", "Neutros"),
-            Self::Classic => crate::i18n::t("Dev Classics", "Clásicos Dev"),
-            Self::Warm => crate::i18n::t("Warm / Retro", "Cálidos / Retro"),
-            Self::Light => crate::i18n::t("Light", "Claros"),
+            Self::Neutral => crate::i18n::t("Eclipse", "Eclipse"),
+            Self::Classic => crate::i18n::t("Orbit", "Órbita"),
+            Self::Warm => crate::i18n::t("Solstice", "Solsticio"),
+            Self::Light => crate::i18n::t("Dawn", "Alba"),
         }
     }
 
     pub(crate) fn subtitle(self) -> &'static str {
         match self {
-            Self::Neutral => crate::i18n::t(
-                "Zero color distraction, minimalist and high contrast",
-                "Sin distracción cromática, minimalistas y de alto contraste",
-            ),
-            Self::Classic => crate::i18n::t(
-                "Favorites from modern IDEs and terminals",
-                "Los favoritos de IDEs y terminales modernos",
-            ),
-            Self::Warm => crate::i18n::t(
-                "Less blue light; ideal for long sessions",
-                "Menos luz azul; ideales para sesiones largas",
-            ),
-            Self::Light => crate::i18n::t(
-                "Paper-like surfaces with clean daytime contrast",
-                "Superficies tipo papel con contraste limpio de día",
-            ),
+            Self::Neutral => crate::i18n::t("Black and gray with subtle accents", "Negros y grises con acentos discretos"),
+            Self::Classic => crate::i18n::t("Blue and violet on dark backgrounds", "Azules y violetas sobre fondos oscuros"),
+            Self::Warm => crate::i18n::t("Amber, rose and green on dark backgrounds", "Ámbar, rosa y verde sobre fondos oscuros"),
+            Self::Light => crate::i18n::t("Light backgrounds with ink, blue or lavender accents", "Fondos claros con acentos de tinta, azul o lavanda"),
         }
     }
 }
@@ -81,7 +69,6 @@ pub(crate) struct ThemeSpec {
     pub(crate) short_name: &'static str,
     pub(crate) category: ThemeCategory,
     pub(crate) is_dark: bool,
-    pub(crate) tag: &'static str,
     pub(crate) sidebar: u32,
     pub(crate) sidebar_border: u32,
     pub(crate) sidebar_accent: u32,
@@ -99,31 +86,6 @@ pub(crate) struct ThemeSpec {
     pub(crate) warn: u32,
     pub(crate) err: u32,
     pub(crate) sel: u32,
-}
-
-impl ThemeSpec {
-    pub(crate) fn localized_tag(&self, lang: crate::i18n::UiLanguage) -> &'static str {
-        match self.tag {
-            "OLED" => "OLED",
-            "Suave 8h+" => crate::i18n::tr(lang, "Soft 8h+", "Suave 8h+"),
-            "Original" => "Original",
-            "Cian" => crate::i18n::tr(lang, "Cyan", "Cian"),
-            "Mauve" => "Mauve",
-            "Clásico" => crate::i18n::tr(lang, "Classic", "Clásico"),
-            "Vibrante" => crate::i18n::tr(lang, "Vibrant", "Vibrante"),
-            "Ártico" => crate::i18n::tr(lang, "Arctic", "Ártico"),
-            "Favorito" => crate::i18n::tr(lang, "Favorite", "Favorito"),
-            "Editorial" => "Editorial",
-            "Elegante" => crate::i18n::tr(lang, "Elegant", "Elegante"),
-            "Anti-fatiga" => crate::i18n::tr(lang, "Low-strain", "Anti-fatiga"),
-            "Ámbar" => crate::i18n::tr(lang, "Amber", "Ámbar"),
-            "Retro" => "Retro",
-            "Claro técnico" => crate::i18n::tr(lang, "Tech Light", "Claro técnico"),
-            "Claro pastel" => crate::i18n::tr(lang, "Pastel Light", "Claro pastel"),
-            "Claro base" => crate::i18n::tr(lang, "Base Light", "Claro base"),
-            other => other,
-        }
-    }
 }
 
 pub(crate) const ALL_PRESETS: [ThemePreset; 18] = [

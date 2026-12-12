@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::theme::{
-    ThemeCategory, ThemePreset, ThemeSpec, hex_rgba, resolve_theme_spec, rgba_with_alpha,
+    ThemePreset, resolve_theme_spec,
 };
 
 impl AgentCockpitApp {
@@ -188,7 +188,7 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn render_appearance_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::app) fn render_appearance_modal(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
@@ -206,60 +206,20 @@ impl AgentCockpitApp {
             && !hc_now
             && !glass_now;
 
-        let mut section_els: Vec<gpui::AnyElement> = Vec::with_capacity(ThemeCategory::ALL.len());
-        for cat in ThemeCategory::ALL {
-            let presets = ThemePreset::by_category(cat);
-            let mut card_els: Vec<gpui::AnyElement> = Vec::with_capacity(presets.len());
-            for preset in presets {
-                card_els.push(
-                    self.render_palette_card(preset, preset == active_preset, mono_now, hc_now, cx)
-                        .into_any_element(),
-                );
-            }
-            section_els.push(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .items_baseline()
-                            .justify_between()
-                            .gap_2()
-                            .px_0p5()
-                            .child(
-                                h_flex()
-                                    .items_baseline()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!("{} ({})", cat.title(), card_els.len())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(muted)
-                                            .child(cat.subtitle()),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(3)
-                            .gap_2p5()
-                            .children(card_els),
-                    )
-                    .into_any_element(),
-            );
-        }
+        let picker = crate::theme::selector::picker::<Self>(
+            active_preset, self.theme_group, (mono_now, hc_now), width,
+            |this, group| this.theme_group = Some(group),
+            |this, preset, window, cx| {
+                this.theme_group = None;
+                this.set_theme_preset(preset, this.theme_monochrome_accent, window, cx);
+            },
+            cx,
+        );
 
         v_flex()
             .w_full()
             .gap_4()
+            .child(picker)
             .child(
                 // Barra superior: resumen de tema activo + toggle "Acento monocromo" + restaurar base.
                 h_flex()
@@ -298,17 +258,7 @@ impl AgentCockpitApp {
                                         pal.is_dark,
                                         fg,
                                         muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .font_family(crate::theme::MONO_FONT)
-                                            .text_size(px(10.5))
-                                            .text_color(muted)
-                                            .child(format!(
-                                                "#{:06x} · #{:06x}",
-                                                active_spec.bg, active_spec.primary
-                                            )),
-                                    ),
+                                    )),
                             )
                             .child(
                                 div()
@@ -316,8 +266,8 @@ impl AgentCockpitApp {
                                     .text_color(muted)
                                     .child(crate::i18n::tr(
                                         lang,
-                                        "Changes apply instantly across the entire interface and save automatically.",
-                                        "El cambio se aplica al instante en toda la interfaz y se guarda automáticamente.",
+                                        "Your selection saves automatically.",
+                                        "La selección se guarda automáticamente.",
                                     )),
                             ),
                     )
@@ -533,8 +483,8 @@ impl AgentCockpitApp {
                                         .label("Original")
                                         .tooltip(crate::i18n::tr(
                                             lang,
-                                            "Reset to Cockpit Graphite (Original)",
-                                            "Volver a Cockpit Graphite (Original)",
+                                            "Reset to Nadir",
+                                            "Volver a Nadir",
                                         ))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.set_theme_full(
@@ -992,212 +942,5 @@ impl AgentCockpitApp {
                         }),
                 )
             })
-            .children(section_els)
     }
-
-    fn render_palette_card(
-        &self,
-        preset: ThemePreset,
-        selected: bool,
-        mono_now: bool,
-        hc_now: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let spec_owned = resolve_theme_spec(preset.spec(), mono_now, hc_now);
-        let s = &spec_owned;
-        let pal = crate::theme::current_palette();
-        let lang = self.ui_language;
-        let fg = cx.theme().foreground;
-        let muted = cx.theme().muted_foreground;
-        let eff_primary = s.primary;
-        let card_border: gpui::Hsla = if selected {
-            cx.theme().primary
-        } else {
-            gpui::rgb_to_hsla(pal.border)
-        };
-
-        v_flex()
-            .id(("palette-card", preset as usize))
-            .w_full()
-            .min_w_0()
-            .rounded(crate::theme::radius::control())
-            .overflow_hidden()
-            .bg(modal_surface_bg(pal.is_dark))
-            .border_1()
-            .border_color(card_border)
-            .cursor_pointer()
-            .hover(|st| st.border_color(cx.theme().primary))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.set_theme_preset(preset, this.theme_monochrome_accent, window, cx);
-            }))
-            .child(render_mini_cockpit_preview(s, eff_primary))
-            .child(
-                v_flex()
-                    .w_full()
-                    .px_2p5()
-                    .py_2()
-                    .gap_1p5()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(s.name),
-                            )
-                            .child(menu_pill_badge(
-                                if selected {
-                                    crate::i18n::tr(lang, "Active", "Activo")
-                                } else {
-                                    s.localized_tag(lang)
-                                },
-                                selected,
-                                selected,
-                                pal.is_dark,
-                                fg,
-                                muted,
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .children([s.sidebar, s.bg, s.card, eff_primary, s.ok, s.err].into_iter().map(
-                                        move |hex| {
-                                            div()
-                                                .size(px(11.))
-                                                .rounded(crate::theme::radius::micro())
-                                                .bg(hex_rgba(hex))
-                                                .border_1()
-                                                .border_color(rgba_with_alpha(
-                                                    if s.is_dark { 0xffffff } else { 0x000000 },
-                                                    0.18,
-                                                ))
-                                        },
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .font_family(crate::theme::MONO_FONT)
-                                    .text_size(px(9.5))
-                                    .text_color(muted)
-                                    .child(format!("#{:06x}", s.bg)),
-                            ),
-                    ),
-            )
-    }
-}
-
-fn render_mini_cockpit_preview(s: &ThemeSpec, eff_primary: u32) -> impl IntoElement {
-    let sb = hex_rgba(s.sidebar);
-    let sb_bdr = hex_rgba(s.sidebar_border);
-    let sb_acc = hex_rgba(s.sidebar_accent);
-    let bg = hex_rgba(s.bg);
-    let card = hex_rgba(s.card);
-    let bdr = hex_rgba(s.border);
-    let fg = hex_rgba(s.fg);
-    let mut_col = hex_rgba(s.muted);
-    let prim = hex_rgba(eff_primary);
-    let ok = hex_rgba(s.ok);
-    let err = hex_rgba(s.err);
-
-    h_flex()
-        .w_full()
-        .h(px(76.))
-        .bg(bg)
-        .border_b_1()
-        .border_color(bdr)
-        .overflow_hidden()
-        .child(
-            // Mini sidebar
-            v_flex()
-                .w(px(58.))
-                .h_full()
-                .flex_shrink_0()
-                .bg(sb)
-                .border_r_1()
-                .border_color(sb_bdr)
-                .p(px(6.))
-                .gap(px(4.))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(div().size(px(6.)).rounded(crate::theme::radius::micro()).bg(prim))
-                        .child(div().h(px(4.)).w(px(28.)).rounded_full().bg(fg)),
-                )
-                .child(div().h(px(8.)).w_full().rounded(crate::theme::radius::micro()).bg(sb_acc))
-                .child(div().h(px(3.5)).w(px(34.)).rounded_full().bg(rgba_with_alpha(s.muted, 0.55)))
-                .child(div().h(px(3.5)).w(px(26.)).rounded_full().bg(rgba_with_alpha(s.muted, 0.4))),
-        )
-        .child(
-            // Mini chat canvas + card + composer
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .p(px(6.))
-                .justify_between()
-                .gap(px(4.))
-                .child(
-                    // Mini diff card
-                    v_flex()
-                        .w_full()
-                        .rounded(crate::theme::radius::compact())
-                        .bg(card)
-                        .border_1()
-                        .border_color(bdr)
-                        .px(px(6.))
-                        .py(px(4.))
-                        .gap(px(3.))
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .child(div().h(px(3.5)).w(px(44.)).rounded_full().bg(fg))
-                                .child(
-                                    h_flex()
-                                        .gap(px(3.))
-                                        .child(div().text_size(px(7.5)).text_color(ok).child("+42"))
-                                        .child(div().text_size(px(7.5)).text_color(err).child("-9")),
-                                ),
-                        )
-                        .child(div().h(px(3.)).w(px(62.)).rounded_full().bg(rgba_with_alpha(s.muted, 0.5))),
-                )
-                .child(
-                    // Mini composer bar
-                    h_flex()
-                        .w_full()
-                        .h(px(18.))
-                        .rounded(crate::theme::radius::compact())
-                        .bg(card)
-                        .border_1()
-                        .border_color(bdr)
-                        .px(px(6.))
-                        .items_center()
-                        .justify_between()
-                        .child(div().h(px(3.)).w(px(36.)).rounded_full().bg(mut_col))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(div().size(px(7.)).rounded_full().border_1().border_color(ok))
-                                .child(div().size(px(10.)).rounded_full().bg(prim)),
-                        ),
-                ),
-        )
 }

@@ -16,6 +16,10 @@ const LOOK: [&str; 9] = [
     "look-0", "look-1", "look-2", "look-3", "idle", "look-5", "look-6", "look-7", "look-8",
 ];
 
+fn sprite_bounds(layout: Bounds<Pixels>, side: Pixels) -> Bounds<Pixels> {
+    Bounds::new(layout.origin, size(side, side))
+}
+
 fn work_area(w: &Window, cx: &App) -> Bounds<Pixels> {
     w.display(cx)
         .or_else(|| cx.primary_display())

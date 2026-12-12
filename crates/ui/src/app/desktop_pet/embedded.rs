@@ -5,6 +5,8 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 #[path = "motion.rs"]
 mod motion;
+#[path = "ledges.rs"]
+mod ledges;
 
 #[derive(Default)]
 pub(crate) struct Player {
@@ -14,6 +16,7 @@ pub(crate) struct Player {
 #[derive(Default)]
 struct Walker {
     play: motion::Play,
+    ledges: ledges::Ledges,
     rect: Bounds<Pixels>,
     clock: art::Playback,
     hello: motion::Hello,
@@ -25,7 +28,7 @@ impl Walker {
 }
 
 impl Player {
-    fn advance(&mut self, count: usize, area: Bounds<Pixels>, reduced: bool) {
+    fn advance(&mut self, count: usize, area: Bounds<Pixels>, reduced: bool, edges: &[crate::pet_surfaces::Surface]) {
         let dt = self.last.replace(Instant::now()).map_or(0., |last| last.elapsed().as_secs_f32());
         let columns = (area.size.width.as_f32() / 52.).max(1.) as usize;
         self.pets.truncate(count);
@@ -46,15 +49,19 @@ impl Player {
                 pet.rect = motion::inside(pet.rect, area);
                 continue;
             }
+            if pet.ledges.frames != edges {
+                pet.ledges.frames.clear();
+                pet.ledges.frames.extend_from_slice(edges);
+            }
             if pet.sociable() {
                 for friend in prev {
-                    if friend.sociable() && pet.hello.meet(pet.rect, &mut friend.hello, friend.rect) {
+                    if friend.sociable() && pet.ledges.support() == friend.ledges.support() && pet.hello.meet(pet.rect, &mut friend.hello, friend.rect) {
                         break;
                     }
                 }
             }
             if !pet.hello.hold(&mut pet.play) {
-                pet.rect = pet.play.step(pet.rect, area, dt);
+                pet.rect = pet.ledges.step(&mut pet.play, pet.rect, area, dt);
             }
         }
     }
@@ -65,7 +72,7 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool)
         move |area, _, window, cx| {
             if area.size.width < px(52.) || area.size.height < px(52.) || ids.is_empty() { return; }
             let mut player = player.borrow_mut();
-            player.advance(ids.len(), area, cx.reduce_motion());
+            player.advance(ids.len(), area, cx.reduce_motion(), &crate::pet_surfaces::edges(window, cx));
             for (pet,id) in player.pets.iter_mut().zip(&ids) {
                 let pose = pet.hello.pose().or_else(|| pet.play.pose()).unwrap_or("idle");
                 if let Some(image) = art::desktop_clip(id, pose, mono) {
@@ -91,12 +98,12 @@ use gpui::{Bounds,point,px,size};
 fn keeps_separate_playback_for_identical_pets() {
     let mut group = Player::default();
     let area = Bounds::new(point(px(0.), px(0.)), size(px(380.), px(410.)));
-    group.advance(3, area, true);
+    group.advance(3, area, true, &[]);
     assert_ne!(group.pets[0].rect, group.pets[1].rect);
-    group.advance(3, area, false);
+    group.advance(3, area, false, &[]);
     assert_eq!(group.pets[0].hello.pose(), Some("greet-left"));
     assert_eq!(group.pets[1].hello.pose(), Some("greet"));
-    group.advance(1, area, false);
+    group.advance(1, area, false, &[]);
     assert_eq!(group.pets.len(), 1);
 }
 }

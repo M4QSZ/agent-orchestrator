@@ -282,6 +282,37 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.93",
+        date: "2026-12-12",
+        headline_es: "Barra lateral, mascotas y temas",
+        headline_en: "Sidebar, pets and themes",
+        items: &[ReleaseHighlight {
+            badge_es: "Navegación", badge_en: "Navigation",
+            title_es: "Tus accesos en dos filas",
+            title_en: "Your shortcuts in two rows",
+            detail_es: "Borradores está junto a Chat nuevo. Pulsa el nombre del asistente para abrir su chat o la flecha para personalizarlo.",
+            detail_en: "Drafts sits beside New chat. Click your assistant’s name to chat or the arrow to customize it.",
+        }, ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Paseos por tus conversaciones",
+            title_en: "A walk through your chats",
+            detail_es: "Suelta a tu mascota sobre mensajes o sobre el editor. Los diseños personalizados tienen gestos propios para cada acción.",
+            detail_en: "Drop your pet onto a message or the composer. Custom designs have distinct gestures for every action.",
+        }, ReleaseHighlight {
+            badge_es: "Apariencia", badge_en: "Appearance",
+            title_es: "18 temas con nombres espaciales",
+            title_en: "18 space themes",
+            detail_es: "Explora Eclipse, Órbita, Solsticio y Alba. Conservas tus colores y tu selección actual.",
+            detail_en: "Explore Eclipse, Orbit, Solstice and Dawn. Your selection and colors stay the same.",
+        }, ReleaseHighlight {
+            badge_es: "Windows", badge_en: "Windows",
+            title_es: "Controles de ventana",
+            title_en: "Window controls",
+            detail_es: "Los botones de minimizar, maximizar, restaurar y cerrar tienen su propia zona de clic. Usa F11 para entrar y salir de pantalla completa.",
+            detail_en: "Minimize, maximize, restore and close have their own click targets. Use F11 to enter and exit full screen.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.92",
         date: "2026-12-12",
         headline_es: "Actualizaciones y navegador",

@@ -13,15 +13,36 @@ pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
     Button::new(id).xsmall().size(px(ACTION_SIZE)).px_0()
 }
 
-fn assistant_action(id: &'static str, icon: LucideIconName, tooltip: &'static str) -> Button {
-    sidebar_action(id)
-        .ghost()
-        .icon(icon)
-        .accessibility_label(tooltip)
-        .tooltip(tooltip)
-}
-
 impl AgentCockpitApp {
+    fn drafts_shortcut(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
+        let count = self.draft_count();
+        let label = crate::i18n::t("Drafts", "Borradores");
+        let active = self.active_modal == Some(ActiveModal::Drafts);
+        let accent = if count > 0 || active { cx.theme().primary } else { cx.theme().muted_foreground };
+        let tip = format!("{label} ({count})");
+        let side = crate::theme::controls::PILL_H;
+        sidebar_pill(active)
+            .id("sidebar-drafts")
+            .aria_label(tip.clone())
+            .role(gpui::Role::Button)
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex_shrink_0()
+            .gap_1()
+            .when(compact, |r| r.w(px(if count == 0 { side } else { side + 24. })).justify_center())
+            .when(!compact, |r| r.flex_1().pl(px(ICON_PAD - 1.)).pr_3().gap(px(ICON_GAP)))
+            .when(compact && self.active_modal.is_none(), |r| r.tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.modal_standalone = true;
+                this.active_modal = Some(ActiveModal::Drafts);
+                cx.notify();
+            }))
+            .child(Icon::new(LucideIconName::Pencil).size(px(NAV_ICON)).text_color(accent))
+            .when(!compact, |r| r.child(div().flex_1().min_w_0().truncate().text_xs().child(label)))
+            .when(count > 0, |r| r.child(div().text_size(px(11.)).text_color(accent)
+                .child(if count > 99 { "99+".to_owned() } else { count.to_string() })))
+    }
+
     pub(in crate::app) fn render_sidebar(
         &self,
         left_traffic_inset: bool,
@@ -369,6 +390,7 @@ impl AgentCockpitApp {
                             .child(
                                 sidebar_pill(false)
                                     .id("new-chat-btn")
+                                    .child(crate::pet_surfaces::edge("new-chat-btn"))
                                     .flex_1()
                                     .pl(px(ICON_PAD - 1.)).pr_3()
                                     .justify_between()
@@ -406,32 +428,30 @@ impl AgentCockpitApp {
                                             .text_color(muted)
                                             .child(new_chat_shortcut),
                                     ),
-                            ),
+                            )
+                            .gap_1p5()
+                            .child(self.drafts_shortcut(true, cx)),
                     )
                     .child({
                         let bot_name = self.assistant_bots.primary.display_name().to_string();
                         let bot_tagline = self.assistant_bots.primary.role_tagline.trim().to_string();
-                        let has_pet = self.assistant_bots.primary.pet_id.is_some();
                         let bot_active = self
                             .active_thread_ref()
                             .is_some_and(|t| t.is_assistant_bot);
-                        let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
                         h_flex()
                             .w_full()
                             .px(px(BODY_INSET))
                             .pb_1p5()
                             .child(
-                                sidebar_pill(bot_active)
+                                crate::theme::controls::assistant_link(bot_active)
                                     .id("sidebar-assistant-row")
+                                    .child(crate::pet_surfaces::edge("sidebar-assistant-row"))
                                     .gap(px(ROW_GAP))
-                                    .pr(px(ACTION_PAD - 1.))
-                                    .child(if !self.assistant_bots.additional_assistants.is_empty() {
-                                        self.bot_switcher(0, bot_active, false, cx)
-                                    } else {
+                                    .pr_0p5()
+                                    .child(
                                         h_flex()
                                             .id("sidebar-personal-bot-btn")
                                             .aria_label(bot_name.clone())
-                                            .group(bot_grp.clone())
                                             .relative()
                                             .w_full()
                                             .flex_1()
@@ -486,68 +506,9 @@ impl AgentCockpitApp {
                                                             .child(bot_name),
                                                     ),
                                             )
-                                            .child(
-                                                h_flex()
-                                                    .flex_shrink_0()
-                                                    .items_center()
-                                                    .gap(px(2.))
-                                                    .when(!bot_active, |el| el.opacity(0.65)
-                                                        .group_hover(bot_grp, |s| s.opacity(1.)))
-                                                    .child(
-                                                        assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
-                                                            crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
-                                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                                cx.stop_propagation();
-                                                                this.open_assistant_bot_modal(window, cx);
-                                                            })),
-                                                    )
-                                                    .child(
-                                                        assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
-                                                            crate::i18n::tr(lang, "Clear chat and keep memory and stars", "Vaciar chat y conservar memoria y destacados"))
-                                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                                cx.stop_propagation();
-                                                                this.clear_bot_chat(0, window, cx);
-                                                            })),
-                                                    )
-                                                    .when(has_pet && self.assistant_bots.primary.enabled, |actions| {
-                                                        actions.child(
-                                                            assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
-                                                                crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
-                                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                                    cx.stop_propagation();
-                                                                    this.show_saved_pet(0, window, cx);
-                                                                })),
-                                                        )
-                                                    }),
-                                            ).into_any_element()
-                                    })
-                                    .child(
-                                        assistant_action("sidebar-bot-add", LucideIconName::Plus,
-                                            crate::i18n::t("Add assistant", "Añadir asistente"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_bot_editor(None, window, cx);
-                                            })),
                                     )
+                                    .child(self.bot_switcher(0, bot_active, true, cx))
                             )
-                    })
-                    .child({
-                        let count = self.draft_count();
-                        let label = crate::i18n::tr(lang, "Drafts", "Borradores");
-                        let active = self.active_modal == Some(ActiveModal::Drafts);
-                        let accent = if count > 0 || active { cx.theme().primary } else { muted };
-                        h_flex().w_full().px(px(BODY_INSET)).pb_1p5().child(
-                            sidebar_pill(active).id("sidebar-drafts").flex_1()
-                                .pl(px(ICON_PAD)).pr_3().gap(px(ICON_GAP)).cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.modal_standalone = true;
-                                    this.active_modal = Some(ActiveModal::Drafts);
-                                    cx.notify();
-                                }))
-                                .child(Icon::new(LucideIconName::Pencil).size(px(NAV_ICON)).text_color(accent))
-                                .child(div().min_w_0().flex_1().truncate().text_xs().text_color(cx.theme().foreground).child(label))
-                                .when(count > 0, |r| r.child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(accent).child(count.to_string())))
-                        )
                     })
                     .child({
                         // To-Do row shares the same icon and text columns.

@@ -10,6 +10,7 @@ mod apply;
 pub(crate) mod controls;
 pub(crate) mod motion;
 mod presets;
+pub(crate) mod selector;
 mod presets_catalog;
 mod presets_catalog_warm;
 mod transform;
@@ -93,7 +94,7 @@ pub(crate) mod radius {
 pub(crate) use apply::{
     ActivePalette, DEFAULT_GLASS_OPACITY_PCT, MAX_GLASS_OPACITY_PCT, MIN_GLASS_OPACITY_PCT,
     apply_codex_dark_theme, apply_theme_preset_full, clamp_glass_opacity_pct, current_palette,
-    glass_opacity_t, hex_hsla, hex_rgba, rgba_with_alpha,
+    glass_opacity_t, hex_hsla, rgba_with_alpha,
 };
-pub(crate) use presets::{ThemeCategory, ThemePreset, ThemeSpec};
+pub(crate) use presets::{ThemeCategory, ThemePreset};
 pub(crate) use transform::resolve_theme_spec;

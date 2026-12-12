@@ -7,6 +7,8 @@ struct ThemePickerSheetView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.dismiss) private var dismiss
 
+    @State private var collection: ThemeCategory?
+
     var body: some View {
         let _ = store.themeRevision
         let activeSpec = CockpitTheme.currentSpec
@@ -73,7 +75,7 @@ struct ThemePickerSheetView: View {
                                 Text("Acento monocromo")
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(CockpitTheme.ink)
-                                Text("Botones y CTA neutros estilo Graphite sobre cualquier paleta")
+                                Text("Botones y CTA neutros estilo Nadir sobre cualquier paleta")
                                     .font(.system(size: 11))
                                     .foregroundColor(CockpitTheme.muted)
                                     .multilineTextAlignment(.leading)
@@ -94,7 +96,16 @@ struct ThemePickerSheetView: View {
                     }
 
                     // 3. Las 18 paletas agrupadas en las 4 categorías exactas de Desktop
-                    ForEach(ThemeCategory.allCases) { cat in
+                    Picker("Colección", selection: Binding(
+                        get: { collection ?? activeSpec.category },
+                        set: { collection = $0 }
+                    )) {
+                        ForEach(ThemeCategory.allCases) { cat in
+                            Text(cat.title).tag(cat)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    ForEach([collection ?? activeSpec.category]) { cat in
                         let items = CockpitTheme.presets.filter { $0.category == cat }
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {

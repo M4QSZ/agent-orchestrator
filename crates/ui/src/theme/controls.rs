@@ -22,7 +22,19 @@ pub(crate) const MENU_ICON: f32 = 16.;
 pub(crate) const MENU_GAP: f32 = 10.;
 pub(crate) const PICKER_H: f32 = 44.;
 
-/// The main action and the assistant occupy the same full-width capsule.
+/// The assistant is a quiet navigation link below the primary action.
+pub(crate) fn assistant_link(active: bool) -> gpui::Div {
+    use gpui::{InteractiveElement as _, Styled as _, px};
+    let pal = super::current_palette();
+    gpui_kit::component::h_flex()
+        .w_full().min_w_0().h(px(ROW_H + 2.)).items_center()
+        .rounded(super::radius::control())
+        .border_1().border_color(gpui::transparent_black())
+        .bg(if active { pal.row_active } else { gpui::rgba(0) })
+        .hover(move |s| s.bg(pal.row_hover))
+}
+
+/// Primary action and drafts shortcut share one line.
 /// Its one-pixel border counts towards the icon and action column insets.
 pub(crate) fn sidebar_pill(active: bool) -> gpui::Div {
     use gpui::{InteractiveElement as _, Styled as _, px};

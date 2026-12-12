@@ -67,8 +67,13 @@ fn mobile_stride(id: &str) -> Option<image::RgbaImage> {
     let count = states[row]["frames"].as_u64()? as u32;
     let mut strip = image::RgbaImage::new(side * 4, side);
     for i in 0..4 {
-        let sprite = if let Some(design) = pet {
-            design.render(4, false, [0, 2, 4, 2][i as usize], true)
+        let sprite = if pet.is_some() {
+            let clip = super::art::desktop_clip(id, "walk", false)?;
+            let mut frame = image::RgbaImage::from_raw(side, side, clip.as_bytes((i * count / 4) as usize)?.to_vec())?;
+            for pixel in frame.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            frame
         } else {
             image::imageops::crop_imm(
                 sheet.as_ref()?,

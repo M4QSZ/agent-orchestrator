@@ -1043,6 +1043,7 @@ impl AgentCockpitApp {
             },
             chat_list_key: None,
             rendered_thread: None,
+            theme_group: None,
             active_modal: None,
             account_tab: AgentKind::ClaudeCode,
             account_busy: None,

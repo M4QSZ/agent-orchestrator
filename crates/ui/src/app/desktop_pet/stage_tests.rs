@@ -107,3 +107,17 @@ fn tracks_high_refresh_only_while_moving() {
     assert_eq!(cadence(16, None), Duration::from_millis(16));
     assert_eq!(cadence(60, fast), Duration::from_millis(60));
 }
+
+#[test]
+fn first_frame_after_walk_or_climb_has_sprite_size_even_before_resize() {
+    for large in [false, true] {
+        let mut stage = Stage::new();
+        let area = Bounds::new(point(px(0.),px(0.)),size(px(1000.),px(800.)));
+        let r = Bounds::new(point(px(390.),px(500.)),size(px(SMALL),px(SMALL)));
+        let chat = stage.layout(r,area,true,large);
+        let closed = stage.layout(chat,area,false,large);
+        assert_eq!(stage.offset,px(0.));
+        assert_eq!(super::sprite_bounds(chat,stage.side()).size,closed.size);
+        assert_eq!(super::sprite_bounds(closed,stage.side()),closed);
+    }
+}

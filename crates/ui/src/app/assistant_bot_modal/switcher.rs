@@ -11,6 +11,7 @@ enum Action {
     Edit,
     Clear,
     Desktop,
+    Add,
 }
 
 impl AgentCockpitApp {
@@ -29,9 +30,10 @@ impl AgentCockpitApp {
             .when(icon_only, |b| b.size(px(ROW_H.max(32.))))
             .when(!icon_only, |b| b.w_full().pl(px(if slot == 0 { ICON_PAD - 1. } else { ICON_PAD })).pr_1())
             .when(active && slot != 0, |b| b.bg(pal.row_active))
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .child(h_flex().items_center().gap(px(ICON_GAP))
+            .accessibility_label(if slot == 0 { t("Assistant options", "Opciones del asistente").to_owned() } else { label.clone() })
+            .tooltip(if slot == 0 { t("Assistant options", "Opciones del asistente").to_owned() } else { label })
+            .when(slot == 0, |b| b.size(px(26.)).icon(LucideIconName::ChevronDown))
+            .when(slot != 0, |b| b.child(h_flex().items_center().gap(px(ICON_GAP))
                 .when(!icon_only, |r| r.w_full().min_w_0())
                 .child(desktop_pet::icon(first.pet_id(), first.accent_rgb_u32(), NAV_ICON))
                 .when(!icon_only, |r| r
@@ -40,7 +42,7 @@ impl AgentCockpitApp {
                         .child(first.display_name().to_owned()))
                     .child(div().flex_shrink_0().text_xs().text_color(cx.theme().muted_foreground)
                         .child(format!("+{extra}")))
-                    .child(Icon::new(LucideIconName::ChevronDown).size(px(13.)))));
+                    .child(Icon::new(LucideIconName::ChevronDown).size(px(13.))))));
         style_menu_popover(Popover::new(("bot-menu", slot)).anchor(Anchor::TopLeft), cx.theme().is_dark())
             .when(!icon_only, |p| p.trigger_style(gpui::StyleRefinement::default().flex_1().min_w_0()))
             .trigger(trigger)
@@ -58,6 +60,7 @@ impl AgentCockpitApp {
                                 Action::Chat => this.open_bot_chat(profile, window, cx),
                                 Action::Edit => this.open_bot_editor(Some(profile), window, cx),
                                 Action::Clear => this.clear_bot_chat(profile, window, cx),
+                                Action::Add => this.open_bot_editor(None, window, cx),
                                 Action::Desktop => this.show_saved_pet(profile, window, cx),
                             });
                         }))
@@ -83,8 +86,11 @@ impl AgentCockpitApp {
                             .child(button("bot-show", index, id, Action::Desktop, t("Show on desktop", "Mostrar en el escritorio"))
                                 .icon(LucideIconName::Monitor)))
                 });
+                let add = t("Add assistant", "Añadir asistente");
                 v_flex().w(px(width)).gap_1()
                     .child(v_flex().id("bot-list").max_h(px(room)).overflow_y_scroll().children(rows))
+                    .child(button("bot-add", slot, 0, Action::Add, add)
+                        .w_full().h(px(32.)).icon(LucideIconName::Plus).label(add))
             }).into_any_element()
     }
 }
