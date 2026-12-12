@@ -1,4 +1,5 @@
-import { readFileSync, existsSync } from "node:fs";
+import { demoMedia } from "./demo.js";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -112,16 +113,35 @@ test("suite navigation, dialogs and gallery controls have unique targets", () =>
   }
 });
 
-test("all suite screenshots, illustrations, font and localized videos ship with the site", () => {
+test("local art, fonts and release media use the suite paths", () => {
   const files = new Set();
   for (const file of ["index.html", "styles.css"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     for (const [, path] of source.matchAll(/["']\/(images\/[^#"'\s]+|fonts\/[^"'\s]+|cockpit-mark\.svg)/g)) files.add(path);
   }
-  for (const lang of ["", "-es"]) {
-    for (const format of ["16x9", "9x16"]) files.add("media/cockpit-showcase" + lang + "-" + format + ".mp4");
-  }
   for (const path of files) assert.ok(existsSync(new URL(path, import.meta.url)), path);
+  // The owner supplies these files separately. Check every route now and
+  // require the complete set when preparing the package for publication.
+  const media = new Set();
+  for (const id of ["suite", "cockpit", "cluster"]) {
+    for (const lang of ["en", "es"]) {
+      for (const format of ["16x9", "9x16"]) {
+        const { src, poster } = demoMedia(id, lang, format);
+        assert.equal(src, `/media/${id}-${lang}-${format}.mp4`);
+        assert.equal(poster, `/media/${id}-${lang}.jpg`);
+        media.add(src);
+        media.add(poster);
+      }
+    }
+  }
+  assert.equal(media.size, 18);
+  const missing = [];
+  for (const path of media) {
+    const url = new URL("." + path, import.meta.url);
+    if (existsSync(url)) assert.ok(statSync(url).size > 0, path);
+    else missing.push(path);
+  }
+  if (process.env.CHECK_SITE_ASSETS === "1") assert.deepEqual(missing, [], "Missing media " + missing.join(", "));
 });
 
 test("the interactive universe keeps both app links accessible and its artwork local", () => {

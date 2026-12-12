@@ -1,30 +1,46 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cockpit · Observatorio de ejemplo</title>
-  <link rel="icon" type="image/svg+xml" href="/cockpit-mark.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="sampleTitle">Cockpit · Sample observatory</title>
+  <link rel="icon" type="image/svg+xml" href="/cockpit-mark.svg">
+  <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
-  <header class="topbar"><div class="topbar-bar"><div class="container topbar-inner"><a class="brand" href="/">Cockpit</a><a class="btn-secondary" style="margin-inline-start: auto;" href="/">Volver a Cockpit</a></div></div></header>
-  <main class="container">
+<body class="observatory">
+  <a data-i18n="skip" class="skip" href="#main">Skip to content</a>
+  <header class="topbar scrolled">
+    <div class="topbar-bar">
+      <div class="container topbar-inner">
+        <a class="brand" data-local-link href="/"><img src="/images/LogoCockpit.svg" width="40" height="40" alt="">Cockpit</a>
+        <div class="lang-switch" role="group" data-label="language" aria-label="Language">
+          <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="container">
     <section class="hero">
-      <p class="hero-kicker">Observatorio · Datos ficticios</p>
-      <h1>Un vistazo al espacio de trabajo demo.</h1>
-      <p class="hero-sub">Este ejemplo utiliza solo los proyectos preparados para las capturas. El Observatorio con métricas reales permanece dentro de tu instalación de Cockpit.</p>
+      <a class="text-link" data-local-link href="/" data-i18n="back">Back to Cockpit</a>
+      <p class="hero-kicker" data-i18n="sampleKicker">Observatory · Sample data</p>
+      <h1 data-i18n="sampleHeadline">Inside the demo workspace</h1>
+      <p class="hero-sub lead" data-i18n="sampleIntro">This example uses only the projects prepared for the screenshots. The observatory with your actual metrics stays in your local Cockpit installation.</p>
       <div class="hero-meta-strip">
-        <div class="hero-stat"><strong>3</strong><span>Proyectos de ejemplo</span></div>
-        <div class="hero-stat"><strong>3</strong><span>Conversaciones ficticias</span></div>
-        <div class="hero-stat"><strong>0</strong><span>Cuentas conectadas en el perfil demo</span></div>
-        <div class="hero-stat"><strong>0</strong><span>Consultas a proveedores de IA</span></div>
+        <div class="hero-stat"><strong>3</strong><span data-i18n="sampleProjects">Sample projects</span></div>
+        <div class="hero-stat"><strong>3</strong><span data-i18n="sampleChats">Simulated conversations</span></div>
+        <div class="hero-stat"><strong>0</strong><span data-i18n="sampleAccounts">Accounts connected to the demo profile</span></div>
+        <div class="hero-stat"><strong>0</strong><span data-i18n="sampleRequests">Requests to AI providers</span></div>
       </div>
     </section>
     <section class="section">
-      <div class="section-head"><h2>Todo listo para explorar</h2><p>Cockpit Demo: organización de proyectos. Estudio 3D: una escena de ejemplo. Laboratorio: una idea musical.</p></div>
-      <a class="btn-primary" href="/#vista-real">Ver captura real</a>
+      <div class="section-head">
+        <h2 data-i18n="sampleExplore">Projects to explore</h2>
+        <p class="lead" data-i18n="sampleExamples">Organize projects in Cockpit Demo, explore a sample scene in 3D Studio or try a musical idea in the Lab.</p>
+      </div>
+      <a class="btn-primary" data-local-link href="/#vista-real" data-i18n="sampleView">View screenshot</a>
     </section>
   </main>
+  <script type="module" src="/observatory.js"></script>
 </body>
 </html>

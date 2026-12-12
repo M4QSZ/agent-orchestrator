@@ -7,17 +7,17 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com https://cockpit-cloud-billing.maqzdev.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="theme-color" content="#090a2c">
   <meta name="cockpit-billing-url" content="https://cockpit-cloud-billing.maqzdev.workers.dev">
-  <meta name="description" content="Meet Cockpit Suite. Code with AI in Cockpit, plan projects in Cluster and preview what’s coming for staff scheduling and restaurants with Kepler and Tess.">
-  <meta property="og:title" content="Cockpit Suite | Four apps. One ecosystem.">
-  <meta property="og:description" content="Explore Cockpit, Cluster, Kepler and Tess.">
+  <meta name="description" data-content="description" content="Meet Cockpit Suite. Code with AI in Cockpit, plan projects in Cluster and preview what’s coming for staff scheduling and restaurants with Kepler and Tess.">
+  <meta property="og:title" data-content="title" content="Cockpit Suite | Four apps. One ecosystem.">
+  <meta property="og:description" data-content="summary" content="Explore Cockpit, Cluster, Kepler and Tess.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cockpit-web.pages.dev/">
-  <meta property="og:image" content="https://cockpit-web.pages.dev/images/cockpit-suite.jpg">
+  <meta property="og:image" content="https://cockpit-web.pages.dev/images/en/cockpit-suite.jpg">
   <meta property="og:image:width" content="1600">
   <meta property="og:image:height" content="840">
-  <meta property="og:image:alt" content="Cockpit and Cluster icons floating among the planets of Cockpit Suite.">
+  <meta property="og:image:alt" data-content="suiteAlt" content="Cockpit and Cluster icons floating among the planets of Cockpit Suite.">
   <meta name="twitter:card" content="summary_large_image">
-  <title>Cockpit Suite | Four apps. One ecosystem.</title>
+  <title data-i18n="title">Cockpit Suite | Four apps. One ecosystem.</title>
   <link rel="preload" href="/fonts/jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/images/LogoCockpit.svg" type="image/svg+xml">
   <link rel="modulepreload" href="/showcase_logic.mjs">
@@ -63,8 +63,8 @@
           </ul>
         </nav>
         <div class="lang-switch" role="group" data-label="language" aria-label="Language">
-          <button type="button" data-lang="en" lang="en" aria-label="EN, English" aria-pressed="true">EN</button>
-          <button type="button" data-lang="es" lang="es" aria-label="ES, Español" aria-pressed="false">ES</button>
+          <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
         </div>
         <a class="nav-download" href="#descargar"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg><span data-i18n="download">Download</span></a>
       </div>
@@ -93,7 +93,10 @@
         <h1 id="suite-heading">Cockpit Suite</h1>
         <p class="tagline" data-i18n="headline">Four apps. One ecosystem.</p>
         <p class="intro-copy" data-i18n="suiteIntro">From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.</p>
-        <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
+        <div class="intro-actions">
+          <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
+          <button class="btn-secondary demo-trigger" type="button" data-demo="suite" aria-haspopup="dialog" aria-controls="demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watchSuite">Watch trailer</span></button>
+        </div>
       </div>
       <a class="floating left" href="#cockpit" aria-label="Cockpit">
         <span class="system" aria-hidden="true">
@@ -130,7 +133,7 @@
         </div>
         <div class="actions">
             <a href="#descargar" class="btn-primary"><span data-i18n="download">Download</span><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg></a>
-            <button class="btn-secondary" type="button" id="watch-demo" aria-haspopup="dialog" aria-controls="demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
+            <button class="btn-secondary demo-trigger" type="button" id="watch-demo" data-demo="cockpit" aria-haspopup="dialog" aria-controls="demo" data-label="watchCockpit" aria-label="Watch demo · Cockpit"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
         </div>
       </div>
       <div class="gallery" id="vista-real">
@@ -195,6 +198,7 @@
         </div>
         <div class="actions">
             <a class="btn-secondary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/latest" rel="noreferrer"><span data-i18n="clusterBuild">Download Cluster on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+            <button class="btn-secondary demo-trigger" type="button" data-demo="cluster" aria-haspopup="dialog" aria-controls="demo" data-label="watchCluster" aria-label="Watch demo · Cluster"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
             <small data-i18n="restricted">Cluster downloads require repository access.</small>
         </div>
       </div>
@@ -267,7 +271,7 @@
         <h3 data-i18n="capabilities">Cockpit integrations</h3>
         <details>
           <summary><span data-i18n="core1">Multi-AI orchestration</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc1">Work across Claude Code, Codex CLI, Antigravity and OpenCode, or run local models with Ollama and LM Studio. Nine LSP integrations and token-saving MCP tools keep edits focused.</p>
+          <p data-i18n="desc1">Work across Claude Code, Codex CLI, Antigravity, OpenCode, Ollama, LM Studio, OpenRouter or any custom API. Code hands-free with Live Voice, 9 LSPs and token-saving MCP tools.</p>
         </details>
         <details>
           <summary><span data-i18n="core2">Encrypted mobile control</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
@@ -286,23 +290,23 @@
           <p data-i18n="desc5">Inspect the live Roblox Studio Explorer, audit layouts and track changes during play. Use the $0 Blender pipeline to check topology, rig characters and prepare assets for export.</p>
         </details>
         <details>
-          <summary><span data-i18n="core6">Math & Music Lab</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc6">Verify proofs with Lean 4 and solve constraints with Z3 and SymPy. Connect your DAW, measure loudness in LUFS and turn audio into MIDI.</p>
+          <summary><span data-i18n="core6">Math, Music &amp; Video Lab</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc6">Verify proofs in Lean 4 and solve with Z3/SymPy. Master audio in LUFS, convert audio to MIDI, connect your DAW and edit video with FFmpeg keyframes &amp; cut lists.</p>
         </details>
       </div>
-      <aside id="telemetria"><h3 data-i18n="observatory">Local observatory</h3> <p data-i18n="observatoryText">Inspect model latency, token usage, edits and mobile relay health.</p> <a data-i18n="example" class="text-link" href="/observatory">Explore sample data</a></aside>
+      <aside id="telemetria"><h3 data-i18n="observatory">Local observatory</h3> <p data-i18n="observatoryText">Inspect model latency, token usage, edits and mobile relay health.</p> <a data-i18n="example" class="text-link" data-local-link href="/observatory">Explore sample data</a></aside>
     </section>
     <section id="updates" class="section container updates">
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
         <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit Suite</h3>
-          <p data-i18n="suiteNews">The home page loads previews as you scroll. Each app now has its own orbit, with a moon that passes behind its icon.</p>
+          <p data-i18n="suiteNews">Watch the suite trailer or explore Cockpit and Cluster in separate demos. Switch languages or change the video format without losing your place.</p>
         </article>
-        <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit 0.2.90</h3>
-          <p data-i18n="cpNews">Preview a conversation in the timeline before removing it. Pit now wears flight goggles, with four expressions to choose from.</p>
+        <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit v0.2.92</h3>
+          <p data-i18n="cpNews">Check update results in Settings or What’s New. Cockpit saves the message you’re writing before restarting. You can also open Canva in your browser, including on Linux.</p>
         </article>
-        <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cluster 0.2.37</h3>
-          <p data-i18n="clNews">Preview four goggle styles for Pit. Clearing a chat asks for confirmation and keeps your drafts and saved memories.</p>
+        <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cluster v0.2.39</h3>
+          <p data-i18n="clNews">Settings and What’s New show the result even if an update check was already running. Once an update is installed, the restart button stays available.</p>
         </article>
       </div>
     </section>
@@ -313,7 +317,7 @@
         <div id="platforms" class="segmented" role="group" data-label="platform" aria-label="Operating system"></div>
         <h3 id="artifact"></h3><p id="platform-note"></p>
         <div id="install-block" hidden>
-          <div class="command-head"><strong data-i18n="install">Install command</strong> <button type="button" id="copy-command" aria-live="polite">Copy</button></div>
+          <div class="command-head"><strong data-i18n="install">Install command</strong> <button type="button" id="copy-command" data-i18n="copy" aria-live="polite">Copy</button></div>
           <pre><code id="install-command"></code></pre>
         </div>
         <p id="mac-extra" hidden><span data-i18n="macNote">If Gatekeeper blocks the app in /Applications, run</span> <code>xattr -dr com.apple.quarantine /Applications/Cockpit.app</code>. <a data-i18n="cask" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/blob/main/scripts/homebrew/cockpit.rb">Homebrew Cask template</a></p>
@@ -327,7 +331,7 @@
     <section class="section container" id="ios" aria-labelledby="ios-title" tabindex="-1" hidden>
       <div class="ios-head">
         <h2 id="ios-title" data-i18n="iosTitle">Cockpit on iPhone and iPad</h2>
-        <button type="button" id="ios-guide-close" class="btn-secondary" data-i18n="iosCloseGuide">Hide guide</button>
+        <button type="button" id="ios-guide-close" class="btn-secondary" data-i18n="iosCloseGuide">Hide iOS guide</button>
       </div>
       <p class="lead" data-i18n="iosIntro">We build and publish Cockpit-iOS.ipa automatically on every release. Install it for free in 2 minutes or connect instantly from Safari.</p>
       <div class="ios-methods-grid" role="list">
@@ -430,17 +434,54 @@ open CockpitMobile.xcodeproj</code></pre></li>
     </div>
   </footer>
   <dialog id="viewer" aria-labelledby="view-name">
-    <div class="modal-head"><h2 id="view-name"></h2><form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
+    <div class="modal-head"><h2 id="view-name" aria-live="polite"></h2>
+      <div class="lang-switch" role="group" data-label="language" aria-label="Language">
+          <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
+        </div>
+      <form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
     <div class="enlargement"></div>
+    <p class="media-note" id="view-error" role="status" data-i18n="error" hidden>The screenshot couldn’t load.</p>
     <p class="demo-note" data-i18n="demoData">Demo workspace</p>
   </dialog>
   <dialog id="demo" aria-labelledby="movie-title">
-    <div class="modal-head"><h2 id="movie-title" data-i18n="videoLabel">Cockpit presentation video</h2><form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
-    <div class="screen" data-format="16x9">
-      <video id="presentation" data-label="videoLabel" aria-label="Cockpit presentation video" playsinline controls preload="none"></video>
-      <img id="film-still" data-still="/images/desktop-cockpit-graphite.jpg" width="2560" height="1600" loading="lazy" data-alt="heroAlt" alt="Cockpit desktop" hidden>
+    <div class="modal-head">
+      <h2 id="movie-title" data-i18n="suiteFilm" aria-live="polite">Cockpit Suite trailer</h2>
+      <div class="lang-switch" role="group" data-label="language" aria-label="Language">
+          <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
+        </div>
+      <form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form>
     </div>
-    <p data-i18n="videoUnavailable" id="video-error" class="media-note" role="status" hidden>Video unavailable. Showing a desktop capture.</p>
+    <div class="movie-tools">
+      <div class="film-picker" role="group" data-label="chooseDemo" aria-label="Choose a video">
+        <button type="button" data-film="suite" aria-pressed="true" aria-controls="presentation" data-label="suiteFilm" aria-label="Cockpit Suite trailer">
+          <span class="pet-orbit" aria-hidden="true"><span class="pet"></span></span>
+          <span data-i18n="trailer">Trailer</span>
+        </button>
+        <button type="button" data-film="cockpit" aria-pressed="false" aria-controls="presentation" data-label="cockpitFilm" aria-label="Cockpit demo">
+          <span class="pet-orbit" aria-hidden="true"><span class="pet"></span></span>
+          <span>Cockpit</span>
+        </button>
+        <button type="button" data-film="cluster" aria-pressed="false" aria-controls="presentation" data-label="clusterFilm" aria-label="Cluster demo">
+          <span class="pet-orbit" aria-hidden="true"><span class="pet"></span></span>
+          <span>Cluster</span>
+        </button>
+      </div>
+      <div class="segmented format-picker" role="group" data-label="aspect" aria-label="Video format">
+        <button type="button" data-format-choice="auto" aria-pressed="true" data-label="autoLabel" aria-label="Auto, match screen orientation" data-i18n="auto">Auto</button>
+        <button type="button" data-format-choice="16x9" aria-pressed="false" data-label="wide" aria-label="16:9, landscape">16:9</button>
+        <button type="button" data-format-choice="9x16" aria-pressed="false" data-label="tall" aria-label="9:16, portrait">9:16</button>
+      </div>
+    </div>
+    <div class="screen" data-format="16x9">
+      <video id="presentation" aria-labelledby="movie-title" playsinline controls preload="none"></video>
+      <img id="film-still" alt="" decoding="async" hidden>
+    </div>
+    <div id="video-error" class="media-note" hidden>
+      <span data-i18n="videoUnavailable" role="status">This video is unavailable.</span>
+      <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
+    </div>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>

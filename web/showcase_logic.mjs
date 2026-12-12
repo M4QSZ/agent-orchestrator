@@ -179,14 +179,22 @@ export const SHOWCASE_THEMES = Object.freeze([
   "rose-pine", "everforest-dark", "paper-light",
 ]);
 
-export function resolveShowcaseMedia(themeId = SHOWCASE_THEMES[0], viewMode = "both") {
+// Locale-neutral artwork (SVGs, pets) never passes through this resolver.
+export function capturePath(path, lang) {
+  return lang === "en" && path
+    ? path.replace(/^\/(images|previews)\/(?!en\/)/, "/$1/en/")
+    : path;
+}
+
+export function resolveShowcaseMedia(themeId = SHOWCASE_THEMES[0], viewMode = "both", lang = "es") {
   const id = SHOWCASE_THEMES.includes(themeId) ? themeId : SHOWCASE_THEMES[0];
+  const local = path => capturePath(path, lang);
   const mode = ["desktop", "phone", "simple"].includes(viewMode) ? viewMode : "both";
   return {
-    desktop: mode === "phone" ? null : `/images/desktop-${mode === "simple" ? "simple-mode" : id}.jpg`,
-    mobile: mode === "both" || mode === "phone" ? `/images/mobile-${id}.png` : null,
-    desktopFallback: "/images/desktop-tokyo-night.jpg",
-    mobileFallback: "/images/mobile-cockpit-graphite.png",
+    desktop: mode === "phone" ? null : local(`/images/desktop-${mode === "simple" ? "simple-mode" : id}.jpg`),
+    mobile: mode === "both" || mode === "phone" ? local(`/images/mobile-${id}.png`) : null,
+    desktopFallback: local("/images/desktop-tokyo-night.jpg"),
+    mobileFallback: local("/images/mobile-cockpit-graphite.png"),
   };
 }
 

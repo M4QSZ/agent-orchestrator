@@ -16,7 +16,7 @@ export const PLANS = [
     features: [
       "Claude, Codex, AGY, OpenCode + Ollama / LM Studio / llama.cpp",
       "Herramientas MCP $0 (edición por símbolo, LSP 9 lenguajes, memoria híbrida)",
-      "App iOS/Android por Wi-Fi LAN cifrado AES-256-GCM + self-host Cloudflare Relay",
+      "App iOS/Android por Wi-Fi LAN cifrado AES-256-GCM + Cloudflare Relay en tu propio servidor",
       "Voz en Vivo BYOK ilimitada usando tu propia GEMINI_API_KEY",
     ],
     cta: "Descargar gratis",
@@ -36,7 +36,7 @@ export const PLANS = [
     features: [
       "60 min/mes de Voz en Vivo gestionada (tope justo 25 min/día)",
       "Relay 4G / LTE E2EE gestionado (15k req/día · 250 MB/día · 3 equipos)",
-      "Alertas push (100/día), webhook WhatsApp 24/7 (500/día) y Canva staging (30/día)",
+      "Alertas push (100/día), webhook WhatsApp 24/7 (500/día) y preparación de archivos para Canva (30/día)",
       "Activación 1-clic con clave Ed25519 (ckpt2) sin configurar servidores",
     ],
     cta: "Elegir Cloud",
@@ -56,7 +56,7 @@ export const PLANS = [
     features: [
       "250 min/mes de Voz en Vivo gestionada (tope justo 60 min/día · renovación fluida)",
       "Relay 4G / LTE prioritario E2EE (50k req/día · 1 GB/día · 3 equipos)",
-      "Alertas push (500/día), webhook WhatsApp 24/7 (2,000/día) y Canva staging (150/día)",
+      "Alertas push (500/día), webhook WhatsApp 24/7 (2,000/día) y preparación de archivos para Canva (150/día)",
       "Soporte prioritario + acceso anticipado a funciones Pro",
     ],
     cta: "Elegir Pro",
@@ -76,8 +76,8 @@ export const PLANS = [
     features: [
       "400 min/mes por asiento de Voz en Vivo gestionada (tope 100 min/día)",
       "Relay 4G Studio E2EE (150k req/día · 3 GB/día · hasta 5 equipos/asiento)",
-      "Alertas push (1,500/día), webhook WhatsApp (5,000/día) y Canva staging (500/día)",
-      "Gestión de licencias por asiento (ckpt2) y sincronización de skills/reglas",
+      "Alertas push (1,500/día), webhook WhatsApp (5,000/día) y preparación de archivos para Canva (500/día)",
+      "Gestión de licencias por asiento (ckpt2) y sincronización de habilidades y reglas",
     ],
     cta: "Elegir Teams",
     featured: false,
@@ -94,7 +94,7 @@ export const PLANS = [
     desc: "Recarga acumulable de Voz en Vivo compatible con cualquier plan, incluido Local + BYOK gratis.",
     features: [
       "+150 minutos de Voz en Vivo gestionada (nunca caducan)",
-      "Tope justo de 45 min/día · tokens efímeros seguros sin API key",
+      "Tope justo de 45 min/día · tokens efímeros seguros sin clave de API",
       "Se acreditan directo a tu clave Ed25519 (ckpt2) al confirmarse",
       "Solo Voz en Vivo (para Relay 4G gestionado elige Cloud, Pro o Teams)",
     ],
@@ -108,7 +108,7 @@ export const PLANS = [
 export const PAYMENT_RAILS = {
   paypal_kofi: {
     label: "PayPal",
-    title: "Checkout instantáneo vía PayPal (Saldo PayPal o tarjeta)",
+    title: "Pago instantáneo con PayPal (Saldo PayPal o tarjeta)",
     summary: "Paga en USD con tu cuenta PayPal. Confirmación automática por PayPal IPN y emisión instantánea de tu clave firmada ckpt2.",
     hint: "Al completar el pago en PayPal regresarás aquí con tu licencia Ed25519 (ckpt2...) lista para copiar.",
     needsRef: false,
@@ -116,7 +116,7 @@ export const PAYMENT_RAILS = {
   },
   usdt_auto: {
     label: "USDT automático",
-    title: "Checkout instantáneo en USDT / Crypto (NOWPayments)",
+    title: "Pago instantáneo en USDT o criptomonedas (NOWPayments)",
     summary: "Activación automática 24/7 sin tarjeta internacional. Genera factura en vivo con confirmación criptográfica IPN y entrega de clave ckpt2.",
     hint: "Redes soportadas: USDT BEP20 (BSC), TRC20, Polygon y más. Al confirmarse el bloque, tu licencia ckpt2 queda lista aquí.",
     needsRef: false,
@@ -128,7 +128,7 @@ export const PAYMENT_RAILS = {
     summary: "Envía el monto exacto en USDT desde tu app de Binance usando Binance ID 775700028 (Alias: MQSZ) sin gas de red.",
     hint: "Luego pega aquí el ID de orden de Binance para aprobar y emitir tu clave ckpt2 en 1 clic.",
     needsRef: true,
-    refPlaceholder: "Ej. Binance Order ID 294810...",
+    refPlaceholder: "Ej. número de orden de Binance 294810...",
   },
 };
 
@@ -164,7 +164,7 @@ const EN_PLANS = {
       "60 min/mo managed Live Voice (25 min/day fair-use cap)",
       "Managed 4G / LTE E2EE relay (15k req/day · 250 MB/day · 3 devices)",
       "Push alerts (100/day), 24/7 WhatsApp webhook (500/day) & Canva staging (30/day)",
-      "1-click signed Ed25519 key (ckpt2) activation — zero server setup",
+      "Activate with a signed Ed25519 key (ckpt2) in one click, without server setup",
     ],
     cta: "Choose Cloud",
   },
@@ -250,11 +250,13 @@ const PRICING_UI = {
     redirecting: (l) => `Checkout ready. Opening ${l}…`,
     openCheckoutLink: (l) => `Open ${l} checkout`,
     checkoutCancelled: "Checkout cancelled. You can pick another payment rail or try again.",
-    claimPending: "Payment received — waiting for instant IPN confirmation…",
+    claimPending: "Payment received. Waiting for IPN confirmation…",
     claimReady: "Payment confirmed! Copy your signed ckpt2 license key and paste it in Cockpit:",
     copyKey: "Copy ckpt2 key",
     copiedKey: "Copied!",
     checkAgain: "Check status now",
+    serverError: status => `We couldn’t process the request (HTTP ${status}).`,
+    unsafeRedirect: "The payment link was blocked because its destination is untrusted.",
     errEmail: "Enter a valid email to receive your ckpt2 license key.",
     errRail: "Select a valid payment method.",
     errRef: "Enter your payment reference or receipt ID (at least 4 characters).",
@@ -268,7 +270,7 @@ const PRICING_UI = {
     annual: "Anual (hasta -28%)",
     guarantee: "Regla de oro: nunca pagas sobreprecio por tus CLIs ni claves BYOK. Las licencias ckpt2 desbloquean Relay 4G gestionado y Voz en Vivo con límites justos y transparentes.",
     checkoutTitle: "Activación por clave firmada (ckpt2) y medios de pago",
-    checkoutSub: "El core local + BYOK es 100% gratis hoy. Activa al instante con PayPal, USDT automático (NOWPayments) o Binance Pay ID sin comisión.",
+    checkoutSub: "La versión local con tus propias claves es 100% gratuita. Activa al instante con PayPal, USDT automático (NOWPayments) o Binance Pay ID sin comisión.",
     railsAria: "Métodos de pago soportados",
     planLabel: "Plan o recarga",
     emailLabel: "Correo para recibir tu clave firmada ckpt2",
@@ -277,15 +279,17 @@ const PRICING_UI = {
     submitRef: (l, usd) => `Registrar orden ($${usd} USD) vía ${l}`,
     submitPay: (l, usd) => `Pagar $${usd} USD vía ${l}`,
     submitAuto: (l) => `Continuar con ${l}`,
-    submitting: "Preparando checkout…",
-    redirecting: (l) => `Checkout listo. Abriendo ${l}…`,
-    openCheckoutLink: (l) => `Abrir checkout de ${l}`,
+    submitting: "Preparando el pago…",
+    redirecting: (l) => `Pago listo. Abriendo ${l}…`,
+    openCheckoutLink: (l) => `Abrir el pago en ${l}`,
     checkoutCancelled: "Pago cancelado. Puedes elegir otro método o intentar de nuevo.",
-    claimPending: "Pago recibido — esperando confirmación IPN instantánea…",
+    claimPending: "Pago recibido. Esperando la confirmación por IPN…",
     claimReady: "¡Pago confirmado! Copia tu clave firmada ckpt2 y pégala en Cockpit:",
     copyKey: "Copiar clave ckpt2",
     copiedKey: "¡Copiada!",
     checkAgain: "Verificar ahora",
+    serverError: status => `No se pudo procesar la solicitud (HTTP ${status}).`,
+    unsafeRedirect: "Se bloqueó el enlace de pago porque el destino no es de confianza.",
     errEmail: "Escribe un correo válido para enviarte tu clave de licencia ckpt2.",
     errRail: "Selecciona un método de pago válido.",
     errRef: "Indica el número de referencia o comprobante (mínimo 4 caracteres).",
@@ -359,15 +363,15 @@ export function isSafeCheckoutUrl(rawUrl, currentOrigin = typeof window !== "und
 export function validatePricingRequest({ email, rail, reference }) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-    return { ok: false, error: "Escribe un correo válido para enviarte tu clave de licencia ckpt2." };
+    return { ok: false, error: PRICING_UI[currentLang()].errEmail };
   }
   const railSpec = PAYMENT_RAILS[rail];
   if (!railSpec) {
-    return { ok: false, error: "Selecciona un método de pago válido." };
+    return { ok: false, error: PRICING_UI[currentLang()].errRail };
   }
   const cleanRef = String(reference || "").trim();
   if (railSpec.needsRef && cleanRef.length < 4) {
-    return { ok: false, error: "Indica el número de referencia o comprobante (mínimo 4 caracteres)." };
+    return { ok: false, error: PRICING_UI[currentLang()].errRef };
   }
   const code = `ord_${Date.now().toString(36).slice(-6)}_${Math.random().toString(36).slice(2, 6)}`;
   return { ok: true, orderId: code, email: cleanEmail, rail, reference: cleanRef };
@@ -401,10 +405,14 @@ function mountPricingSection() {
     const base = PAYMENT_RAILS[key];
     return state.lang === "en" ? { ...base, ...(EN_RAILS[key] || {}) } : base;
   };
-  const planFor = (plan) => (state.lang === "en" ? { ...plan, ...(EN_PLANS[plan.id] || {}) } : plan);
+  const planFor = plan => {
+    if (state.lang === "en") return { ...plan, ...EN_PLANS[plan.id] };
+    return plan.id === "topup" ? { ...plan, name: "Recarga de voz" } : plan;
+  };
   const priceLabelFor = (id) => {
     const info = PLAN_PRICES[id];
-    return state.lang === "en" ? info.labelEn || info.label : info.label;
+    if (state.lang === "en") return info.labelEn;
+    return info.label.replace(/^Voice Top-Up /, "Recarga de voz ");
   };
 
   const billingRow = el("div", "pricing-billing-row");
@@ -595,7 +603,18 @@ function mountPricingSection() {
     });
   }
 
-  function renderCheckout() {
+  // Re-render only the visible message when switching languages. Never repeat a
+  // request, regenerate an order or discard a license that has already arrived.
+  let refreshFeedback;
+  function message(kind, copy) {
+    refreshFeedback = () => {
+      feedback.className = "checkout-feedback " + kind;
+      feedback.textContent = copy(ui());
+    };
+    refreshFeedback();
+  }
+
+  function renderCheckout(keepFeedback = false) {
     const t = ui();
     const spec = railFor(state.rail);
     const planMeta = PLAN_PRICES[state.selectedPlan] || PLAN_PRICES.pro_monthly;
@@ -607,21 +626,25 @@ function mountPricingSection() {
     railHint.textContent = spec.hint;
     refLabel.hidden = !spec.needsRef;
     refInput.required = Boolean(spec.needsRef);
-    if (spec.refPlaceholder) refInput.placeholder = spec.refPlaceholder;
-    submitBtn.textContent = spec.needsRef
+    refInput.placeholder = spec.refPlaceholder || "";
+    submitBtn.textContent = submitBtn.disabled ? t.submitting : spec.needsRef
       ? t.submitRef(spec.label, planMeta.usd)
       : spec.liveCheckout
         ? t.submitPay(spec.label, planMeta.usd)
         : t.submitAuto(spec.label);
-    feedback.textContent = "";
-    feedback.className = "checkout-feedback";
+    if (keepFeedback) refreshFeedback?.();
+    else {
+      refreshFeedback = null;
+      feedback.textContent = "";
+      feedback.className = "checkout-feedback";
+    }
   }
 
   function syncLang(lang) {
     state.lang = lang === "es" ? "es" : "en";
     renderStaticCopy();
     renderPlans();
-    renderCheckout();
+    renderCheckout(true);
   }
 
   window.addEventListener("cockpit:lang", (ev) => {
@@ -662,6 +685,7 @@ function mountPricingSection() {
     const t = ui();
     feedback.replaceChildren();
     feedback.className = "checkout-feedback ok";
+    refreshFeedback = () => renderClaimedLicense(token);
     const msg = el("div", "", t.claimReady);
     const box = el("div", "claim-license-box");
     const code = el("code", "claim-license-code", token);
@@ -683,7 +707,6 @@ function mountPricingSection() {
   async function pollCheckoutClaim(claimToken, attempt = 0) {
     const billingBase = resolveBillingBase();
     if (!billingBase || !claimToken) return;
-    const t = ui();
     try {
       const res = await fetch(`${billingBase}/v1/checkout/status?claim=${encodeURIComponent(claimToken)}`);
       const data = await res.json().catch(() => ({}));
@@ -695,20 +718,22 @@ function mountPricingSection() {
         renderClaimedLicense(data.license_token);
         return;
       }
-      feedback.replaceChildren();
-      feedback.className = "checkout-feedback ok";
-      feedback.append(el("span", "", t.claimPending));
+      message("ok", t => t.claimPending);
       if (attempt < 15) {
         setTimeout(() => { pollCheckoutClaim(claimToken, attempt + 1); }, 4000);
       } else {
-        const retryBtn = el("button", "btn-secondary claim-copy-btn", t.checkAgain);
+        const retryBtn = el("button", "btn-secondary claim-copy-btn", ui().checkAgain);
         retryBtn.type = "button";
         retryBtn.addEventListener("click", () => pollCheckoutClaim(claimToken, 0));
-        feedback.append(" ", retryBtn);
+        refreshFeedback = () => {
+          feedback.textContent = ui().claimPending;
+          retryBtn.textContent = ui().checkAgain;
+          feedback.append(" ", retryBtn);
+        };
+        refreshFeedback();
       }
     } catch {
-      feedback.className = "checkout-feedback err";
-      feedback.textContent = t.claimPending;
+      message("err", t => t.claimPending);
     }
   }
 
@@ -723,12 +748,8 @@ function mountPricingSection() {
     if (!result.ok) {
       const cleanEmail = String(emailInput.value || "").trim().toLowerCase();
       const badEmail = !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail);
-      feedback.textContent = badEmail
-        ? t.errEmail
-        : !PAYMENT_RAILS[state.rail]
-          ? t.errRail
-          : t.errRef;
-      feedback.className = "checkout-feedback err";
+      const error = badEmail ? "errEmail" : !PAYMENT_RAILS[state.rail] ? "errRail" : "errRef";
+      message("err", t => t[error]);
       if (badEmail) {
         emailInput.setAttribute("aria-invalid", "true");
         emailInput.focus();
@@ -739,13 +760,15 @@ function mountPricingSection() {
       return;
     }
     const planMeta = PLAN_PRICES[state.selectedPlan] || PLAN_PRICES.pro_monthly;
-    const planText = priceLabelFor(state.selectedPlan);
+    const planId = state.selectedPlan;
+    const railId = state.rail;
+    const planText = () => priceLabelFor(planId);
+    const railText = () => railFor(railId).label;
     const railSpec = railFor(state.rail);
     const billingBase = resolveBillingBase();
 
     if (billingBase) {
       submitBtn.disabled = true;
-      const prevBtnText = submitBtn.textContent;
       submitBtn.textContent = t.submitting;
       try {
         if (railSpec.liveCheckout) {
@@ -766,13 +789,11 @@ function mountPricingSection() {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.checkout_url) {
-            feedback.className = "checkout-feedback err";
-            feedback.textContent = data.error || `Server error (${res.status}).`;
+            message("err", t => t.serverError(res.status));
             return;
           }
           if (!isSafeCheckoutUrl(data.checkout_url)) {
-            feedback.className = "checkout-feedback err";
-            feedback.textContent = "Blocked untrusted checkout redirect URL.";
+            message("err", t => t.unsafeRedirect);
             return;
           }
           if (data.claim_token) {
@@ -783,10 +804,14 @@ function mountPricingSection() {
           }
           feedback.replaceChildren();
           feedback.className = "checkout-feedback ok";
-          const link = el("a", "claim-checkout-link", t.openCheckoutLink(railSpec.label));
+          const link = el("a", "claim-checkout-link");
           link.href = data.checkout_url;
           link.rel = "noopener noreferrer";
-          feedback.append(el("span", "", `${t.redirecting(railSpec.label)} `), link);
+          refreshFeedback = () => {
+            link.textContent = ui().openCheckoutLink(railText());
+            feedback.replaceChildren(ui().redirecting(railText()) + " ", link);
+          };
+          refreshFeedback();
           window.location.assign(data.checkout_url);
           return;
         }
@@ -802,26 +827,23 @@ function mountPricingSection() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          feedback.className = "checkout-feedback err";
-          feedback.textContent = data.error || `Server error (${res.status}).`;
+          message("err", t => t.serverError(res.status));
           return;
         }
         const id = data.order_id || data.lead_id || result.orderId;
-        feedback.className = "checkout-feedback ok";
-        feedback.textContent = t.okServer(id, planText, railSpec.label, result.email);
+        message("ok", t => t.okServer(id, planText(), railText(), result.email));
         return;
       } catch {
         // Fallback to local confirmation below if previewing offline.
       } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = prevBtnText;
+        renderCheckout(true);
       }
     }
 
-    feedback.className = "checkout-feedback ok";
-    feedback.textContent = railSpec.needsRef
-      ? t.okManual(result.orderId, planText, railSpec.label, result.reference, result.email)
-      : t.okWaitlist(result.orderId, planText, planMeta.usd, railSpec.label, result.email);
+    message("ok", t => railSpec.needsRef
+      ? t.okManual(result.orderId, planText(), railText(), result.reference, result.email)
+      : t.okWaitlist(result.orderId, planText(), planMeta.usd, railText(), result.email));
   });
 
   renderStaticCopy();
@@ -842,8 +864,7 @@ function mountPricingSection() {
     }
     const status = params.get("checkout");
     if (status === "cancel") {
-      feedback.className = "checkout-feedback err";
-      feedback.textContent = ui().checkoutCancelled;
+      message("err", t => t.checkoutCancelled);
     } else if (status === "success") {
       const claim = urlClaim || sessionStorage.getItem("cockpit_checkout_claim") || "";
       if (claim) {
