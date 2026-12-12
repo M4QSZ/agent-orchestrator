@@ -350,7 +350,10 @@ impl AgentCockpitApp {
         {
             let active = self.active_thread;
             let pending = remote.pending_counts();
-            let threads = self.threads.iter().take(50).map(|thread| {
+            // Keep the dedicated assistant in the snapshot even after 50 project chats.
+            let extra_assistant = self.threads.iter().skip(50)
+                .find(|t| t.is_assistant_bot && !t.archived && !t.is_trashed());
+            let threads = self.threads.iter().take(50).chain(extra_assistant).map(|thread| {
                 let turns = thread.turns.iter().rev().take(if Some(thread.id) == active { 18 } else { 6 }).collect::<Vec<_>>()
                     .into_iter().rev().map(|turn| {
                         let mods: Vec<_> = turn.modified_files.iter().take(12).map(|mf| serde_json::json!({
@@ -393,11 +396,17 @@ impl AgentCockpitApp {
                     "assistant": thread.is_assistant_bot.then(|| self.assistant_bot.display_name()),
                     "assistant_emoji": thread.is_assistant_bot.then(|| self.assistant_bot.display_emoji()),
                     "assistant_head": if thread.is_assistant_bot {
-                        self.assistant_bot.pet_id.as_deref().and_then(|id| desktop_pet::mobile_icon(id, "head"))
+                        desktop_pet::mobile_icon(
+                            self.assistant_bot.pet_id.as_deref().unwrap_or_default(),
+                            "head", self.assistant_bot.accent_rgb_u32(),
+                        )
+                    } else { None },
+                    "assistant_gaze": if thread.is_assistant_bot {
+                        self.assistant_bot.pet_id.as_deref().and_then(|id| desktop_pet::mobile_icon(id, "gaze", 0))
                     } else { None },
                     "assistant_icon": if thread.is_assistant_bot {
                         self.assistant_bot.pet_id.as_deref().and_then(|id|
-                            desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false)))
+                            desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false), self.assistant_bot.accent_rgb_u32()))
                     } else { None },
                     "pinned": thread.pinned,
                     "project": thread.working_dir.file_name().and_then(|s| s.to_str()),

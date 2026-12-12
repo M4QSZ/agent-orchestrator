@@ -37,44 +37,46 @@ impl AgentCockpitApp {
     }
 
     /// Guarda los campos del formulario del bot en disco y actualiza el título del hilo dedicado si existe.
-    pub(in crate::app) fn save_assistant_bot_form(&mut self, cx: &mut Context<Self>) {
-        self.assistant_bot.pet_id = self.bot_draft.pet_id.clone();
-        self.assistant_bot.accent_hex = self.bot_draft.accent_hex.clone();
-        self.assistant_bot.enabled = self.bot_draft.enabled;
+    pub(in crate::app) fn save_assistant_bot_form(&mut self, cx: &mut Context<Self>) -> bool {
+        // Retain memory and the current thread, including changes made while the editor was open.
+        let mut saved = self.assistant_bot.clone();
+        saved.pet_id = self.bot_draft.pet_id.clone();
+        saved.accent_hex = self.bot_draft.accent_hex.clone();
+        saved.enabled = self.bot_draft.enabled;
         let name = self.bot_name_input.read(cx).value().trim().to_string();
         let emoji = self.bot_emoji_input.read(cx).value().trim().to_string();
         let tagline = self.bot_tagline_input.read(cx).value().trim().to_string();
         let persona = self.bot_persona_input.read(cx).value().trim().to_string();
 
-        self.assistant_bot.name = if name.is_empty() { "Dot".into() } else { name.chars().take(40).collect() };
-        self.assistant_bot.avatar_emoji = if emoji.is_empty() { "●".into() } else { emoji.chars().take(4).collect() };
-        self.assistant_bot.role_tagline = tagline.chars().take(90).collect();
-        self.assistant_bot.persona_prompt = persona;
+        saved.name = if name.is_empty() { "Dot".into() } else { name.chars().take(40).collect() };
+        saved.avatar_emoji = if emoji.is_empty() { "●".into() } else { emoji.chars().take(4).collect() };
+        saved.role_tagline = tagline.chars().take(90).collect();
+        saved.persona_prompt = persona;
 
-        // Si el bot tiene un hilo dedicado abierto, fuerza re-inyección limpia del nuevo personaje en el siguiente turno.
-        if let Some(ref tid_s) = self.assistant_bot.bot_thread_id
-            && let Some(tid) = AgentId::from_uuid_str(tid_s)
+        if let Err(error) = save_personal_bot(&saved) {
+            self.bot_notice = Some(format!("{}: {error}", crate::i18n::t(
+                "Could not save the assistant", "No se pudo guardar el asistente"
+            )));
+            cx.notify();
+            return false;
+        }
+        let persona_changed = self.assistant_bot.build_system_block() != saved.build_system_block();
+        self.assistant_bot = saved;
+        if let Some(tid) = self.assistant_bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str)
             && let Some(th) = self.threads.iter_mut().find(|t| t.id == tid)
         {
-            th.cli_sessions = [None, None, None, None];
-            th.compact_pending = !th.turns.is_empty();
+            // Appearance-only edits must not reset a running conversation.
+            if persona_changed {
+                th.cli_sessions = [None, None, None, None];
+                th.compact_pending = !th.turns.is_empty();
+            }
             th.title = format!("{} · Asistente", self.assistant_bot.display_name());
             self.sync_saved_pet(tid, cx);
         }
-
-        match save_personal_bot(&self.assistant_bot) {
-            Ok(()) => {
-                self.bot_notice = Some(format!(
-                    "{} guardado correctamente.",
-                    self.assistant_bot.display_name()
-                ));
-            }
-            Err(e) => {
-                self.bot_notice = Some(format!("Error guardando asistente: {e}"));
-            }
-        }
+        self.bot_notice = None;
         self.save_workspace_snapshot();
         cx.notify();
+        true
     }
 
     /// Garantiza que exista un único hilo dedicado al asistente personal (reutiliza el existente
@@ -263,11 +265,11 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_3()
-                            .when(self.bot_draft.pet_id.is_some(), |el| el.gap_0())
+                            .when(self.bot_draft.pet_id.is_some(), |el| el.gap_2())
                             .child(
                                 if let Some(id) = self.bot_draft.pet_id.as_deref() {
                                     div().flex_shrink_0()
-                                        .child(desktop_pet::portrait(id, self.theme_monochrome_accent, 132.))
+                                        .child(desktop_pet::tracking(id, false, 96.))
                                 } else {
                                 div()
                                     .flex_shrink_0()
@@ -321,15 +323,56 @@ impl AgentCockpitApp {
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bot_draft.enabled = !this.bot_draft.enabled;
-                                this.assistant_bot.enabled = this.bot_draft.enabled;
-                                if let Some(tid) = this.assistant_bot.bot_thread_id.as_deref().and_then(AgentId::from_uuid_str) {
-                                    this.sync_saved_pet(tid, cx);
-                                }
-                                let _ = save_personal_bot(&this.assistant_bot);
                                 cx.notify();
                             })),
                     ),
             )
+            // Name and emoji
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .child(crate::i18n::tr(lang, "Assistant name", "Nombre del asistente")),
+                            )
+                            .child(Input::new(&self.bot_name_input).small()),
+                    )
+                    .child(
+                        v_flex()
+                            .w(px(110.))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(muted)
+                                    .child(crate::i18n::tr(lang, "Icon / Emoji", "Icono / Emoji")),
+                            )
+                            .child(Input::new(&self.bot_emoji_input).small()),
+                    ),
+            )
+            .when_some(self.bot_notice.clone(), |col, note| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(bot_accent)
+                        .child(note),
+                )
+            })
+            .child(desktop_pet::picker(
+                self.bot_draft.pet_id.as_deref(), self.bot_draft.accent_rgb_u32(),
+                lang.code() == "en", |this: &mut Self, pet| {
+                    this.bot_draft.pet_id = Some(pet.id());
+                    this.bot_draft.accent_hex = pet.accent();
+                }, cx,
+            ))
             // Quick presets (Dot, Nova, Atlas, Luna)
             .child(
                 v_flex()
@@ -379,7 +422,7 @@ impl AgentCockpitApp {
                                         this.bot_emoji_input.update(cx, |i, cx| i.set_value(preset.avatar_emoji, window, cx));
                                         this.bot_tagline_input.update(cx, |i, cx| i.set_value(preset.role_tagline, window, cx));
                                         this.bot_persona_input.update(cx, |i, cx| i.set_value(preset.persona_prompt, window, cx));
-                                        this.bot_notice = Some(format!("Plantilla {} aplicada · pulsa Guardar.", preset.name));
+                                        this.bot_notice = None;
                                         cx.notify();
                                     }))
                                     .child(div().size(px(44.)).flex().items_center().justify_center()
@@ -394,37 +437,6 @@ impl AgentCockpitApp {
                                             .child(preset.name),
                                     )
                             })),
-                    ),
-            )
-            // Name + Emoji + Tagline inputs
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(lang, "Assistant name", "Nombre del asistente")),
-                            )
-                            .child(Input::new(&self.bot_name_input).small()),
-                    )
-                    .child(
-                        v_flex()
-                            .w(px(110.))
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(lang, "Icon / Emoji", "Icono / Emoji")),
-                            )
-                            .child(Input::new(&self.bot_emoji_input).small()),
                     ),
             )
             // Emoji & Accent color quick pickers
@@ -485,6 +497,10 @@ impl AgentCockpitApp {
                                     .cursor_pointer()
                                     .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(mut pet) = this.bot_draft.pet_id.as_deref().and_then(desktop_pet::simple::Simple::parse) {
+                                            pet.color = rgb_val;
+                                            this.bot_draft.pet_id = Some(pet.id());
+                                        }
                                         this.bot_draft.accent_hex = hex_s.clone();
                                         cx.notify();
                                     }))
@@ -549,14 +565,6 @@ impl AgentCockpitApp {
                             )),
                     ),
             )
-            .when_some(self.bot_notice.clone(), |col, note| {
-                col.child(
-                    div()
-                        .text_xs()
-                        .text_color(bot_accent)
-                        .child(note),
-                )
-            })
             // Footer actions
             .child(
                 h_flex()
@@ -568,16 +576,6 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("bot-save-btn")
-                                    .small()
-                                    .outline()
-                                    .icon(LucideIconName::Check)
-                                    .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.save_assistant_bot_form(cx);
-                                    })),
-                            )
-                            .child(
                                 Button::new("bot-open-chat-btn")
                                     .small()
                                     .primary()
@@ -588,8 +586,9 @@ impl AgentCockpitApp {
                                         preview_name
                                     ))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.save_assistant_bot_form(cx);
-                                        this.open_or_create_personal_bot_chat(window, cx);
+                                        if this.save_assistant_bot_form(cx) {
+                                            this.open_or_create_personal_bot_chat(window, cx);
+                                        }
                                     })),
                             ),
                     ),

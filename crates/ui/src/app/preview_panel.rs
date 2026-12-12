@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::app::native_browser::{DEFAULT_HOME_URL, NativeBrowserHost, normalize_omnibox_input};
+use crate::app::native_browser::{BrowserProfile, DEFAULT_HOME_URL, NativeBrowserHost, normalize_omnibox_input};
 use orchestrator_runtime::cdp_browser::{
     CdpCommand, CdpPageInfo, CdpScreencastSession, map_canvas_to_viewport,
 };
@@ -96,6 +96,10 @@ impl AgentCockpitApp {
             self.close_preview_panel(cx);
             return;
         }
+        self.show_browser(cx);
+    }
+
+    fn show_browser(&mut self, cx: &mut Context<Self>) {
         self.subagent_view = None;
         self.right_panel_changes_open = false;
         self.right_panel_media_open = false;
@@ -106,31 +110,69 @@ impl AgentCockpitApp {
         if self.right_panel_width < 460.0 {
             self.right_panel_width = 520.0;
         }
-        if !NativeBrowserHost::is_supported() && self.preview_tab == PreviewTab::NativeBrowser {
-            self.preview_tab = PreviewTab::ChromeCdp;
-        }
-        self.refresh_preview_targets(cx);
-        match self.preview_tab {
-            PreviewTab::NativeBrowser => {
-                self.native_browser.retry_initial_tab();
-                self.start_native_browser_poll(cx);
-            }
-            PreviewTab::ChromeCdp => self.refresh_cdp_pages(cfg!(target_os = "linux"), cx),
-            PreviewTab::LocalApps => {}
-        }
+        self.activate_browser(cx);
         cx.notify();
     }
 
+    fn current_browser_profile(&self) -> BrowserProfile {
+        if self.project_hub_dir.is_none() && self.active_thread_ref().is_some_and(|t| t.is_assistant_bot) {
+            BrowserProfile::Assistant
+        } else {
+            BrowserProfile::Cockpit
+        }
+    }
+
+    fn browser_scope_is_current(&self, epoch: u64) -> bool {
+        self.right_panel_open
+            && self.right_panel_preview_open
+            && self.native_browser.open
+            && self.native_browser.epoch == epoch
+            && self.native_browser.thread == self.active_thread
+            && self.native_browser.active.profile == self.current_browser_profile()
+    }
+
+    fn clear_browser_panel_state(&mut self) {
+        self.stop_cdp_session();
+        self.cdp_pages.clear();
+        #[cfg(target_os = "linux")]
+        {
+            self.cdp_pending_navigation = None;
+        }
+        self.preview_targets.clear();
+        self.preview_snapshot_path = None;
+        self.preview_selected_label = None;
+        self.preview_busy = false;
+        self.preview_notice = None;
+    }
+
+    fn activate_browser(&mut self, cx: &mut Context<Self>) {
+        let profile = self.current_browser_profile();
+        if !self.native_browser.activate(profile, self.active_thread) {
+            return;
+        }
+        self.clear_browser_panel_state();
+        self.preview_tab = if NativeBrowserHost::is_supported() {
+            PreviewTab::NativeBrowser
+        } else {
+            PreviewTab::ChromeCdp
+        };
+        self.refresh_preview_targets(cx);
+        if self.preview_tab == PreviewTab::ChromeCdp {
+            self.refresh_cdp_pages(cfg!(target_os = "linux"), cx);
+        }
+    }
+
+    fn deactivate_browser(&mut self) {
+        self.native_browser.close();
+        self.native_browser_poll_task = None;
+        self.clear_browser_panel_state();
+    }
+
     pub(in crate::app) fn close_preview_panel(&mut self, cx: &mut Context<Self>) {
-        self.browser_reader = None;
         self.right_panel_preview_open = false;
         self.right_panel_open = false;
-        self.preview_snapshot_path = None;
-        self.preview_notice = None;
-        self.native_browser.hide_all();
+        self.deactivate_browser();
         self.native_browser.focus_parent();
-        self.native_browser_poll_task = None;
-        self.stop_cdp_session();
         cx.notify();
     }
 
@@ -229,7 +271,7 @@ impl AgentCockpitApp {
     ) -> gpui::Div {
         let needs_browser_hole = cfg!(target_os = "windows")
             && self.native_browser_should_be_visible()
-            && self.native_browser.has_tabs();
+            && self.native_browser.active.host.has_tabs();
         if panel_holes.is_empty() && !needs_browser_hole {
             return surface.bg(background);
         }
@@ -303,35 +345,65 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.right_panel_open && self.right_panel_preview_open {
-            self.start_native_browser_poll(cx);
+        if !self.right_panel_open || !self.right_panel_preview_open {
+            if self.native_browser.open {
+                self.deactivate_browser();
+            }
+            return;
+        }
+        self.activate_browser(cx);
+        if !self.can_share_browser() {
+            self.native_browser.reader = None;
+        }
+        self.start_native_browser_poll(cx);
+        if std::mem::take(&mut self.native_browser.reset_inputs) {
+            // set_value also clears undo history. Do not keep drafts, an old URL
+            // or text typed into the CDP field when changing profile.
+            let session = &self.native_browser.active;
+            #[cfg(target_os = "linux")]
+            let url = self.cdp_pending_navigation.clone().unwrap_or_else(|| session.initial_url.clone());
+            #[cfg(not(target_os = "linux"))]
+            let url = session.host.active_url().unwrap_or_else(|| session.initial_url.clone());
+            self.browser_url_input.update(cx, |input, cx| input.set_value(url, window, cx));
+            self.browser_type_input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(session) = &self.cdp_session {
+            let snap = session.metadata();
+            if snap.connected && !snap.current_url.is_empty()
+                && snap.current_url != self.native_browser.active.current_url
+            {
+                self.native_browser.active.current_url = snap.current_url.clone();
+                self.native_browser.active.remember_site(&snap.current_url);
+                self.update_native_browser_address(snap.current_url, window, cx);
+            }
         }
         if !NativeBrowserHost::is_supported() {
             return;
         }
         let visible = self.native_browser_should_be_visible();
         let bounds = self.native_browser_bounds.lock().ok().and_then(|g| *g);
-        let sync = self
-            .native_browser
-            .sync(bounds, visible, &self.native_browser_initial_url);
+        let session = &mut self.native_browser.active;
+        let sync = session.host.sync(bounds, visible, &session.initial_url);
         if let Some(next_url) = sync.active_url_changed {
+            self.native_browser.active.remember_site(&next_url);
             self.update_native_browser_address(next_url, window, cx);
         }
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         if let Some(tab) = sync.tab_to_build {
+            let profile = self.native_browser.active.profile;
             let weak = cx.weak_entity();
             window
                 .spawn(cx, async move |cx| {
-                    let Some(completed) = tab.build(cx) else {
+                    let Some(completed) = tab.build(profile, cx) else {
                         return;
                     };
                     let _ = cx.update(|window, cx| {
                         let _ = weak.update(cx, |this, cx| {
-                            let result = this
-                                .native_browser
-                                .finish_tab_build(completed, &this.native_browser_initial_url);
-                            if this.right_panel_open
-                                && this.right_panel_preview_open
+                            let owner = this.native_browser.for_profile(profile);
+                            let result = owner.host.finish_tab_build(completed, &owner.initial_url);
+                            if this.browser_scope_is_current(this.native_browser.epoch)
+                                && this.native_browser.active.profile == profile
                                 && this.preview_tab == PreviewTab::NativeBrowser
                             {
                                 match result {
@@ -363,25 +435,88 @@ impl AgentCockpitApp {
         });
     }
 
-    fn browser_reader_button(&self, cx: &Context<Self>) -> impl IntoElement {
-        let active = self.browser_reader.is_some() && self.browser_reader == self.active_thread;
-        Button::new("browser-reader")
-            .xsmall()
-            .ghost()
-            .label(match (crate::i18n::t("AI", "IA"), active) {
-                (label, true) => format!("{label} ✓"),
-                (label, false) => label.to_string(),
+    fn can_share_browser(&self) -> bool {
+        self.pc_control
+            && self.project_hub_dir.is_none()
+            && self.browser_scope_is_current(self.native_browser.epoch)
+            && self.active_thread_ref().is_some_and(|thread| {
+                thread.permission_profile != PermissionProfile::SafeReadOnly
             })
-            .when(active, |b| b.primary())
-            .disabled(!self.pc_control || self.active_thread.is_none())
-            .tooltip(crate::i18n::t(
-                "Allow this chat to read visible browser text until you close the panel or change chats. Requires PC Control.",
-                "Permite que este chat lea el texto visible hasta cerrar el panel o cambiar de chat. Requiere Control de PC.",
-            ))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.browser_reader = if active { None } else { this.active_thread };
-                cx.notify();
-            }))
+    }
+
+    pub(in crate::app) fn browser_reader_thread(&self) -> Option<ThreadId> {
+        let thread = *self.native_browser.reader.as_deref()?;
+        (self.can_share_browser() && Some(thread) == self.active_thread).then_some(thread)
+    }
+
+    fn browser_profile_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let active = self.browser_reader_thread().is_some();
+        let epoch = self.native_browser.epoch;
+        let name = match self.native_browser.active.profile {
+            BrowserProfile::Cockpit => "Cockpit",
+            BrowserProfile::Assistant => self.assistant_bot.display_name(),
+        };
+        let label = format!("{} · {name}", crate::i18n::t("Profile", "Perfil"));
+        let help = if !self.pc_control {
+            crate::i18n::t(
+                "Enable PC Control to share visible text with this chat.",
+                "Activa Control de PC para compartir el texto visible con este chat.",
+            )
+        } else if !self.can_share_browser() {
+            crate::i18n::t(
+                "Open a local chat with editing permissions to share this tab.",
+                "Abre un chat local con permiso de edición para compartir esta pestaña.",
+            )
+        } else {
+            crate::i18n::t(
+                "Only this chat can read visible tab text. Close the panel, switch chats or click again to stop.",
+                "Solo este chat puede leer el texto visible. Cierra el panel, cambia de chat o pulsa de nuevo para dejar de compartir.",
+            )
+        };
+        let profile_info = format!("{label}\n{}\n{help}", crate::i18n::t(
+            "Each profile keeps its own sign-ins on this device while sites allow it.",
+            "Cada perfil guarda sus propias sesiones en este equipo mientras el sitio lo permita.",
+        ));
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .id("browser-profile")
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(cx.theme().muted_foreground)
+                    .tooltip(move |w, cx| make_wrapped_tooltip(profile_info.clone(), w, cx))
+                    .child(label),
+            )
+            .child(
+                Button::new("browser-reader")
+                    .xsmall()
+                    .ghost()
+                    .label(if active {
+                        crate::i18n::t("Stop sharing", "Dejar de compartir")
+                    } else {
+                        crate::i18n::t("Share with AI", "Compartir con IA")
+                    })
+                    .when(active, |b| b.primary())
+                    .disabled(!self.can_share_browser())
+                    .tooltip(help)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.browser_scope_is_current(epoch) {
+                            this.native_browser.reader = if active || !this.can_share_browser() {
+                                None
+                            } else {
+                                this.active_thread.map(Arc::new)
+                            };
+                            cx.notify();
+                        }
+                    })),
+            )
     }
 
     fn start_native_browser_poll(&mut self, cx: &mut Context<Self>) {
@@ -393,10 +528,12 @@ impl AgentCockpitApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
-                let reader = weak.read_with(cx, |this, _| this.browser_reader).ok().flatten();
-                let request = if let Some(thread) = reader {
+                let grant = weak.read_with(cx, |this, _| {
+                    this.native_browser.reader.as_ref().map(Arc::downgrade)
+                }).ok().flatten();
+                let request = if let Some(grant) = grant {
                     cx.background_spawn(async move {
-                        orchestrator_runtime::browser_snapshot::Request::pending(&thread.to_string())
+                        orchestrator_runtime::browser_snapshot::Request::pending(grant)
                     }).await
                 } else { None };
                 let keep_going = weak
@@ -405,15 +542,18 @@ impl AgentCockpitApp {
                             this.native_browser_poll_task = None;
                             return false;
                         }
-                        if this.browser_reader == reader && reader == this.active_thread
-                            && this.pc_control && this.active_modal.is_none()
+                        if this.browser_reader_thread().is_some()
+                            && this.active_modal.is_none() && this.subagent_view.is_none()
+                            && !this.right_panel_menu_open
                             && let Some(request) = request
+                            && request.is_active()
                         {
                             match this.preview_tab {
                                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                                 PreviewTab::NativeBrowser if this.native_browser_should_be_visible()
-                                    && this.native_browser.has_visible_tab() => this.native_browser.inspect(request),
-                                PreviewTab::ChromeCdp => {
+                                    && this.native_browser.active.host.has_visible_tab() => this.native_browser.active.host.inspect(request),
+                                #[cfg(target_os = "linux")]
+                                PreviewTab::ChromeCdp if this.cdp_frame_image.is_some() => {
                                     if let Some(ref session) = this.cdp_session {
                                         session.send(CdpCommand::Inspect(request));
                                     }
@@ -421,7 +561,7 @@ impl AgentCockpitApp {
                                 _ => {}
                             }
                         }
-                        if this.preview_tab == PreviewTab::NativeBrowser && this.native_browser.has_pending_updates() {
+                        if this.preview_tab == PreviewTab::NativeBrowser && this.native_browser.active.host.has_pending_updates() {
                             cx.notify();
                         }
                         true
@@ -449,51 +589,34 @@ impl AgentCockpitApp {
                 return;
             }
         };
+        #[cfg(target_os = "linux")]
+        let was_open = self.browser_scope_is_current(self.native_browser.epoch);
+        self.show_browser(cx);
         self.preview_notice = None;
-        self.subagent_view = None;
-        self.right_panel_changes_open = false;
-        self.right_panel_media_open = false;
-        self.right_panel_roblox_open = false;
-        self.right_panel_terminal_open = false;
-        self.right_panel_preview_open = true;
-        self.right_panel_open = true;
-        if self.right_panel_width < 460.0 {
-            self.right_panel_width = 520.0;
-        }
+        self.browser_url_input.update(cx, |input, cx| {
+            input.set_value(normalized.clone(), window, cx);
+        });
         #[cfg(target_os = "linux")]
         {
-            self.preview_tab = PreviewTab::ChromeCdp;
-            self.native_browser_initial_url = normalized.clone();
-            self.browser_url_input.update(cx, |input, cx| {
-                input.set_value(normalized.clone(), window, cx);
-            });
-            if let Some(ref sess) = self.cdp_session
-                && sess.is_alive()
-            {
+            if let Some(ref sess) = self.cdp_session && sess.is_alive() {
                 sess.send(CdpCommand::Navigate(normalized));
-            } else if self.cdp_pending_navigation.replace(normalized).is_none() {
+            } else if self.cdp_pending_navigation.replace(normalized).is_none() && was_open {
                 self.refresh_cdp_pages(true, cx);
             }
-            cx.notify();
-            return;
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.preview_tab = PreviewTab::NativeBrowser;
-            self.stop_cdp_session();
-            self.native_browser.retry_initial_tab();
-            self.native_browser_initial_url = normalized.clone();
-            self.browser_url_input.update(cx, |input, cx| {
-                input.set_value(normalized.clone(), window, cx);
-            });
-            if self.native_browser.has_tabs() {
-                if let Err(e) = self.native_browser.navigate_active(&normalized) {
+            let session = &mut self.native_browser.active;
+            session.host.retry_initial_tab();
+            if session.host.has_tabs() {
+                if let Err(e) = session.host.navigate_active(&normalized) {
                     self.preview_notice = Some(e);
                 }
+            } else {
+                session.initial_url = normalized;
             }
-            self.start_native_browser_poll(cx);
-            cx.notify();
         }
+        cx.notify();
     }
 
     pub(in crate::app) fn browser_navigate_from_input(
@@ -502,7 +625,7 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) {
         let raw = self.browser_url_input.read(cx).value().trim().to_string();
-        if raw.is_empty() {
+        if raw.is_empty() || !self.browser_scope_is_current(self.native_browser.epoch) {
             return;
         }
         match self.preview_tab {
@@ -510,6 +633,9 @@ impl AgentCockpitApp {
                 self.open_url_in_native_browser(raw, window, cx);
             }
             PreviewTab::ChromeCdp => {
+                #[cfg(target_os = "linux")]
+                self.open_url_in_native_browser(raw, window, cx);
+                #[cfg(not(target_os = "linux"))]
                 self.cdp_navigate_from_input(cx);
             }
             PreviewTab::LocalApps => {
@@ -535,7 +661,7 @@ impl AgentCockpitApp {
     }
 
     pub(crate) fn release_runtime_resources_on_exit(&mut self) {
-        self.stop_cdp_session();
+        self.deactivate_browser();
         self.embedded_terminal = None;
     }
 
@@ -543,7 +669,11 @@ impl AgentCockpitApp {
         self.preview_busy = true;
         self.preview_notice = None;
         #[cfg(target_os = "linux")]
-        let initial_url = self.native_browser_initial_url.clone();
+        let (profile, initial_url) = (
+            self.native_browser.active.profile,
+            self.native_browser.active.initial_url.clone(),
+        );
+        let epoch = self.native_browser.epoch;
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -553,11 +683,10 @@ impl AgentCockpitApp {
                     {
                         if auto_launch {
                             orchestrator_runtime::linux_headless_browser::ensure_linux_embedded_pages(
-                                &initial_url,
+                                profile, &initial_url,
                             )
                         } else {
-                            orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
-                                .or_else(|_| orchestrator_runtime::cdp_browser::list_cdp_pages())
+                            orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages(profile)
                         }
                     }
                     #[cfg(not(target_os = "linux"))]
@@ -571,9 +700,17 @@ impl AgentCockpitApp {
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if !this.browser_scope_is_current(epoch) {
+                    return;
+                }
                 this.preview_busy = false;
                 match res {
                     Ok(pages) => {
+                        #[cfg(target_os = "linux")]
+                        let first = pages.iter()
+                            .find(|page| Some(&page.id) == this.native_browser.active.active_page.as_ref())
+                            .or_else(|| pages.first()).cloned();
+                        #[cfg(not(target_os = "linux"))]
                         let first = pages.first().cloned();
                         this.cdp_pages = pages;
                         this.preview_notice = None;
@@ -620,8 +757,10 @@ impl AgentCockpitApp {
 
     #[cfg(target_os = "linux")]
     fn linux_open_new_tab(&mut self, cx: &mut Context<Self>) {
+        let profile = self.native_browser.active.profile;
         self.preview_busy = true;
         self.preview_notice = None;
+        let epoch = self.native_browser.epoch;
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -629,15 +768,18 @@ impl AgentCockpitApp {
                 .spawn(async move {
                     let page =
                         orchestrator_runtime::linux_headless_browser::open_linux_embedded_tab(
-                            DEFAULT_HOME_URL,
+                            profile, DEFAULT_HOME_URL,
                         )?;
                     let pages =
-                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
+                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages(profile)
                             .unwrap_or_else(|_| vec![page.clone()]);
                     Ok::<(CdpPageInfo, Vec<CdpPageInfo>), String>((page, pages))
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if !this.browser_scope_is_current(epoch) {
+                    return;
+                }
                 this.preview_busy = false;
                 match res {
                     Ok((page, pages)) => {
@@ -656,21 +798,26 @@ impl AgentCockpitApp {
 
     #[cfg(target_os = "linux")]
     fn linux_close_tab(&mut self, page_id: String, cx: &mut Context<Self>) {
+        let profile = self.native_browser.active.profile;
         self.preview_busy = true;
         self.preview_notice = None;
+        let epoch = self.native_browser.epoch;
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    orchestrator_runtime::linux_headless_browser::close_linux_embedded_tab(&page_id)?;
+                    orchestrator_runtime::linux_headless_browser::close_linux_embedded_tab(profile, &page_id)?;
                     let pages =
-                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages()
+                        orchestrator_runtime::linux_headless_browser::list_linux_embedded_pages(profile)
                             .unwrap_or_default();
                     Ok::<(String, Vec<CdpPageInfo>), String>((page_id, pages))
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if !this.browser_scope_is_current(epoch) {
+                    return;
+                }
                 this.preview_busy = false;
                 match res {
                     Ok((closed_id, pages)) => {
@@ -698,7 +845,17 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn connect_cdp_page(&mut self, page: CdpPageInfo, cx: &mut Context<Self>) {
+        if !self.browser_scope_is_current(self.native_browser.epoch)
+            || !self.cdp_pages.iter().any(|p| p.ws_url == page.ws_url)
+        {
+            return;
+        }
         self.stop_cdp_session();
+        #[cfg(target_os = "linux")]
+        {
+            self.native_browser.active.active_page = Some(page.id.clone());
+            self.native_browser.active.current_url.clear();
+        }
         match CdpScreencastSession::connect(page) {
             Ok(session) => {
                 self.cdp_session = Some(Arc::new(session));
@@ -719,6 +876,7 @@ impl AgentCockpitApp {
         let Some(session) = &self.cdp_session else { return };
         let frames = session.frames();
         let source = Arc::downgrade(session);
+        let epoch = self.native_browser.epoch;
         let task = cx.spawn(async move |weak, cx| {
             loop {
                 let done = frames.recv_async().await.is_err();
@@ -735,8 +893,7 @@ impl AgentCockpitApp {
                     if !this.cdp_session.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) {
                         return false;
                     }
-                    if !this.right_panel_open || !this.right_panel_preview_open
-                        || this.preview_tab != PreviewTab::ChromeCdp
+                    if !this.browser_scope_is_current(epoch) || this.preview_tab != PreviewTab::ChromeCdp
                     {
                         this.stop_cdp_session();
                         return false;
@@ -919,6 +1076,7 @@ impl AgentCockpitApp {
             .map(|t| t.snapshot(10).detected_urls)
             .unwrap_or_default();
         self.preview_busy = true;
+        let epoch = self.native_browser.epoch;
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let targets = cx
@@ -928,6 +1086,9 @@ impl AgentCockpitApp {
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if !this.browser_scope_is_current(epoch) {
+                    return;
+                }
                 this.preview_busy = false;
                 this.preview_targets = targets;
                 cx.notify();
@@ -940,6 +1101,7 @@ impl AgentCockpitApp {
         self.preview_busy = true;
         self.preview_selected_label = Some(title.clone());
         self.preview_notice = None;
+        let epoch = self.native_browser.epoch;
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = cx
@@ -947,6 +1109,9 @@ impl AgentCockpitApp {
                 .spawn(async move { orchestrator_runtime::live_preview::capture_window_preview(&title) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                if !this.browser_scope_is_current(epoch) {
+                    return;
+                }
                 this.preview_busy = false;
                 match res {
                     Ok(path) => {
@@ -977,6 +1142,13 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .when(native_browser::temporary_profile(self.native_browser.active.profile), |col| {
+                col.child(div().px_3().py_1p5().text_size(px(11.)).text_color(pal.warn)
+                    .child(crate::i18n::t(
+                        "Temporary assistant profile. Saving sign-ins separately requires macOS 14 or later.",
+                        "Perfil temporal del asistente. Para guardar sesiones por separado se requiere macOS 14 o posterior.",
+                    )))
+            })
             .when_some(self.preview_notice.clone(), |col, note| {
                 col.child(
                     div()
@@ -1008,15 +1180,15 @@ impl AgentCockpitApp {
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tabs = self.native_browser.tab_summaries();
+        let tabs = self.native_browser.active.host.tab_summaries();
         let can_close_tab = tabs.len() > 1;
         let bounds_ref = Arc::clone(&self.native_browser_bounds);
         let weak_view = cx.entity().downgrade();
         let is_visible_now = self.native_browser_should_be_visible();
         let active_url = self
-            .native_browser
+            .native_browser.active.host
             .active_url()
-            .unwrap_or_else(|| self.native_browser_initial_url.clone());
+            .unwrap_or_else(|| self.native_browser.active.initial_url.clone());
 
         let pal = crate::theme::current_palette();
         let tab_pills: Vec<gpui::AnyElement> = tabs
@@ -1057,8 +1229,8 @@ impl AgentCockpitApp {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let b = this.native_browser_bounds.lock().ok().and_then(|g| *g);
                                 let vis = this.native_browser_should_be_visible();
-                                this.native_browser.select_tab(ix, b, vis);
-                                if let Some(u) = this.native_browser.active_url() {
+                                this.native_browser.active.host.select_tab(ix, b, vis);
+                                if let Some(u) = this.native_browser.active.host.active_url() {
                                     this.browser_url_input.update(cx, |input, cx| {
                                         input.set_value(u, window, cx);
                                     });
@@ -1079,8 +1251,8 @@ impl AgentCockpitApp {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let b = this.native_browser_bounds.lock().ok().and_then(|g| *g);
                                     let vis = this.native_browser_should_be_visible();
-                                    this.native_browser.close_tab(ix, b, vis);
-                                    if let Some(u) = this.native_browser.active_url() {
+                                    this.native_browser.active.host.close_tab(ix, b, vis);
+                                    if let Some(u) = this.native_browser.active.host.active_url() {
                                         this.browser_url_input.update(cx, |input, cx| {
                                             input.set_value(u, window, cx);
                                         });
@@ -1160,7 +1332,8 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_1()
-                            .overflow_hidden()
+                            .id("native-browser-tabs")
+                            .overflow_x_scroll()
                             .children(tab_pills)
                             .child(
                                 Button::new("nb-new-tab-btn")
@@ -1169,13 +1342,12 @@ impl AgentCockpitApp {
                                     .icon(LucideIconName::Plus)
                                     .tooltip(crate::i18n::t("New tab", "Nueva pestaña"))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.native_browser
+                                        this.native_browser.active.host
                                             .queue_new_tab(DEFAULT_HOME_URL.to_owned());
                                         cx.notify();
                                     })),
                             ),
                     )
-                    .child(self.browser_reader_button(cx))
                     .when(!close_on_left, |row| row.child(close_btn())),
             )
             .child(
@@ -1191,7 +1363,7 @@ impl AgentCockpitApp {
                             .icon(LucideIconName::ChevronLeft)
                             .tooltip(crate::i18n::t("Back", "Atrás"))
                             .on_click(cx.listener(|this, _, _, _| {
-                                this.native_browser.go_back();
+                                this.native_browser.active.host.go_back();
                             })),
                     )
                     .child(
@@ -1201,7 +1373,7 @@ impl AgentCockpitApp {
                             .icon(LucideIconName::ChevronRight)
                             .tooltip(crate::i18n::t("Forward", "Adelante"))
                             .on_click(cx.listener(|this, _, _, _| {
-                                this.native_browser.go_forward();
+                                this.native_browser.active.host.go_forward();
                             })),
                     )
                     .child(
@@ -1211,7 +1383,7 @@ impl AgentCockpitApp {
                             .icon(LucideIconName::RefreshCw)
                             .tooltip(crate::i18n::t("Reload page", "Recargar página"))
                             .on_click(cx.listener(|this, _, _, _| {
-                                this.native_browser.reload();
+                                this.native_browser.active.host.reload();
                             })),
                     )
                     .child(
@@ -1232,7 +1404,7 @@ impl AgentCockpitApp {
                             .icon(LucideIconName::Wrench)
                             .tooltip(crate::i18n::t("Inspect (DevTools)", "Inspeccionar (DevTools)"))
                             .on_click(cx.listener(|this, _, _, _| {
-                                this.native_browser.toggle_devtools();
+                                this.native_browser.active.host.toggle_devtools();
                             })),
                     )
                     .child(
@@ -1251,6 +1423,19 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
+            .child(self.browser_profile_bar(cx))
+            .when(self.native_browser.show_sign_in_hint, |col| {
+                col.child(
+                    div()
+                        .px_1()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .child(crate::i18n::t(
+                            "Sign in once in this new Cockpit profile. Your previous WebKit data is untouched.",
+                            "Inicia sesión una vez en este nuevo perfil de Cockpit. Tus datos anteriores de WebKit se conservan.",
+                        )),
+                )
+            })
             .when(!local_buttons.is_empty(), |col| {
                 col.child(
                     h_flex()
@@ -1265,7 +1450,7 @@ impl AgentCockpitApp {
                 // Contenedor nativo del WebView embebido (WebView2 en Windows / WKWebView en macOS).
                 // Cuando el WebView ya está creado y visible, el viewport debe ser 100% transparente
                 // y sin overlay de carga para que DirectComposition (Windows) no lo tape ni oscurezca.
-                let browser_ready = is_visible_now && self.native_browser.has_tabs();
+                let browser_ready = is_visible_now && self.native_browser.active.host.has_tabs();
                 div()
                     .id("native-browser-viewport")
                     .relative()
@@ -1370,8 +1555,8 @@ impl AgentCockpitApp {
         let status_label = snap.as_ref().map(|s| s.status.clone()).unwrap_or_else(|| {
             if cfg!(target_os = "linux") {
                 crate::i18n::t(
-                    "Built-in browser (Chromium headless :9224 · no external window)",
-                    "Navegador interno (Chromium headless :9224 · sin ventana externa)",
+                    "Built-in browser (Chromium)",
+                    "Navegador interno (Chromium)",
                 )
                 .into()
             } else {
@@ -1388,7 +1573,7 @@ impl AgentCockpitApp {
             .unwrap_or_default();
         #[cfg(target_os = "linux")]
         let detach_url_linux = if current_url.is_empty() {
-            self.native_browser_initial_url.clone()
+            self.native_browser.active.initial_url.clone()
         } else {
             current_url.clone()
         };
@@ -1527,6 +1712,7 @@ impl AgentCockpitApp {
                             .child(Input::new(&self.browser_url_input).xsmall().appearance(false)),
                     ),
             )
+            .child(self.browser_profile_bar(cx))
             .child(
                 // Fila de estado + acciones rápidas (Abrir Chrome, Al chat, Desacoplar)
                 h_flex()
@@ -1551,9 +1737,6 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_shrink_0()
                             .gap_1()
-                            .child(
-                                self.browser_reader_button(cx),
-                            )
                             .child(
                                 Button::new("cdp-launch-chrome")
                                     .xsmall()

@@ -34,10 +34,11 @@ fn inbox() -> PathBuf {
 }
 
 #[derive(Debug, Clone)]
-pub struct Request(PathBuf);
+pub struct Request(PathBuf, std::sync::Weak<orchestrator_core::AgentId>);
 
 impl Request {
-    pub fn pending(thread: &str) -> Option<Self> {
+    pub fn pending(grant: std::sync::Weak<orchestrator_core::AgentId>) -> Option<Self> {
+        let thread = grant.upgrade()?.to_string();
         for entry in fs::read_dir(inbox()).ok()?.flatten() {
             let path = entry.path();
             if !entry.file_type().ok()?.is_dir() || !path.join("ready").is_file() {
@@ -47,18 +48,22 @@ impl Request {
                 continue;
             }
             let ready = path.join("ready");
-            if fs::read_to_string(&ready).ok().as_deref() == Some(thread)
+            if fs::read_to_string(&ready).ok().as_deref() == Some(thread.as_str())
                 && fs::remove_file(ready).is_ok()
             {
-                return Some(Self(path));
+                return Some(Self(path, grant));
             }
         }
         None
     }
 
+    pub fn is_active(&self) -> bool {
+        self.1.strong_count() > 0
+    }
+
     pub fn reply(&self, raw: &str) {
         use std::io::Write;
-        if raw.len() > 262_144 || !self.0.is_dir() {
+        if !self.is_active() || raw.len() > 262_144 || !self.0.is_dir() {
             return;
         }
         // Do not recreate expired requests if a WebView responds late.
@@ -67,7 +72,11 @@ impl Request {
             && f.write_all(raw.as_bytes()).is_ok()
         {
             drop(f);
-            let _ = fs::rename(tmp, self.0.join("result"));
+            if self.is_active() {
+                let _ = fs::rename(tmp, self.0.join("result"));
+            } else {
+                let _ = fs::remove_file(tmp);
+            }
         }
     }
 }
@@ -109,6 +118,9 @@ fn compact(raw: &str, args: &Value) -> Result<Value, String> {
 }
 
 pub fn snapshot(args: &Value) -> Result<Value, String> {
+    if std::env::var("COCKPIT_REMOTE_RUN").as_deref() == Ok("1") {
+        return Err("Requires a local Cockpit chat.".into());
+    }
     let thread = std::env::var("COCKPIT_THREAD_ID")
         .ok()
         .filter(|s| !s.is_empty())
@@ -145,6 +157,17 @@ pub fn snapshot(args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn revoked_grants_discard_late_browser_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let grant = std::sync::Arc::new(orchestrator_core::AgentId::new());
+        let request = Request(dir.path().to_owned(), std::sync::Arc::downgrade(&grant));
+        drop(grant);
+        request.reply("private");
+        assert!(!dir.path().join("result").exists());
+        assert!(!dir.path().join("partial").exists());
+    }
+
     #[test]
     fn snapshot_filters_bounds_and_skips_unchanged_content() {
         let data = r#"[["h1","Inicio",""],["button","Abrir",""],["button","Abrir",""],["button","Atrás","disabled"]]"#;

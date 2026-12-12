@@ -30,7 +30,7 @@ pub struct PersonalBotConfig {
     /// Memoria persistente del asistente: se conserva aunque el usuario vacíe el chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_notes: Vec<String>,
-    /// Mascota pixel-art animada (id del atlas en `crates/ui/assets/pets`). `None` = usar emoji.
+    /// Mascota del atlas o diseño `simple:forma:ojos:rrggbb`. `None` indica un emoji.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet_id: Option<String>,
 }
@@ -326,6 +326,21 @@ pub fn save_personal_bot_in(base_dir: &Path, cfg: &PersonalBotConfig) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_pet_round_trip_keeps_the_conversation_and_persona() {
+        let mut config = PersonalBotConfig::default();
+        config.bot_thread_id = Some("assistant-thread".into());
+        config.memory_notes.push("Remember my preferences".into());
+        let persona = config.build_system_block();
+        config.pet_id = Some("simple:4:1:f56ba8".into());
+        config.accent_hex = "#f56ba8".into();
+        let restored: PersonalBotConfig =
+            serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
+        assert_eq!(restored, config);
+        assert_eq!(restored.accent_rgb_u32(), 0xf56ba8);
+        assert_eq!(restored.build_system_block(), persona);
+    }
 
     #[test]
     fn pet_presets_roundtrip_and_legacy_bots_keep_emoji() {

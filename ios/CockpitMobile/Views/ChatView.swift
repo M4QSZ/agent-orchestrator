@@ -6,8 +6,7 @@ import UIKit
 struct ChatView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var petTouched = false
-    @State private var playingThread: String?
+    var playingThread: String?
     @State private var fullscreenImage: UIImage?
 
     var body: some View {
@@ -123,48 +122,6 @@ struct ChatView: View {
     @ViewBuilder
     private var remoteTranscript: some View {
         let turns = store.activeThread?.turns ?? []
-        if let thread = store.activeThread, let name = thread.assistant {
-            HStack(spacing: 10) {
-                let portrait = turns.isEmpty ? thread.assistantIcon : (thread.assistantHead ?? thread.assistantIcon)
-                if let encoded = portrait, let data = Data(base64Encoded: encoded),
-                   let image = UIImage(data: data) {
-                    let side: CGFloat = turns.isEmpty ? 96 : 44
-                    Button {
-                        petTouched = true
-                        if !reduceMotion {
-                            playingThread = playingThread == thread.id ? nil : thread.id
-                        }
-                    } label: {
-                        Image(uiImage: image).interpolation(.none).resizable()
-                            .frame(width: side, height: side)
-                            .offset(y: petTouched && !reduceMotion ? -6 : 0)
-                            .overlay(alignment: .topTrailing) {
-                                if petTouched {
-                                    Image(systemName: "heart.fill").foregroundColor(.pink)
-                                }
-                            }
-                            .animation(reduceMotion ? nil : .spring(response: 0.32), value: petTouched)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Acariciar a \(name)")
-                    .accessibilityHint(reduceMotion ? "" : (playingThread == thread.id
-                        ? "Toca para detener el juego" : "Toca para jugar por los bordes del chat"))
-                    .task(id: petTouched) {
-                        guard petTouched else { return }
-                        try? await Task.sleep(nanoseconds: 950_000_000)
-                        if !Task.isCancelled { petTouched = false }
-                    }
-                } else {
-                    Text(thread.assistantEmoji ?? "✦").font(.title)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.title3.weight(.semibold)).foregroundColor(CockpitTheme.ink)
-                    Text(thread.running ? "Trabajando…" : "Asistente personal")
-                        .font(.caption).foregroundColor(CockpitTheme.muted)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: turns.isEmpty ? .center : .leading)
-        }
         if turns.isEmpty {
             VStack(spacing: 6) {
                 Text(store.isPendingNewThread ? "¿En qué te ayudo?" : "Listo para empezar")

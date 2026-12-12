@@ -7,6 +7,9 @@ struct ContentView: View {
     @EnvironmentObject var store: CockpitStore
     @StateObject private var voice = VoiceDictationManager()
     @StateObject private var liveVoice = LiveVoiceManager()
+    @State private var playingThread: String?
+    @State private var petPointer = PetPointer()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = store.themeRevision
@@ -25,9 +28,22 @@ struct ContentView: View {
                     if inWelcome {
                         PairingWelcomeView()
                     } else {
-                        ChatView()
+                        ChatView(playingThread: playingThread)
                         ComposerDockView(voice: voice, liveVoice: liveVoice, isLandscape: isLandscape)
                     }
+                }
+                .coordinateSpace(name: PetPointer.space)
+                .onContinuousHover(coordinateSpace: .named(PetPointer.space)) { phase in
+                    guard !reduceMotion, !store.localAiMode, !store.showDrawer,
+                          store.activeThread?.assistantGaze != nil else { return }
+                    switch phase {
+                    case .active(let point): petPointer.follow(point)
+                    case .ended: petPointer.follow(nil)
+                    }
+                }
+                .onChange(of: store.activeThread?.id) { _ in
+                    playingThread = nil
+                    petPointer.follow(nil)
                 }
 
                 if store.showDrawer {
@@ -140,28 +156,37 @@ struct ContentView: View {
                     .frame(width: 40, height: 40)
             }
 
-            Button {
-                if store.proMode && store.node != nil && !store.localAiMode {
-                    store.showUsageSheet = true
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+            let assistant = store.localAiMode ? nil : store.activeThread.flatMap { $0.assistant == nil ? nil : $0 }
+            let heading = isLandscape ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 0))
+            heading {
+                if let assistant, let name = assistant.assistant {
+                    PetHeading(name: name, thread: assistant, compact: isLandscape,
+                               pointer: petPointer, playingThread: $playingThread)
+                        .id(assistant.id)
                 }
-            } label: {
-                VStack(spacing: 1) {
-                    Text(store.headerTitle)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(CockpitTheme.ink)
-                        .lineLimit(1)
-                    if let sub = store.headerStatusLine {
-                        Text(sub)
-                            .font(.system(size: 11))
-                            .foregroundColor(CockpitTheme.muted)
+                Button {
+                    if store.proMode && store.node != nil && !store.localAiMode {
+                        store.showUsageSheet = true
+                    } else {
+                        withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+                    }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(assistant?.assistant ?? store.headerTitle)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(CockpitTheme.ink)
                             .lineLimit(1)
+                        if let sub = store.headerStatusLine {
+                            Text(sub)
+                                .font(.system(size: 11))
+                                .foregroundColor(CockpitTheme.muted)
+                                .lineLimit(1)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
 
             if store.proMode && !store.localAiMode && !store.activeThreadModifiedFiles.isEmpty {
                 Button {

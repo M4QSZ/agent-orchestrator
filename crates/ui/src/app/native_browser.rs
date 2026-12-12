@@ -5,12 +5,14 @@
 //! - **Linux:** módulo aislado `orchestrator_runtime::linux_headless_browser` (`--headless=new` + CDP
 //!   en segundo plano sin ventana externa y sin exigir `webkit2gtk`; `0` bytes en Windows/macOS).
 //!
-//! Comparte un único `WebContext` persistente en `<datos_cockpit>/browser-profile` para conservar
-//! sesiones, cookies y `localStorage` entre reinicios, soporta múltiples pestañas, omnibox con
-//! búsqueda web/URL/localhost, DevTools y ocultado automático ante modales/popovers para evitar
-//! *airspace*.
+//! Los perfiles normal y del asistente conservan pestañas y almacenes web independientes.
 
-use std::path::PathBuf;
+mod session;
+mod storage;
+pub(super) use storage::temporary_profile;
+pub(super) use orchestrator_runtime::browser_profile::BrowserProfile;
+pub(super) use session::BrowserSessions;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::sync::{Arc, Mutex};
 
 /// URL inicial por defecto al abrir el navegador interno sin destino específico.
@@ -66,17 +68,6 @@ pub fn normalize_omnibox_input(raw: &str) -> Result<String, String> {
     }
     let encoded: String = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect();
     Ok(format!("https://www.google.com/search?q={encoded}"))
-}
-
-/// Directorio persistente del perfil del navegador interno (cookies, logins y caché).
-pub fn browser_profile_dir() -> PathBuf {
-    let base = orchestrator_runtime::workspace_state::workspace_state_path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("browser-profile");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
 }
 
 fn compact_title_from_url(url: &str) -> String {
@@ -435,11 +426,11 @@ mod imp {
             self.next_tab_id += 1;
             self.tabs.push(tab);
             self.active_tab = self.tabs.len() - 1;
-            self.last_reported_url = completed.url;
-            if completed.initial && initial_url != self.last_reported_url {
+            self.last_reported_url.clear();
+            if completed.initial && initial_url != completed.url {
                 return self.navigate_active(initial_url);
             }
-            Ok(self.last_reported_url.clone())
+            Ok(completed.url)
         }
 
         pub fn select_tab(
@@ -513,7 +504,6 @@ mod imp {
                 g.url = url.clone();
                 g.dirty = true;
             }
-            self.last_reported_url = url.clone();
             Ok(url)
         }
 
@@ -701,11 +691,15 @@ mod imp {
     }
 
     impl NativeBrowserTabBuild {
-        pub fn build(mut self, cx: &mut AsyncWindowContext) -> Option<NativeBrowserTabBuildResult> {
+        pub fn build(
+            mut self,
+            profile: BrowserProfile,
+            cx: &mut AsyncWindowContext,
+        ) -> Option<NativeBrowserTabBuildResult> {
             let mut web_context = self
                 .web_context
                 .take()
-                .unwrap_or_else(|| WebContext::new(Some(browser_profile_dir())));
+                .unwrap_or_else(|| WebContext::new(Some(profile.directory())));
 
             #[cfg(target_os = "windows")]
             let tab = {
@@ -721,11 +715,11 @@ mod imp {
                     .map_err(|error| {
                         format!("No se pudo obtener la ventana del navegador: {error}")
                     })
-                    .and_then(|parent| self.build_child(&parent, &mut web_context))
+                    .and_then(|parent| self.build_child(&parent, &mut web_context, profile))
             };
             #[cfg(target_os = "macos")]
             let tab = cx
-                .update(|window, _| self.build_child(window, &mut web_context))
+                .update(|window, _| self.build_child(window, &mut web_context, profile))
                 .ok()?;
 
             Some(NativeBrowserTabBuildResult {
@@ -740,6 +734,7 @@ mod imp {
             &self,
             parent: &impl HasWindowHandle,
             web_context: &mut WebContext,
+            profile: BrowserProfile,
         ) -> Result<NativeBrowserTab, String> {
             let (rect, key) = to_wry_rect(self.bounds);
             let meta = Arc::new(Mutex::new(SharedTabMeta {
@@ -759,10 +754,9 @@ mod imp {
                 .with_visible(false)
                 .with_devtools(true)
                 .with_clipboard(true)
-                .with_autoplay(true)
-                .with_incognito(false);
-            // Present standard modern browser User-Agent so Google OAuth, Canva, GitHub,
-            // and Notion sign-in flows work cleanly inside the embedded WebView on macOS & Windows.
+                .with_autoplay(true);
+            builder = storage::configure(builder, profile);
+            // Keep the existing browser user agents used by the embedded login flows.
             #[cfg(target_os = "macos")]
             {
                 builder = builder.with_user_agent(

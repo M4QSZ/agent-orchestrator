@@ -6,7 +6,7 @@ pub(super) use crate::theme::controls::{
     ACTION_CENTER, ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H,
 };
 use crate::theme::controls::{
-    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, PILL_H, ROW_GAP, inset, label_gap,
+    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, PILL_H, ROW_GAP,
 };
 
 pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
@@ -371,133 +371,8 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child({
-                        let bot_name = self.assistant_bot.display_name().to_string();
-                        let bot_emoji = self.assistant_bot.display_emoji().to_string();
-                        let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
-                        let bot_accent = if self.theme_monochrome_accent { cx.theme().muted_foreground } else { gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32())) };
-                        let has_pet = self.assistant_bot.pet_id.is_some();
-                        let bot_state = desktop_pet::state(self.threads.iter().find(|thread| thread.is_assistant_bot), !self.pending_approvals.is_empty());
-                        let bot_active = self
-                            .active_thread_ref()
-                            .is_some_and(|t| t.is_assistant_bot);
-                        let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
-                        h_flex()
-                            .w_full()
-                            .px(px(BODY_INSET))
-                            .pb_2()
-                            .items_center()
-                            .child(
-                                h_flex()
-                                    .id("sidebar-personal-bot-btn")
-                                    .aria_label(bot_name.clone())
-                                    .group(bot_grp.clone())
-                                    .relative()
-                                    .w_full()
-                                    .flex_1()
-                                    .h(px(44.))
-                                    .pl(px(inset(28.) - 1.))
-                                    .pr(px(ACTION_PAD - 2.))
-                                    .rounded_full()
-                                    .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .when(has_pet, |d| d
-                                        .border_color(bot_accent.opacity(if bot_active { 1. } else { 0.65 })))
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .when(!bot_active, |d| d.hover(move |s| {
-                                        let s = s.bg(new_chat_pill_hover);
-                                        if has_pet { s.border_color(bot_accent) } else { s }
-                                    }))
-                                    .tooltip({
-                                        let tip = if bot_tagline.is_empty() {
-                                            format!(
-                                                "{bot_name} · {}",
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Editable personal assistant",
-                                                    "Asistente personal editable",
-                                                )
-                                            )
-                                        } else {
-                                            format!("{bot_name} · {bot_tagline}")
-                                        };
-                                        move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_or_create_personal_bot_chat(window, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap(px(label_gap(28.)))
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .size(px(28.))
-                                                    .when(!has_pet, |d| d.rounded_full()
-                                                        .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 })))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_size(px(16.))
-                                                    .text_color(bot_accent)
-                                                    .child(self.assistant_bot.pet_id.as_deref()
-                                                        .and_then(|id| desktop_pet::button_head(id, self.theme_monochrome_accent, 28.))
-                                                        .unwrap_or_else(|| desktop_pet::avatar(None, bot_emoji, bot_state, self.theme_monochrome_accent, 28.))),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(14.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(bot_name),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap(px(2.))
-                                            .child(
-                                                assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
-                                                    crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.open_assistant_bot_modal(window, cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
-                                                    crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.clear_personal_bot_chat(window, cx);
-                                                    })),
-                                            )
-                                            .when(has_pet && self.assistant_bot.enabled, |actions| {
-                                                actions.child(
-                                                    assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
-                                                        crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
-                                                        .on_click(cx.listener(|this, _, window, cx| {
-                                                            cx.stop_propagation();
-                                                            this.show_saved_pet(window, cx);
-                                                        })),
-                                                )
-                                            }),
-                                    ),
-                            )
-                    })
                     .child(
-                        // Gemini-style pill "New chat" CTA button (exact same width as Personal Assistant pill)
+                        // New chat
                         h_flex()
                             .w_full()
                             .px(px(BODY_INSET))
@@ -554,7 +429,114 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child({
-                        // To-Do row placed directly below New chat pill on the unified 22px grid.
+                        let bot_name = self.assistant_bot.display_name().to_string();
+                        let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
+                        let has_pet = self.assistant_bot.pet_id.is_some();
+                        let bot_active = self
+                            .active_thread_ref()
+                            .is_some_and(|t| t.is_assistant_bot);
+                        let bot_grp: gpui::SharedString = "sb-personal-bot-row".into();
+                        h_flex()
+                            .w_full()
+                            .px(px(BODY_INSET))
+                            .pb_1p5()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .id("sidebar-personal-bot-btn")
+                                    .aria_label(bot_name.clone())
+                                    .group(bot_grp.clone())
+                                    .relative()
+                                    .w_full()
+                                    .flex_1()
+                                    .h(px(ROW_H))
+                                    .pl(px(ICON_PAD))
+                                    .pr(px(ACTION_PAD))
+                                    .rounded(px(10.))
+                                    .when(bot_active, |d| d.bg(pal.row_active))
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .when(!bot_active, |d| d.hover(move |s| s.bg(row_hover_bg)))
+                                    .tooltip({
+                                        let tip = if bot_tagline.is_empty() {
+                                            format!(
+                                                "{bot_name} · {}",
+                                                crate::i18n::tr(
+                                                    lang,
+                                                    "Editable personal assistant",
+                                                    "Asistente personal editable",
+                                                )
+                                            )
+                                        } else {
+                                            format!("{bot_name} · {bot_tagline}")
+                                        };
+                                        move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_or_create_personal_bot_chat(window, cx);
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap(px(ICON_GAP))
+                                            .child(desktop_pet::icon(
+                                                self.assistant_bot.pet_id.as_deref(),
+                                                self.assistant_bot.accent_rgb_u32(),
+                                                NAV_ICON,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(bot_name),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(px(2.))
+                                            .when(!bot_active, |el| el.opacity(0.)
+                                                .group_hover(bot_grp, |s| s.opacity(1.)))
+                                            .child(
+                                                assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
+                                                    crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.open_assistant_bot_modal(window, cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
+                                                    crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.clear_personal_bot_chat(window, cx);
+                                                    })),
+                                            )
+                                            .when(has_pet && self.assistant_bot.enabled, |actions| {
+                                                actions.child(
+                                                    assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
+                                                        crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            this.show_saved_pet(window, cx);
+                                                        })),
+                                                )
+                                            }),
+                                    ),
+                            )
+                    })
+                    .child({
+                        // To-Do row shares the same icon and text columns.
                         let fg_now = cx.theme().foreground;
                         let count_col = gpui::Hsla { alpha: 0.65, ..muted };
                         h_flex()

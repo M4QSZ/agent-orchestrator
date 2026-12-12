@@ -1,37 +1,56 @@
-//! Navegador interno embebido **solo para Linux** vía Chromium `--headless=new` + CDP.
-//!
-//! Este módulo se compila exclusivamente en Linux (`#[cfg(any(target_os = "linux", test))]`
-//! en `lib.rs`): añade **0 bytes** y **0 dependencias extra** a los binarios de Windows y macOS
-//! (que usan WebView2 y WKWebView nativos vía `wry`), y evita requerir `libwebkit2gtk-4.1` en Linux.
-//!
-//! Lanza una instancia silenciosa de Chrome/Chromium del sistema con `--headless=new` en el
-//! puerto local dedicado `127.0.0.1:9224` y perfil persistente `<datos_cockpit>/browser-profile`,
-//! sin abrir ninguna ventana externa, y se cierra automáticamente al salir de Cockpit.
+//! Embedded Linux Chromium. Each role owns its own child and data directory.
+//! A fresh DevToolsActivePort file identifies that child. Never probe or
+//! attach to a pre-existing Chrome, even when our own startup fails.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::browser_profile::BrowserProfile;
 use crate::cdp_browser::{CdpPageInfo, normalize_navigation_url, parse_cdp_pages_json};
 
-/// Puerto CDP local exclusivo del navegador interno headless en Linux (no colisiona con `:9223` ni `:9222`).
-pub const LINUX_EMBEDDED_CDP_PORT: u16 = 9224;
-
-/// URL por defecto al iniciar el navegador interno en Linux sin destino explícito.
 pub const DEFAULT_LINUX_BROWSER_URL: &str = "https://www.google.com";
 
-static HEADLESS_CHILD: Mutex<Option<Child>> = Mutex::new(None);
+struct OwnedBrowser {
+    child: Child,
+    port: u16,
+    browser_ws: String,
+}
 
-/// Carpeta persistente del perfil interno (cookies, sesiones y caché entre reinicios).
-pub fn linux_browser_profile_dir() -> PathBuf {
-    let base = crate::workspace_state::workspace_state_path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("browser-profile")
+fn slot(profile: BrowserProfile) -> &'static Mutex<Option<OwnedBrowser>> {
+    static COCKPIT: Mutex<Option<OwnedBrowser>> = Mutex::new(None);
+    static ASSISTANT: Mutex<Option<OwnedBrowser>> = Mutex::new(None);
+    match profile {
+        BrowserProfile::Cockpit => &COCKPIT,
+        BrowserProfile::Assistant => &ASSISTANT,
+    }
+}
+
+fn endpoint_from_file(raw: &str) -> Option<(u16, String)> {
+    let mut lines = raw.lines();
+    let port = lines.next()?.parse::<u16>().ok()?;
+    let path = lines.next()?;
+    let id = path.strip_prefix("/devtools/browser/")?;
+    if port == 0 || !valid_id(id) {
+        return None;
+    }
+    Some((port, format!("ws://127.0.0.1:{port}{path}")))
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn owns_page(port: u16, page: &CdpPageInfo) -> bool {
+    page.port == port
+        && valid_id(&page.id)
+        && page.ws_url == format!("ws://127.0.0.1:{port}/devtools/page/{}", page.id)
 }
 
 /// Construye los argumentos exactos para lanzar Chrome/Chromium headless en segundo plano.
@@ -79,7 +98,7 @@ pub fn parse_single_cdp_page_json(raw: &str, port: u16) -> Result<CdpPageInfo, S
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&url)
         .to_string();
-    Ok(CdpPageInfo {
+    let page = CdpPageInfo {
         id: item
             .get("id")
             .and_then(Value::as_str)
@@ -89,141 +108,202 @@ pub fn parse_single_cdp_page_json(raw: &str, port: u16) -> Result<CdpPageInfo, S
         url,
         ws_url: ws.to_string(),
         port,
-    })
+    };
+    if !owns_page(port, &page) {
+        return Err("La pestaña no pertenece a este navegador.".into());
+    }
+    Ok(page)
 }
 
 fn cdp_http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(Duration::from_millis(350))
         .timeout_read(Duration::from_millis(900))
         .build()
 }
 
-/// Lista las pestañas activas del navegador interno headless (`127.0.0.1:9224`).
-pub fn list_linux_embedded_pages() -> Result<Vec<CdpPageInfo>, String> {
-    let endpoint = format!("http://127.0.0.1:{LINUX_EMBEDDED_CDP_PORT}/json/list");
-    let resp = cdp_http_agent()
-        .get(&endpoint)
+fn read_pages(port: u16) -> Result<Vec<CdpPageInfo>, String> {
+    let body = cdp_http_agent()
+        .get(&format!("http://127.0.0.1:{port}/json/list"))
         .call()
-        .map_err(|e| format!("Chromium headless no responde en :{LINUX_EMBEDDED_CDP_PORT} ({e})"))?;
-    let body = resp
+        .map_err(|e| format!("Chromium interno no responde: {e}"))?
         .into_string()
-        .map_err(|e| format!("No se pudo leer respuesta CDP en :{LINUX_EMBEDDED_CDP_PORT}: {e}"))?;
-    let pages = parse_cdp_pages_json(&body, LINUX_EMBEDDED_CDP_PORT)?;
-    if pages.is_empty() {
-        return Err("Chromium headless está activo pero no tiene pestañas abiertas.".into());
-    }
+        .map_err(|e| format!("No se pudo leer la respuesta de Chromium: {e}"))?;
+    let mut pages = parse_cdp_pages_json(&body, port)?;
+    pages.retain(|page| owns_page(port, page));
     Ok(pages)
 }
 
-/// Asegura que Chromium `--headless=new` esté corriendo en segundo plano en Linux y devuelve sus pestañas.
-pub fn ensure_linux_embedded_pages(initial_url: &str) -> Result<Vec<CdpPageInfo>, String> {
-    if let Ok(pages) = list_linux_embedded_pages()
-        && !pages.is_empty()
-    {
-        return Ok(pages);
-    }
-
+fn launch(profile: BrowserProfile, initial_url: &str) -> Result<OwnedBrowser, String> {
     let chrome = crate::bridges::find_chrome_executable().ok_or_else(|| {
-        "No se encontró Chrome/Chromium en este equipo Linux. Instala `chromium` o `google-chrome` para usar el navegador interno sin ventana externa.".to_string()
+        "Instala Chromium o Google Chrome para usar el navegador interno.".to_string()
     })?;
-    let profile_dir = linux_browser_profile_dir();
-    std::fs::create_dir_all(&profile_dir)
+    let dir = profile.directory();
+    std::fs::create_dir_all(&dir)
         .map_err(|e| format!("No se pudo crear el perfil del navegador interno: {e}"))?;
-
-    let args = build_headless_chrome_args(LINUX_EMBEDDED_CDP_PORT, &profile_dir, initial_url);
-    let mut cmd = Command::new(&chrome);
-    cmd.args(&args)
+    let active_port = dir.join("DevToolsActivePort");
+    let previous = std::fs::read_to_string(&active_port).ok();
+    // 0 asks Chromium to allocate an unused loopback port for this process.
+    let mut cmd = Command::new(chrome);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
+        .args(build_headless_chrome_args(0, &dir, initial_url))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar Chromium: {e}"))?;
 
-    let child = cmd.spawn().map_err(|e| {
-        format!(
-            "No se pudo iniciar Chromium headless ({}): {e}",
-            chrome.display()
-        )
-    })?;
-
-    if let Ok(mut guard) = HEADLESS_CHILD.lock() {
-        if let Some(mut prev) = guard.take() {
-            let _ = prev.kill();
-            let _ = prev.wait();
+    for _ in 0..32 {
+        std::thread::sleep(Duration::from_millis(125));
+        if !matches!(child.try_wait(), Ok(None)) {
+            break;
         }
-        *guard = Some(child);
-    }
-
-    for _ in 0..24 {
-        std::thread::sleep(Duration::from_millis(150));
-        if let Ok(pages) = list_linux_embedded_pages()
-            && !pages.is_empty()
+        if let Ok(raw) = std::fs::read_to_string(&active_port)
+            && previous.as_ref() != Some(&raw)
+            && let Some((port, browser_ws)) = endpoint_from_file(&raw)
+            && let Ok(response) = cdp_http_agent()
+                .get(&format!("http://127.0.0.1:{port}/json/version"))
+                .call()
+            && let Ok(version) = serde_json::from_reader::<_, Value>(response.into_reader())
+            && version["webSocketDebuggerUrl"].as_str() == Some(&browser_ws)
+            && matches!(child.try_wait(), Ok(None))
         {
-            return Ok(pages);
+            return Ok(OwnedBrowser {
+                child,
+                port,
+                browser_ws,
+            });
         }
     }
-
-    Err(format!(
-        "Chromium headless inició ({}) pero no expuso CDP en 127.0.0.1:{LINUX_EMBEDDED_CDP_PORT} a tiempo.",
-        chrome.display()
-    ))
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("No se pudo iniciar un navegador aislado para este perfil.".into())
 }
 
-/// Abre una nueva pestaña dentro del Chromium headless de Linux (sin ventana externa).
-pub fn open_linux_embedded_tab(url: &str) -> Result<CdpPageInfo, String> {
+// Serialize startup and tab operations per profile. A closed or missing child
+// cannot be replaced by an unrelated process listening on its former port.
+fn with_browser<T>(
+    profile: BrowserProfile,
+    initial_url: Option<&str>,
+    action: impl FnOnce(u16) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut guard = slot(profile)
+        .lock()
+        .map_err(|_| "Perfil de navegador no disponible.")?;
+    if let Some(browser) = guard.as_mut() {
+        match browser.child.try_wait() {
+            Ok(None) => return action(browser.port),
+            Ok(Some(_)) => *guard = None,
+            Err(e) => return Err(format!("No se pudo comprobar Chromium: {e}")),
+        }
+    }
+    let url = initial_url.ok_or("El navegador interno no está abierto.")?;
+    let browser = launch(profile, url)?;
+    let port = browser.port;
+    *guard = Some(browser);
+    action(port)
+}
+
+pub fn list_linux_embedded_pages(profile: BrowserProfile) -> Result<Vec<CdpPageInfo>, String> {
+    with_browser(profile, None, read_pages)
+}
+
+pub fn ensure_linux_embedded_pages(
+    profile: BrowserProfile,
+    initial_url: &str,
+) -> Result<Vec<CdpPageInfo>, String> {
+    with_browser(profile, Some(initial_url), |port| {
+        // Chromium may publish its endpoint before creating the initial page.
+        for _ in 0..10 {
+            let pages = read_pages(port)?;
+            if !pages.is_empty() {
+                return Ok(pages);
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        Ok(vec![new_tab(port, initial_url)?])
+    })
+}
+
+pub fn open_linux_embedded_tab(profile: BrowserProfile, url: &str) -> Result<CdpPageInfo, String> {
+    with_browser(profile, None, |port| new_tab(port, url))
+}
+
+fn new_tab(port: u16, url: &str) -> Result<CdpPageInfo, String> {
     let query = sanitize_cdp_new_tab_query(url)?;
-    if list_linux_embedded_pages().is_err() {
-        let pages = ensure_linux_embedded_pages(url)?;
-        if let Some(first) = pages.into_iter().next() {
-            return Ok(first);
-        }
-    }
-
-    let endpoint = format!("http://127.0.0.1:{LINUX_EMBEDDED_CDP_PORT}/json/new?{query}");
-    let agent = cdp_http_agent();
-    let resp = match agent.put(&endpoint).call() {
-        Ok(r) => r,
-        Err(ureq::Error::Status(405, _)) => agent
-            .get(&endpoint)
-            .call()
-            .map_err(|e| format!("No se pudo abrir pestaña en Chromium headless: {e}"))?,
-        Err(e) => {
-            return Err(format!(
-                "No se pudo abrir nueva pestaña en Chromium headless: {e}"
-            ));
-        }
-    };
-    let body = resp
+    let endpoint = format!("http://127.0.0.1:{port}/json/new?{query}");
+    let response = cdp_http_agent()
+        .put(&endpoint)
+        .call()
+        .map_err(|e| format!("No se pudo abrir la pestaña: {e}"))?;
+    let body = response
         .into_string()
-        .map_err(|e| format!("Error leyendo pestaña nueva CDP: {e}"))?;
-    parse_single_cdp_page_json(&body, LINUX_EMBEDDED_CDP_PORT)
+        .map_err(|e| format!("No se pudo leer la nueva pestaña: {e}"))?;
+    parse_single_cdp_page_json(&body, port)
 }
 
-/// Cierra una pestaña por su `page_id` en el Chromium headless de Linux.
-pub fn close_linux_embedded_tab(page_id: &str) -> Result<(), String> {
-    let clean = page_id.trim();
-    if clean.is_empty()
-        || !clean
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+pub fn close_linux_embedded_tab(profile: BrowserProfile, page_id: &str) -> Result<(), String> {
+    if !valid_id(page_id) {
         return Err("ID de pestaña CDP inválido.".into());
     }
-    let endpoint = format!("http://127.0.0.1:{LINUX_EMBEDDED_CDP_PORT}/json/close/{clean}");
-    cdp_http_agent()
-        .get(&endpoint)
-        .call()
-        .map_err(|e| format!("No se pudo cerrar la pestaña CDP `{clean}`: {e}"))?;
-    Ok(())
+    with_browser(profile, None, |port| {
+        cdp_http_agent()
+            .get(&format!("http://127.0.0.1:{port}/json/close/{page_id}"))
+            .call()
+            .map_err(|e| format!("No se pudo cerrar la pestaña: {e}"))?;
+        Ok(())
+    })
 }
 
-/// Detiene limpiamente el proceso hijo Chromium headless de Linux al cerrar Cockpit.
-pub fn stop_linux_embedded_browser() {
-    if let Ok(mut guard) = HEADLESS_CHILD.lock()
-        && let Some(mut child) = guard.take()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
+fn stop(mut browser: OwnedBrowser) {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    if !matches!(browser.child.try_wait(), Ok(None)) {
+        return;
     }
+    // Ask Chromium to flush persistent cookies and storage before exiting.
+    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        rt.block_on(async {
+            let _ = tokio::time::timeout(Duration::from_millis(800), async {
+                if let Ok((mut ws, _)) = tokio_tungstenite::connect_async(&browser.browser_ws).await
+                {
+                    let _ = ws
+                        .send(Message::text(r#"{"id":1,"method":"Browser.close"}"#))
+                        .await;
+                }
+            })
+            .await;
+        });
+    }
+    for _ in 0..20 {
+        if !matches!(browser.child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = browser.child.kill();
+    let _ = browser.child.wait();
+}
+
+pub fn stop_linux_embedded_browser() {
+    std::thread::scope(|scope| {
+        for profile in [BrowserProfile::Cockpit, BrowserProfile::Assistant] {
+            if let Ok(mut guard) = slot(profile).lock()
+                && let Some(browser) = guard.take()
+            {
+                scope.spawn(move || stop(browser));
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -231,14 +311,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn embedded_profiles_never_attach_to_another_browser() {
+        assert!(!std::ptr::eq(
+            slot(BrowserProfile::Cockpit),
+            slot(BrowserProfile::Assistant)
+        ));
+        assert_eq!(
+            endpoint_from_file("60314\n/devtools/browser/c4-f2"),
+            Some((60314, "ws://127.0.0.1:60314/devtools/browser/c4-f2".into()))
+        );
+        for bad in [
+            "0\n/devtools/browser/test",
+            "9222",
+            "9222\n/devtools/page/a",
+            "9222\n//host",
+        ] {
+            assert!(endpoint_from_file(bad).is_none());
+        }
+        let page = r#"{"id":"A","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/page/A"}"#;
+        assert!(parse_single_cdp_page_json(page, 60314).is_err());
+        assert!(parse_single_cdp_page_json(&page.replace("page/A", "page/B"), 9222).is_err());
+    }
+
+    #[test]
     fn builds_headless_new_args_with_persistent_profile_and_port() {
-        let dir = PathBuf::from("/tmp/cockpit-profile");
+        let dir = std::path::PathBuf::from("/tmp/cockpit-profile");
         let args = build_headless_chrome_args(9224, &dir, "localhost:5173");
         assert!(args.iter().any(|a| a == "--headless=new"));
         assert!(args.iter().any(|a| a == "--remote-debugging-port=9224"));
-        assert!(args.iter().any(|a| a == "--remote-debugging-address=127.0.0.1"));
+        assert!(
+            args.iter()
+                .any(|a| a == "--remote-debugging-address=127.0.0.1")
+        );
         assert!(args.iter().any(|a| a.starts_with("--user-data-dir=")));
-        assert_eq!(args.last().map(String::as_str), Some("http://localhost:5173"));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("http://localhost:5173")
+        );
     }
 
     #[test]

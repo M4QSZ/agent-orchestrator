@@ -370,22 +370,11 @@ impl AgentCockpitApp {
             "diagnostico" => self.open_bug_detector(cx),
             "terminal" => self.open_terminal_panel(cx),
             "preview" | "browser" | "navegador" | "web" => {
-                let target = args.trim();
-                if !target.is_empty() {
-                    if let Ok(url) = crate::app::native_browser::normalize_omnibox_input(target) {
-                        self.native_browser_initial_url = url.clone();
-                        if self.native_browser.has_tabs() {
-                            let _ = self.native_browser.navigate_active(&url);
-                        }
-                        #[cfg(target_os = "linux")]
-                        if let Some(ref sess) = self.cdp_session
-                            && sess.is_alive()
-                        {
-                            sess.send(orchestrator_runtime::cdp_browser::CdpCommand::Navigate(url));
-                        }
-                    }
+                if args.trim().is_empty() {
+                    self.open_preview_panel(cx);
+                } else {
+                    self.open_url_in_native_browser(args.trim().to_owned(), window, cx);
                 }
-                self.open_preview_panel(cx);
             }
             "trust" => {
                 let dir = self

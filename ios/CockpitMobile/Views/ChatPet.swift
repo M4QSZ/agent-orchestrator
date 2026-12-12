@@ -1,7 +1,129 @@
 import SwiftUI
 import UIKit
 
-/// Paired clients receive one transparent frame. Keep play inside the conversation.
+/// A paired device receives only artwork. Pointer and touch locations stay on the device.
+final class PetPointer: ObservableObject {
+    static let space = "assistant-chat"
+    @Published private(set) var look = 4
+    var center: CGPoint?
+
+    func follow(_ position: CGPoint?) {
+        guard let position, let center else {
+            if look != 4 { look = 4 }
+            return
+        }
+        let dx = position.x - center.x
+        let dy = position.y - center.y
+        let threshold = max(6, max(abs(dx), abs(dy)) * 0.4)
+        func axis(_ distance: CGFloat) -> Int {
+            distance < -threshold ? 0 : (distance > threshold ? 2 : 1)
+        }
+        let next = axis(dx) + 3 * axis(dy)
+        if next != look { look = next }
+    }
+}
+
+struct PetHeading: View {
+    let name: String
+    let thread: ChatThread
+    let compact: Bool
+    @ObservedObject var pointer: PetPointer
+    @Binding var playingThread: String?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var touched = false
+    @State private var blink = false
+    @State private var frames: [UIImage] = []
+
+    private var animating: Bool { !reduceMotion && phase == .active && frames.count == 10 }
+    private var side: CGFloat { compact ? 44 : 60 }
+
+    var body: some View {
+        Button {
+            touched = true
+            if !reduceMotion {
+                playingThread = playingThread == thread.id ? nil : thread.id
+            }
+        } label: {
+            Group {
+                if let image = portrait {
+                    Image(uiImage: image).interpolation(image.size.width == 48 ? .none : .high)
+                        .resizable().scaledToFit()
+                } else {
+                    Text(thread.assistantEmoji ?? "✦").font(.title)
+                }
+            }
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .offset(y: touched && !reduceMotion ? -4 : 0)
+            .overlay(alignment: .topTrailing) {
+                if touched { Image(systemName: "heart.fill").foregroundColor(.pink) }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.32), value: touched)
+            .background {
+                GeometryReader { geo in
+                    let bounds = geo.frame(in: .named(PetPointer.space))
+                    let center = CGPoint(x: bounds.midX, y: bounds.midY)
+                    Color.clear
+                        .onAppear { pointer.center = center }
+                        .onChange(of: center) { pointer.center = $0 }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Acariciar a \(name)")
+        .accessibilityHint(reduceMotion ? "" : (playingThread == thread.id
+            ? "Toca para detener el juego" : "Toca para jugar por los bordes del chat"))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named(PetPointer.space))
+                .onChanged { if animating { pointer.follow($0.location) } }
+                .onEnded { _ in pointer.follow(nil) }
+        )
+        .task(id: touched) {
+            guard touched else { return }
+            try? await Task.sleep(nanoseconds: 950_000_000)
+            if !Task.isCancelled { touched = false }
+        }
+        .task(id: thread.assistantGaze) {
+            frames = Self.decodeFrames(thread.assistantGaze)
+        }
+        .task(id: animating) {
+            blink = false
+            guard animating else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 3_300_000_000)
+                    blink = true
+                    try await Task.sleep(nanoseconds: 110_000_000)
+                    blink = false
+                } catch { return }
+            }
+        }
+    }
+
+    private var portrait: UIImage? {
+        if frames.count == 10 {
+            return frames[animating ? (blink ? 9 : pointer.look) : 4]
+        }
+        // Older hosts supply just the full body.
+        guard let encoded = thread.assistantIcon, let data = Data(base64Encoded: encoded) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private static func decodeFrames(_ encoded: String?) -> [UIImage] {
+        guard let encoded, let data = Data(base64Encoded: encoded),
+              let sheet = UIImage(data: data)?.cgImage else { return [] }
+        let side = sheet.width / 5
+        guard side > 0, side <= 128, side * 5 == sheet.width, side * 2 == sheet.height else { return [] }
+        return (0..<10).compactMap { i in
+            let rect = CGRect(x: i % 5 * side, y: i / 5 * side, width: side, height: side)
+            guard let frame = sheet.cropping(to: rect) else { return nil }
+            return UIImage(cgImage: frame)
+        }
+    }
+}
+
+/// Keep optional roaming play inside the conversation.
 struct ChatPet: View {
     let image: UIImage
     @Environment(\.scenePhase) private var phase
@@ -14,7 +136,7 @@ struct ChatPet: View {
             let width = max(0, proxy.size.width - side)
             let height = max(0, proxy.size.height - side)
             if width > 0, height > 0, phase == .active, !reduceMotion {
-                Image(uiImage: image).interpolation(.none).resizable()
+                Image(uiImage: image).interpolation(image.size.width == 48 ? .none : .high).resizable()
                     .frame(width: side, height: side)
                     .rotationEffect(pet.angle)
                     .offset(x: pet.x, y: pet.y)

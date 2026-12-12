@@ -245,10 +245,85 @@ impl AgentCockpitApp {
     // =========================================================================
     // Rendering: Main Chat Feed + Hero + Floating Composer + Full-Height Timeline
     // =========================================================================
+    fn assistant_identity(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::theme::controls::HEADER_CTRL_SIZE;
+        let bot = &self.assistant_bot;
+        let name = bot.display_name().to_owned();
+        let side = if compact { 54. } else { 68. };
+        let customize = crate::i18n::t("Customize assistant", "Personalizar asistente");
+        let browser_tip = if self.ui_language.code() == "en" {
+            format!("Open {name}’s browser")
+        } else {
+            format!("Abrir el navegador de {name}")
+        };
+        let globe = Icon::empty()
+            .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.5" ry="9.5"/><path d="M3 12h18"/></svg>"#)
+            .size(px(15.))
+            .text_color(if self.right_panel_open && self.right_panel_preview_open {
+                gpui::rgb_to_hsla(rgb(bot.accent_rgb_u32()))
+            } else {
+                cx.theme().muted_foreground
+            });
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .child(
+                div()
+                    .id("chat-pet-edit")
+                    .cursor_pointer()
+                    .aria_label(customize)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(side))
+                    .text_size(px(32.))
+                    .text_color(rgb(bot.accent_rgb_u32()))
+                    .child(if let Some(id) = bot.pet_id.as_deref() {
+                        desktop_pet::tracking(id, false, side)
+                    } else {
+                        desktop_pet::avatar(None, bot.display_emoji().into(), "idle", false, side)
+                    }),
+            )
+            .child(
+                h_flex().max_w_full().items_center().gap_1()
+                    .child(
+                        Button::new("chat-pet-pencil")
+                            .xsmall().ghost().size(px(HEADER_CTRL_SIZE)).px_0()
+                            .icon(LucideIconName::Pencil)
+                            .accessibility_label(customize)
+                            .tooltip(customize)
+                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx))),
+                    )
+                    .child(
+                        div()
+                            .id("chat-pet-name")
+                            .min_w_0()
+                            .max_w(px(if compact { 138. } else { 240. }))
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(if compact { 15. } else { 17. }))
+                            .cursor_pointer()
+                            .aria_label(format!("{customize} · {name}"))
+                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
+                            .child(name),
+                    )
+                    .child(
+                        Button::new("chat-pet-browser")
+                            .xsmall().ghost().size(px(HEADER_CTRL_SIZE)).px_0()
+                            .child(globe)
+                            .accessibility_label(browser_tip.clone())
+                            .tooltip(browser_tip)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_preview_panel(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn assistant_welcome(&self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let bot = &self.assistant_bot;
         let compact = width < 480.;
-        let name = bot.display_name().to_string();
         let muted = cx.theme().muted_foreground;
         let chips = [
             (crate::i18n::t("Plan my day", "Plan del día"),
@@ -259,12 +334,7 @@ impl AgentCockpitApp {
              crate::i18n::t("Help me explore ideas for my project.", "Ayúdame a explorar ideas para mi proyecto.")),
         ];
         v_flex().w_full().max_w(px(780.)).items_center().gap_2()
-            .child(div().text_size(px(46.)).child(desktop_pet::avatar(
-                bot.pet_id.as_deref(), bot.display_emoji().to_owned(), "idle",
-                self.theme_monochrome_accent, if compact { 88. } else { 120. },
-            )))
-            .child(div().max_w_full().truncate().font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(if compact { 21. } else { 28. })).child(name))
+            .child(self.assistant_identity(compact, cx))
             .child(div().text_sm().text_center().text_color(muted).child(if bot.enabled {
                 bot.role_tagline.clone()
             } else {
@@ -302,6 +372,7 @@ impl AgentCockpitApp {
             .filter(|&sid| Some(sid) != self.active_thread)
             .and_then(|sid| self.threads.iter().find(|t| t.id == sid));
 
+        let personal = active.is_some_and(|thread| thread.is_assistant_bot);
         let show_timeline = if split_peer.is_some() || chat_area_width < 520.0 {
             None
         } else {
@@ -419,6 +490,12 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
+                            .when(personal && has_turns, |col| {
+                                col.child(div().w_full().flex_shrink_0()
+                                    // Keep the body below the title bar and its translucent fade.
+                                    .pt(px(if split_peer.is_some() { 0. } else { 64. }))
+                                    .child(self.assistant_identity(chat_area_width < 480., cx)))
+                            })
                             .when_some(active_tasks_tid, |col, tid| {
                                 col.child(self.render_active_chat_tasks_bar(
                                     tid,
@@ -433,7 +510,7 @@ impl AgentCockpitApp {
                                     thread,
                                     left_gutter,
                                     gutter,
-                                    active_tasks_tid.is_some(),
+                                    active_tasks_tid.is_some() || thread.is_assistant_bot,
                                     cx,
                                 );
                                 if animate_dock_settle {
@@ -477,16 +554,16 @@ impl AgentCockpitApp {
                                             .min_h_full()
                                             .items_center()
                                             .px(dock_px)
-                                            .pt(px(if chat_area_width < 520. { 50. } else { 64. }))
+                                            .pt(px(if chat_area_width < 520. && !personal { 50. } else { 64. }))
                                             .pb(px(if chat_area_width < 520. { 24. } else { 40. }))
-                                            .child(div().flex_1().min_h(px(8.)))
+                                            .when(!personal, |el| el.child(div().flex_1().min_h(px(8.))))
                                             .child(
                                                 v_flex()
                                                     .w_full()
                                                     .min_w_0()
                                                     .items_center()
                                                     .gap(if chat_area_width < 520. { px(16.) } else { px(24.) })
-                                                    .child(if active.is_some_and(|thread| thread.is_assistant_bot) {
+                                                    .child(if personal {
                                                         self.assistant_welcome(chat_area_width, cx)
                                                     } else {
                                                         self.render_welcome_hero_header(chat_area_width, cx).into_any_element()

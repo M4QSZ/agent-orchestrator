@@ -1,8 +1,13 @@
 //! Pixel art shared by the desktop companion and the assistant preview.
 #[path = "head.rs"]
 mod head;
-pub(crate) use head::{button_head, mobile_head};
-use gpui::{AnyElement, InteractiveElement, IntoElement, RenderImage, Styled, div, img, px};
+pub(crate) use head::{icon, tracking};
+#[path = "simple.rs"]
+pub(crate) mod simple;
+#[path = "picker.rs"]
+mod picker;
+pub(crate) use picker::picker;
+use gpui::RenderImage;
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
@@ -41,17 +46,6 @@ static SCENES: LazyLock<Vec<image::RgbaImage>> = LazyLock::new(|| {
         .collect()
 });
 
-pub(crate) fn portrait(id: &str, mono: bool, width: f32) -> AnyElement {
-    let Some(image) = clip(id, "portrait", mono, false) else {
-        return div().into_any_element();
-    };
-    img(image)
-        .id("portrait")
-        .w(px(width))
-        .h(px(width * 5. / 6.))
-        .into_any_element()
-}
-
 type Clips = HashMap<(String, &'static str, bool, bool, bool), Arc<RenderImage>>;
 
 pub(super) fn clip(
@@ -74,6 +68,9 @@ fn cached_clip(
     large: bool,
     grounded: bool,
 ) -> Option<Arc<RenderImage>> {
+    if let Some(pet) = simple::Simple::parse(id) {
+        return Some(simple::animation(pet, action, mono, grounded));
+    }
     static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().ok()?;
     let key = (id.to_owned(), action, mono, large, grounded);

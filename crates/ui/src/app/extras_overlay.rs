@@ -367,7 +367,13 @@ impl AgentCockpitApp {
                                             .flex_shrink_0()
                                             .child({
                                                 let theme_pal = crate::theme::current_palette();
-                                                if modal == ActiveModal::StarredOutputs {
+                                                if modal == ActiveModal::AssistantBot {
+                                                    desktop_pet::icon(
+                                                        self.bot_draft.pet_id.as_deref(),
+                                                        self.bot_draft.accent_rgb_u32(),
+                                                        crate::theme::controls::NAV_ICON,
+                                                    )
+                                                } else if modal == ActiveModal::StarredOutputs {
                                                     let star_col = crate::duotone_icons::theme_icon_color(
                                                         &theme_pal,
                                                         crate::duotone_icons::IconRole::Star,
@@ -425,6 +431,19 @@ impl AgentCockpitApp {
                                             .child(title),
                                     ),
                             )
+                            .when(modal == ActiveModal::AssistantBot, |row| {
+                                row.child(
+                                    Button::new("bot-save-btn")
+                                        .small()
+                                        .primary()
+                                        .label(crate::i18n::tr(lang, "Save", "Guardar"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if this.save_assistant_bot_form(cx) {
+                                                this.active_modal = None;
+                                            }
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("close-modal-btn")

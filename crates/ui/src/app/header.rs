@@ -174,7 +174,7 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    .when(!is_tight && (!personal || has_turns), |row| {
+                    .when(!is_tight && !personal, |row| {
                         // Top header has a full-width safe scrim + feathered fade, so the
                         // breadcrumb can use available left header width cleanly without ever
                         // colliding with scrolled chat prose or right controls.
@@ -191,10 +191,6 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(11.5))
-                                .when(personal, |row| row.child(desktop_pet::avatar(
-                                    self.assistant_bot.pet_id.as_deref(), self.assistant_bot.display_emoji().to_owned(),
-                                    desktop_pet::state(thread, false), self.theme_monochrome_accent, 30.,
-                                )))
                                 .child({
                                     let cur_proj_click = cur_proj.clone();
                                     let hover_bg = crate::theme::current_palette().row_hover;

@@ -814,11 +814,9 @@ impl AgentCockpitApp {
                 PreviewTab::ChromeCdp
             },
             right_panel_menu_open: false,
-            native_browser: native_browser::NativeBrowserHost::default(),
+            native_browser: native_browser::BrowserSessions::default(),
             native_browser_bounds: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            browser_reader: None,
             native_browser_poll_task: None,
-            native_browser_initial_url: native_browser::DEFAULT_HOME_URL.to_string(),
             #[cfg(target_os = "linux")]
             cdp_pending_navigation: None,
             browser_url_input,

@@ -121,14 +121,6 @@ impl Render for AgentCockpitApp {
             self.process_log_task = None;
             self.process_log = None;
         }
-        if !self.right_panel_open || !self.right_panel_preview_open || !self.pc_control
-            || self.active_thread != self.browser_reader
-        {
-            self.browser_reader = None;
-        }
-        if self.cdp_session.is_some() && (!self.right_panel_open || !self.right_panel_preview_open) {
-            self.stop_cdp_session();
-        }
         self.sync_native_browser(window, cx);
         let right_panel_mode: u8 = if self.subagent_view.is_some() {
             1

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Cajón lateral deslizable en paridad 1:1 con `CockpitDrawer.kt` (Android):
 /// - Cabecera limpia solo con logo Cockpit + nombre (sin línea "Wi-Fi" debajo) + botón `+ Nuevo`.
@@ -29,7 +30,7 @@ struct SidebarDrawerView: View {
             counts[p] = 0
             order.append(p)
         }
-        for t in store.snapshot.threads {
+        for t in store.snapshot.threads where t.assistant == nil {
             let p = t.project.trimmingCharacters(in: .whitespacesAndNewlines)
             if !p.isEmpty {
                 if counts[p] == nil { order.append(p) }
@@ -321,7 +322,12 @@ struct SidebarDrawerView: View {
 
     @ViewBuilder
     private var remoteDrawerList: some View {
-        let pinned = filteredThreads.filter { $0.pinned }
+        let visible = filteredThreads
+        let assistants = visible.filter { $0.assistant != nil }
+        ForEach(assistants) { thread in
+            threadRow(thread, showProject: false)
+        }
+        let pinned = visible.filter { $0.pinned && $0.assistant == nil }
         if !pinned.isEmpty {
             sectionHeader("Fijados", badge: "\(pinned.count)")
             ForEach(pinned) { t in threadRow(t, showProject: false) }
@@ -386,7 +392,7 @@ struct SidebarDrawerView: View {
                         }
 
                         let projThreads = store.snapshot.threads.filter {
-                            $0.project.caseInsensitiveCompare(item.name) == .orderedSame
+                            $0.assistant == nil && $0.project.caseInsensitiveCompare(item.name) == .orderedSame
                         }
                         if projThreads.isEmpty {
                             Text("Sin chats en esta carpeta.")
@@ -425,12 +431,12 @@ struct SidebarDrawerView: View {
             }
         }
 
-        let recents = filteredThreads.filter { !$0.pinned }
+        let recents = visible.filter { !$0.pinned && $0.assistant == nil }
         if !recents.isEmpty {
             sectionHeader("Recientes", badge: "\(recents.count)")
                 .padding(.top, 6)
             ForEach(recents.prefix(24)) { t in threadRow(t, showProject: true) }
-        } else if pinned.isEmpty {
+        } else if pinned.isEmpty && assistants.isEmpty {
             Text("Sin chats todavía.")
                 .font(.system(size: 13))
                 .foregroundColor(CockpitTheme.muted)
@@ -500,10 +506,20 @@ struct SidebarDrawerView: View {
             store.selectThread(t.id)
         } label: {
             HStack(spacing: 8) {
-                if t.running {
+                if t.assistant != nil {
+                    if let encoded = t.assistantHead, let data = Data(base64Encoded: encoded),
+                       let glyph = UIImage(data: data) {
+                        Image(uiImage: glyph).renderingMode(.original).interpolation(.high).resizable()
+                            .colorMultiply(CockpitTheme.isDark ? .white : Color(white: 0.72))
+                            .frame(width: 15, height: 15)
+                            .accessibilityHidden(true)
+                    } else {
+                        Text(t.assistantEmoji ?? "✦").font(.system(size: 14)).frame(width: 15)
+                    }
+                } else if t.running {
                     Circle().fill(CockpitTheme.workingAmber).frame(width: 7, height: 7)
                 }
-                Text(t.title)
+                Text(t.assistant ?? t.title)
                     .font(.system(size: 14, weight: isCur ? .bold : .regular))
                     .foregroundColor(CockpitTheme.ink)
                     .lineLimit(1)
@@ -516,9 +532,18 @@ struct SidebarDrawerView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
-            .background(isCur ? CockpitTheme.elevated : Color.clear)
-            .overlay(Capsule().stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
-            .clipShape(Capsule())
+            .contentShape(Rectangle())
+            .background {
+                if isCur {
+                    if t.assistant != nil {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(CockpitTheme.elevated)
+                    } else {
+                        Capsule().fill(CockpitTheme.elevated)
+                            .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                    }
+                }
+            }
         }
     }
 

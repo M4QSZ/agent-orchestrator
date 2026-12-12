@@ -9,30 +9,66 @@ mod art;
 pub(super) mod embedded;
 mod native;
 mod stage;
-pub(super) use art::{button_head, portrait};
+pub(super) use art::{icon, picker, simple, tracking};
 use art::{ART, META, clip, decode};
 
+// Five columns by two rows. The first nine frames look around a 3x3 grid,
+// the tenth is a blink. Paired clients animate locally without pointer traffic.
+fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
+    use image::GenericImage;
+    let pet = simple::Simple::parse(id);
+    let sheet = if pet.is_none() { Some(decode(&ART["pets"][id]["atlas"])?) } else { None };
+    let side = if pet.is_some() { 128 } else { META["frame"].as_u64()? as u32 };
+    let mut strip = image::RgbaImage::new(side * 5, side * 2);
+    let states = META["states"].as_array()?;
+    let idle = states.iter().position(|s| s["id"] == "idle")? as u32;
+    for frame in 0..10 {
+        let sprite = if let Some(pet) = pet {
+            pet.render(if frame == 9 { 4 } else { frame as usize }, frame == 9, 0, false)
+        } else {
+            let (row, col) = match frame {
+                4 => (idle, 0),
+                9 => (idle, 3),
+                _ => (states.len() as u32 + frame, 0),
+            };
+            image::imageops::crop_imm(sheet.as_ref()?, col * side, row * side, side, side).to_image()
+        };
+        strip.copy_from(&sprite, frame % 5 * side, frame / 5 * side).ok()?;
+    }
+    Some(strip)
+}
+
 // Send transparent thumbnails to paired clients, never the private persona or memory.
-pub(super) fn mobile_icon(id: &str, action: &'static str) -> Option<String> {
+pub(super) fn mobile_icon(id: &str, action: &'static str, accent: u32) -> Option<String> {
     use base64::Engine;
-    static ICONS: LazyLock<Mutex<HashMap<(String, &'static str), String>>> =
+    static ICONS: LazyLock<Mutex<HashMap<(String, &'static str, u32), String>>> =
         LazyLock::new(Default::default);
     let mut cache = ICONS.lock().ok()?;
-    let key = (id.to_owned(), action);
+    let key = (id.to_owned(), action, if action == "head" { accent } else { 0 });
     if let Some(icon) = cache.get(&key) {
         return Some(icon.clone());
     }
-    let sheet = decode(&ART["pets"][id]["atlas"])?;
-    let sprite = if action == "head" {
-        art::mobile_head(id, &sheet)?
+    if cache.len() >= 96 {
+        cache.clear();
+    }
+    let sprite = if action == "gaze" {
+        mobile_gaze(id)?
+    } else if action == "head" {
+        simple::glyph(Some(id), accent)
+    } else if let Some(pet) = simple::Simple::parse(id) {
+        pet.render(4, false, 0, false)
     } else {
+        let sheet = decode(&ART["pets"][id]["atlas"])?;
         let row = META["states"].as_array()?.iter().position(|s| s["id"] == action)?;
         let side = META["frame"].as_u64()? as u32;
         image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image()
     };
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    sprite.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
-    let icon = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+    // Filter repeated scanlines across neighboring poses to keep paired snapshots small.
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let mut bytes = Vec::new();
+    let encoder = PngEncoder::new_with_quality(&mut bytes, CompressionType::Default, FilterType::Sub);
+    sprite.write_with_encoder(encoder).ok()?;
+    let icon = base64::engine::general_purpose::STANDARD.encode(bytes);
     cache.insert(key, icon.clone());
     Some(icon)
 }
@@ -54,11 +90,31 @@ pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str
 #[test]
 fn mobile_heads_keep_transparency() {
     for id in ART["pets"].as_object().unwrap().keys() {
-        let png = mobile_icon(id, "head").unwrap();
+        let png = mobile_icon(id, "head", 0xf56ba8).unwrap();
         let image = decode(&serde_json::Value::String(png)).unwrap();
         assert_eq!(image.dimensions(), (128, 128));
         assert_eq!(image.get_pixel(0, 0)[3], 0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mobile_gaze_matches_desktop_and_keeps_legacy_images_available() {
+    for id in ["simple:4:1:f56ba8", "rana", "robot", "simple:0:2:e7eaf7"] {
+        let png = mobile_icon(id, "gaze", 0xf56ba8).unwrap();
+        let sheet = decode(&serde_json::Value::String(png.clone())).unwrap();
+        let side = sheet.width() / 5;
+        assert_eq!(sheet.dimensions(), (side * 5, side * 2));
+        let frame = |i: u32| image::imageops::crop_imm(
+            &sheet, i % 5 * side, i / 5 * side, side, side
+        ).to_image();
+        assert_ne!(frame(3), frame(5), "{id}");
+        assert_ne!(frame(4), frame(9), "{id}");
+        let idle = mobile_icon(id, "idle", 0xf56ba8).unwrap();
+        assert_eq!(frame(4), decode(&serde_json::Value::String(idle)).unwrap());
+        assert!(png.len() < 32768, "{id}: {} bytes", png.len());
+    }
+    assert!(mobile_icon("missing", "gaze", 0).is_none());
 }
 
 #[cfg(test)]
@@ -99,7 +155,7 @@ fn all_pets_have_status_clips() {
                     left < 48 && left.abs_diff(right) <= 1 && top.abs_diff(bottom) <= 1,
                     "{id}/{action}: {margins:?}"
                 );
-                let icon = mobile_icon(id, action).unwrap();
+                let icon = mobile_icon(id, action, 0xf56ba8).unwrap();
                 assert_eq!(
                     decode(&serde_json::Value::String(icon))
                         .unwrap()

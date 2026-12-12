@@ -43,11 +43,9 @@ pub struct AgentCockpitApp {
     pub(in crate::app) preview_notice: Option<String>,
     pub(in crate::app) preview_tab: PreviewTab,
     pub(in crate::app) right_panel_menu_open: bool,
-    pub(in crate::app) native_browser: native_browser::NativeBrowserHost,
+    pub(in crate::app) native_browser: native_browser::BrowserSessions,
     pub(in crate::app) native_browser_bounds: std::sync::Arc<std::sync::Mutex<Option<(f32, f32, f32, f32)>>>,
-    pub(in crate::app) browser_reader: Option<ThreadId>,
     pub(in crate::app) native_browser_poll_task: Option<Task<()>>,
-    pub(in crate::app) native_browser_initial_url: String,
     #[cfg(target_os = "linux")]
     pub(in crate::app) cdp_pending_navigation: Option<String>,
     pub(in crate::app) browser_url_input: Entity<InputState>,

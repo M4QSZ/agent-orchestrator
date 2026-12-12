@@ -37,6 +37,7 @@ pub mod remote_server;
 pub mod remote_client;
 pub mod provider_api;
 pub mod browser_open;
+pub mod browser_profile;
 pub mod browser_snapshot;
 pub mod cdp_browser;
 #[cfg(any(target_os = "linux", test))]

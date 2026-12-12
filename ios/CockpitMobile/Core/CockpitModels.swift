@@ -124,6 +124,7 @@ struct ChatThread: Identifiable, Equatable {
     var assistantEmoji: String? = nil
     var assistantIcon: String? = nil
     var assistantHead: String? = nil
+    var assistantGaze: String? = nil
 }
 
 struct DeviceRequest: Identifiable, Equatable {
