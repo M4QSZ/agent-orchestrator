@@ -36,7 +36,7 @@ const HTMINBUTTON: isize = 8;
 const HTMAXBUTTON: isize = 9;
 const HTCLOSE: isize = 20;
 const RESIZE_BAND_DIP: u32 = 5;
-const BUTTON_EDGE_BAND_DIP: u32 = 2;
+const HTCLIENT: isize = 1;
 const SUBCLASS_ID: usize = 1;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -353,7 +353,6 @@ unsafe extern "system" fn frame_proc(
 
         if msg == WM_NCHITTEST
             && !(*state).fullscreen.get()
-            && IsZoomed(hwnd) == 0
             && (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0
         {
             let dpi = match GetDpiForWindow(hwnd) {
@@ -404,9 +403,6 @@ unsafe extern "system" fn frame_proc(
 }
 
 fn resize_hit(hwnd: isize, lparam: isize, dpi: u32, native: isize) -> isize {
-    if (10..=17).contains(&native) {
-        return native;
-    }
     let mut cursor = Point {
         x: lparam as i16 as i32,
         y: (lparam >> 16) as i16 as i32,
@@ -415,13 +411,26 @@ fn resize_hit(hwnd: isize, lparam: isize, dpi: u32, native: isize) -> isize {
     if unsafe { ScreenToClient(hwnd, &mut cursor) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
         return native;
     }
-    let over_sys_btn = matches!(native, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
-    let band_dip = if over_sys_btn {
-        BUTTON_EDGE_BAND_DIP
-    } else {
-        RESIZE_BAND_DIP
+    use gpui::WindowControlArea;
+    use crate::theme::controls::caption_at;
+
+    // Let Windows dispatch the non-client click exactly once. Keeping HTMAXBUTTON
+    // also keeps Snap Layouts. The native close path still runs the save/tray hooks.
+    match caption_at(cursor.x, cursor.y, client.right, dpi) {
+        Some(WindowControlArea::Min) => return HTMINBUTTON,
+        Some(WindowControlArea::Max) => return HTMAXBUTTON,
+        Some(WindowControlArea::Close) => return HTCLOSE,
+        _ => {}
+    }
+    // A stale caption result must never fire on an adjacent gap or toolbar button.
+    let native = match native {
+        HTMINBUTTON | HTMAXBUTTON | HTCLOSE => HTCLIENT,
+        _ => native,
     };
-    let band = (band_dip * dpi).div_ceil(96) as i32;
+    if unsafe { IsZoomed(hwnd) } != 0 || (10..=17).contains(&native) {
+        return native;
+    }
+    let band = (RESIZE_BAND_DIP * dpi).div_ceil(96) as i32;
     let left = cursor.x < band;
     let right = cursor.x >= client.right - band;
     let top = cursor.y < band;

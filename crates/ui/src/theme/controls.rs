@@ -3,6 +3,52 @@
 
 pub(crate) const HEADER_INSET: f32 = 14.;
 pub(crate) const HEADER_CTRL_SIZE: f32 = 26.;
+pub(crate) const CAPTION_TOP: f32 = 13.;
+pub(crate) const CAPTION_WIDTH: f32 = 28.;
+pub(crate) const CAPTION_GAP: f32 = 2.;
+
+// Win32 requests a hit before it delivers the next pointer position to GPUI.
+// Replayed GPUI frames can also lack window-control metadata. Use the actual
+// client coordinates of this message, including when the window is zoomed.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn caption_at(x: i32, y: i32, width: i32, dpi: u32) -> Option<gpui::WindowControlArea> {
+    use gpui::WindowControlArea::{Close, Max, Min};
+    let physical = |dip: f32| (dip * dpi as f32 / 96.).round() as i32;
+    if !(physical(CAPTION_TOP)..physical(CAPTION_TOP + HEADER_CTRL_SIZE)).contains(&y) {
+        return None;
+    }
+    for (index, action) in [Close, Max, Min].into_iter().enumerate() {
+        let right = HEADER_INSET + index as f32 * (CAPTION_WIDTH + CAPTION_GAP);
+        if (width - physical(right + CAPTION_WIDTH)..width - physical(right)).contains(&x) {
+            return Some(action);
+        }
+    }
+    None
+}
+
+#[test]
+fn caption_buttons_keep_their_own_hit_areas_after_dpi_and_size_changes() {
+    use gpui::WindowControlArea::{Close, Max, Min};
+    for dpi in [96, 120, 144, 168, 192, 240] {
+        for width in [390, 680, 1366, 1920, 3440] {
+            let scaled = |v: i32| (v * dpi + 48) / 96;
+            let at = |right, top| caption_at(width - scaled(right), scaled(top), width, dpi as u32);
+            for (right, action) in [(28, Close), (58, Max), (88, Min)] {
+                for x in [right - 11, right, right + 11] {
+                    for y in [15, 26, 37] {
+                        assert_eq!(at(x, y), Some(action));
+                    }
+                }
+                assert_eq!(at(right, 5), None);
+                assert_eq!(at(right, 42), None);
+            }
+            for gap in [2, 43, 73, 104] {
+                assert_eq!(at(gap, 26), None);
+            }
+        }
+    }
+}
+
 pub(crate) const HEADER_ICON_SIZE: f32 = 14.;
 pub(crate) const HEADER_HEIGHT: f32 = 36.;
 pub(crate) const BODY_INSET: f32 = 10.;

@@ -184,7 +184,7 @@ impl AgentCockpitApp {
             let h_fg = if is_close { close_hover_fg } else { fg };
             div()
                 .id(id)
-                .w(px(28.))
+                .w(px(crate::theme::controls::CAPTION_WIDTH))
                 .h(px(crate::theme::controls::HEADER_CTRL_SIZE))
                 .rounded_full()
                 .flex()
@@ -220,10 +220,10 @@ impl AgentCockpitApp {
             .id("cockpit-right-window-controls")
             .occlude()
             .absolute()
-            .top(px(13.))
-            .right(px(14.))
+            .top(px(crate::theme::controls::CAPTION_TOP))
+            .right(px(crate::theme::controls::HEADER_INSET))
             .items_center()
-            .gap(px(2.))
+            .gap(px(crate::theme::controls::CAPTION_GAP))
             .when(can_min, |row| {
                 row.child(build_btn(
                     "win-ctrl-min",
