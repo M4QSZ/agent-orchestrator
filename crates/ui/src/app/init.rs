@@ -551,11 +551,25 @@ impl AgentCockpitApp {
         // and inline ghost suggestions cleanly without inserting `\t` or shifting focus.
         // Also intercept Cmd+Enter (macOS) / Ctrl+Enter (Windows/Linux) to submit cleanly
         // without inserting a stray newline when `enter_starts_new_line` is enabled.
+        let primary_window = window.window_handle().window_id();
         let weak_for_keys = cx.weak_entity();
         let _keystroke_sub = cx.intercept_keystrokes(move |event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut gpui::App| {
             let ks = &event.keystroke;
             let mods = ks.modifiers;
             let key_low = ks.key.to_ascii_lowercase();
+            // A new window can have no focused element yet. Handle F11 before
+            // dispatch to the focus tree, scoped to this window, never the pet.
+            if key_low == "f11"
+                && !mods.control
+                && !mods.alt
+                && !mods.platform
+                && !mods.shift
+                && window.window_handle().window_id() == primary_window
+            {
+                window.toggle_fullscreen();
+                cx.stop_propagation();
+                return;
+            }
             let is_primary_send = !mods.alt
                 && !mods.shift
                 && key_low == "enter"

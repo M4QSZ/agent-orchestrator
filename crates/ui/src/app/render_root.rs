@@ -1159,16 +1159,6 @@ impl Render for AgentCockpitApp {
             })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let mods = ev.keystroke.modifiers;
-                if ev.keystroke.key.eq_ignore_ascii_case("f11")
-                    && !mods.control
-                    && !mods.alt
-                    && !mods.platform
-                    && !mods.shift
-                {
-                    window.toggle_fullscreen();
-                    cx.stop_propagation();
-                    return;
-                }
                 // Alt+N -> jump to next thread requiring attention.
                 if mods.alt && !mods.control && !mods.platform && ev.keystroke.key.eq_ignore_ascii_case("n") {
                     this.jump_next_attention_thread(window, cx);
