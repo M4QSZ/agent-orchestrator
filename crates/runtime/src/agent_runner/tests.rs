@@ -455,11 +455,14 @@ fn approval_only_covers_scoped_coordinator_tools() {
     turbo.env.push(("COCKPIT_PIN_EFFORT".into(), "max".into()));
     let local = codex_bridge_args(&turbo, &mut servers());
     assert!(local.iter().any(|a| a.contains("cockpit_memory.approval_mode")));
+    assert!(local.iter().any(|a| a.contains("cluster.approval_mode")));
+    assert!(!write_scope.iter().any(|a| a.contains("cluster.approval_mode")));
     assert!(local.iter().any(|a| a.contains("COCKPIT_PIN_EFFORT=\"max\"")));
     assert!(!local.iter().any(|a| a.contains("cockpit_browser.approval_mode")));
     turbo.env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
     let remote = codex_bridge_args(&turbo, &mut servers());
     assert!(!remote.iter().any(|a| a.contains("cockpit_memory.approval_mode") || a.contains("COCKPIT_PIN_MODEL")));
+    assert!(!remote.iter().any(|a| a.contains("cluster.approval_mode")));
 
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     let nested = codex_bridge_args(&spec, &mut servers());

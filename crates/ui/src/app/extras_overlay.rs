@@ -265,7 +265,9 @@ impl AgentCockpitApp {
 
         let modal_seq = self.modal_anim_seq;
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
-        let modal_max_w = if show_hub_sidebar {
+        let modal_max_w = if modal == ActiveModal::AssistantBot && !show_hub_sidebar {
+            620.
+        } else if show_hub_sidebar {
             MODAL_HUB_MAX_W
         } else {
             MODAL_MAX_W
@@ -281,6 +283,7 @@ impl AgentCockpitApp {
             .flex()
             .items_center()
             .justify_center()
+            .when(modal == ActiveModal::AssistantBot, |overlay| overlay.justify_end())
             .px_4()
             .pb_4()
             .pt(if reserve_top_win_bar { px(46.) } else { px(16.) })

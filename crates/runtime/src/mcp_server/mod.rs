@@ -12,6 +12,7 @@
 mod brain_tools;
 mod canva_tools;
 mod colab_tools;
+mod cluster;
 mod delegate_exec;
 mod delegate_handler;
 mod delegate_helpers;

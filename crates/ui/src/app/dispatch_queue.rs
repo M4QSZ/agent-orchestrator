@@ -147,16 +147,8 @@ impl AgentCockpitApp {
             }
         }
 
-        let steer_model = self
-            .threads
-            .iter()
-            .find(|t| t.id == thread_id)
-            .and_then(|th| {
-                self.available_models()
-                    .into_iter()
-                    .find(|m| m.kind == th.last_kind && m.label == th.last_model_label)
-            })
-            .unwrap_or_else(|| self.current_model());
+        // A late correction belongs to its original thread even if the user switched chats.
+        let steer_model = self.thread_model(thread_id);
         let mut steer_atts = self
             .pending_steer_attachments
             .remove(&thread_id)

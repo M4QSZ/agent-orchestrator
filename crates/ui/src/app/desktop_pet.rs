@@ -1,7 +1,6 @@
 use super::*;
 use gpui::{AnyElement, WeakEntity};
 use orchestrator_runtime::approvals::{ApprovalDecision, PendingApproval};
-use std::sync::{LazyLock, Mutex};
 
 use crate::i18n::t;
 mod art;
@@ -9,105 +8,11 @@ mod art;
 pub(super) mod embedded;
 mod native;
 mod stage;
-pub(super) use art::{icon, picker, simple, tracking};
+pub(super) use art::{has_art, icon, picker, simple, tracking};
 use art::{ART, META, clip, decode};
 
-// Five columns by two rows. The first nine frames look around a 3x3 grid,
-// the tenth is a blink. Paired clients animate locally without pointer traffic.
-fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
-    use image::GenericImage;
-    let pet = simple::Simple::parse(id);
-    let sheet = if pet.is_none() { Some(decode(&ART["pets"][id]["atlas"])?) } else { None };
-    let side = if pet.is_some() { 128 } else { META["frame"].as_u64()? as u32 };
-    let mut strip = image::RgbaImage::new(side * 5, side * 2);
-    let states = META["states"].as_array()?;
-    let idle = states.iter().position(|s| s["id"] == "idle")? as u32;
-    for frame in 0..10 {
-        let sprite = if let Some(pet) = pet {
-            pet.render(if frame == 9 { 4 } else { frame as usize }, frame == 9, 0, false)
-        } else {
-            let (row, col) = match frame {
-                4 => (idle, 0),
-                9 => (idle, 3),
-                _ => (states.len() as u32 + frame, 0),
-            };
-            image::imageops::crop_imm(sheet.as_ref()?, col * side, row * side, side, side).to_image()
-        };
-        strip.copy_from(&sprite, frame % 5 * side, frame / 5 * side).ok()?;
-    }
-    Some(strip)
-}
-
-// Four walk frames are cached once per design. Mobile playback uses a local
-// clock, so motion never depends on the network snapshot refresh rate.
-fn mobile_stride(id: &str) -> Option<image::RgbaImage> {
-    use image::GenericImage;
-    let pet = simple::Simple::parse(id);
-    let side = if pet.is_some() { 128 } else { META["frame"].as_u64()? as u32 };
-    let sheet = if pet.is_none() { Some(decode(&ART["pets"][id]["atlas"])?) } else { None };
-    let states = META["states"].as_array()?;
-    let row = states.iter().position(|s| s["id"] == "walk")?;
-    let count = states[row]["frames"].as_u64()? as u32;
-    let mut strip = image::RgbaImage::new(side * 4, side);
-    for i in 0..4 {
-        let sprite = if let Some(design) = pet {
-            design.render(4, false, [0, 2, 4, 2][i as usize], true)
-        } else {
-            image::imageops::crop_imm(sheet.as_ref()?, i * count / 4 * side,
-                row as u32 * side, side, side).to_image()
-        };
-        strip.copy_from(&sprite, i * side, 0).ok()?;
-    }
-    Some(strip)
-}
-
-#[test]
-fn mobile_walk_is_a_moving_four_frame_strip() {
-    for id in ["rana", "simple:4:1:f56ba8"] {
-        let strip = mobile_stride(id).unwrap();
-        let side = strip.height();
-        assert_eq!(strip.width(), side * 4);
-        let tile = |i: u32| image::imageops::crop_imm(&strip, i * side, 0, side, side).to_image();
-        assert!((1..4).any(|i| tile(i) != tile(0)));
-    }
-}
-
-// Send transparent thumbnails to paired clients, never the private persona or memory.
-pub(super) fn mobile_icon(id: &str, action: &'static str, accent: u32) -> Option<String> {
-    use base64::Engine;
-    static ICONS: LazyLock<Mutex<HashMap<(String, &'static str, u32), String>>> =
-        LazyLock::new(Default::default);
-    let mut cache = ICONS.lock().ok()?;
-    let key = (id.to_owned(), action, if action == "head" { accent } else { 0 });
-    if let Some(icon) = cache.get(&key) {
-        return Some(icon.clone());
-    }
-    if cache.len() >= 96 {
-        cache.clear();
-    }
-    let sprite = if action == "stride" {
-        mobile_stride(id)?
-    } else if action == "gaze" {
-        mobile_gaze(id)?
-    } else if action == "head" {
-        simple::glyph(Some(id), accent)
-    } else if let Some(pet) = simple::Simple::parse(id) {
-        pet.render(4, false, 0, false)
-    } else {
-        let sheet = decode(&ART["pets"][id]["atlas"])?;
-        let row = META["states"].as_array()?.iter().position(|s| s["id"] == action)?;
-        let side = META["frame"].as_u64()? as u32;
-        image::imageops::crop_imm(&sheet, 0, row as u32 * side, side, side).to_image()
-    };
-    // Filter repeated scanlines across neighboring poses to keep paired snapshots small.
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    let mut bytes = Vec::new();
-    let encoder = PngEncoder::new_with_quality(&mut bytes, CompressionType::Default, FilterType::Sub);
-    sprite.write_with_encoder(encoder).ok()?;
-    let icon = base64::engine::general_purpose::STANDARD.encode(bytes);
-    cache.insert(key, icon.clone());
-    Some(icon)
-}
+mod thumbnail;
+pub(super) use thumbnail::mobile_icon;
 
 pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str {
     if approval {
@@ -527,16 +432,19 @@ impl Render for DesktopPet {
             window.remove_window();
             return div().into_any_element();
         };
-        self.name = bot.display_name().to_owned();
-        self.pet.clone_from(bot.pet_id.as_ref().unwrap());
+        if self.name != bot.display_name() {
+            self.name = bot.display_name().to_owned();
+        }
+        if let Some(id) = &bot.pet_id && self.pet != *id {
+            self.pet.clone_from(id);
+        }
         if let Some(request) = &self.reviewing {
             if app.pending_approvals.contains(request) {
                 return self.review(request, cx);
             }
             self.reviewing = None;
         }
-        let pending = app.pending_approvals.first().cloned();
-        let global = pending.is_some();
+        let global = !app.pending_approvals.is_empty();
         let action = state(thread, global);
         let mono = app.theme_monochrome_accent;
         let accent = if mono {
@@ -544,6 +452,10 @@ impl Render for DesktopPet {
         } else {
             gpui::rgb_to_hsla(rgb(bot.accent_rgb_u32()))
         };
+        // A closed pet only needs the pose, even when the last response is very long.
+        if !self.stage.open {
+            return self.render_stage(action, mono, accent, String::new(), global, cx);
+        }
         let message = thread
             .and_then(|item| item.turns.iter().rev().find(|turn| !turn.is_user))
             .map(|turn| {

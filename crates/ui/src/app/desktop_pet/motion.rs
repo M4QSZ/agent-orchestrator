@@ -39,6 +39,61 @@ pub(super) fn inside(mut rect: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds
     rect
 }
 
+// The compositor may report the same origin for several ticks, or round each
+// move to a device pixel. Only rebase for a real external move or resize.
+#[derive(Default)]
+pub(super) struct Travel {
+    observed: Option<Bounds<Pixels>>,
+    targets: [Option<Bounds<Pixels>>; 3],
+}
+
+impl Travel {
+    pub fn origin(&self, actual: Bounds<Pixels>) -> Bounds<Pixels> {
+        if let Some(target) = self.targets[0]
+            && actual.size == target.size
+            && (Some(actual) == self.observed
+                || self.targets.iter().flatten().any(|sent| {
+                    (actual.left() - sent.left()).abs() <= px(1.)
+                        && (actual.top() - sent.top()).abs() <= px(1.)
+                }))
+        {
+            return target;
+        }
+        actual
+    }
+
+    pub fn record(&mut self, actual: Bounds<Pixels>, target: Bounds<Pixels>) {
+        self.observed = Some(actual);
+        self.targets.rotate_right(1);
+        self.targets[0] = Some(target);
+    }
+}
+
+// Keep the walk cycle across repaints, turns and changes of clip. Travel is
+// relative to the supporting surface, so carrying a window adds no steps.
+#[derive(Default)]
+pub(super) struct Stride {
+    phase: f32,
+    frames: usize,
+}
+
+impl Stride {
+    fn index(&self) -> usize {
+        ((self.phase * self.frames as f32) as usize).min(self.frames.saturating_sub(1))
+    }
+
+    pub fn frame(&mut self, count: usize) -> usize {
+        self.frames = count;
+        self.index()
+    }
+
+    pub fn advance(&mut self, distance: f32, side: f32) -> bool {
+        let previous = self.index();
+        self.phase = (self.phase + distance.abs() / side.max(1.)).fract();
+        previous != self.index()
+    }
+}
+
 impl Play {
     fn between(&mut self, low: f32, high: f32) -> f32 {
         // Separate streams for each companion, reproducible in simulation tests.
@@ -240,6 +295,52 @@ mod tests {
     }
     fn pet() -> Bounds<Pixels> {
         Bounds::new(point(px(-300.), px(58.)), size(px(96.), px(96.)))
+    }
+
+    #[test]
+    fn rounded_and_delayed_positions_preserve_walking_distance() {
+        let mut travel = Travel::default();
+        let mut actual = pet();
+        actual.origin.x = px(-950.);
+        actual.origin.y = area().bottom() - actual.size.height;
+        let mut play = Play::default();
+        play.motion = Motion::Walk(135.);
+        let mut pending = actual;
+        for _ in 0..100 {
+            let next = play.step(travel.origin(actual), area(), 0.016);
+            travel.record(actual, next);
+            // Simulate an asynchronous compositor one frame behind.
+            actual = pending;
+            pending.origin.x = px(next.left().as_f32().round());
+        }
+        assert!((travel.origin(actual).left() - px(-734.)).abs() < px(0.02));
+        actual.origin.x = px(-360.);
+        assert_eq!(travel.origin(actual), actual);
+    }
+
+    #[test]
+    fn stride_survives_repaint_turn_and_frame_jitter() {
+        let mut stride = Stride::default();
+        assert_eq!(stride.frame(8), 0);
+        assert!(!stride.advance(3., 96.));
+        assert!(stride.advance(9., 96.));
+        for _ in 0..8 {
+            assert_eq!(stride.frame(8), 1);
+        }
+        assert!(stride.advance(-36., 96.));
+        assert_eq!(stride.frame(8), 4);
+        assert_eq!(stride.frame(4), 2);
+        assert!(stride.advance(48., 96.));
+        assert_eq!(stride.frame(8), 0);
+    }
+
+    #[test]
+    fn third_pet_cannot_interrupt_an_active_pair() {
+        let (mut a, mut b, mut c) = (Hello::default(), Hello::default(), Hello::default());
+        assert!(a.meet(pet(), &mut b, pet()));
+        assert!(!c.meet(pet(), &mut b, pet()));
+        assert!(c.ready());
+        assert_ne!(a.pose(), b.pose());
     }
 
     #[test]

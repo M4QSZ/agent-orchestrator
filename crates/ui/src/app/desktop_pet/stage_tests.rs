@@ -1,0 +1,109 @@
+use super::{SMALL, Stage, inside};
+use gpui::{Bounds, point, px, size};
+#[test]
+fn shake_requires_recent_backtracking_not_a_long_drag() {
+    use std::time::{Instant, Duration};
+    let mut shake = super::Shake::default();
+    let now = Instant::now();
+    for _ in 0..30 { assert!(!shake.sample(now, 40., 1.)); }
+    let later = now + Duration::from_secs(2);
+    assert!(!shake.sample(later, -160., 0.));
+    assert!(shake.sample(later + Duration::from_millis(100), 145., 0.));
+    assert!(!shake.sample(later + Duration::from_secs(3), 1., -1.));
+}
+#[test]
+fn shake_uses_a_sliding_window_and_ignores_corners() {
+    let mut shake = super::Shake::default();
+    let now = std::time::Instant::now();
+    assert!(!shake.sample(now, 800., 0.));
+    assert!(!shake.sample(now, 0., 800.));
+    let later = now + std::time::Duration::from_millis(830);
+    assert!(!shake.sample(later, 150., 0.));
+    assert!(shake.sample(later + std::time::Duration::from_millis(80), -150., 0.));
+}
+#[test]
+fn dizzy_release_recovers_once_and_respects_reduced_motion() {
+    let now = std::time::Instant::now();
+    for reduced in [true, false] {
+        let mut s = Stage::new();
+        s.dragging = true;
+        s.dizzy = true;
+        assert_eq!(s.pose("idle"), "dizzy");
+        s.release_drag(now, reduced);
+        assert!(!s.dizzy && !s.dragging);
+        if reduced {
+            assert!(s.reaction.is_none());
+            assert_eq!(s.energy, 85);
+        } else {
+            assert_eq!(s.pose("permission"), "permission");
+            assert_eq!(s.reaction, Some(("dizzy", now + std::time::Duration::from_millis(2050))));
+            assert_eq!(s.energy, 82);
+        }
+    }
+}
+#[test]
+fn idle_sampling_backs_off_without_slowing_walk_or_drag() {
+    let mut stage = Stage::new();
+    assert_eq!(stage.tick_delay(true, false, false), 16);
+    assert_eq!(stage.tick_delay(false, false, false), 60);
+    assert_eq!(stage.tick_delay(false, false, true), 120);
+    assert_eq!(stage.tick_delay(false, true, false), 32);
+    stage.react("eat");
+    assert_eq!(stage.tick_delay(false, false, false), 32);
+    stage.dragging = true;
+    assert_eq!(stage.tick_delay(false, false, false), 16);
+    stage.awaiting_permission = true;
+    assert_eq!(stage.pose("thinking"), "permission");
+}
+#[test]
+fn reactions_preserve_real_permission_requests() {
+    let mut stage = Stage::new();
+    stage.react("eat");
+    assert_eq!(stage.energy, 100);
+    assert_eq!(stage.pose("idle"), "eat");
+    stage.paused = true;
+    stage.react("drag");
+    assert!(stage.paused);
+    assert_eq!(stage.pose("permission"), "permission");
+    assert_eq!(stage.pose("idle"), "paused");
+}
+#[test]
+fn chat_preserves_anchor_at_screen_edges() {
+    let area = Bounds::new(point(px(-1200.), px(30.)), size(px(1200.), px(800.)));
+    for x in [-1200., -770., -96.] {
+        for y in [30., 350., 734.] {
+            let mut s = Stage::default();
+            let r = Bounds::new(point(px(x), px(y)), size(px(SMALL), px(SMALL)));
+            let open = s.layout(r, area, true, false);
+            assert_eq!(open, inside(open, area));
+            assert_eq!(s.layout(open, area, false, false), r);
+        }
+    }
+}
+#[test]
+fn play_yields_to_user_interaction_and_permissions() {
+    assert!(Stage::new().free());
+    for field in 0..7 {
+        let mut s = Stage::new();
+        match field {
+            0 => s.open = true,
+            1 => s.paused = true,
+            2 => s.perched = true,
+            3 => s.pressed = Some(point(px(2.), px(2.))),
+            4 => s.dragging = true,
+            5 => s.awaiting_permission = true,
+            _ => s.blocked = true,
+        }
+        assert!(!s.free());
+    }
+}
+
+#[test]
+fn tracks_high_refresh_only_while_moving() {
+    use super::clock::cadence;
+    use std::time::Duration;
+    let fast = Some(Duration::from_micros(8333));
+    assert_eq!(cadence(16, fast), fast.unwrap());
+    assert_eq!(cadence(16, None), Duration::from_millis(16));
+    assert_eq!(cadence(60, fast), Duration::from_millis(60));
+}

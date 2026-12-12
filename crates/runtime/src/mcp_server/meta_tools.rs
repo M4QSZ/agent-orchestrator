@@ -6,6 +6,12 @@ pub(super) fn handle_tool_search(args: &Value, allow_pc_control: bool, depth: u3
     let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
     let summary_only = args.get("summary_only").and_then(Value::as_bool).unwrap_or(query.is_empty());
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if summary_only { 80 } else { 5 }).clamp(1, 100) as usize;
+    // Exact lookups need a single definition, not the full catalog or
+    // additional tools whose descriptions merely happen to mention Cluster.
+    if query == "cluster" && !summary_only && !is_remote_run_session() {
+        let schema = minify_tool_definitions(vec![cluster::definition()]);
+        return ok_text(serde_json::to_string(&schema).unwrap_or_default());
+    }
     let tokens: Vec<&str> = query.split_whitespace().filter(|t| !t.is_empty()).collect();
     // MCP-Zero (#55/#56): search minified catalog; Layer 1 returns ultra-compact `name: <=8 words`, Layer 2 returns full schemas.
     let all = minify_tool_definitions(apply_mcp_mode(tool_definitions_for_depth_full(allow_pc_control, depth), "full"));

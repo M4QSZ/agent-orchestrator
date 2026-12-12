@@ -282,6 +282,25 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.87",
+        date: "2026-12-11",
+        headline_es: "Tus tareas de Cluster en Cockpit",
+        headline_en: "Manage Cluster tasks in Cockpit",
+        items: &[ReleaseHighlight {
+            badge_es: "Cluster MCP", badge_en: "Cluster MCP",
+            title_es: "Busca y actualiza tareas desde el chat",
+            title_en: "Find and update tasks from chat",
+            detail_es: "Activa Conectar Cockpit en Perfil > Mensajes de Cluster. Puedes buscar proyectos, cambiar entregas y recuperar tareas de la papelera desde tu conversación.",
+            detail_en: "Choose Connect Cockpit in Cluster under Profile > Messages. Search projects, change due dates and restore tasks from trash in the conversation.",
+        }, ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Nuevas figuras y miradas",
+            title_en: "New shapes and expressions",
+            detail_es: "Personaliza cada asistente y observa cómo reacciona al caminar o al agitarlo.",
+            detail_en: "Customize each assistant and watch it react to walking and shaking.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.86",
         date: "2026-12-11",
         headline_es: "Crea asistentes desde tu teléfono",
@@ -472,6 +491,28 @@ pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     },
 ];
 
+
+// The embedded time covers offline launches. A successful update check can
+// supply the actual publication time, including a release across midnight.
+static PUBLISHED: std::sync::OnceLock<chrono::DateTime<chrono::Utc>> = std::sync::OnceLock::new();
+
+pub(super) fn record_publication(version: &str, raw: Option<&str>) {
+    if version.trim_start_matches('v') == CURRENT_VERSION
+        && let Some(date) = raw.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    {
+        let _ = PUBLISHED.set(date.to_utc());
+    }
+}
+
+impl ReleaseNotesEntry {
+    pub fn local_date(&self) -> String {
+        if self.version == CURRENT_VERSION && let Some(utc) = PUBLISHED.get() {
+            return utc.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        }
+        self.date.to_owned()
+    }
+}
+
 // Release times are recorded when the version changes. Convert once to the
 // user's calendar date, never the time the app was opened or built locally.
 fn release_history() -> &'static [ReleaseNotesEntry] {
@@ -586,7 +627,7 @@ mod tests {
         assert_eq!(cur.version, CURRENT_VERSION);
         assert!(history.iter().all(|entry| super::super::is_newer_semver(entry.version, cur.version)));
         let previous = release_history().iter().find(|n| n.version == "0.2.84").unwrap();
-        let expected = chrono::DateTime::from_timestamp(1797051751, 0).unwrap()
+        let expected = chrono::DateTime::from_timestamp(1797051768, 0).unwrap()
             .with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
         assert_eq!(previous.date, expected);
     }

@@ -203,7 +203,8 @@ pub(super) fn check_tainted_egress_guard(name: &str, args: &Value) -> Option<Str
 pub(super) fn apply_untrusted_output_guard(name: &str, result: &mut Value) {
     let is_untrusted_source = matches!(
         name,
-        "cockpit_web_read"
+        "cluster"
+            | "cockpit_web_read"
             | "cockpit_browser"
             | "cockpit_research"
             | "cockpit_whatsapp"
@@ -443,6 +444,18 @@ pub(super) fn err_text(text: String) -> Value {
     json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
 }
 
+// Each parallel test owns a separate MCP session. Other tests' tool calls
+// must not reset the repeated-call count between two requests in that session.
+#[cfg(test)]
+fn session_loop_guard() -> std::sync::Arc<std::sync::Mutex<crate::loop_guard::LoopGuard>> {
+    std::thread_local! {
+        static GUARD: std::sync::Arc<std::sync::Mutex<crate::loop_guard::LoopGuard>> =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::loop_guard::LoopGuard::new()));
+    }
+    GUARD.with(std::sync::Arc::clone)
+}
+
+#[cfg(not(test))]
 pub(super) fn session_loop_guard() -> &'static std::sync::Mutex<crate::loop_guard::LoopGuard> {
     static GUARD: std::sync::OnceLock<std::sync::Mutex<crate::loop_guard::LoopGuard>> =
         std::sync::OnceLock::new();

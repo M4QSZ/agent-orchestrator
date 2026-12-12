@@ -11,6 +11,30 @@ pub(super) struct Screen {
     display: u64,
     scale: f32,
 }
+// Per group of companions, only on the background executor. Coalesce
+// concurrent enumerations at the same display scale, including empty results.
+#[derive(Default)]
+pub(super) struct Samples(std::sync::Mutex<Vec<(Screen, std::time::Instant, Vec<Surface>)>>);
+
+impl Samples {
+    pub fn read(&self, screen: Screen) -> Vec<Surface> {
+        self.read_with(screen, || screen.sample())
+    }
+
+    fn read_with(&self, screen: Screen, sample: impl FnOnce() -> Vec<Surface>) -> Vec<Surface> {
+        let Ok(mut cache) = self.0.lock() else { return sample() };
+        cache.retain(|(_, at, _)| at.elapsed() < std::time::Duration::from_millis(135));
+        if let Some((_, _, frames)) = cache.iter().find(|(s, _, _)| {
+            s.display == screen.display && s.scale == screen.scale
+        }) {
+            return frames.clone();
+        }
+        let frames = sample();
+        cache.push((screen, std::time::Instant::now(), frames.clone()));
+        frames
+    }
+}
+
 impl Screen {
     pub fn for_window(w: &Window, cx: &App) -> Option<Self> {
         let display = w.display(cx)?.id().into();
@@ -304,6 +328,20 @@ mod os {
 mod tests {
     use super::Screen;
     use gpui::px;
+
+    #[test]
+    fn companions_share_one_scan_only_at_the_same_display_and_scale() {
+        let cache = super::Samples::default();
+        let mut screen = Screen { pet: 1, display: 5, scale: 1. };
+        let frame = screen.rect(8, 30., 50., 640., 480.).unwrap();
+        cache.read_with(screen, || vec![frame]);
+        screen.pet = 2;
+        assert_eq!(cache.read_with(screen, || panic!("redundant scan")), vec![frame]);
+        screen.scale = 2.;
+        assert!(cache.read_with(screen, Vec::new).is_empty());
+        screen.display = 6;
+        assert_eq!(cache.read_with(screen, || vec![frame]), vec![frame]);
+    }
 
     #[test]
     fn skips_self_and_tiny_surfaces_and_preserves_negative_coordinates() {

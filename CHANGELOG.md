@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.87] - 2026-12-11
+
+- Connect to a running Cluster desktop session. Query selected tasks and chats, change assignments and restore items from the library.
+- Keep the current request intact when trimming old context. Use the chat's selected model and limit local Turbo approvals to the requested tools.
+- Refresh desktop pets with the display, reuse recent animations and improve their silhouettes and eyes. Align the editor and preview on the right.
+- Use GitHub publication times in the local time zone for What's New.
+
 ## [0.2.86] - 2026-12-11
 
 - Use a single patched ZIP library for office files and desktop updates.

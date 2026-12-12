@@ -10,7 +10,17 @@ struct AssistantEditorTarget: Identifiable {
 private struct PetCatalog: Decodable {
     struct Tile: Decodable, Identifiable {
         let id, label: String
-        let image: Data?
+        let preview: UIImage?
+
+        private enum CodingKeys: String, CodingKey { case id, label, image, color }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(String.self, forKey: .id)
+            label = try fields.decode(String.self, forKey: .label)
+            color = try fields.decodeIfPresent(String.self, forKey: .color)
+            let image = try fields.decodeIfPresent(Data.self, forKey: .image)
+            preview = image.flatMap { UIImage(data: $0) }
+        }
         let color: String?
     }
     let name, pet, color, rev: String
@@ -41,9 +51,13 @@ struct MobilePetEditor: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .trailing, spacing: 14) {
                     if let catalog {
                         HStack(spacing: 10) {
+                            TextField("Nombre del asistente", text: $name)
+                                .textFieldStyle(.roundedBorder)
+                                .submitLabel(.done)
+                                .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
                             Group {
                                 if let thumbnail {
                                     Image(uiImage: thumbnail).interpolation(.none).resizable().scaledToFit()
@@ -54,14 +68,10 @@ struct MobilePetEditor: View {
                             .frame(width: 60, height: 60)
                             .accessibilityHidden(true)
                             .task(id: design + hex) { await refreshPreview() }
-                            TextField("Nombre del asistente", text: $name)
-                                .textFieldStyle(.roundedBorder)
-                                .submitLabel(.done)
-                                .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
                         }
                         HStack {
-                            Text("Color").font(.headline)
                             Spacer()
+                            Text("Color").font(.headline)
                             Button { pet = "" } label: {
                                 Label("Solo icono", systemImage: pet.isEmpty ? "checkmark.circle.fill" : "person.crop.circle")
                                     .frame(minHeight: 44)
@@ -121,14 +131,19 @@ struct MobilePetEditor: View {
     }
 
     private func tiles(_ title: String, _ items: [PetCatalog.Tile], selected: Int?, pick: @escaping (Int) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .trailing, spacing: 10) {
             Text(title).font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 48), spacing: 8), count: 4), spacing: 8) {
                 ForEach(items.indices, id: \.self) { i in
+                    if i == items.count / 4 * 4 {
+                        ForEach(0..<(4 - items.count % 4), id: \.self) { _ in
+                            Color.clear.frame(height: 1).accessibilityHidden(true)
+                        }
+                    }
                     let tile = items[i]
                     Button { pick(i) } label: {
                         Group {
-                            if let data = tile.image, let image = UIImage(data: data) {
+                            if let image = tile.preview {
                                 Image(uiImage: image).interpolation(.none).resizable().scaledToFit().padding(6)
                             } else {
                                 Text(tile.label).font(.caption)
@@ -169,8 +184,8 @@ struct MobilePetEditor: View {
     @MainActor private func refreshPreview() async {
         guard let node = host, let catalog else { return }
         let key = design
-        if let data = (catalog.pets + catalog.shapes).first(where: { $0.id == key })?.image {
-            thumbnail = UIImage(data: data)
+        if let cached = (catalog.pets + catalog.shapes + catalog.eyes).first(where: { $0.id == key })?.preview {
+            thumbnail = cached
             return
         }
         do {

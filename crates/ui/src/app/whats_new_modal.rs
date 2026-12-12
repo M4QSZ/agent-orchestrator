@@ -205,7 +205,7 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(muted)
-                                    .child(latest.date),
+                                    .child(latest.local_date()),
                             ),
                     )
                     .child(

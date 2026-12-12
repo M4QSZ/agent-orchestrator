@@ -105,7 +105,15 @@ static SCENES: LazyLock<Vec<image::RgbaImage>> = LazyLock::new(|| {
         .collect()
 });
 
-type Clips = HashMap<(String, &'static str, bool, bool, bool), Arc<RenderImage>>;
+#[path = "cache.rs"]
+mod cache;
+type Clips = cache::Clips<(String, &'static str, bool, bool, bool)>;
+
+// Only offer designs the renderer understands. Older profiles may instead
+// contain a text avatar. Preview the assistant glyph without rewriting the ID.
+pub(crate) fn has_art(id: &str) -> bool {
+    simple::Simple::parse(id).is_some() || ART["pets"][id]["atlas"].is_string()
+}
 
 pub(super) fn clip(
     id: &str,
@@ -130,11 +138,11 @@ fn cached_clip(
     if let Some(pet) = simple::Simple::parse(id) {
         return Some(simple::animation(pet, action, mono, grounded));
     }
-    static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(Default::default);
+    static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(|| Mutex::new(Clips::new(48 << 20)));
     let mut cache = CACHE.lock().ok()?;
     let key = (id.to_owned(), action, mono, large, grounded);
     if let Some(image) = cache.get(&key) {
-        return Some(image.clone());
+        return Some(image);
     }
     let art = &ART["pets"][id];
     // Reuse the decoded atlas across poses and across instances of one species.
@@ -265,6 +273,14 @@ fn cached_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_accepts_saved_designs_and_atlas_characters_only() {
+        assert!(has_art("simple:11:3:00acfe"));
+        assert!(has_art("rana"));
+        for id in ["", "unknown", "simple:11:3:bad", "\u{1f43e}"] {
+            assert!(!has_art(id));
+        }
+    }
     #[test]
     fn inactive_player_loops_and_freezes_for_reduced_motion() {
         for id in ["rana", "simple:4:1:f56ba8"] {

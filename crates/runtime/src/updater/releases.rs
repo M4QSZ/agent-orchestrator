@@ -192,6 +192,7 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
         .get("tag_name")
         .and_then(|v| v.as_str())
         .unwrap_or(CURRENT_VERSION);
+    super::whats_new::record_publication(tag, val.get("published_at").and_then(|v| v.as_str()));
     let fallback_url = format!("https://github.com/{repo}/releases");
     let release_url = val
         .get("html_url")

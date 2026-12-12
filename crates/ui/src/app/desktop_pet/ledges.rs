@@ -23,6 +23,23 @@ impl Ledges {
         self.contact.is_some()
     }
 
+    pub fn support(&self) -> Option<u64> {
+        self.contact.map(|(id, _)| id)
+    }
+
+    // A stationary greeting or dizzy pose still rides its supporting window.
+    pub fn follow_roof(&self, mut r: Bounds<Pixels>, area: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let (id, Path::Roof { x, .. }) = self.contact? else { return None };
+        let i = self.frames.iter().position(|frame| frame.0 == id)?;
+        let w = self.frames[i].1;
+        if w.size.width < r.size.width || x > w.size.width || x < -r.size.width {
+            return None;
+        }
+        r.origin.x = w.left() + x;
+        r.origin.y = w.top() - r.size.height;
+        self.clear(i, r, area).then_some(r)
+    }
+
     fn clear(&self, index: usize, rect: Bounds<Pixels>, area: Bounds<Pixels>) -> bool {
         // A foreground window can cover the foothold even if the head is visible.
         let frame = self.frames[index].1;
@@ -99,7 +116,10 @@ impl Ledges {
         a: Bounds<Pixels>,
         dt: f32,
     ) -> Bounds<Pixels> {
-        let dt = dt.clamp(0., 0.10);
+        if !dt.is_finite() || dt <= 0. {
+            return inside(r, a);
+        }
+        let dt = dt.min(0.15);
         if let Some((id, path)) = self.contact.take() {
             if let Some((i, &(_, w))) = self.frames.iter().enumerate().find(|(_, f)| f.0 == id)
                 && w.top() >= a.top() + r.size.height
@@ -122,6 +142,11 @@ impl Ledges {
                         }
                     }
                     Path::Roof { x, vx } => {
+                        // A greeting can turn either walker around on this roof.
+                        let vx = match play.motion {
+                            Motion::Walk(speed) => speed,
+                            _ => vx,
+                        };
                         let x = x + px(vx * dt);
                         next.origin.x = w.left() + x;
                         next.origin.y = w.top() - r.size.height;
@@ -284,13 +309,35 @@ mod tests {
         let r = scene.step(&mut play, rect(410., 110., 144., 144.), a, 0.06);
         assert_eq!(r.bottom(), px(300.));
         scene.frames[0].1 = rect(230., 210., 600., 410.);
+        let greeting = scene.follow_roof(r, a).unwrap();
+        assert_eq!(greeting.bottom(), px(210.));
+        assert_eq!(greeting.left(), r.left() + px(30.));
         let moved = scene.step(&mut play, r, a, 0.04);
         assert_eq!(moved.bottom(), px(210.));
         assert!(moved.left() > r.left() + px(30.));
         scene.frames.clear();
+        assert!(scene.follow_roof(moved, a).is_none());
         let released = scene.step(&mut play, moved, a, 0.04);
         assert!(!scene.attached() && released.top() > moved.top());
     }
+    #[test]
+    fn roof_respects_a_turn_and_keeps_elapsed_time() {
+        let area = rect(0., 0., 1200., 800.);
+        let mut scene = Ledges {
+            frames: vec![(7, rect(100., 300., 800., 410.))],
+            ..Default::default()
+        };
+        let mut play = Play::default();
+        play.motion = Motion::Air { vx: 0., vy: 480. };
+        let r = scene.step(&mut play, rect(310., 190., 96., 96.), area, 0.05);
+        assert_eq!(scene.support(), Some(7));
+        assert_eq!(scene.step(&mut play, r, area, f32::NAN), r);
+        play.motion = Motion::Walk(-135.);
+        let next = scene.step(&mut play, r, area, 0.12);
+        assert!((next.left() - r.left() + px(16.2)).abs() < px(0.001));
+        assert_eq!(play.pose(), Some("walk-left"));
+    }
+
     #[test]
     fn falling_catches_the_first_exposed_roof_independent_of_z_order() {
         let a = rect(0., 0., 1200., 800.);

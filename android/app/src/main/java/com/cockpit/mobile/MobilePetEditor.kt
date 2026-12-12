@@ -66,8 +66,8 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         val preview = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         root.addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
+            addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
             addView(preview, LinearLayout.LayoutParams(dp(60), dp(60)))
-            addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         })
         val cache = mutableMapOf<String, Bitmap>()
         fun bitmap(item: JSONObject) = runCatching {
@@ -76,15 +76,19 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         }.getOrNull()
         fun design() = if (pet.startsWith("simple:")) "simple:" + shape + ":" + eyes + ":" + color else pet
         var previewRequest: Runnable? = null
+        val recent = android.util.LruCache<String, Bitmap>(12)
         fun refreshPreview() {
             previewRequest?.let { preview.removeCallbacks(it) }
             val key = design()
             val tint = color
-            cache[key]?.let { preview.setImageBitmap(it); return }
+            val variant = "$key/$tint"
+            (cache[key] ?: recent.get(variant))?.let { preview.setImageBitmap(it); return }
             val action = Runnable {
                 if (ready() && save.isEnabled) {
                     request(JSONObject().put("op", "preview").put("pet", key).put("color", tint)) { response ->
-                        if (key == design() && tint == color) preview.setImageBitmap(response?.let { bitmap(it) })
+                        val image = response?.let { bitmap(it) }
+                        if (image != null) recent.put(variant, image)
+                        if (key == design() && tint == color) preview.setImageBitmap(image)
                     }
                 }
             }
@@ -107,7 +111,8 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             }
         }
         fun section(title: String) = text(title, 15, CockpitTheme.ink, true).apply {
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(0, 0, dp(8), 0)
             minimumHeight = dp(44)
         }
         val icon = text("Solo icono", 14, CockpitTheme.ink).apply {
@@ -123,9 +128,10 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             val grid = column()
             for (offset in 0 until count step columns) {
                 val line = row()
+                val empty = (columns - (count - offset)).coerceAtLeast(0)
                 repeat(columns) { col ->
-                    val index = offset + col
-                    val tile = if (index < count) build(index) else View(this)
+                    val index = offset + col - empty
+                    val tile = if (col >= empty) build(index) else View(this)
                     line.addView(tile, LinearLayout.LayoutParams(0, dp(height), 1f).apply {
                         setMargins(dp(3), dp(3), dp(3), dp(3))
                     })

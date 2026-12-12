@@ -117,6 +117,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
         .trim()
         .to_ascii_lowercase();
     match name {
+        "cluster" => cluster::read_only(args),
         "cockpit_app_status"
         | "cockpit_tool_search"
         | "cockpit_batch"
@@ -235,6 +236,7 @@ pub(super) fn is_readonly_blocked_tool(name: &str, args: &Value) -> bool {
 /// in `AcceptEdits` (`Edit`) mode (PC/app control, queued shell commands, bisect/evolve code exec, self-rebuild restart).
 fn edit_mode_approval_command(name: &str, args: &Value) -> Option<String> {
     match name {
+        "cluster" if !cluster::read_only(args) => Some(format!("Cluster {} {}", args["action"], args["id"])),
         "pc_act" => {
             let target = args.get("target").and_then(Value::as_str).unwrap_or("UI control");
             let action = args.get("action").and_then(Value::as_str).unwrap_or("click");
@@ -426,6 +428,7 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
             crate::provider_api::decide(task, provider).map(|d| ok_text(json!(d).to_string())).unwrap_or_else(err_text)
         }
         "cockpit_timer" => handle_cockpit_timer(args),
+        "cluster" => cluster::invoke(args),
         "cockpit_tasks" => handle_cockpit_tasks(args),
         "cockpit_ask_oracle" => {
             if depth > 0 {

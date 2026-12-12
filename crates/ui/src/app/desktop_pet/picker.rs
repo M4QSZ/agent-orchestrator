@@ -23,7 +23,8 @@ pub(crate) fn picker<V: 'static>(
     let muted = cx.theme().muted_foreground;
     let label = |pair: (&'static str, &'static str)| if english { pair.0 } else { pair.1 };
     let tile = |group: &'static str, i: usize, name: &'static str, design: Simple, on: bool| {
-        let size = if group == "pet-color" { 28. } else { 44. };
+        let swatch = group == "pet-color";
+        let size = if swatch && !cfg!(any(target_os = "ios", target_os = "android")) { 28. } else { 44. };
         div()
             .id((group, i))
             .role(Role::Button)
@@ -32,7 +33,7 @@ pub(crate) fn picker<V: 'static>(
             .tab_stop(true)
             .size(px(size))
             .flex_shrink_0()
-            .rounded(px(if size < 30. { 14. } else { 12. }))
+            .rounded(px(if swatch { size / 2. } else { 12. }))
             .border_2()
             .border_color(if on { fg } else { transparent_black() })
             .bg(muted.opacity(0.09))
@@ -42,94 +43,90 @@ pub(crate) fn picker<V: 'static>(
             .justify_center()
             .hover(move |s| s.bg(muted.opacity(0.19)))
             .on_click(cx.listener(move |view, _, _, cx| {
-                let update = (group != "pet-color" || current.is_some()).then_some(design);
+                let update = (!swatch || current.is_some()).then_some(design);
                 apply(view, update, design.color, cx);
                 cx.notify();
             }))
-            .child(if group == "pet-color" {
+            .child(if swatch {
                 div()
                     .size(px(20.))
                     .rounded_full()
                     .bg(rgb(design.color))
                     .into_any_element()
+            } else if group == "pet-eyes" {
+                // Keep the whole contour and enough space for the selection ring.
+                let sample = Simple { shape: 3, ..design };
+                let pic = clip(&sample.id(), "paused", false, false).unwrap();
+                img(pic).size(px(40.)).into_any_element()
             } else {
                 let pic = clip(&design.id(), "paused", false, false).unwrap();
                 img(pic).size(px(38.)).into_any_element()
             })
     };
     let section = |title: &'static str| {
-        div()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(muted)
-            .child(title)
+        h_flex().w_full().gap_2().items_center().justify_between().child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(title),
+        )
     };
-    let mut controls = v_flex()
-        .gap_1p5()
-        .child(section(label((
-            "Shapes",
-            "Figuras",
-        ))))
-        .child(
-            h_flex()
-                .gap_1p5()
-                .flex_wrap()
-                .children(SHAPES.iter().enumerate().map(|(i, &name)| {
+    let choices = || h_flex().flex_1().min_w_0().flex_wrap().justify_end();
+    let colors = [
+        ("Pearl", "Perla"),
+        ("Pink", "Rosa"),
+        ("Orchid", "Orquídea"),
+        ("Violet", "Violeta"),
+        ("Blue", "Azul"),
+        ("Sky", "Cielo"),
+        ("Mint", "Menta"),
+        ("Lime", "Lima"),
+        ("Yellow", "Amarillo"),
+        ("Coral", "Coral"),
+    ];
+    let mut controls =
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(section("Color").child(choices().gap_1().children(
+                COLORS.iter().enumerate().map(|(i, &color)| {
                     tile(
-                        "pet-shape",
+                        "pet-color",
                         i,
-                        label(name),
-                        Simple { shape: i, ..base },
-                        current.is_some_and(|p| p.shape == i),
+                        label(colors[i]),
+                        Simple { color, ..base },
+                        base.color == color,
                     )
-                })),
-        );
-    if current.is_some() {
-        controls = controls
-            .child(section(label(("Eyes", "Ojos"))))
+                }),
+            )))
             .child(
-                h_flex()
-                    .gap_1p5()
-                    .flex_wrap()
-                    .children(EYES.iter().enumerate().map(|(i, &name)| {
+                section(label(("Shapes", "Figuras"))).child(choices().max_w(px(294.)).gap_1p5().children(
+                    SHAPES.iter().enumerate().map(|(i, &name)| {
                         tile(
-                            "pet-eyes",
+                            "pet-shape",
                             i,
                             label(name),
-                            Simple { eyes: i, ..base },
-                            base.eyes == i,
+                            Simple { shape: i, ..base },
+                            current.is_some_and(|p| p.shape == i),
                         )
-                    })),
-            )
-            ;
+                    }),
+                )),
+            );
+    if current.is_some() {
+        controls = controls.child(
+            section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(
+                EYES.iter().enumerate().map(|(i, &name)| {
+                    tile(
+                        "pet-eyes",
+                        i,
+                        label(name),
+                        Simple { eyes: i, ..base },
+                        base.eyes == i,
+                    )
+                }),
+            )),
+        );
     }
-    controls
-            .child(section(label(("Color", "Color"))))
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .flex_wrap()
-                    .children(COLORS.iter().enumerate().map(|(i, &color)| {
-                        tile(
-                            "pet-color",
-                            i,
-                            label(
-                                [
-                                    ("Pearl", "Perla"),
-                                    ("Pink", "Rosa"),
-                                    ("Orchid", "Orquídea"),
-                                    ("Violet", "Violeta"),
-                                    ("Blue", "Azul"),
-                                    ("Sky", "Cielo"),
-                                    ("Mint", "Menta"),
-                                    ("Lime", "Lima"),
-                                    ("Yellow", "Amarillo"),
-                                    ("Coral", "Coral"),
-                                ][i],
-                            ),
-                            Simple { color, ..base },
-                            base.color == color,
-                        )
-                    })),
-            ).into_any_element()
+    controls.into_any_element()
 }

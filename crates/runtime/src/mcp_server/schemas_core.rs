@@ -40,7 +40,7 @@ pub(super) fn tool_definitions_for_depth(allow_pc_control: bool, depth: u32) -> 
     if depth > 0 && std::env::var("COCKPIT_LEAN_SUBAGENT").as_deref() == Ok("1") {
         let ro = read_only || std::env::var("COCKPIT_PERMISSION_PROFILE").as_deref() == Ok("read_only");
         tools.retain(|tool| match tool["name"].as_str() {
-            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch") => true,
+            Some("fs_tree" | "fs_search" | "fs_fast_context" | "fs_read_range" | "fs_skeleton" | "fs_blast_radius" | "cockpit_batch" | "cluster") => true,
             Some("fs_patch") => !ro,
             _ => false,
         });
@@ -377,6 +377,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
     ];
 
     if !is_remote_run_session() {
+        tools.push(cluster::definition());
         tools.extend([
             json!({"name":"cockpit_resources","description":"Host CPU, available RAM, project disk, build slots and queue admission. Recheck before heavy work.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{}}}),
             json!({"name":"cockpit_terminal_status","description":"Read bounded output from the current project's queued terminal jobs, including running jobs. Use one job ID plus a few lines instead of re-running commands.","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"id":{"type":"string"},"lines":{"type":"integer","maximum":80}}}}),

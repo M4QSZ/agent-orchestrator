@@ -9,7 +9,6 @@ pub(super) fn setup(window: &mut Window) {
 }
 // Verify stacking on an existing pet clock, never make the pet key or
 // reorder it every frame. X11 delegates stacking to its EWMH window manager.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn maintain(window: &Window) {
     os::maintain(window);
 }
@@ -18,11 +17,14 @@ pub(super) fn place(window: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
         window.resize(rect.size);
     }
 }
-pub(super) fn left_down() -> Option<bool> {
+pub(super) fn drag_pointer(window: &Window) -> Option<(bool, f32, f32)> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    return Some(os::left_down());
+    {
+        let (x, y) = cursor(window);
+        Some((os::left_down(), x, y))
+    }
     #[cfg(target_os = "linux")]
-    None
+    os::drag_pointer(window)
 }
 pub(super) fn cursor(window: &Window) -> (f32, f32) {
     os::cursor(window).unwrap_or_else(|| {
@@ -90,8 +92,8 @@ mod os {
     pub fn maintain(w: &Window) {
         let Some(p) = panel(w) else { return };
         unsafe {
-            // Just above status panels. Keep pop-up menus and system surfaces usable.
-            let target = CGWindowLevelForKey(9) as isize + 1;
+            // Floating level is above normal windows and below system menus.
+            let target = CGWindowLevelForKey(5) as isize;
             if send!(p, c"level", isize) < target {
                 send!(p, c"setLevel:", (), target=>isize);
             }
@@ -114,6 +116,9 @@ mod os {
                 }
             }
         }
+        // Resolve against the frame observed now. Another queued move may
+        // already have run by the time AppKit receives this absolute target.
+        let origin = unsafe { send!(p,c"convertPointToScreen:",Point,delta=>Point) };
         let hold = Panel(unsafe { send!(p, c"retain", Id) });
         _cx.foreground_executor()
             .spawn(async move {
@@ -123,7 +128,6 @@ mod os {
                     if send!(p, c"isVisible", i8) == 0 {
                         return;
                     }
-                    let origin = send!(p,c"convertPointToScreen:",Point,delta=>Point);
                     if old.size == r.size {
                         send!(p,c"setFrameOrigin:",(),origin=>Point);
                     } else {
@@ -248,22 +252,66 @@ mod os {
         fn xcb_configure_window(c: *mut c_void, id: u32, mask: u16, values: *const u32) -> Cookie;
         fn xcb_flush(c: *mut c_void) -> i32;
     }
+    thread_local! {
+        static X11: std::cell::RefCell<Option<(x11rb::rust_connection::RustConnection, usize)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn with_x11<T>(f: impl FnOnce(&x11rb::rust_connection::RustConnection, usize) -> Option<T>) -> Option<T> {
+        X11.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            if slot.is_none() {
+                *slot = x11rb::connect(None).ok();
+            }
+            let (conn, screen) = slot.as_ref()?;
+            let value = f(conn, *screen);
+            if value.is_none() {
+                *slot = None;
+            }
+            value
+        })
+    }
+
+    pub fn drag_pointer(w: &Window) -> Option<(bool, f32, f32)> {
+        use x11rb::protocol::xproto::{ConnectionExt, KeyButMask};
+        let RawWindowHandle::Xcb(h) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
+            return None;
+        };
+        with_x11(|conn, _| {
+            let p = conn.query_pointer(h.window.get()).ok()?.reply().ok()?;
+            Some((
+                p.mask.contains(KeyButMask::BUTTON1),
+                p.win_x as f32 / w.scale_factor(),
+                p.win_y as f32 / w.scale_factor(),
+            ))
+        })
+    }
+
     pub fn setup(w: &Window) {
+        maintain(w);
+    }
+
+    pub fn maintain(w: &Window) {
         use x11rb::{connection::Connection, protocol::xproto::*};
         let Some(RawWindowHandle::Xcb(h)) = HasWindowHandle::window_handle(w).ok().map(|v| v.as_raw()) else {
             return;
         };
-        let Ok((connection, screen)) = x11rb::connect(None) else { return };
-        let root = connection.setup().roots[screen].root;
-        let atom = |name: &[u8]| Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom);
-        let (Some(state), Some(above)) = (atom(b"_NET_WM_STATE"), atom(b"_NET_WM_STATE_ABOVE")) else {
-            return;
-        };
-        // EWMH ADD for this mapped client only. The window manager owns stacking.
-        let event = ClientMessageEvent::new(32, h.window.get(), state, [1, above, 0, 1, 0]);
-        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
-        let _ = connection.send_event(false, root, mask, event);
-        let _ = connection.flush();
+        let _ = with_x11(|connection, screen| {
+            let root = connection.setup().roots[screen].root;
+            let atom = |name: &[u8]| Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom);
+            let state = atom(b"_NET_WM_STATE")?;
+            let above = atom(b"_NET_WM_STATE_ABOVE")?;
+            let current = connection.get_property(false, h.window.get(), state, AtomEnum::ATOM, 0, 64)
+                .ok()?.reply().ok()?;
+            if !current.value32().is_some_and(|mut ids| ids.any(|id| id == above)) {
+                // EWMH ADD only when the mapped client has lost ABOVE.
+                let event = ClientMessageEvent::new(32, h.window.get(), state, [1, above, 0, 1, 0]);
+                let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+                connection.send_event(false, root, mask, event).ok()?;
+                connection.flush().ok()?;
+            }
+            Some(())
+        });
     }
     pub fn cursor(_: &Window) -> Option<(f32, f32)> {
         None

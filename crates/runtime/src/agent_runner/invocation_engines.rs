@@ -226,7 +226,7 @@ pub(super) fn codex_bridge_args(
             // Only local Turbo sessions can reuse approval for these routine tools.
             // Keep interactive, sensitive and external actions on their own policies.
             if spec.permission_profile == PermissionProfile::FullAutoBypass {
-                approved_tools.push("cockpit_memory");
+                approved_tools.extend(["cockpit_memory", "cluster"]);
                 if spec.pc_control && env_value("COCKPIT_BROWSER_READER") == Some("1") {
                     approved_tools.push("cockpit_browser");
                 }

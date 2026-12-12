@@ -6,6 +6,7 @@ use tiny_skia::{
     SpreadMode, Stroke, Transform,
 };
 
+// Persisted indices in simple:<shape>:<eyes>:<rgb>. Keep both tables append-only.
 pub(crate) const SHAPES: [(&str, &str); 12] = [
     ("Bloom", "Flor"),
     ("Orb", "Esfera"),
@@ -31,7 +32,7 @@ pub(crate) const COLORS: [u32; 10] = [
     0xff8267,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Simple {
     pub shape: usize,
     pub eyes: usize,
@@ -70,117 +71,9 @@ fn oval(x: f32, y: f32, rx: f32, ry: f32) -> Path {
     PathBuilder::from_oval(Rect::from_xywh(x - rx, y - ry, rx * 2., ry * 2.).unwrap()).unwrap()
 }
 
-fn outline(shape: usize) -> Path {
-    let mut p = PathBuilder::new();
-    match shape {
-        0 => {
-            p.move_to(64., 17.);
-            p.cubic_to(82., 5., 98., 17., 99., 35.);
-            p.cubic_to(121., 39., 124., 65., 109., 78.);
-            p.cubic_to(116., 100., 93., 116., 76., 107.);
-            p.cubic_to(60., 124., 34., 115., 32., 94.);
-            p.cubic_to(9., 91., 3., 65., 20., 50.);
-            p.cubic_to(14., 27., 41., 6., 64., 17.);
-        }
-        1 => return oval(64., 64., 52., 52.),
-        2 => {
-            p.move_to(44., 27.);
-            p.cubic_to(53., 9., 75., 9., 84., 27.);
-            p.line_to(114., 81.);
-            p.cubic_to(123., 99., 111., 111., 96., 111.);
-            p.line_to(32., 111.);
-            p.cubic_to(17., 111., 5., 99., 14., 81.);
-            p.close();
-        }
-        3 => {
-            p.move_to(63., 14.);
-            p.cubic_to(106., 9., 113., 23., 116., 59.);
-            p.cubic_to(120., 98., 107., 112., 69., 115.);
-            p.cubic_to(29., 119., 15., 108., 12., 69.);
-            p.cubic_to(8., 29., 23., 17., 63., 14.);
-        }
-        4 => {
-            p.move_to(41., 38.);
-            p.cubic_to(32., 6., 56., 0., 63., 24.);
-            p.cubic_to(76., 1., 96., 17., 84., 39.);
-            p.cubic_to(129., 59., 114., 119., 64., 119.);
-            p.cubic_to(14., 119., 0., 60., 41., 38.);
-        }
-        5 => {
-            p.move_to(64., 33.);
-            p.cubic_to(39., -2., -5., 25., 16., 65.);
-            p.cubic_to(29., 90., 52., 113., 64., 113.);
-            p.cubic_to(76., 113., 99., 90., 112., 65.);
-            p.cubic_to(133., 25., 89., -2., 64., 33.);
-        }
-        6 => {
-            p.move_to(48., 18.);
-            p.quad_to(64., 2., 80., 18.);
-            p.line_to(110., 48.);
-            p.quad_to(126., 64., 110., 80.);
-            p.line_to(80., 110.);
-            p.quad_to(64., 126., 48., 110.);
-            p.line_to(18., 80.);
-            p.quad_to(2., 64., 18., 48.);
-            p.close();
-        }
-        7 => {
-            p.move_to(22., 46.);
-            p.cubic_to(9., 18., 42., 4., 53., 28.);
-            p.quad_to(64., 26., 75., 28.);
-            p.cubic_to(86., 4., 119., 18., 106., 46.);
-            p.cubic_to(135., 84., 105., 111., 64., 111.);
-            p.cubic_to(23., 111., -7., 84., 22., 46.);
-        }
-        // A curved mainsail with a separate, tucked leeward tip.
-        8 => {
-            p.move_to(12., 81.);
-            p.cubic_to(43., 68., 57., 37., 56., 18.);
-            p.quad_to(56., 5., 67., 14.);
-            p.cubic_to(84., 26., 102., 50., 101., 74.);
-            p.quad_to(125., 64., 117., 85.);
-            p.cubic_to(101., 126., 37., 121., 14., 96.);
-            p.quad_to(5., 86., 12., 81.);
-        }
-        9 => {
-            p.move_to(57., 43.);
-            p.cubic_to(33., 42., 20., 27., 29., 17.);
-            p.quad_to(44., 7., 61., 31.);
-            p.cubic_to(72., 6., 102., 6., 103., 15.);
-            p.quad_to(106., 34., 69., 42.);
-            p.cubic_to(134., 50., 122., 116., 62., 116.);
-            p.cubic_to(1., 116., -3., 49., 57., 43.);
-        }
-        10 => {
-            p.move_to(14., 83.);
-            p.cubic_to(5., 43., 35., 14., 65., 14.);
-            p.cubic_to(101., 14., 119., 49., 114., 84.);
-            p.cubic_to(112., 113., 99., 119., 87., 101.);
-            p.quad_to(81., 93., 76., 106.);
-            p.cubic_to(70., 122., 54., 118., 50., 105.);
-            p.quad_to(46., 93., 39., 103.);
-            p.quad_to(21., 123., 14., 83.);
-        }
-        11 => {
-            p.move_to(19., 53.);
-            p.cubic_to(40., 22., 78., 37., 99., 14.);
-            p.quad_to(115., 3., 105., 35.);
-            p.cubic_to(100., 51., 131., 34., 111., 67.);
-            p.cubic_to(101., 86., 102., 111., 61., 115.);
-            p.cubic_to(23., 119., -1., 83., 19., 53.);
-        }
-        // Pointed ears for the small cat, fox and dog icons.
-        _ => {
-            p.move_to(16., 53.);
-            p.quad_to(10., -5., 47., 29.);
-            p.quad_to(64., 24., 81., 29.);
-            p.quad_to(118., -5., 112., 53.);
-            p.cubic_to(130., 134., -2., 134., 16., 53.);
-        }
-    }
-    p.close();
-    p.finish().unwrap()
-}
+#[path = "silhouettes.rs"]
+mod silhouettes;
+use silhouettes::outline;
 
 fn tint(rgb: u32, light: f32) -> Color {
     let component = |shift: u32| {
@@ -232,17 +125,110 @@ pub(crate) fn glyph(id: Option<&str>, accent: u32) -> RgbaImage {
         Transform::identity(),
         None,
     );
-    for x in [48., 80.] {
-        fill(&mut canvas, &oval(x, face_y(shape), 7., 10.), color);
+    let (cx, cy, _) = face(shape);
+    for x in [cx - 16., cx + 16.] {
+        fill(&mut canvas, &oval(x, cy, 7., 10.), color);
     }
     pixels(canvas)
 }
-fn face_y(shape: usize) -> f32 {
+
+// Optical center of the head and half the eye spacing. Ears, leaves and
+// tails contribute to the silhouette, but not to the center of the face.
+fn face(shape: usize) -> (f32, f32, f32) {
     match shape {
-        2 | 7 => 70.,
-        4 | 8 | 9 | 11 => 74.,
-        5 => 59.,
-        _ => 63.,
+        0 => (64., 68., 14.),
+        2 => (64., 76., 13.),
+        3 => (65., 68., 15.),
+        4 => (64., 79., 16.),
+        5 => (64., 58., 14.),
+        6 => (64., 64., 13.),
+        7 => (64., 68., 17.),
+        8 => (65., 82., 14.),
+        9 => (64., 83., 15.),
+        10 => (64., 58., 16.),
+        11 => (58., 75., 14.),
+        _ => (64., 63., 14.),
+    }
+}
+
+fn details(canvas: &mut Pixmap, pet: Simple) {
+    let shade = tint(pet.color, -0.19);
+    let light = tint(pet.color, 0.46);
+    match pet.shape {
+        4 => {
+            for side in [-1., 1.] {
+                let mut ear = PathBuilder::new();
+                ear.move_to(64. + side * 18., 45.);
+                ear.cubic_to(
+                    64. + side * 43.,
+                    9.,
+                    64. + side * 18.,
+                    6.,
+                    64. + side * 13.,
+                    43.,
+                );
+                ear.close();
+                fill(canvas, &ear.finish().unwrap(), shade);
+            }
+        }
+        7 => {
+            for x in [31., 97.] {
+                fill(canvas, &oval(x, 32., 10., 10.), shade);
+            }
+            fill(canvas, &oval(64., 86., 13., 10.), light);
+        }
+        9 => {
+            let mut veins = PathBuilder::new();
+            veins.move_to(55., 37.);
+            veins.quad_to(39., 35., 32., 23.);
+            veins.quad_to(47., 26., 55., 37.);
+            veins.move_to(70., 36.);
+            veins.quad_to(78., 21., 96., 17.);
+            veins.quad_to(87., 32., 70., 36.);
+            fill(canvas, &veins.finish().unwrap(), light);
+        }
+        _ => {}
+    }
+}
+
+fn eye(canvas: &mut Pixmap, style: usize, x: f32, y: f32, side: f32, ink: Color, glint: Color) {
+    match style {
+        1 => {
+            // Two tapered lashes grow out of the outer edge of each lid.
+            let mut lid = PathBuilder::new();
+            lid.move_to(x, y - 8.);
+            lid.quad_to(x + side * 6., y - 7., x + side * 9., y - 13.);
+            lid.quad_to(x + side * 10., y - 8., x + side * 6., y - 5.);
+            lid.quad_to(x + side * 10., y - 5., x + side * 13., y - 8.);
+            lid.quad_to(x + side * 12., y - 1., x, y + 1.);
+            lid.close();
+            fill(canvas, &lid.finish().unwrap(), ink);
+            fill(canvas, &oval(x, y, 6., 9.), ink);
+            fill(canvas, &oval(x - 1.5, y - 3., 2., 2.), glint);
+        }
+        2 => {
+            fill(canvas, &oval(x, y, 9., 11.), ink);
+            let mut star = PathBuilder::new();
+            star.move_to(x - 1., y - 9.);
+            star.quad_to(x, y - 3., x + 5., y - 2.);
+            star.quad_to(x, y - 1., x - 1., y + 5.);
+            star.quad_to(x - 2., y - 1., x - 7., y - 2.);
+            star.quad_to(x - 2., y - 3., x - 1., y - 9.);
+            fill(canvas, &star.finish().unwrap(), glint);
+            fill(canvas, &oval(x + 3., y + 5., 1.8, 1.8), glint);
+        }
+        3 => {
+            fill(canvas, &oval(x, y, 7., 7.), ink);
+            fill(canvas, &oval(x - 2., y - 2., 2.5, 2.5), glint);
+        }
+        _ => {
+            let mut pupil = PathBuilder::new();
+            pupil.move_to(x - 5., y + 3.);
+            pupil.cubic_to(x - 7., y - 15., x + 7., y - 13., x + 6., y - 1.);
+            pupil.cubic_to(x + 6., y + 12., x - 4., y + 12., x - 5., y + 3.);
+            fill(canvas, &pupil.finish().unwrap(), ink);
+            fill(canvas, &oval(x + 1.5, y - 4., 1.7, 2.5), glint);
+        }
     }
 }
 
@@ -273,11 +259,29 @@ impl Simple {
             Transform::identity(),
             None,
         );
-        let ink = Color::from_rgba8(27, 24, 37, 255);
+        details(&mut canvas, self);
+        // Older profiles may carry arbitrary RGB values, including near-black.
+        let [_, r, g, b] = self.color.to_be_bytes().map(u32::from);
+        let dark = Color::from_rgba8(27, 24, 37, 255);
+        let (ink, glint) = if 54 * r + 183 * g + 19 * b < 96 * 256 {
+            (Color::WHITE, dark)
+        } else {
+            (dark, Color::WHITE)
+        };
+        let (cx, cy, spacing) = face(self.shape);
+        if matches!(self.shape, 4 | 7) {
+            let nose_y = cy + 19.;
+            let width = if self.shape == 4 { 3.5 } else { 5. };
+            let mut nose = PathBuilder::new();
+            nose.move_to(cx, nose_y + 3.);
+            nose.quad_to(cx - width * 2., nose_y - 3., cx, nose_y - 3.);
+            nose.quad_to(cx + width * 2., nose_y - 3., cx, nose_y + 3.);
+            fill(&mut canvas, &nose.finish().unwrap(), ink);
+        }
         let dx = ((look % 3) as f32 - 1.) * 7.;
-        let y = face_y(self.shape) + ((look / 3) as f32 - 1.) * 5.;
+        let y = cy + ((look / 3) as f32 - 1.) * 5.;
         for dir in [-1., 1.] {
-            let x = 64. + dir * 14. + dx;
+            let x = cx + dir * spacing + dx;
             if let Some(phase) = dizzy {
                 let mut spiral = PathBuilder::new();
                 spiral.move_to(x, y);
@@ -297,24 +301,7 @@ impl Simple {
                 fill(&mut canvas, &oval(x, y, 6., 1.7), ink);
                 continue;
             }
-            let (rx, ry) = match self.eyes {
-                2 => (8., 10.),
-                3 => (5.8, 5.8),
-                _ => (5.2, 8.5),
-            };
-            fill(&mut canvas, &oval(x, y, rx, ry), ink);
-            if self.eyes == 1 {
-                let mut p = PathBuilder::new();
-                p.move_to(x, y - 4.);
-                p.line_to(x + dir * 13., y - 6.);
-                p.line_to(x, y + 4.);
-                p.close();
-                fill(&mut canvas, &p.finish().unwrap(), ink);
-            }
-            if self.eyes == 2 {
-                fill(&mut canvas, &oval(x - 2., y - 3., 3., 3.), Color::WHITE);
-                fill(&mut canvas, &oval(x + 2., y + 3., 1.5, 1.5), Color::WHITE);
-            }
+            eye(&mut canvas, self.eyes, x, y, dir, ink, glint);
         }
         let image = pixels(canvas);
         let base = if grounded {
@@ -334,41 +321,8 @@ impl Simple {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn all_designs_round_trip_and_track_without_clipping() {
-        for shape in 0..SHAPES.len() {
-            for eyes in 0..EYES.len() {
-                let pet = Simple {
-                    shape,
-                    eyes,
-                    color: COLORS[shape % COLORS.len()],
-                };
-                assert_eq!(Simple::parse(&pet.id()), Some(pet));
-                let a = pet.render(0, false, 3, false);
-                assert_ne!(a, pet.render(8, false, 3, false));
-                assert_ne!(a, pet.render(0, true, 3, false));
-                assert!(
-                    a.enumerate_pixels()
-                        .all(|(x, y, p)| p[3] == 0 || (x > 0 && x < 127 && y > 0 && y < 127))
-                );
-                let icon = glyph(Some(&pet.id()), pet.color);
-                assert_eq!(icon.get_pixel(64, 64)[3], 0);
-                assert!(icon.pixels().any(|p| p[3] == 255));
-            }
-        }
-        for bad in [
-            "gato",
-            "simple:12:0:abcdef",
-            "simple:1:5:123456",
-            "simple:1:1:+ffabc",
-            "simple:0:0:ff0000:x",
-        ] {
-            assert_eq!(Simple::parse(bad), None);
-        }
-    }
-}
+#[path = "simple_tests.rs"]
+mod tests;
 
 pub(super) fn animation(
     pet: Simple,
@@ -376,19 +330,13 @@ pub(super) fn animation(
     mono: bool,
     grounded: bool,
 ) -> std::sync::Arc<gpui::RenderImage> {
-    use std::{
-        collections::HashMap,
-        sync::{Arc, LazyLock, Mutex},
-    };
-    type Cache = HashMap<(String, &'static str, bool, bool), Arc<gpui::RenderImage>>;
-    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
+    use std::sync::{Arc, LazyLock, Mutex};
+    type Cache = super::cache::Clips<(Simple, &'static str, bool, bool)>;
+    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new(16 << 20)));
     let mut clips = CLIPS.lock().unwrap();
-    let key = (pet.id(), action, mono, grounded);
+    let key = (pet, action, mono, grounded);
     if let Some(pic) = clips.get(&key) {
-        return pic.clone();
-    }
-    if clips.len() >= 96 {
-        clips.clear();
+        return pic;
     }
     let look = action
         .strip_prefix("look-")

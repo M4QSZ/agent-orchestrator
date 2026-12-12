@@ -4,7 +4,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 <p align="center">
   <a href="https://cockpit-web.pages.dev"><img src="https://img.shields.io/badge/Official_Website-cockpit--web.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
-  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.86-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.86" /></a>
+  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.87-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.87" /></a>
   <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
@@ -37,7 +37,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.pages.dev/#descargar)** or grab the latest release binary below:
 
-| Platform | Direct Download (`v0.2.86`) |
+| Platform | Direct Download (`v0.2.87`) |
 |---|---|
 | **Windows 10/11 (x64)** | [Download `Cockpit-windows-x86_64.zip`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-windows-x86_64.zip) |
 | **macOS (Apple Silicon)** | [Download `Cockpit-macos-arm64.dmg`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-macos-arm64.dmg) |
@@ -94,6 +94,14 @@ Activate over **40 built-in MCP bridges** in one click from **MCP Bridges** insi
 | **Math & Formal Verification Lab** | `lean-lsp-mcp`, `pantograph-lean` + `cockpit_evolve` — Lean 4 proofs, Z3/SymPy/CaDiCaL/OR-Tools, OEIS+arXiv+Loogle radar, audio-to-MIDI, and Faust DSP. |
 | **WhatsApp Business & Personal** | `whatsapp-business`, `whatsapp-personal` + `cockpit_whatsapp` — Meta Cloud API + Coexistence, 24/7 Relay webhook, Whisper voice notes, and local SQLite FTS5 search. |
 | **Office, Browser & DevOps** | `google-workspace`, `gmail-autoauth`, `excel`, `word`, `powerpoint`, `pdf-mcp`, `markitdown`, `libreoffice`, `ms365`, `notion`, `github`, `supabase`, `database`, `sqlite`, `linear`, `sentry`, `vercel`, `cloudflare`, `stripe`, `slack`, `atlassian`, `chrome-devtools`, `playwright`, `windows` (native PC control). |
+
+### Cluster tasks and chats
+
+On the same computer, open the admin profile in Cluster 0.2.34 or later. Choose **Messages > Cluster MCP > Connect Cockpit**. Keep Cluster open. The connection is local to this session and ends when you disconnect, switch teams or close Cluster.
+
+Ask a Cockpit agent to list today's tasks, review a chat or edit an assignment. The built-in `cluster` tool can fetch just the rows you need. For example, call `{"action":"tasks","folder":"starred","limit":5}`. Use the returned `offset` for more rows and `{"action":"task","id":42}` for one task's details. In compact mode, discover the tool with `cockpit_tool_search` and use it through `cockpit_batch`.
+
+The six read operations are `projects`, `members`, `tasks`, `task`, `chats` and `messages`. Writes are `create`, `edit`, `priority`, `stage`, `star`, `unstar`, `archive`, `trash`, `restore` and `new_project`. Creating projects is available in local teams. Task changes use Cluster's own access checks and Undo. To recover a chat from Trash, use `restore` with `kind` set to `chat`, its `id` and `folder` set to `trash`.
 
 ## Supported Platforms
 
