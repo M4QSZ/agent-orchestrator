@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Plus Jakarta Sans";
-  src: url("/fonts/plus-jakarta-sans.woff2") format("woff2");
+  src: url("/fonts/jakarta-latin.woff2") format("woff2");
   font-weight: 200 800;
   font-display: swap;
 }
@@ -69,7 +69,7 @@ h3 { letter-spacing: -.035em; }
 .topbar { position: sticky; inset-block-start: 0; z-index: 40; }
 .topbar-bar { border-bottom: 1px solid transparent; transition: background .25s, border-color .25s; }
 .topbar.scrolled .topbar-bar, .topbar:has([aria-expanded="true"]) .topbar-bar {
-  background: #07080cda; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); border-color: #ffffff18;
+  background: #07080cda; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-color: #ffffff18;
 }
 .topbar-inner, .site-nav, .brand, .lang-switch, .foot-row { display: flex; align-items: center; }
 .topbar-inner { width: min(90%, 1480px); gap: clamp(.65rem, 2vw, 2.25rem); min-height: var(--topbar-height); }
@@ -162,7 +162,6 @@ h3 { letter-spacing: -.035em; }
   inset: -7%; background: url('/images/stars.svg') center / 960px auto;
   mask-image: radial-gradient(ellipse 45% 39% at center, transparent 49%, #000);
 }
-.orbits { width: 100%; height: 100%; mask-image: radial-gradient(ellipse 42% 39% at center, transparent 50%, #000); }
 .planet { height: auto; translate: -50% -50%; }
 .ringed { width: min(50vw, 83svh); left: 10%; top: 83%; }
 .polar { width: min(18.3vw, 28svh); left: 86.5%; top: 23%; rotate: -24deg; }
@@ -204,10 +203,10 @@ h3 { letter-spacing: -.035em; }
 .floating.left { left: 16%; top: 51%; }
 .floating.right { --tilt: -15deg; left: 84%; top: 53%; }
 .floating img {
-  display: block; width: 100%; height: 100%; transition: scale .4s, rotate .4s;
-  filter: drop-shadow(0 16px 16px #04061c99) drop-shadow(0 0 22px #ada1ff45);
+  display: block; width: 100%; height: 100%; border-radius: 22%; position: relative;
+  box-shadow: 0 12px 24px #03061da6, 0 0 2px 1px var(--ring);
 }
-.floating:is(:hover, :focus-visible) img { scale: 1.09; rotate: calc(-.8 * var(--tilt)); }
+.floating:is(:hover, :focus-visible) .system { scale: 1.06; }
 @media (hover: hover) and (min-width: 721px) {
   .floating::after {
     content: attr(aria-label); position: absolute; top: 116%; left: 50%;
@@ -218,7 +217,7 @@ h3 { letter-spacing: -.035em; }
   .floating:is(:hover, :focus-visible)::after { opacity: 1; translate: -50% .25rem; }
 }
 .intro { text-align: center; width: min(54vw, 64rem); text-shadow: 0 3px 26px #09082170; }
-.intro h1 { font-size: clamp(3.7rem, 7.88vw, 9.5rem); letter-spacing: -.054em; word-spacing: .075em; font-weight: 750; line-height: 1.15; }
+.intro h1 { white-space: nowrap; font-size: clamp(3.7rem, 7.88vw, 9.5rem); letter-spacing: -.054em; word-spacing: .075em; font-weight: 750; line-height: 1.15; }
 .tagline { margin-top: clamp(1.12rem, 1.6vw, 2rem); font-size: clamp(1.5rem, 2.42vw, 3.3rem); line-height: 1.25; font-weight: 700; letter-spacing: -.035em; word-spacing: .025em; text-wrap: balance; }
 .intro-copy { font-size: clamp(1rem, 1.32vw, 1.5rem); line-height: 1.6; color: #edecfc; margin: 1.3rem auto 0; max-width: min(46vw, 34em); text-wrap: balance; letter-spacing: -.005em; }
 .start {
@@ -259,7 +258,6 @@ h3 { letter-spacing: -.035em; }
   .flares i:nth-child(5) { top: 67%; left: 94%; }
   .flares i:nth-child(1) { top: 26%; left: 5%; }
   .floating { min-width: 3.1rem; }
-  .orbits { width: 176%; height: 100%; left: -38%; rotate: -12deg; opacity: .82; }
   .intro { width: calc(100% - 2rem); }
   .intro h1 { font-size: clamp(2.6rem, 13.15vw, 5.25rem); }
   .tagline { margin-top: 1rem; font-size: clamp(1.18rem, 5.15vw, 2rem); }
@@ -281,28 +279,12 @@ h3 { letter-spacing: -.035em; }
 
 /* Individual layers slide relative to the page without moving the hit targets. */
 @media (prefers-reduced-motion: no-preference) {
-  .sky > * {
-    --depth: .35;
-    --drift: .12;
-    transform: translate3d(calc(var(--pan-x, 0px) * var(--depth)), calc(var(--pan-y, 0px) * var(--depth) + var(--scroll, 0px) * var(--drift)), 0);
-  }
-  .sky .nebula { --depth: -.25; --drift: .2; }
-  .sky .starfield, .sky .flares { --depth: -.45; --drift: .23; }
-  .sky .orbits { --depth: -.65; --drift: .14; }
-  .sky .ringed { --depth: .9; --drift: -.055; }
-  .sky .dawn { --depth: .38; --drift: .06; }
-  .sky .belt { --depth: 1.45; --drift: -.14; }
-  .sky .polar { --depth: .68; --drift: .1; }
-  .floating img {
-    transform: translate3d(calc(var(--pan-x, 0px) * .68), calc(var(--pan-y, 0px) * .68), 0);
-    animation: float 4.6s ease-in-out infinite alternate;
-  }
-  .floating.right img { animation-duration: 5.1s; animation-delay: -6s; }
+  .system { transition: scale .25s; animation: float 4.6s ease-in-out infinite alternate; }
+  .floating.right .system { animation-duration: 5.1s; animation-delay: -6s; }
   .planet { animation: drift 9s ease-in-out infinite alternate; }
   .ringed, .moon { animation-delay: -7s; }
   .polar, .satellite { animation-duration: 7s; animation-delay: -4s; }
   .belt { animation: coast 9s ease-in-out infinite alternate; }
-  .starfield { animation: cruise 60s linear infinite alternate; }
   .flares i { animation: twinkle 3.1s ease-in-out infinite alternate; }
   .flares i:nth-child(even) { animation-delay: -3.6s; animation-duration: 2.6s; }
   .flares i:nth-child(3n) { animation-delay: -2s; animation-duration: 2.1s; }
@@ -310,7 +292,7 @@ h3 { letter-spacing: -.035em; }
   .meteors i:nth-child(2) { animation-delay: -7s; animation-duration: 11s; }
   .meteors i:nth-child(3) { animation-delay: -6s; animation-duration: 15s; }
   .explore .icon { animation: bounce 2s ease-in-out infinite; }
-  .universe:not(.moving) * { animation-play-state: paused; }
+  .universe:not(.moving) *, .universe:not(.moving) .track b { animation-play-state: paused; }
   @keyframes float {
     from { translate: -1% -6%; }
     to { translate: 2% 6%; }
@@ -320,7 +302,6 @@ h3 { letter-spacing: -.035em; }
     to { translate: -49% -53%; }
   }
   @keyframes coast { to { translate: -4% -4%; rotate: -5deg; } }
-  @keyframes cruise { to { translate: 3% -4%; } }
   @keyframes twinkle { from { opacity: .24; transform: scale(.55); } to { opacity: 1; transform: scale(1.05); } }
   @keyframes streak {
     0% { opacity: 0; transform: translateX(75%) scaleX(.12); }
@@ -386,7 +367,7 @@ html:has(dialog[open]) { overflow: hidden; }
 
 /* Upcoming products and the engineering notes */
 .future { border-block: 1px solid var(--page-border); background: linear-gradient(120deg, #0a072bb8, #0a0c2ab8), url('/images/stars.svg') center / 900px auto,
-  url('/images/orbits.svg') center / cover, url('/images/galaxy.svg') center / cover; }
+  url('/images/galaxy.svg') center / cover; }
 .upcoming { display: grid; grid-template-columns: 1fr 1fr; padding-block: clamp(4rem, 7vw, 7rem); }
 .upcoming article { padding-right: 10%; }
 .upcoming article + article { border-left: 1px solid #ffffff35; padding: 0 0 0 14%; }
@@ -523,9 +504,9 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
 .topbar.is-wide .site-menu a:is(:hover, :focus-visible)::after { transform: scaleX(1); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .motion-enabled .arrive { animation: arrive .72s cubic-bezier(.19, 1, .22, 1) backwards; }
+  .motion-enabled .arrive { animation: arrive .36s cubic-bezier(.19, 1, .22, 1) backwards; }
   .motion-enabled .upcoming .arrive + .arrive { animation-delay: .12s; }
-  .motion-enabled .shot[aria-busy="false"] img { animation: focus-shot .42s ease-out; }
+  .motion-enabled .shot[aria-busy="false"] img { animation: focus-shot .22s ease-out; }
   .motion-enabled .feature-list [aria-pressed="true"] .feature-copy { animation: arrive .36s ease-out; }
   .motion-enabled .feature-title::after { transition: transform .28s; }
   .motion-enabled .feature-list button[aria-pressed="false"]:hover .feature-title::after { transform: rotate(90deg); }
@@ -629,30 +610,33 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
   width: min(10.8vw, 20svh, 14rem);
   --haze: #9282ff;
   --ring: #dbd3ff;
-  --inclination: -41deg;
+  --inclination: -38deg;
+  --period: 11s;
+  --phase: -4.7s;
 }
-.floating.right { --haze: #ff957d; --ring: #ffe0b7; --inclination: 38deg; }
-.floating::before {
-  content: ""; position: absolute; inset: -64%; z-index: -2; pointer-events: none;
-  background: radial-gradient(closest-side, var(--haze), transparent); opacity: .58;
+.floating.right { --haze: #ff957d; --ring: #ffe0b7; --inclination: 38deg; --period: 14s; --phase: -1.4s; }
+.system { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
+.system::before {
+  content: ""; position: absolute; inset: -58%; z-index: -1;
+  background: radial-gradient(closest-side, var(--haze), transparent); opacity: .55;
 }
-.orbiter { position: absolute; inset: 0; pointer-events: none; }
-.orbiter::before, .orbiter::after {
-  content: ""; position: absolute; inset: 12% -36%; rotate: var(--inclination);
-  border: 1.5px solid var(--ring); border-radius: 100%;
-  box-shadow: 0 2px 12px -3px var(--haze), inset 0 -1px 6px -2px var(--haze);
+/* Project a circle and its moon through the same matrix. The logo sits between
+   the two halves in DOM order. Nothing ever moves independently of this origin. */
+.track {
+  position: absolute; inset: -36%; transform: rotate(var(--inclination)) scaleY(.52);
+  clip-path: inset(-8% -8% 50%); opacity: .68;
 }
-.orbiter::before { z-index: -1; opacity: .6; }
-.orbiter::after { clip-path: inset(51% -8% -30%); }
-.orbiter i {
-  position: absolute; width: 6%; aspect-ratio: 1; border-radius: 50%;
-  background: #fffbea; box-shadow: 0 0 9px 2px var(--haze); offset-path: ellipse(86% 38% at 50% 50%);
-  offset-distance: 42%; top: 0; left: 0;
+.track.near { clip-path: inset(50% -8% -8%); opacity: 1; }
+.track::before {
+  content: ""; position: absolute; inset: -1px; border: 2px solid var(--ring); border-radius: 50%;
+  box-shadow: 0 0 9px var(--haze), inset 0 0 6px var(--haze);
 }
-.orbiter b { position: absolute; inset: 0; rotate: var(--inclination); }
-.floating img { filter: drop-shadow(0 10px 15px #03061db0) drop-shadow(0 0 2px var(--ring)); }
-.floating:is(:hover, :focus-visible) .orbiter i { background: white; box-shadow: 0 0 18px 5px var(--ring); }
-.floating:is(:hover, :focus-visible) .orbiter::after { border-width: 2px; }
+.track b { position: absolute; inset: 0; transform: translateX(50%); }
+.track b::after {
+  content: ""; position: absolute; inset: 48%; border-radius: 50%; transform: scaleY(calc(1 / .52));
+  background: radial-gradient(circle at 30% 27%, #fff 12%, var(--ring) 49%, var(--haze) 84%);
+  box-shadow: 0 0 10px 3px var(--haze);
+}
 .scene-menu {
   position: absolute; left: 5%; bottom: 4%; display: flex; align-items: center;
   padding: 3px; border-radius: 40px; background: #080b27d9; border: 1px solid #ffffff48;
@@ -672,20 +656,20 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
 .scene-menu [data-sky="orbit"] { --sample: linear-gradient(145deg, #2ecbd4, #423baa 38%, #ff9d66 72%, #0a1328 75%); }
 .scene-menu [data-sky="aurora"] { --sample: linear-gradient(22deg, #171448 18%, #28c4bb 45%, #91ffdc 52%, #282964 55%, #ba80f4); }
 .scene-menu [data-sky="eclipse"] { --sample: radial-gradient(at 40% 40%, #10091f 44%, #fff4c4 46%, #ed7942 52%, #521947 67%, #15082f); }
-.scene-menu [data-sky="atlas"] { --sample: url('/images/atlas.svg'); }
+.scene-menu [data-sky="atlas"] { --sample: radial-gradient(circle at 67% 28%, #f4ffff 1px, transparent 2px), radial-gradient(circle at 32% 60%, #97ecff 1px, transparent 2px), linear-gradient(40deg, #24144a, #215893); }
 .universe[data-universe="aurora"] .nebula { background-image: url('/images/aurora.svg'); inset: -10%; }
 .universe[data-universe="aurora"] .ringed { left: 88%; top: 83%; width: min(44vw, 68svh); }
 .universe[data-universe="aurora"] .polar { left: 12%; top: 23%; width: min(14vw, 19svh); }
 .universe[data-universe="aurora"] :is(.belt,.moon,.copper) { display: none; }
 .universe[data-universe="aurora"] .dawn { scale: -1 1; opacity: .65; }
 .universe[data-universe="eclipse"] .nebula { background-image: url('/images/eclipse.svg'); }
-.universe[data-universe="eclipse"] :is(.planet,.dawn,.orbits),
+.universe[data-universe="eclipse"] :is(.planet,.dawn),
 .universe[data-universe="atlas"] :is(.planet,.dawn,.belt) { display: none; }
 .universe[data-universe="eclipse"] .starfield { opacity: .58; }
 .universe[data-universe="atlas"] .nebula { background-image: url('/images/atlas.svg'); }
-.universe[data-universe="atlas"] .orbits { rotate: 32deg; opacity: .45; }
-.sky .trace {
-  width: 100%; height: 100%; inset: 0; opacity: 0; transition: opacity .4s;
+.sky .trace { display: none; }
+[data-universe="atlas"] .trace {
+  display: block; width: 100%; height: 100%; inset: 0; opacity: 0; transition: opacity .4s;
   mask-image: radial-gradient(ellipse 36% 29%, transparent 67%, black);
 }
 [data-universe="atlas"].moving .trace.active { opacity: 1; }
@@ -711,15 +695,14 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
   .sky .trace { mask-image: radial-gradient(ellipse 85% 29%, transparent 75%, black); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .orbiter { animation: float 4.6s ease-in-out infinite alternate; transform: translate3d(calc(var(--pan-x, 0px) * .68), calc(var(--pan-y, 0px) * .68), 0); }
-  .floating.right .orbiter { animation-delay: -6s; animation-duration: 5.1s; }
-  .orbiter i { animation: revolution 12s linear infinite; }
-  .right .orbiter i { animation-direction: reverse; animation-duration: 16s; }
-  @keyframes revolution { to { offset-distance: 142%; } }
-  .universe[data-universe="aurora"] .nebula { animation: ripple 8s alternate ease-in-out infinite; --depth: 2.1; }
+  .track b { animation: revolution var(--period) linear var(--phase) infinite; }
+  @keyframes revolution {
+    from { transform: rotate(0turn) translateX(50%) rotate(0turn); }
+    to { transform: rotate(1turn) translateX(50%) rotate(-1turn); }
+  }
+  .universe[data-universe="aurora"] .nebula { animation: ripple 8s alternate ease-in-out infinite; }
   @keyframes ripple { to { rotate: 4deg; scale: 1.09; translate: 0 3%; } }
-  .universe[data-universe="eclipse"] .nebula { --depth: 1.35; --drift: .06; animation: breathe 6s ease-in-out infinite alternate; }
+  .universe[data-universe="eclipse"] .nebula { animation: breathe 6s ease-in-out infinite alternate; }
   @keyframes breathe { to { scale: 1.04; } }
-  .universe:not(.moving) :is(.sky .nebula, .orbiter, .orbiter i) { animation-play-state: paused; }
+  .universe:not(.moving) .sky .nebula { animation-play-state: paused; }
 }
-@media (prefers-reduced-motion: reduce) { .floating img { transition: none; } }

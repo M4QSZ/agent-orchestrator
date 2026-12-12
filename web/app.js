@@ -69,7 +69,7 @@ const I18N = {
     orbit: "Orbits", aurora: "Aurora", eclipse: "Eclipse", atlas: "Constellations",
     dec11: "Dec 11, 2026",
     dec12: "Dec 12, 2026",
-    suiteNews: "Choose Orbits, Aurora, Eclipse or Constellations. Open either app icon to see the latest screens, including Pit in Cockpit.",
+    suiteNews: "The home page loads previews as you scroll. Each app now has its own orbit, with a moon that passes behind its icon.",
     cpNews: "The assistant editor keeps five lines ready for instructions, even in a narrow window. On iOS and Android, Pit and the profile controls share one row.",
     clNews: "Find Pit and the profile controls together in the sidebar. The centered assistant editor keeps the save buttons visible as you scroll.",
     closing: "Your work. Your tools. Your Cockpit.",
@@ -232,7 +232,7 @@ const I18N = {
     orbit: "Órbitas", aurora: "Aurora", eclipse: "Eclipse", atlas: "Constelaciones",
     dec11: "11 dic 2026",
     dec12: "12 dic 2026",
-    suiteNews: "Elige Órbitas, Aurora, Eclipse o Constelaciones. Abre cada icono para ver las capturas nuevas y conocer a Pit en Cockpit.",
+    suiteNews: "La portada carga las vistas previas a medida que avanzas. Cada app tiene su propia órbita, con una luna que pasa por detrás de su icono.",
     cpNews: "El editor reserva cinco líneas para las instrucciones incluso en ventanas estrechas. En iOS y Android, Pit y los controles de perfil comparten una fila.",
     clNews: "Pit y los controles de perfil comparten una fila en la barra lateral. El editor se abre en el centro y los botones para guardar siguen a la vista al desplazarte.",
     closing: "Tu trabajo. Tus herramientas. Tu Cockpit.",
@@ -758,7 +758,7 @@ function syncNavbarLayout(force = false) {
 
   const width = inner.clientWidth;
   const wasWide = header.classList.contains("is-wide");
-  if (!force && !wasWide && width <= lastNavbarWidth) {
+  if (!force && (width === lastNavbarWidth || (!wasWide && width < lastNavbarWidth))) {
     lastNavbarWidth = width;
     return;
   }
@@ -824,7 +824,17 @@ function setupResponsiveNavbar() {
   syncNavbarLayout(true);
 }
 
-// Use the image that has already loaded, keeping product data out of the viewer.
+// Native lazy loading can prefetch more than a screen ahead on mobile.
+function whenNear(element, run, margin = 260) {
+  if (!("IntersectionObserver" in window)) return run();
+  const observer = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    observer.disconnect();
+    run();
+  }, { rootMargin: margin + "px 0px" });
+  observer.observe(element);
+}
+
 function setupGallery(gallery) {
   const choices = Array.from(gallery.querySelectorAll("[data-shot]"));
   const group = gallery.querySelector(".feature-list");
@@ -861,12 +871,16 @@ function setupGallery(gallery) {
     button.hidden = false;
     failure.hidden = true;
     button.setAttribute("aria-busy", "true");
-    const path = current.dataset.shot;
+    const path = current.dataset.preview || current.dataset.shot;
     if (reload || image.getAttribute("src") !== path) image.src = path;
     if (image.complete) finish(image.naturalWidth > 0);
   }
   image.addEventListener("load", () => finish(true));
-  image.addEventListener("error", () => finish(false));
+  image.addEventListener("error", () => {
+    if (current?.dataset.preview && image.getAttribute("src") === current.dataset.preview) {
+      image.src = current.dataset.shot;
+    } else finish(false);
+  });
   for (const choice of choices) choice.addEventListener("click", () => select(choice));
   retry.addEventListener("click", () => {
     const next = current?.dataset.shot ? current : choices.find(item => item.dataset.shot);
@@ -884,8 +898,14 @@ function setupGallery(gallery) {
     magnify.setAttribute("aria-label", t("zoom"));
     const full = image.cloneNode();
     full.loading = "eager";
-    full.width = image.naturalWidth;
-    full.height = image.naturalHeight;
+    full.removeAttribute("width");
+    full.removeAttribute("height");
+    if (current.dataset.preview) {
+      const original = new Image();
+      const path = current.dataset.shot;
+      original.onload = () => { full.src = path; };
+      original.src = path;
+    }
     magnify.append(full);
     magnify.addEventListener("click", () => {
       const active = magnify.getAttribute("aria-pressed") === "true";
@@ -895,7 +915,8 @@ function setupGallery(gallery) {
     dialog.showModal();
   });
   window.addEventListener("cockpit:lang", describe);
-  select(current);
+  describe();
+  whenNear(gallery, () => { if (!image.hasAttribute("src")) select(current); }, 180);
 }
 
 function setupTours() {
@@ -924,7 +945,13 @@ function setupTours() {
     });
   });
   const header = document.getElementById("site-header");
-  const syncGlass = () => header.classList.toggle("scrolled", window.scrollY > 24);
+  let lastGlass;
+  const syncGlass = () => {
+    const glass = window.scrollY > 24;
+    if (lastGlass === glass) return;
+    lastGlass = glass;
+    header.classList.toggle("scrolled", glass);
+  };
   syncGlass();
   window.addEventListener("scroll", syncGlass, { passive: true });
 }
@@ -953,13 +980,29 @@ function setupUniverses(scene) {
   select(new URLSearchParams(location.search).get("sky") || saved, false);
   for (const button of buttons) button.addEventListener("click", () => select(button.dataset.sky, true));
   menu.hidden = false;
+  let pending = 0;
   function connect(event) {
+    if (scene.dataset.universe !== "atlas" || !scene.classList.contains("moving")) return;
+    if (pending) cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(() => draw(event));
+  }
+  function draw(event) {
+    pending = 0;
     if (scene.dataset.universe !== "atlas" || !scene.classList.contains("moving")) return;
     const rect = trace.getBoundingClientRect();
     const x = 100 * (event.clientX - rect.left) / rect.width;
     const y = 100 * (event.clientY - rect.top) / rect.height;
     const distance = ([u,v]) => (x-u)**2 + (y-v)**2;
-    const [a,b] = [...points].sort((a,b) => distance(a) - distance(b));
+    let a, b, first = Infinity, second = Infinity;
+    for (const point of points) {
+      const d = distance(point);
+      if (d < first) {
+        [a, b, first, second] = [point, a, d, first];
+      } else if (d < second) {
+        b = point;
+        second = d;
+      }
+    }
     trace.querySelector("path").setAttribute("d", "M" + a + "L" + x + "," + y + "L" + b);
     const star = trace.querySelector("circle");
     star.setAttribute("cx", x);
@@ -968,12 +1011,12 @@ function setupUniverses(scene) {
   }
   scene.addEventListener("pointermove", connect, {passive:true});
   scene.addEventListener("pointerdown", connect, {passive:true});
-  scene.addEventListener("pointerleave", () => trace.classList.remove("active"));
+  scene.addEventListener("pointerleave", () => { cancelAnimationFrame(pending); trace.classList.remove("active"); });
 }
 
 
-// Decorative motion runs only while the hero is visible. Pointer and scroll
-// share a frame and the interpolation stops as soon as the view settles.
+// Write only to the composited layers that changed. The controls, typography
+// and other descendants never inherit frame-by-frame CSS variables.
 function setupMotion() {
   const scene = document.querySelector(".universe");
   setupUniverses(scene);
@@ -986,17 +1029,23 @@ function setupMotion() {
   let visible = true;
   let running = false;
   let frame = 0;
-  let x = 0, y = 0, targetX = 0, targetY = 0;
-
+  let targetX = 0, targetY = 0;
+  const layers = [
+    [".starfield", -.38, .15], [".polar", .66, .08], [".ringed", .9, -.055],
+    [".belt", 1.4, -.14], [".system", .68, 0], [".copper", .46, .045],
+  ].flatMap(([selector, depth, drift]) =>
+    Array.from(scene.querySelectorAll(selector), el => ({ el, depth, drift })));
   function paint() {
     frame = 0;
-    const moving = Math.abs(targetX - x) + Math.abs(targetY - y) > .1;
-    x = moving ? x + (targetX - x) * .105 : targetX;
-    y = moving ? y + (targetY - y) * .105 : targetY;
-    scene.style.setProperty("--pan-x", x.toFixed(2) + "px");
-    scene.style.setProperty("--pan-y", y.toFixed(2) + "px");
-    scene.style.setProperty("--scroll", Math.max(0, window.scrollY) + "px");
-    if (moving) schedule();
+    const scroll = Math.max(0, window.scrollY);
+    for (const layer of layers) {
+      const x = Math.round(targetX * layer.depth * 2) / 2;
+      const y = Math.round((targetY * layer.depth + scroll * layer.drift) * 2) / 2;
+      if (x === layer.x && y === layer.y) continue;
+      layer.x = x;
+      layer.y = y;
+      layer.el.style.transform = "translate3d(" + x + "px," + y + "px,0)";
+    }
   }
   function schedule() {
     if (running && !frame) frame = requestAnimationFrame(paint);
@@ -1018,8 +1067,11 @@ function setupMotion() {
       cancelAnimationFrame(frame);
       frame = 0;
       if (reduced.matches) {
-        x = y = targetX = targetY = 0;
-        for (const prop of ["--pan-x", "--pan-y", "--scroll"]) scene.style.removeProperty(prop);
+        targetX = targetY = 0;
+        for (const layer of layers) {
+          layer.el.style.removeProperty("transform");
+          layer.x = layer.y = undefined;
+        }
       }
     }
   }
@@ -1059,7 +1111,14 @@ function setupMotion() {
 }
 
 function init() {
-  void loadIosRelease();
+  const params = new URLSearchParams(location.search);
+  if (params.has("checkout") || params.has("claim") || location.hash === "#planes") {
+    void import("./pricing.js");
+  } else {
+    whenNear(document.getElementById("planes"), () => import("./pricing.js"), 1100);
+  }
+  if (getIosGuideTarget()) void loadIosRelease();
+  else whenNear(document.getElementById("descargar"), loadIosRelease, 850);
   setupResponsiveNavbar();
 
   document.querySelectorAll("[data-lang]").forEach((btn) => {
@@ -1086,7 +1145,7 @@ function init() {
   if (video) {
     video.addEventListener("error", () => {
       video.hidden = true;
-      if (still) still.hidden = false;
+      if (still) { still.src = still.dataset.still; still.hidden = false; }
       if (errEl) errEl.hidden = false;
     });
   }
@@ -1134,7 +1193,8 @@ function init() {
     if (themes.open) renderCaptureStage();
   });
   if (themes.open) renderCaptureStage();
-  loadRealThemeTokens();
+  if (themes.open) void loadRealThemeTokens();
+  else themes.addEventListener("toggle", () => loadRealThemeTokens(), { once: true });
 }
 
 init();

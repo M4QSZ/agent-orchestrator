@@ -18,8 +18,9 @@
   <meta property="og:image:alt" content="Cockpit and Cluster icons floating among the planets of Cockpit Suite.">
   <meta name="twitter:card" content="summary_large_image">
   <title>Cockpit Suite | Four apps. One ecosystem.</title>
-  <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/images/LogoCockpit.svg" type="image/svg+xml">
+  <link rel="modulepreload" href="/showcase_logic.mjs">
   <link rel="stylesheet" href="/pricing.css">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -79,7 +80,6 @@
           <circle r=".44" fill="#fff2bf"/>
         </svg>
         <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <img class="orbits" src="/images/orbits.svg" alt="">
         <div class="meteors"><i></i><i></i><i></i></div>
         <img class="planet polar" src="/images/tide.svg" alt="">
         <img class="planet copper" src="/images/cinder.svg" alt="">
@@ -95,8 +95,20 @@
         <p class="intro-copy" data-i18n="suiteIntro">From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.</p>
         <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
       </div>
-      <a class="floating left" href="#cockpit" aria-label="Cockpit"><img src="/images/LogoCockpit.svg" width="230" height="230" alt=""><span class="orbiter" aria-hidden="true"><b><i></i></b></span></a>
-      <a class="floating right" href="#cluster" aria-label="Cluster"><img src="/images/LogoCluster.svg" width="230" height="230" alt=""><span class="orbiter" aria-hidden="true"><b><i></i></b></span></a>
+      <a class="floating left" href="#cockpit" aria-label="Cockpit">
+        <span class="system" aria-hidden="true">
+          <span class="track far"><b></b></span>
+          <img src="/images/LogoCockpit.svg" width="230" height="230" alt="">
+          <span class="track near"><b></b></span>
+        </span>
+      </a>
+      <a class="floating right" href="#cluster" aria-label="Cluster">
+        <span class="system" aria-hidden="true">
+          <span class="track far"><b></b></span>
+          <img src="/images/LogoCluster.svg" width="230" height="230" alt="">
+          <span class="track near"><b></b></span>
+        </span>
+      </a>
       <div class="scene-menu" role="group" data-label="chooseSky" aria-label="Choose a universe" hidden>
         <button type="button" data-sky="orbit" aria-pressed="true"><span data-i18n="orbit">Orbits</span></button>
         <button type="button" data-sky="aurora" aria-pressed="false"><span data-i18n="aurora">Aurora</span></button>
@@ -123,15 +135,15 @@
       </div>
       <div class="gallery" id="vista-real">
         <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
-          <button type="button" data-shot="/images/desktop-cockpit-graphite.jpg" aria-pressed="true" aria-controls="cockpit-capture">
+          <button type="button" data-shot="/images/desktop-cockpit-graphite.jpg" data-preview="/previews/desktop-cockpit-graphite.webp" aria-pressed="true" aria-controls="cockpit-capture">
             <span class="feature-title" data-i18n="cockpitView0">Code review</span>
             <span class="feature-copy" data-i18n="cockpitView0Text">Inspect the files an agent changed, compare the diff and check the test results without leaving the chat.</span>
           </button>
-          <button type="button" data-shot="/images/cockpit-chat.png" aria-pressed="false" aria-controls="cockpit-capture">
+          <button type="button" data-shot="/images/cockpit-chat.png" data-preview="/previews/cockpit-chat.webp" aria-pressed="false" aria-controls="cockpit-capture">
             <span class="feature-title" data-i18n="cockpitView1">Simple mode</span>
             <span class="feature-copy" data-i18n="cockpitView1Text">Keep the conversation in focus. Switch projects, pick a model and give your assistant the next task.</span>
           </button>
-          <button type="button" data-shot="/images/cockpit-assistants.png" aria-pressed="false" aria-controls="cockpit-capture">
+          <button type="button" data-shot="/images/cockpit-assistants.png" data-preview="/previews/cockpit-assistants.webp" aria-pressed="false" aria-controls="cockpit-capture">
             <span class="feature-title" data-i18n="cockpitView2">Assistants</span>
             <span class="feature-copy" data-i18n="cockpitView2Text">Meet Pit. Pick a name, a character and a color for each assistant. Each one keeps a separate conversation.</span>
           </button>
@@ -142,7 +154,7 @@
         </div>
         <figure class="photograph" id="cockpit-capture">
           <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
-            <img src="/images/desktop-cockpit-graphite.jpg" alt="Cockpit · Code review" width="2560" height="1600" loading="lazy" decoding="async">
+            <img alt="Cockpit · Code review" width="2560" height="1600" loading="lazy" decoding="async">
             <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
           </button>
           <figcaption class="media-failure" hidden>
@@ -188,15 +200,15 @@
       </div>
       <div class="gallery" id="team-views">
         <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
-          <button type="button" data-shot="/images/cluster-board.png" aria-pressed="true" aria-controls="cluster-capture">
+          <button type="button" data-shot="/images/cluster-board.png" data-preview="/previews/cluster-board.webp" aria-pressed="true" aria-controls="cluster-capture">
             <span class="feature-title" data-i18n="clusterView0">Task board</span>
             <span class="feature-copy" data-i18n="clusterView0Text">Move tasks from to do to done. Assign an owner, set a due date or start a timer directly on a card.</span>
           </button>
-          <button type="button" data-shot="/images/cluster-timeline.png" aria-pressed="false" aria-controls="cluster-capture">
+          <button type="button" data-shot="/images/cluster-timeline.png" data-preview="/previews/cluster-timeline.webp" aria-pressed="false" aria-controls="cluster-capture">
             <span class="feature-title" data-i18n="clusterView1">Timeline</span>
             <span class="feature-copy" data-i18n="clusterView1Text">See deadlines across projects on a shared timeline. Connect tasks that depend on each other and mark key milestones.</span>
           </button>
-          <button type="button" data-shot="/images/cluster-portfolio.png" aria-pressed="false" aria-controls="cluster-capture">
+          <button type="button" data-shot="/images/cluster-portfolio.png" data-preview="/previews/cluster-portfolio.webp" aria-pressed="false" aria-controls="cluster-capture">
             <span class="feature-title" data-i18n="clusterView2">Portfolio</span>
             <span class="feature-copy" data-i18n="clusterView2Text">Compare progress, billable time and project health before you open a board or share a client view.</span>
           </button>
@@ -207,7 +219,7 @@
         </div>
         <figure class="photograph" id="cluster-capture">
           <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
-            <img src="/images/cluster-board.png" alt="Cluster · Task board" width="2560" height="1640" loading="lazy" decoding="async">
+            <img alt="Cluster · Task board" width="2560" height="1640" loading="lazy" decoding="async">
             <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
           </button>
           <figcaption class="media-failure" hidden>
@@ -283,8 +295,8 @@
     <section id="updates" class="section container updates">
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
-        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit Suite</h3>
-          <p data-i18n="suiteNews">Choose Orbits, Aurora, Eclipse or Constellations. Open either app icon to see the latest screens, including Pit in Cockpit.</p>
+        <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit Suite</h3>
+          <p data-i18n="suiteNews">The home page loads previews as you scroll. Each app now has its own orbit, with a moon that passes behind its icon.</p>
         </article>
         <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit 0.2.89</h3>
           <p data-i18n="cpNews">The assistant editor keeps five lines ready for instructions, even in a narrow window. On iOS and Android, Pit and the profile controls share one row.</p>
@@ -426,11 +438,10 @@ open CockpitMobile.xcodeproj</code></pre></li>
     <div class="modal-head"><h2 id="movie-title" data-i18n="videoLabel">Cockpit presentation video</h2><form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form></div>
     <div class="screen" data-format="16x9">
       <video id="presentation" data-label="videoLabel" aria-label="Cockpit presentation video" playsinline controls preload="none"></video>
-      <img id="film-still" src="/images/desktop-cockpit-graphite.jpg" width="2560" height="1600" loading="lazy" data-alt="heroAlt" alt="Cockpit desktop" hidden>
+      <img id="film-still" data-still="/images/desktop-cockpit-graphite.jpg" width="2560" height="1600" loading="lazy" data-alt="heroAlt" alt="Cockpit desktop" hidden>
     </div>
     <p data-i18n="videoUnavailable" id="video-error" class="media-note" role="status" hidden>Video unavailable. Showing a desktop capture.</p>
   </dialog>
-  <script type="module" src="/pricing.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

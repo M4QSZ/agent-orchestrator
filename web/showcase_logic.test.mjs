@@ -162,3 +162,26 @@ test("four interactive scenes with local artwork and a single initial selection"
     assert.doesNotMatch(logo, /<image|data:image/i);
   }
 });
+
+test("Each orbit keeps its logo between two synchronized halves", () => {
+  const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+  const systems = [...html.matchAll(/<span class="system"[^>]*>([\s\S]+?)<\/a>/g)];
+  assert.equal(systems.length, 2);
+  for (const [, system] of systems) {
+    assert.match(system, /class="track far"[\s\S]*?<img src="\/images\/Logo\w+\.svg"[\s\S]*?class="track near"/);
+  }
+  assert.doesNotMatch(html, /class="orbits"/);
+});
+
+test("Full-size gallery assets and presentation films are deferred", () => {
+  const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /<(?:img|video) [^>]*\bsrc="[^"]+\.(?:png|jpg|webp|mp4)"/i);
+  assert.match(html, /<video [^>]*preload="none"/);
+  const shots = [...html.matchAll(/data-shot="([^"]+)"(?: data-preview="([^"]+)")?/g)];
+  assert.equal(shots.length, 8);
+  for (const [, full, preview] of shots) {
+    const bytes = path => readFileSync(new URL("." + path, import.meta.url)).length;
+    assert.ok(bytes(full) > 0);
+    if (!full.includes("mobile")) assert.ok(preview && bytes(preview) < bytes(full), full);
+  }
+});
