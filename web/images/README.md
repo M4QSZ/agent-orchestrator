@@ -29,8 +29,10 @@ Para ver la web: `npm start`, después abrir `http://localhost:3000/#vista-real`
 Las galerías usan capturas de la interfaz nativa con datos de demostración.
 La galería compara seis temas en escritorio y móvil. El reproductor usa Graphite como imagen de reserva. La captura histórica de Windows se conserva solo como referencia. Los archivos
 `cockpit-chat.png` y `cockpit-assistants.png` muestran el chat y el editor
-de perfiles de Cockpit 0.2.88. La versión 0.2.89 ajusta los controles nativos de iOS y Android, el foco de teclado y el alto inicial de las instrucciones, fuera de estas vistas. Las cuatro capturas `cluster-*.png` muestran
-el tablero, el cronograma, el portafolio y la vista compacta de Cluster 0.2.36.
+de perfiles de Cockpit 0.2.90. Las cuatro capturas de Cluster 0.2.37 muestran
+el tablero, el cronograma, el portafolio y la vista compacta.
+Las vistas previas en WebP de 1360 px de ancho proceden de las capturas de escritorio.
+Al abrir la galería se carga el original. Si falta una vista previa, la galería usa la captura completa.
 Se tomaron con perfiles de prueba aislados y el renderizador de GPUI.
 Los nombres, encargos y equipos de las capturas son ficticios.
 
