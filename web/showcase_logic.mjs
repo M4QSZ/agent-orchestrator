@@ -185,7 +185,7 @@ export function resolveShowcaseMedia(themeId = SHOWCASE_THEMES[0], viewMode = "b
   return {
     desktop: mode === "phone" ? null : `/images/desktop-${mode === "simple" ? "simple-mode" : id}.jpg`,
     mobile: mode === "both" || mode === "phone" ? `/images/mobile-${id}.png` : null,
-    desktopFallback: "/images/cockpit-windows-demo.jpg",
+    desktopFallback: "/images/desktop-tokyo-night.jpg",
     mobileFallback: "/images/mobile-cockpit-graphite.png",
   };
 }

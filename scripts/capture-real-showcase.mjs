@@ -111,7 +111,7 @@ async function captureRealMobileScreenshots() {
   const rawHtml = fs.readFileSync(path.join(repo, "crates/runtime/src/web_client.html"), "utf8");
   const patchedHtml = rawHtml.replace(
     "<script>",
-    `<script>try{localStorage.setItem("cockpit_web_token_v1","demo-showcase-token");localStorage.setItem("cockpit_web_theme_v1","sync");}catch{}</script>\n<script>`,
+    `<script>try{localStorage.setItem("cockpit_web_token_v1:","demo-showcase-token");localStorage.setItem("cockpit_web_theme_v1","sync");}catch{}</script>\n<script>`,
   );
 
   let currentTheme = "cockpit-graphite";
@@ -203,6 +203,10 @@ async function captureRealMobileScreenshots() {
         expression: `(() => { const f = document.getElementById("feed"); if (f) f.scrollTop = 0; })()`,
       });
       await new Promise((r) => setTimeout(r, 150));
+      const ready = await send("Runtime.evaluate", {
+        expression: 'Boolean(document.getElementById("feed")?.innerText.trim() && document.getElementById("feed")?.getClientRects().length)',
+      });
+      if (!ready.result.value) throw new Error("Demo thread missing. Refusing to capture the pairing screen.");
       const shot = await send("Page.captureScreenshot", { format: "png" });
       fs.writeFileSync(pngOut, Buffer.from(shot.data, "base64"));
       console.log(`Captured REAL 1:1 mobile UI (${th.id}) 780x1688 -> ${path.relative(repo, pngOut)}`);
