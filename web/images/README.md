@@ -30,16 +30,13 @@ Las galerías usan capturas de la interfaz nativa con datos de demostración.
 La galería compara seis temas en escritorio y móvil. El reproductor usa Graphite como imagen de reserva. La captura histórica de Windows se conserva solo como referencia. Los archivos
 `cockpit-chat.png` y `cockpit-assistants.png` muestran el chat y el editor
 de perfiles de Cockpit 0.2.87. Las cuatro capturas `cluster-*.png` muestran
-el tablero, el cronograma, el portafolio y la vista compacta de Cluster 0.2.34.
+el tablero, el cronograma, el portafolio y la vista compacta de Cluster 0.2.35.
 Se tomaron con perfiles de prueba aislados y el renderizador de GPUI.
 Los nombres, encargos y equipos de las capturas son ficticios.
 
-`app-icons.svg` conserva la geometría de los dos símbolos oficiales. Las vistas
-`#cockpit` y `#cluster` comparten el acabado del icono. La nebulosa, las estrellas, las órbitas,
-los planetas, el amanecer y los asteroides son capas SVG independientes. La portada
-las distribuye según el ancho de pantalla. Los enlaces de Cockpit y Cluster se
-mantienen fuera de las capas decorativas para poder usarlos con teclado o pantalla táctil.
-
-El control de pausa guarda la preferencia en el navegador. La opción de reducir
-movimiento del sistema tiene prioridad. La portada también suspende las animaciones
-cuando sale de la pantalla o se oculta la pestaña.
+Los archivos `LogoCockpit.svg` y `LogoCluster.svg` son los originales completos.
+La órbita decorativa no cambia el área de cada enlace. Las capturas de demostración
+usan el nombre Pit en ambas apps sin modificar perfiles personales.
+La portada admite `?sky=orbit`, `?sky=aurora`, `?sky=eclipse` y `?sky=atlas`.
+Cada elección manual se guarda en el navegador. El puntero conecta estrellas
+en la vista de constelaciones. La pausa y el movimiento reducido se aplican a todas las capas.

@@ -19,7 +19,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <title>Cockpit Suite | Four apps. One ecosystem.</title>
   <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="icon" href="/cockpit-mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/images/LogoCockpit.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/pricing.css">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -39,7 +39,7 @@
   <header class="topbar" id="site-header">
     <div class="topbar-bar">
       <div class="container topbar-inner">
-        <a class="brand" href="#top"><img src="/cockpit-mark.svg" width="40" height="40" alt="">Cockpit</a>
+        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="40" height="40" alt="">Cockpit</a>
         <nav class="site-nav" data-label="nav" aria-label="Main navigation">
           <button
             type="button"
@@ -74,6 +74,10 @@
       <div class="sky" aria-hidden="true">
         <div class="nebula"></div>
         <div class="starfield"></div>
+        <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
+          <path stroke="#b4fbff" stroke-width="1.6" fill="none" vector-effect="non-scaling-stroke"/>
+          <circle r=".44" fill="#fff2bf"/>
+        </svg>
         <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <img class="orbits" src="/images/orbits.svg" alt="">
         <div class="meteors"><i></i><i></i><i></i></div>
@@ -91,8 +95,14 @@
         <p class="intro-copy" data-i18n="suiteIntro">From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.</p>
         <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
       </div>
-      <a class="floating left" href="#cockpit" aria-label="Cockpit"><img src="/images/app-icons.svg#cockpit" width="230" height="230" alt=""></a>
-      <a class="floating right" href="#cluster" aria-label="Cluster"><img src="/images/app-icons.svg#cluster" width="230" height="230" alt=""></a>
+      <a class="floating left" href="#cockpit" aria-label="Cockpit"><img src="/images/LogoCockpit.svg" width="230" height="230" alt=""><span class="orbiter" aria-hidden="true"><b><i></i></b></span></a>
+      <a class="floating right" href="#cluster" aria-label="Cluster"><img src="/images/LogoCluster.svg" width="230" height="230" alt=""><span class="orbiter" aria-hidden="true"><b><i></i></b></span></a>
+      <div class="scene-menu" role="group" data-label="chooseSky" aria-label="Choose a universe" hidden>
+        <button type="button" data-sky="orbit" aria-pressed="true"><span data-i18n="orbit">Orbits</span></button>
+        <button type="button" data-sky="aurora" aria-pressed="false"><span data-i18n="aurora">Aurora</span></button>
+        <button type="button" data-sky="eclipse" aria-pressed="false"><span data-i18n="eclipse">Eclipse</span></button>
+        <button type="button" data-sky="atlas" aria-pressed="false"><span data-i18n="atlas">Constellations</span></button>
+      </div>
       <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
         <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
@@ -102,7 +112,7 @@
     <section class="product section container" id="cockpit" aria-labelledby="cockpit-heading">
       <div class="product-head">
         <div>
-          <div class="overline"><img src="/images/app-icons.svg#cockpit" width="36" height="36" alt=""><span data-i18n="cockpitUse">AI workspace</span></div>
+          <div class="overline"><img src="/images/LogoCockpit.svg" width="36" height="36" alt=""><span data-i18n="cockpitUse">AI workspace</span></div>
           <h2 id="cockpit-heading">Cockpit</h2>
           <p class="lead" data-i18n="cockpitIntro">Use Claude Code, Codex and local models in one workspace. Review edits as they happen and pick up the same conversation on your phone.</p>
         </div>
@@ -123,7 +133,7 @@
           </button>
           <button type="button" data-shot="/images/cockpit-assistants.png" aria-pressed="false" aria-controls="cockpit-capture">
             <span class="feature-title" data-i18n="cockpitView2">Assistants</span>
-            <span class="feature-copy" data-i18n="cockpitView2Text">Give each assistant a name and a character. Each keeps its own conversation, so switching tasks keeps your context intact.</span>
+            <span class="feature-copy" data-i18n="cockpitView2Text">Meet Pit. Pick a name, a character and a color for each assistant. Each one keeps a separate conversation.</span>
           </button>
           <button type="button" data-shot="/images/mobile-cockpit-graphite.png" aria-pressed="false" aria-controls="cockpit-capture">
             <span class="feature-title" data-i18n="cockpitView3">Mobile</span>
@@ -167,12 +177,12 @@
     <section class="product section container" id="cluster" aria-labelledby="cluster-heading">
       <div class="product-head">
         <div>
-          <div class="overline"><img src="/images/app-icons.svg#cluster" width="36" height="36" alt=""><span data-i18n="clusterUse">Team workspace</span></div>
+          <div class="overline"><img src="/images/LogoCluster.svg" width="36" height="36" alt=""><span data-i18n="clusterUse">Team workspace</span></div>
           <h2 id="cluster-heading">Cluster</h2>
           <p class="lead" data-i18n="clusterIntro">Keep messages, tasks and clients together. See who owns each delivery, what’s due next and how much time the team has logged.</p>
         </div>
         <div class="actions">
-            <a class="btn-secondary" href="https://github.com/login?return_to=%2FM4QSZ%2FAgenda-Equipo%2Freleases%2Flatest" rel="noreferrer"><span data-i18n="clusterBuild">Sign in with GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+            <a class="btn-secondary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/latest" rel="noreferrer"><span data-i18n="clusterBuild">Download Cluster on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
             <small data-i18n="restricted">Cluster downloads require repository access.</small>
         </div>
       </div>
@@ -274,13 +284,13 @@
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
         <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit Suite</h3>
-          <p data-i18n="suiteNews">Select the Cockpit or Cluster icon in the new interactive galaxy to explore each app.</p>
+          <p data-i18n="suiteNews">Choose Orbits, Aurora, Eclipse or Constellations. Open either app icon to see the latest screens, including Pit in Cockpit.</p>
         </article>
         <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit 0.2.87</h3>
           <p data-i18n="cpNews">Connect Cockpit to Cluster to check projects, read conversations and update tasks from a local agent.</p>
         </article>
-        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cluster 0.2.34</h3>
-          <p data-i18n="clNews">Allow Cockpit to change due dates, owners and priorities for this desktop session. Undo a task edit in Cluster.</p>
+        <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cluster 0.2.35</h3>
+          <p data-i18n="clNews">Open More in the sidebar to find starred items, restore archived tasks and review the trash.</p>
         </article>
       </div>
     </section>
@@ -400,7 +410,7 @@ open CockpitMobile.xcodeproj</code></pre></li>
     <div class="container">
       <p data-i18n="closing">Your work. Your tools. Your Cockpit.</p>
       <div class="foot-row">
-        <a class="brand" href="#top"><img src="/cockpit-mark.svg" width="36" height="36" alt="">Cockpit</a>
+        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="36" height="36" alt="">Cockpit</a>
         <a href="#updates" data-i18n="updates">What's new</a>
         <a href="#descargar" data-i18n="download">Download</a>
         <a href="https://github.com/M4QSZ/agent-orchestrator">GitHub <svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>

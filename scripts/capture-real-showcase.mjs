@@ -67,25 +67,25 @@ function makeMobileDemoState(themeId) {
     threads: [
       {
         id: "demo-mob-1",
-        title: "Multi-AI Orchestration",
-        project: "cockpit-app · 4G E2EE",
+        title: "Pit",
+        project: "Studio North",
         running: false,
         needs_attention: "",
         turns: [
           {
             user: true,
-            text: "Run core tests, audit the 4G relay diff, and build the Canva + macOS release.",
+            text: "Revisa el calendario. ¿Qué archivos cambiaron?",
           },
           {
             user: false,
-            model: "GPT-6.2 Sol",
+            model: "Codex",
             steps: 2,
-            tokens: 1840,
-            thinking: "Verified 353 unit tests across orchestrator-core and orchestrator-runtime; audited HMAC-SHA256 webhook & E2EE frame decode.",
-            text: "All **353/353** unit tests passed with zero warnings.\n\n- **Encrypted 4G Relay:** `AES-256-GCM` verified over LAN & Cloudflare.\n- **Canva Studio 2026:** 12 editable `.pptx` slides + SVGs (`98/100` WCAG).\n- **Voice Coding:** Live Voice active on PC, Android & iOS.\n\n```rust\npub fn open_e2ee(key: &[u8; 32], msg: &[u8]) {\n    aes256_gcm_open(key, msg).unwrap()\n}\n```",
+            tokens: 680,
+            thinking: "Comprobé el inicio de semana y el último domingo de diciembre.",
+            text: "Ajusté la semana para que el domingo quede en la última columna.\n\n**Cambios del calendario**\n\n- Corregí el inicio de la semana en calendar.ts.\n- Añadí una prueba para el último domingo de diciembre.\n- Pasaron las 12 pruebas.\n\n```ts\nconst offset = (date.getDay() + 6) % 7;\n```",
             modified_files: [
-              { name: "release.yml", dir: ".github/workflows", stat: "+24" },
-              { name: "worker.js", dir: "scripts/relay-worker", stat: "+18" },
+              { name: "calendar.ts", dir: "src", stat: "+1 -1" },
+              { name: "calendar.test.ts", dir: "tests", stat: "+1" },
             ],
           },
         ],

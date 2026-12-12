@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="uuid-b7dd099b-ea42-47fe-911b-4883c38102bc" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <style>
+      .uuid-b97e8e70-7b56-43d2-b453-e17c02cfb090 {
+        fill: #fff;
+      }
+    </style>
+  </defs>
+  <rect y="0" width="512" height="512" rx="112.26" ry="112.26"/>
+  <g>
+    <polygon class="uuid-b97e8e70-7b56-43d2-b453-e17c02cfb090" points="188.99 188.84 390.39 188.85 323.24 121.57 121.61 121.55 121.64 211.18 188.99 278.41 188.99 188.84"/>
+    <polygon class="uuid-b97e8e70-7b56-43d2-b453-e17c02cfb090" points="188.96 390.45 390.39 390.4 390.35 300.79 323.07 233.6 323.07 323.11 121.61 323.12 188.96 390.45"/>
+  </g>
+</svg>

@@ -133,7 +133,7 @@ test("the interactive universe keeps both app links accessible and its artwork l
   for (const name of ["Cockpit", "Cluster"]) {
     const id = name.toLowerCase();
     assert.ok(hero.includes(`href="#${id}" aria-label="${name}"`));
-    assert.ok(hero.includes(`src="/images/app-icons.svg#${id}"`));
+    assert.ok(hero.includes(`src="/images/Logo${name}.svg"`));
   }
   const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
   const art = new Set(Array.from((hero + css).matchAll(/["'](\/images\/[\w-]+\.svg)["']/g), m => m[1]));
@@ -146,5 +146,19 @@ test("the interactive universe keeps both app links accessible and its artwork l
     for (const [, id] of svg.matchAll(/(?:url\(#|href="#)([\w-]+)/g)) {
       assert.ok(ids.has(id), path + " missing #" + id);
     }
+  }
+});
+
+test("four interactive scenes with local artwork and a single initial selection", () => {
+  const page = readFileSync(new URL("index.html", import.meta.url), "utf8");
+  const options = [...page.matchAll(/data-sky="(\w+)" aria-pressed="(\w+)"/g)];
+  assert.deepEqual(options.map(m => m[1]), ["orbit", "aurora", "eclipse", "atlas"]);
+  assert.equal(options.filter(m => m[2] === "true").length, 1);
+  assert.doesNotMatch(page, /app-icons\.svg|Noobie/i);
+  assert.ok(page.includes("https://github.com/M4QSZ/Agenda-Equipo/releases/latest"));
+  for (const app of ["Cockpit", "Cluster"]) {
+    const logo = readFileSync(new URL("images/Logo" + app + ".svg", import.meta.url), "utf8");
+    assert.match(logo, /viewBox="0 0 512 512"/);
+    assert.doesNotMatch(logo, /<image|data:image/i);
   }
 });

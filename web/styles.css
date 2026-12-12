@@ -265,7 +265,7 @@ h3 { letter-spacing: -.035em; }
   .tagline { margin-top: 1rem; font-size: clamp(1.18rem, 5.15vw, 2rem); }
   .intro-copy { text-shadow: 0 1px 8px #130d42; max-width: min(94%, 30rem); font-size: clamp(.96rem, 2.6vw, 1.125rem); line-height: 1.55; margin-top: 1.15rem; text-wrap: balance; }
   .start { min-height: 50px; padding: .85rem 1.4rem; margin-top: 1.7rem; font-size: 1rem; }
-  .floating { width: min(20vw, 11svh, 7rem); }
+  .floating { width: min(19vw, 10svh, 6rem); }
   .floating.left { left: 21%; top: 19%; }
   .floating.right { left: 80%; top: 79%; }
   .ringed { width: min(76%, 23rem); left: 12%; top: 83%; }
@@ -622,3 +622,104 @@ code { font: .9rem/1.6 var(--mono); overflow-wrap: anywhere; }
   .topbar-inner .brand { font-size: 1rem; }
   .foot-row { gap: 0 1rem; }
 }
+
+/* An unmodified app icon passes behind the near side of its own orbit. */
+.floating {
+  isolation: isolate;
+  width: min(10.8vw, 20svh, 14rem);
+  --haze: #9282ff;
+  --ring: #dbd3ff;
+  --inclination: -41deg;
+}
+.floating.right { --haze: #ff957d; --ring: #ffe0b7; --inclination: 38deg; }
+.floating::before {
+  content: ""; position: absolute; inset: -64%; z-index: -2; pointer-events: none;
+  background: radial-gradient(closest-side, var(--haze), transparent); opacity: .58;
+}
+.orbiter { position: absolute; inset: 0; pointer-events: none; }
+.orbiter::before, .orbiter::after {
+  content: ""; position: absolute; inset: 12% -36%; rotate: var(--inclination);
+  border: 1.5px solid var(--ring); border-radius: 100%;
+  box-shadow: 0 2px 12px -3px var(--haze), inset 0 -1px 6px -2px var(--haze);
+}
+.orbiter::before { z-index: -1; opacity: .6; }
+.orbiter::after { clip-path: inset(51% -8% -30%); }
+.orbiter i {
+  position: absolute; width: 6%; aspect-ratio: 1; border-radius: 50%;
+  background: #fffbea; box-shadow: 0 0 9px 2px var(--haze); offset-path: ellipse(86% 38% at 50% 50%);
+  offset-distance: 42%; top: 0; left: 0;
+}
+.orbiter b { position: absolute; inset: 0; rotate: var(--inclination); }
+.floating img { filter: drop-shadow(0 10px 15px #03061db0) drop-shadow(0 0 2px var(--ring)); }
+.floating:is(:hover, :focus-visible) .orbiter i { background: white; box-shadow: 0 0 18px 5px var(--ring); }
+.floating:is(:hover, :focus-visible) .orbiter::after { border-width: 2px; }
+.scene-menu {
+  position: absolute; left: 5%; bottom: 4%; display: flex; align-items: center;
+  padding: 3px; border-radius: 40px; background: #080b27d9; border: 1px solid #ffffff48;
+}
+.scene-menu button { padding: 7px; border-radius: 50%; min-width: 44px; height: 44px; position: relative; }
+.scene-menu button::before {
+  content: ""; display: block; border-radius: inherit; height: 30px; width: 30px;
+  background: var(--sample) center / cover; box-shadow: inset 0 0 0 1px #ffffff50;
+}
+.scene-menu [aria-pressed="true"]::before { outline: 2px solid var(--page-accent); outline-offset: 2px; }
+.scene-menu button span {
+  position: absolute; bottom: 121%; left: 50%; translate: -50% 0; z-index: 1;
+  border-radius: 1rem; padding: .5rem .86rem; background: #090c2b; font-size: .84rem; font-weight: 650;
+  pointer-events: none; opacity: 0; white-space: nowrap;
+}
+.scene-menu button:is(:hover,:focus-visible) span { opacity: 1; }
+.scene-menu [data-sky="orbit"] { --sample: linear-gradient(145deg, #2ecbd4, #423baa 38%, #ff9d66 72%, #0a1328 75%); }
+.scene-menu [data-sky="aurora"] { --sample: linear-gradient(22deg, #171448 18%, #28c4bb 45%, #91ffdc 52%, #282964 55%, #ba80f4); }
+.scene-menu [data-sky="eclipse"] { --sample: radial-gradient(at 40% 40%, #10091f 44%, #fff4c4 46%, #ed7942 52%, #521947 67%, #15082f); }
+.scene-menu [data-sky="atlas"] { --sample: url('/images/atlas.svg'); }
+.universe[data-universe="aurora"] .nebula { background-image: url('/images/aurora.svg'); inset: -10%; }
+.universe[data-universe="aurora"] .ringed { left: 88%; top: 83%; width: min(44vw, 68svh); }
+.universe[data-universe="aurora"] .polar { left: 12%; top: 23%; width: min(14vw, 19svh); }
+.universe[data-universe="aurora"] :is(.belt,.moon,.copper) { display: none; }
+.universe[data-universe="aurora"] .dawn { scale: -1 1; opacity: .65; }
+.universe[data-universe="eclipse"] .nebula { background-image: url('/images/eclipse.svg'); }
+.universe[data-universe="eclipse"] :is(.planet,.dawn,.orbits),
+.universe[data-universe="atlas"] :is(.planet,.dawn,.belt) { display: none; }
+.universe[data-universe="eclipse"] .starfield { opacity: .58; }
+.universe[data-universe="atlas"] .nebula { background-image: url('/images/atlas.svg'); }
+.universe[data-universe="atlas"] .orbits { rotate: 32deg; opacity: .45; }
+.sky .trace {
+  width: 100%; height: 100%; inset: 0; opacity: 0; transition: opacity .4s;
+  mask-image: radial-gradient(ellipse 36% 29%, transparent 67%, black);
+}
+[data-universe="atlas"].moving .trace.active { opacity: 1; }
+@media (max-width: 720px) {
+  .floating { width: min(19vw, 10svh, 6rem); }
+  .scene-menu { bottom: 2%; left: 4%; }
+  .scene-menu button:last-child span { left: 50%; translate: -50% 0; }
+  .scene-menu button span { left: 0; translate: 0; }
+  .explore span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .universe .explore { width: 44px; height: 44px; align-items: center; left: auto; right: calc(4% + 49px); translate: none; }
+  .universe[data-universe="aurora"] .ringed { left: 79%; top: 18%; width: 63%; }
+  .universe[data-universe="aurora"] .polar { left: 21%; top: 80%; width: 32%; }
+  .universe[data-universe="eclipse"] .nebula {
+    background:
+      radial-gradient(ellipse 21% 6% at 81% 29%, #ffe3bb99, transparent 94%),
+      radial-gradient(circle at center, #08071e 46vw, #35152e 51vw, #fffbe1 51.5vw, #ff9564 52vw, #943443 57vw, #411433 63vw, transparent 78vw),
+      linear-gradient(#0b061c, #1b1648, #0b061c);
+    opacity: .95;
+  }
+  .universe[data-universe="atlas"] .nebula { background-image: url('/images/atlas-portrait.svg'); }
+  .universe[data-universe="eclipse"] { background: #0b061c; }
+  .universe[data-universe="aurora"] .nebula { background-size: 130% 100%; }
+  .sky .trace { mask-image: radial-gradient(ellipse 85% 29%, transparent 75%, black); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orbiter { animation: float 4.6s ease-in-out infinite alternate; transform: translate3d(calc(var(--pan-x, 0px) * .68), calc(var(--pan-y, 0px) * .68), 0); }
+  .floating.right .orbiter { animation-delay: -6s; animation-duration: 5.1s; }
+  .orbiter i { animation: revolution 12s linear infinite; }
+  .right .orbiter i { animation-direction: reverse; animation-duration: 16s; }
+  @keyframes revolution { to { offset-distance: 142%; } }
+  .universe[data-universe="aurora"] .nebula { animation: ripple 8s alternate ease-in-out infinite; --depth: 2.1; }
+  @keyframes ripple { to { rotate: 4deg; scale: 1.09; translate: 0 3%; } }
+  .universe[data-universe="eclipse"] .nebula { --depth: 1.35; --drift: .06; animation: breathe 6s ease-in-out infinite alternate; }
+  @keyframes breathe { to { scale: 1.04; } }
+  .universe:not(.moving) :is(.sky .nebula, .orbiter, .orbiter i) { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) { .floating img { transition: none; } }

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" preserveAspectRatio="none">
+  <defs>
+    <radialGradient id="green" ><stop offset="0" stop-color="#1ab8c9" stop-opacity="0.65"/><stop offset="1" stop-color="#1ab8c9" stop-opacity="0"/></radialGradient>
+    <radialGradient id="purple" ><stop offset="0" stop-color="#8145d0" stop-opacity="0.65"/><stop offset="1" stop-color="#8145d0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dusk" ><stop offset="0" stop-color="#2e44ac" stop-opacity="0.84"/><stop offset="1" stop-color="#2e44ac" stop-opacity="0"/></radialGradient>
+    <linearGradient id="curtain" x2="0" y2="1"><stop offset="0" stop-color="#30dfee" stop-opacity="0"/><stop offset="0.27" stop-color="#47eec5" stop-opacity="0.04"/><stop offset="0.64" stop-color="#3ddbb5" stop-opacity="0.4"/><stop offset="0.91" stop-color="#80ffcd" stop-opacity="0.75"/><stop offset="1" stop-color="#e2ffd5" stop-opacity="0.98"/></linearGradient>
+    <linearGradient id="blush" x2="0" y2="1"><stop offset="0" stop-color="#6357eb" stop-opacity="0"/><stop offset="0.6" stop-color="#925fea" stop-opacity="0.4"/><stop offset="0.98" stop-color="#ffa8be" stop-opacity="0.88"/><stop offset="1" stop-color="#fff1d7" stop-opacity="1"/></linearGradient>
+    <radialGradient id="shade" ><stop offset="0" stop-color="#030725" stop-opacity="0.98"/><stop offset="1" stop-color="#030725" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1600" height="960" fill="#060e2c"/>
+  <ellipse cx="220" cy="200" rx="890" ry="600" fill="url(#green)"/>
+  <ellipse cx="1460" cy="190" rx="580" ry="650" fill="url(#purple)"/>
+  <ellipse cx="1000" cy="900" rx="1450" ry="580" fill="url(#dusk)"/>
+  <path fill="url(#curtain)" opacity="0.23" d="M-60 285 C210 60 325 382 566 219 S858 48 1060 132 S1420 330 1670 90V-260H-60Z"/>
+  <path fill="url(#curtain)" opacity="0.25" d="M-60 327 C210 92 325 415 566 208 S858 55 1060 148 S1420 362 1670 129V-260H-60Z"/>
+  <path fill="url(#curtain)" opacity="0.36" d="M-60 369 C210 124 325 448 566 197 S858 62 1060 164 S1420 394 1670 168V-260H-60Z"/>
+  <path fill="url(#curtain)" opacity="0.85" d="M-60 411 C210 156 325 481 566 186 S858 69 1060 180 S1420 426 1670 207V-260H-60Z"/>
+  <path fill="url(#blush)" opacity="0.26" d="M-60 453 C210 188 325 514 566 175 S858 76 1060 196 S1420 458 1670 246V-260H-60Z"/>
+  <path fill="url(#blush)" opacity="0.48" d="M-60 495 C210 220 325 547 566 164 S858 83 1060 212 S1420 490 1670 285V-260H-60Z"/>
+  <ellipse cx="800" cy="475" rx="760" ry="418" fill="url(#shade)"/>
+</svg>

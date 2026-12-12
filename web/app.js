@@ -40,11 +40,11 @@ const I18N = {
     cockpitView1: "Simple mode",
     cockpitView1Text: "Keep the conversation in focus. Switch projects, pick a model and give your assistant the next task.",
     cockpitView2: "Assistants",
-    cockpitView2Text: "Give each assistant a name and a character. Each keeps its own conversation, so switching tasks keeps your context intact.",
+    cockpitView2Text: "Meet Pit. Pick a name, a character and a color for each assistant. Each one keeps a separate conversation.",
     cockpitView3: "Mobile",
     cockpitView3Text: "Pair your phone with your desktop to follow a run and send the next instruction over Wi-Fi or a mobile connection.",
     themeDemo: "Compare Cockpit themes on desktop and mobile",
-    clusterBuild: "Sign in with GitHub",
+    clusterBuild: "Download Cluster on GitHub",
     restricted: "Cluster downloads require repository access.",
     clusterUse: "Team workspace",
     clusterIntro: "Keep messages, tasks and clients together. See who owns each delivery, what’s due next and how much time the team has logged.",
@@ -65,10 +65,12 @@ const I18N = {
     source: "View Cockpit on GitHub",
     capabilities: "Cockpit integrations",
     updates: "What's new",
+    chooseSky: "Choose a universe",
+    orbit: "Orbits", aurora: "Aurora", eclipse: "Eclipse", atlas: "Constellations",
     dec11: "Dec 11, 2026",
-    suiteNews: "Select the Cockpit or Cluster icon in the new interactive galaxy to explore each app.",
+    suiteNews: "Choose Orbits, Aurora, Eclipse or Constellations. Open either app icon to see the latest screens, including Pit in Cockpit.",
     cpNews: "Connect Cockpit to Cluster to check projects, read conversations and update tasks from a local agent.",
-    clNews: "Allow Cockpit to change due dates, owners and priorities for this desktop session. Undo a task edit in Cluster.",
+    clNews: "Open More in the sidebar to find starred items, restore archived tasks and review the trash.",
     closing: "Your work. Your tools. Your Cockpit.",
     skip: "Skip to content",
     nav: "Main navigation",
@@ -200,11 +202,11 @@ const I18N = {
     cockpitView1: "Modo sencillo",
     cockpitView1Text: "Concéntrate en la conversación. Cambia de proyecto, elige un modelo y dale al asistente la siguiente tarea.",
     cockpitView2: "Asistentes",
-    cockpitView2Text: "Elige un nombre y un personaje para cada asistente. Cada uno conserva su propia conversación al cambiar de tarea.",
+    cockpitView2Text: "Conoce a Pit. Elige el nombre, el personaje y el color de cada asistente. Cada uno conserva su propia conversación.",
     cockpitView3: "Móvil",
     cockpitView3Text: "Vincula el móvil con el ordenador para seguir una tarea y enviar instrucciones por wifi o datos móviles.",
     themeDemo: "Compara los temas de Cockpit en escritorio y móvil",
-    clusterBuild: "Entrar con GitHub",
+    clusterBuild: "Descargar Cluster en GitHub",
     restricted: "La descarga de Cluster requiere acceso al repositorio.",
     clusterUse: "Trabajo en equipo",
     clusterIntro: "Reúne mensajes, tareas y clientes en un solo lugar. Consulta quién se encarga de cada entrega, qué vence pronto y cuánto tiempo ha registrado el equipo.",
@@ -225,10 +227,12 @@ const I18N = {
     source: "Ver Cockpit en GitHub",
     capabilities: "Integraciones de Cockpit",
     updates: "Novedades",
+    chooseSky: "Elige un universo",
+    orbit: "Órbitas", aurora: "Aurora", eclipse: "Eclipse", atlas: "Constelaciones",
     dec11: "11 dic 2026",
-    suiteNews: "Elige el icono de Cockpit o Cluster en la nueva galaxia interactiva para explorar sus funciones.",
+    suiteNews: "Elige Órbitas, Aurora, Eclipse o Constelaciones. Abre cada icono para ver las capturas nuevas y conocer a Pit en Cockpit.",
     cpNews: "Conecta Cockpit con Cluster para consultar proyectos, leer conversaciones y actualizar tareas con un agente local.",
-    clNews: "Autoriza a Cockpit a cambiar fechas, responsables y prioridades durante esta sesión de escritorio. Puedes deshacer los cambios en Cluster.",
+    clNews: "Abre Más en la barra lateral para ver tus favoritos, restaurar tareas archivadas y revisar la papelera.",
     closing: "Tu trabajo. Tus herramientas. Tu Cockpit.",
     skip: "Ir al contenido",
     nav: "Navegación principal",
@@ -923,10 +927,54 @@ function setupTours() {
   window.addEventListener("scroll", syncGlass, { passive: true });
 }
 
+// Decorative scenes share the same motion settings and keep the links still.
+function setupUniverses(scene) {
+  const key = "cockpit_suite_universe";
+  const menu = scene.querySelector(".scene-menu");
+  const buttons = [...menu.querySelectorAll("[data-sky]")];
+  const trace = scene.querySelector(".trace");
+  const points = [[8,27],[19,32],[32,11],[43,16],[75,16],[82,28],[92,19],[94,52],
+    [89,59],[92,73],[79,78],[67,84],[55,81],[38,94],[34,77],[25,70],[18,77],[9,67],[10,48]];
+  function select(id, save) {
+    if (!buttons.some(button => button.dataset.sky === id)) id = "orbit";
+    scene.dataset.universe = id;
+    trace.classList.remove("active");
+    for (const button of buttons) {
+      button.setAttribute("aria-pressed", String(button.dataset.sky === id));
+    }
+    if (save) {
+      try { localStorage.setItem(key, id); } catch {}
+    }
+  }
+  let saved;
+  try { saved = localStorage.getItem(key); } catch {}
+  select(new URLSearchParams(location.search).get("sky") || saved, false);
+  for (const button of buttons) button.addEventListener("click", () => select(button.dataset.sky, true));
+  menu.hidden = false;
+  function connect(event) {
+    if (scene.dataset.universe !== "atlas" || !scene.classList.contains("moving")) return;
+    const rect = trace.getBoundingClientRect();
+    const x = 100 * (event.clientX - rect.left) / rect.width;
+    const y = 100 * (event.clientY - rect.top) / rect.height;
+    const distance = ([u,v]) => (x-u)**2 + (y-v)**2;
+    const [a,b] = [...points].sort((a,b) => distance(a) - distance(b));
+    trace.querySelector("path").setAttribute("d", "M" + a + "L" + x + "," + y + "L" + b);
+    const star = trace.querySelector("circle");
+    star.setAttribute("cx", x);
+    star.setAttribute("cy", y);
+    trace.classList.add("active");
+  }
+  scene.addEventListener("pointermove", connect, {passive:true});
+  scene.addEventListener("pointerdown", connect, {passive:true});
+  scene.addEventListener("pointerleave", () => trace.classList.remove("active"));
+}
+
+
 // Decorative motion runs only while the hero is visible. Pointer and scroll
 // share a frame and the interpolation stops as soon as the view settles.
 function setupMotion() {
   const scene = document.querySelector(".universe");
+  setupUniverses(scene);
   const control = scene.querySelector(".motion-toggle");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const fine = matchMedia("(hover: hover) and (pointer: fine)");
