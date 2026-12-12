@@ -454,7 +454,7 @@ impl AgentCockpitApp {
         let epoch = self.native_browser.epoch;
         let name = match self.native_browser.active.profile {
             BrowserProfile::Cockpit => "Cockpit",
-            BrowserProfile::Assistant => self.assistant_bot.display_name(),
+            BrowserProfile::Assistant => self.active_bot().display_name(),
         };
         let label = format!("{} · {name}", crate::i18n::t("Profile", "Perfil"));
         let help = if !self.pc_control {

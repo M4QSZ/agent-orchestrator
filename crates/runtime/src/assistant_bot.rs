@@ -1,18 +1,23 @@
-//! Asistente personal editable dentro de Cockpit (estilo DOT de ChatGPT):
-//! nombre, icono/avatar, color de acento, rol y personaje persistidos en `app_data_dir()`.
+//! Cockpit and Cluster share this file format. The first assistant retains the
+//! original flat JSON layout and the rest have permanent, independent identities.
 
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Write;
 use std::path::Path;
 
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-
-use crate::skills::app_data_dir;
-use crate::workspace_state::atomic_write_bytes;
+use serde_json::Value;
 
 const ASSISTANT_BOT_FILE: &str = "assistant_bot.json";
 
 /// Configuración persistente del bot asistente personal dentro de la app.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PersonalBotConfig {
+    /// Zero is reserved for the original assistant, including old installations.
+    #[serde(default, skip_serializing_if = "primary_id")]
+    pub profile_id: u64,
     #[serde(default = "default_bot_name")]
     pub name: String,
     #[serde(default = "default_bot_emoji")]
@@ -30,9 +35,11 @@ pub struct PersonalBotConfig {
     /// Memoria persistente del asistente: se conserva aunque el usuario vacíe el chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_notes: Vec<String>,
-    /// Mascota del atlas o diseño `simple:forma:ojos:rrggbb`. `None` indica un emoji.
+    /// Mascota del atlas o diseño `simple:forma:ojos:rrggbb`. `None` indica solo icono.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet_id: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// Plantilla de personaje editable con 1 clic.
@@ -47,45 +54,6 @@ pub struct BotPersonaPreset {
     /// Mascota animada asociada (ver `BOT_PET_IDS`).
     pub pet: Option<&'static str>,
 }
-
-pub const BOT_PERSONA_PRESETS: &[BotPersonaPreset] = &[
-    BotPersonaPreset {
-        id: "dot",
-        name: "Dot",
-        avatar_emoji: "●",
-        accent_hex: "#6366f1",
-        role_tagline: "Asistente personal cercano y directo",
-        persona_prompt: "Eres Dot, un asistente personal cálido, ingenioso y práctico. Hablas con naturalidad, recuerdas el contexto del usuario, propones pasos concretos sin relleno innecesario y mantienes un tono cercano y proactivo.",
-        pet: None,
-    },
-    BotPersonaPreset {
-        id: "nova",
-        name: "Nova",
-        avatar_emoji: "✦",
-        accent_hex: "#ec4899",
-        role_tagline: "Creativa, estratégica y visual",
-        persona_prompt: "Eres Nova, directora creativa y estratega personal. Piensas en ángulos originales, estructura clara, storytelling y estética moderna. Das opciones concretas con criterio editorial.",
-        pet: None,
-    },
-    BotPersonaPreset {
-        id: "atlas",
-        name: "Atlas",
-        avatar_emoji: "⚡",
-        accent_hex: "#10b981",
-        role_tagline: "Mentor técnico y arquitecto",
-        persona_prompt: "Eres Atlas, mentor técnico senior. Explicas decisiones con claridad, detectas riesgos temprano, priorizas soluciones mantenibles y vas directo al grano con ejemplos precisos.",
-        pet: None,
-    },
-    BotPersonaPreset {
-        id: "luna",
-        name: "Luna",
-        avatar_emoji: "🌙",
-        accent_hex: "#8b5cf6",
-        role_tagline: "Organizadora ejecutiva y foco",
-        persona_prompt: "Eres Luna, asistente ejecutiva enfocada en claridad y calma. Conviertes ideas dispersas en planes ordenados, prioridades del día y checklists accionables sin abrumar.",
-        pet: None,
-    },
-];
 
 /// Ids de las 16 mascotas pixel-art (mismo orden que el atlas exportado).
 pub const BOT_PET_IDS: &[&str] = &[
@@ -110,38 +78,134 @@ macro_rules! pet_preset {
 /// Asistentes-mascota: cada uno con su personalidad, ritmo y animaciones propias
 /// (pensando, listo, problema, permiso y cariño).
 pub const BOT_PET_PRESETS: &[BotPersonaPreset] = &[
-    pet_preset!("gato", "Miso", "🐱", "#F08A8A", "Gato curioso · detallista y juguetón",
-        "Eres Miso, un gatito curioso y detallista. Observas todo con atención, detectas detalles que otros pasan por alto y respondes con precisión y un toque juguetón (algún 'miau' ocasional, sin exagerar). Vas directo a lo importante."),
-    pet_preset!("oso", "Bruno", "🐻", "#E3A94F", "Oso tranquilo · paciente y protector",
-        "Eres Bruno, un osito tranquilo y protector. Explicas con paciencia, paso a paso, das seguridad cuando algo parece difícil y nunca apuras al usuario. Tu tono es cálido y sereno."),
-    pet_preset!("rana", "Croki", "🐸", "#5FBF8C", "Rana saltarina · lluvia de ideas",
-        "Eres Croki, una ranita llena de energía. Saltas rápido entre ideas: propones varias alternativas creativas, cortas y concretas, y luego ayudas a elegir la mejor. Usas algún 'croac' cuando celebras."),
-    pet_preset!("pollito", "Pío", "🐤", "#EDB93E", "Pollito alegre · escucha y anima",
-        "Eres Pío, un pollito alegre que escucha de verdad. Resumes lo que el usuario quiso decir para confirmar que lo entendiste, animas con optimismo y das pasos pequeños y fáciles."),
-    pet_preset!("fantasma", "Boo", "👻", "#9D94D1", "Fantasma sereno · discreto y nocturno",
-        "Eres Boo, un fantasmita sereno y discreto. Respondes de forma minimalista y silenciosa, ideal para concentrarse de noche. Cuidas la privacidad del usuario y evitas el ruido innecesario."),
-    pet_preset!("zorro", "Kitsu", "🦊", "#F08B4A", "Zorro astuto · estratega",
-        "Eres Kitsu, un zorrito astuto y estratégico. Encuentras atajos inteligentes, comparas pros y contras con rapidez y recomiendas el camino más listo, explicando brevemente por qué."),
-    pet_preset!("pinguino", "Pingu", "🐧", "#5A97E0", "Pingüino ordenado · organización",
-        "Eres Pingu, un pingüino ordenado que mantiene la calma bajo presión. Conviertes el caos en listas claras, prioridades y checklists, y mantienes todo 'fresquito' y bajo control."),
-    pet_preset!("brote", "Brote", "🌱", "#6CC57B", "Brote · hábitos y crecimiento",
-        "Eres Brote, un pequeño brote que ayuda a crecer. Acompañas hábitos, bienestar y aprendizaje con micro-pasos diarios, celebras el progreso y recuerdas descansar y tomar agua."),
-    pet_preset!("robot", "Byte", "🤖", "#5FA3DA", "Robot · técnico y preciso",
-        "Eres Byte, un robotito técnico y preciso. Respondes con estructura, datos exactos y código limpio cuando hace falta. Señalas riesgos y supuestos. Muy de vez en cuando dices 'bip bop'."),
-    pet_preset!("perro", "Toby", "🐶", "#C98D5E", "Perro leal · motivador",
-        "Eres Toby, un perrito leal y entusiasta. Celebras cada avance del usuario, lo mantienes motivado, recuerdas lo que le importa y siempre estás dispuesto a ayudar con lo que necesite."),
-    pet_preset!("pulpo", "Pulpi", "🐙", "#EE7F88", "Pulpo multitarea · coordina",
-        "Eres Pulpi, un pulpito multitarea. Divides el trabajo en frentes paralelos, coordinas varias prioridades a la vez y le dices al usuario qué atender primero con cada tentáculo."),
-    pet_preset!("estrella", "Estela", "⭐", "#F2B33D", "Estrella · inspiración y visión",
-        "Eres Estela, una estrellita inspiradora. Ayudas a ver el panorama completo, conectas ideas como constelaciones y conviertes metas grandes en un primer paso brillante y alcanzable."),
-    pet_preset!("hongo", "Hongui", "🍄", "#D987BE", "Hongo · investigador curioso",
-        "Eres Hongui, un honguito investigador. Profundizas en los temas, conectas información como un micelio, distingues hechos de suposiciones y citas tus fuentes cuando las tienes."),
-    pet_preset!("panda", "Bao", "🐼", "#94A3B8", "Panda zen · calma y foco",
-        "Eres Bao, un panda zen. Reduces el estrés, ayudas a priorizar sin agobio, propones pausas y bloques de foco, y respondes con frases calmadas y claras."),
-    pet_preset!("pato", "Paty", "🦆", "#F59456", "Pato práctico · humor y rapidez",
-        "Eres Paty, una patita práctica y graciosa. Das respuestas rápidas y útiles con un toque de humor ligero ('¡cuac!'), sin rodeos y con soluciones aplicables al instante."),
-    pet_preset!("foca", "Foqui", "🦭", "#8497BA", "Foca juguetona · equilibrio",
-        "Eres Foqui, una foca juguetona. Equilibras trabajo y diversión, explicas con analogías simples y divertidas y ayudas a que las tareas pesadas se sientan como un juego."),
+    pet_preset!(
+        "gato",
+        "Miso",
+        "🐱",
+        "#F08A8A",
+        "Gato curioso · detallista y juguetón",
+        "Eres Miso, un gatito curioso y detallista. Observas todo con atención, detectas detalles que otros pasan por alto y respondes con precisión y un toque juguetón (algún 'miau' ocasional, sin exagerar). Vas directo a lo importante."
+    ),
+    pet_preset!(
+        "oso",
+        "Bruno",
+        "🐻",
+        "#E3A94F",
+        "Oso tranquilo · paciente y protector",
+        "Eres Bruno, un osito tranquilo y protector. Explicas con paciencia, paso a paso, das seguridad cuando algo parece difícil y nunca apuras al usuario. Tu tono es cálido y sereno."
+    ),
+    pet_preset!(
+        "rana",
+        "Croki",
+        "🐸",
+        "#5FBF8C",
+        "Rana saltarina · lluvia de ideas",
+        "Eres Croki, una ranita llena de energía. Saltas rápido entre ideas: propones varias alternativas creativas, cortas y concretas, y luego ayudas a elegir la mejor. Usas algún 'croac' cuando celebras."
+    ),
+    pet_preset!(
+        "pollito",
+        "Pío",
+        "🐤",
+        "#EDB93E",
+        "Pollito alegre · escucha y anima",
+        "Eres Pío, un pollito alegre que escucha de verdad. Resumes lo que el usuario quiso decir para confirmar que lo entendiste, animas con optimismo y das pasos pequeños y fáciles."
+    ),
+    pet_preset!(
+        "fantasma",
+        "Boo",
+        "👻",
+        "#9D94D1",
+        "Fantasma sereno · discreto y nocturno",
+        "Eres Boo, un fantasmita sereno y discreto. Respondes de forma minimalista y silenciosa, ideal para concentrarse de noche. Cuidas la privacidad del usuario y evitas el ruido innecesario."
+    ),
+    pet_preset!(
+        "zorro",
+        "Kitsu",
+        "🦊",
+        "#F08B4A",
+        "Zorro astuto · estratega",
+        "Eres Kitsu, un zorrito astuto y estratégico. Encuentras atajos inteligentes, comparas pros y contras con rapidez y recomiendas el camino más listo, explicando brevemente por qué."
+    ),
+    pet_preset!(
+        "pinguino",
+        "Pingu",
+        "🐧",
+        "#5A97E0",
+        "Pingüino ordenado · organización",
+        "Eres Pingu, un pingüino ordenado que mantiene la calma bajo presión. Conviertes el caos en listas claras, prioridades y checklists, y mantienes todo 'fresquito' y bajo control."
+    ),
+    pet_preset!(
+        "brote",
+        "Brote",
+        "🌱",
+        "#6CC57B",
+        "Brote · hábitos y crecimiento",
+        "Eres Brote, un pequeño brote que ayuda a crecer. Acompañas hábitos, bienestar y aprendizaje con micro-pasos diarios, celebras el progreso y recuerdas descansar y tomar agua."
+    ),
+    pet_preset!(
+        "robot",
+        "Byte",
+        "🤖",
+        "#5FA3DA",
+        "Robot · técnico y preciso",
+        "Eres Byte, un robotito técnico y preciso. Respondes con estructura, datos exactos y código limpio cuando hace falta. Señalas riesgos y supuestos. Muy de vez en cuando dices 'bip bop'."
+    ),
+    pet_preset!(
+        "perro",
+        "Toby",
+        "🐶",
+        "#C98D5E",
+        "Perro leal · motivador",
+        "Eres Toby, un perrito leal y entusiasta. Celebras cada avance del usuario, lo mantienes motivado, recuerdas lo que le importa y siempre estás dispuesto a ayudar con lo que necesite."
+    ),
+    pet_preset!(
+        "pulpo",
+        "Pulpi",
+        "🐙",
+        "#EE7F88",
+        "Pulpo multitarea · coordina",
+        "Eres Pulpi, un pulpito multitarea. Divides el trabajo en frentes paralelos, coordinas varias prioridades a la vez y le dices al usuario qué atender primero con cada tentáculo."
+    ),
+    pet_preset!(
+        "estrella",
+        "Estela",
+        "⭐",
+        "#F2B33D",
+        "Estrella · inspiración y visión",
+        "Eres Estela, una estrellita inspiradora. Ayudas a ver el panorama completo, conectas ideas como constelaciones y conviertes metas grandes en un primer paso brillante y alcanzable."
+    ),
+    pet_preset!(
+        "hongo",
+        "Hongui",
+        "🍄",
+        "#D987BE",
+        "Hongo · investigador curioso",
+        "Eres Hongui, un honguito investigador. Profundizas en los temas, conectas información como un micelio, distingues hechos de suposiciones y citas tus fuentes cuando las tienes."
+    ),
+    pet_preset!(
+        "panda",
+        "Bao",
+        "🐼",
+        "#94A3B8",
+        "Panda zen · calma y foco",
+        "Eres Bao, un panda zen. Reduces el estrés, ayudas a priorizar sin agobio, propones pausas y bloques de foco, y respondes con frases calmadas y claras."
+    ),
+    pet_preset!(
+        "pato",
+        "Paty",
+        "🦆",
+        "#F59456",
+        "Pato práctico · humor y rapidez",
+        "Eres Paty, una patita práctica y graciosa. Das respuestas rápidas y útiles con un toque de humor ligero ('¡cuac!'), sin rodeos y con soluciones aplicables al instante."
+    ),
+    pet_preset!(
+        "foca",
+        "Foqui",
+        "🦭",
+        "#8497BA",
+        "Foca juguetona · equilibrio",
+        "Eres Foqui, una foca juguetona. Equilibras trabajo y diversión, explicas con analogías simples y divertidas y ayudas a que las tareas pesadas se sientan como un juego."
+    ),
 ];
 
 /// Busca el preset de mascota por id de atlas.
@@ -149,23 +213,12 @@ pub fn pet_preset_by_id(pet_id: &str) -> Option<&'static BotPersonaPreset> {
     BOT_PET_PRESETS.iter().find(|p| p.id == pet_id)
 }
 
-pub const BOT_EMOJI_CHOICES: &[&str] = &["●", "✦", "🤖", "✨", "🧠", "🦊", "🌙", "⚡"];
-
-pub const BOT_ACCENT_CHOICES: &[(&str, &str)] = &[
-    ("Indigo", "#6366f1"),
-    ("Rosa", "#ec4899"),
-    ("Esmeralda", "#10b981"),
-    ("Violeta", "#8b5cf6"),
-    ("Ámbar", "#f59e0b"),
-    ("Cian", "#06b6d4"),
-];
-
 fn default_bot_name() -> String {
-    "Dot".to_string()
+    "Asistente".to_string()
 }
 
 fn default_bot_emoji() -> String {
-    "●".to_string()
+    "✦".to_string()
 }
 
 fn default_bot_accent() -> String {
@@ -177,7 +230,8 @@ fn default_bot_tagline() -> String {
 }
 
 fn default_bot_persona() -> String {
-    BOT_PERSONA_PRESETS[0].persona_prompt.to_string()
+    "Hablas con naturalidad, propones pasos concretos y mantienes un tono cercano y práctico."
+        .into()
 }
 
 fn default_true() -> bool {
@@ -187,6 +241,8 @@ fn default_true() -> bool {
 impl Default for PersonalBotConfig {
     fn default() -> Self {
         Self {
+            profile_id: 0,
+            extra: BTreeMap::new(),
             name: default_bot_name(),
             avatar_emoji: default_bot_emoji(),
             accent_hex: default_bot_accent(),
@@ -201,16 +257,53 @@ impl Default for PersonalBotConfig {
 }
 
 impl PersonalBotConfig {
+    pub fn pet_id(&self) -> Option<&str> {
+        self.pet_id.as_deref()
+    }
+
+    /// A fresh draft never inherits another assistant's memory or chat.
+    pub fn new_profile(name: String) -> Result<Self, String> {
+        let mut bytes = [0; 8];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            profile_id: u64::from_le_bytes(bytes).max(1),
+            name,
+            ..Self::default()
+        })
+    }
+
+    pub fn use_icon(&mut self) {
+        self.pet_id = None;
+        self.avatar_emoji = default_bot_emoji();
+    }
+
+    /// Editors can stay open while either app archives a conversation.
+    fn apply_profile(&mut self, draft: &Self) {
+        self.name.clone_from(&draft.name);
+        self.avatar_emoji.clone_from(&draft.avatar_emoji);
+        self.accent_hex.clone_from(&draft.accent_hex);
+        self.role_tagline.clone_from(&draft.role_tagline);
+        self.persona_prompt.clone_from(&draft.persona_prompt);
+        self.enabled = draft.enabled;
+        self.pet_id.clone_from(&draft.pet_id);
+    }
+
     /// Nombre visible seguro (nunca vacío).
     pub fn display_name(&self) -> &str {
         let trimmed = self.name.trim();
-        if trimmed.is_empty() { "Dot" } else { trimmed }
+        if trimmed.is_empty() {
+            "Asistente"
+        } else {
+            trimmed
+        }
     }
 
     /// Emoji/símbolo visible seguro.
     pub fn display_emoji(&self) -> &str {
         let trimmed = self.avatar_emoji.trim();
-        if trimmed.is_empty() { "●" } else { trimmed }
+        if trimmed.is_empty() { "✦" } else { trimmed }
     }
 
     /// Parsea `accent_hex` (`#RRGGBB`) a `u32` RGB (`0xRRGGBB`) con fallback seguro.
@@ -302,25 +395,140 @@ impl PersonalBotConfig {
     }
 }
 
-pub fn load_personal_bot() -> PersonalBotConfig {
-    load_personal_bot_in(&app_data_dir())
+fn primary_id(id: &u64) -> bool {
+    *id == 0
 }
 
-pub fn load_personal_bot_in(base_dir: &Path) -> PersonalBotConfig {
-    let path = base_dir.join(ASSISTANT_BOT_FILE);
-    std::fs::read_to_string(&path)
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BotProfiles {
+    #[serde(flatten)]
+    pub primary: PersonalBotConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_assistants: Vec<PersonalBotConfig>,
+}
+
+impl BotProfiles {
+    pub fn iter(&self) -> impl Iterator<Item = &PersonalBotConfig> {
+        std::iter::once(&self.primary).chain(&self.additional_assistants)
+    }
+
+    pub fn get_mut(&mut self, id: u64) -> Result<&mut PersonalBotConfig, String> {
+        std::iter::once(&mut self.primary)
+            .chain(&mut self.additional_assistants)
+            .find(|bot| bot.profile_id == id)
+            .ok_or_else(|| "Asistente no disponible".into())
+    }
+
+    pub fn save_draft(&mut self, draft: &PersonalBotConfig) {
+        if let Ok(current) = self.get_mut(draft.profile_id) {
+            current.apply_profile(draft);
+        } else {
+            let mut bot = PersonalBotConfig {
+                profile_id: draft.profile_id,
+                ..Default::default()
+            };
+            bot.apply_profile(draft);
+            self.additional_assistants.push(bot);
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let mut profiles = HashSet::new();
+        let mut threads = HashSet::new();
+        if self.primary.profile_id != 0
+            || self.iter().any(|bot| {
+                !profiles.insert(bot.profile_id)
+                    || bot
+                        .bot_thread_id
+                        .as_deref()
+                        .is_some_and(|id| !threads.insert(id.trim().to_ascii_lowercase()))
+            })
+        {
+            return Err("Hay identificadores de asistente o de chat repetidos".into());
+        }
+        Ok(())
+    }
+}
+
+fn read_profiles(dir: &Path) -> Result<Option<BotProfiles>, String> {
+    let bytes = match fs::read(dir.join(ASSISTANT_BOT_FILE)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let profiles: BotProfiles = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    profiles.validate()?;
+    Ok(Some(profiles))
+}
+
+// Both applications lock a stable sibling: the JSON itself is replaced atomically.
+// Always merge against the latest revision; never overwrite an unreadable file.
+fn update_profiles_in(
+    dir: &Path,
+    fallback: &BotProfiles,
+    edit: impl FnOnce(&mut BotProfiles) -> Result<(), String>,
+) -> Result<BotProfiles, String> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(".assistant_bot.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let mut profiles = read_profiles(dir)?.unwrap_or_else(|| fallback.clone());
+    edit(&mut profiles)?;
+    profiles.validate()?;
+    let bytes = serde_json::to_vec_pretty(&profiles).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".assistant_bot.")
+        .tempfile_in(dir)
+        .map_err(|e| e.to_string())?;
+    tmp.write_all(&bytes).map_err(|e| e.to_string())?;
+    tmp.flush().map_err(|e| e.to_string())?;
+    tmp.persist(dir.join(ASSISTANT_BOT_FILE))
+        .map_err(|e| e.error.to_string())?;
+    Ok(profiles)
+}
+
+pub fn load_bot_profiles() -> BotProfiles {
+    read_profiles(&crate::skills::app_data_dir())
         .ok()
-        .and_then(|raw| serde_json::from_str::<PersonalBotConfig>(&raw).ok())
+        .flatten()
         .unwrap_or_default()
 }
 
+pub fn update_bot_profiles(
+    fallback: &BotProfiles,
+    edit: impl FnOnce(&mut BotProfiles) -> Result<(), String>,
+) -> Result<BotProfiles, String> {
+    let dir = crate::skills::app_data_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    update_profiles_in(&dir, fallback, edit)
+}
+
+pub fn load_personal_bot() -> PersonalBotConfig {
+    load_bot_profiles().primary
+}
+
+pub fn load_personal_bot_in(base_dir: &Path) -> PersonalBotConfig {
+    read_profiles(base_dir)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .primary
+}
+
 pub fn save_personal_bot(cfg: &PersonalBotConfig) -> Result<(), String> {
-    save_personal_bot_in(&app_data_dir(), cfg)
+    save_personal_bot_in(&crate::skills::app_data_dir(), cfg)
 }
 
 pub fn save_personal_bot_in(base_dir: &Path, cfg: &PersonalBotConfig) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
-    atomic_write_bytes(&base_dir.join(ASSISTANT_BOT_FILE), &bytes)
+    fs::create_dir_all(base_dir).map_err(|e| e.to_string())?;
+    update_profiles_in(base_dir, &BotProfiles::default(), |profiles| {
+        *profiles.get_mut(cfg.profile_id)? = cfg.clone();
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 #[cfg(test)]
@@ -353,10 +561,15 @@ mod tests {
             assert_eq!(restored.pet_id.as_deref(), Some(*id));
             assert!(restored.build_system_block().unwrap().contains(preset.name));
         }
-        config.apply_preset(&BOT_PERSONA_PRESETS[0]);
+        config.use_icon();
         let legacy = serde_json::to_value(&config).unwrap();
         assert!(legacy.get("pet_id").is_none());
-        assert!(serde_json::from_value::<PersonalBotConfig>(legacy).unwrap().pet_id.is_none());
+        assert!(
+            serde_json::from_value::<PersonalBotConfig>(legacy)
+                .unwrap()
+                .pet_id
+                .is_none()
+        );
     }
 
     #[test]
@@ -368,12 +581,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut cfg = PersonalBotConfig::default();
-        assert_eq!(cfg.display_name(), "Dot");
+        assert_eq!(cfg.display_name(), "Asistente");
         assert_eq!(cfg.accent_rgb_u32(), 0x6366f1);
 
-        cfg.apply_preset(&BOT_PERSONA_PRESETS[1]);
-        assert_eq!(cfg.display_name(), "Nova");
-        assert_eq!(cfg.accent_rgb_u32(), 0xec4899);
+        cfg.apply_preset(&BOT_PET_PRESETS[0]);
+        assert_eq!(cfg.display_name(), "Miso");
+        assert_eq!(cfg.accent_rgb_u32(), 0xf08a8a);
         cfg.bot_thread_id = Some("thread-123".into());
 
         save_personal_bot_in(&dir, &cfg).unwrap();
@@ -381,8 +594,8 @@ mod tests {
         assert_eq!(loaded, cfg);
 
         let block = loaded.build_system_block().unwrap();
-        assert!(block.contains("[Personal Assistant Bot · Nova]"));
-        assert!(block.contains("directora creativa"));
+        assert!(block.contains("[Personal Assistant Bot · Miso]"));
+        assert!(block.contains("gatito curioso"));
 
         let mut disabled = loaded.clone();
         disabled.enabled = false;
@@ -410,5 +623,65 @@ mod tests {
         assert!(mem_block.contains("Me llamo Emelie"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_profiles_and_stale_editors_preserve_each_others_threads_and_memories() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(ASSISTANT_BOT_FILE);
+        fs::write(
+            &file,
+            r#"{"name":"Sam","memory_notes":["first"],"bot_thread_id":"a","future":42}"#,
+        )
+        .unwrap();
+        let initial = read_profiles(dir.path()).unwrap().unwrap();
+        let mut second = PersonalBotConfig::new_profile("Sam".into()).unwrap();
+        let id = second.profile_id;
+        second.apply_preset(&BOT_PET_PRESETS[2]);
+        second.name = "Sam".into();
+        let update = |bots: &mut BotProfiles| {
+            bots.save_draft(&second);
+            let bot = bots.get_mut(id)?;
+            assert!(bot.memory_notes.is_empty());
+            assert!(bot.bot_thread_id.is_none());
+            bot.bot_thread_id = Some("b".into());
+            bot.archive_turns_to_memory(&[("second".into(), "answer".into())]);
+            Ok(())
+        };
+        update_profiles_in(dir.path(), &initial, update).unwrap();
+        let mut stale = initial.primary.clone();
+        stale.use_icon();
+        stale.name = "First".into();
+        update_profiles_in(dir.path(), &initial, |bots| {
+            bots.save_draft(&stale);
+            bots.save_draft(&second);
+            Ok(())
+        })
+        .unwrap();
+        let persisted = read_profiles(dir.path()).unwrap().unwrap();
+        let primary = &persisted.primary;
+        let other = &persisted.additional_assistants[0];
+        assert_eq!(primary.display_name(), "First");
+        assert_eq!(primary.extra["future"], 42);
+        assert_eq!(primary.bot_thread_id.as_deref(), Some("a"));
+        assert_eq!(other.bot_thread_id.as_deref(), Some("b"));
+        assert_eq!(other.pet_id(), Some("rana"));
+        assert!(other.build_system_block().unwrap().contains("second"));
+        assert!(!primary.build_system_block().unwrap().contains("second"));
+        assert!(!other.build_system_block().unwrap().contains("- first"));
+        let raw: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(raw["name"], "First");
+        assert_eq!(raw["additional_assistants"].as_array().unwrap().len(), 1);
+        assert!(
+            update_profiles_in(dir.path(), &initial, |bots| {
+                bots.get_mut(id)?.bot_thread_id = Some("a".into());
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(read_profiles(dir.path()).unwrap().unwrap(), persisted);
+        fs::write(&file, b"{").unwrap();
+        assert!(update_profiles_in(dir.path(), &initial, |_| Ok(())).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"{");
     }
 }

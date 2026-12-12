@@ -1,4 +1,4 @@
-//! Native Wayland gives window placement to the compositor. Paint inside the app without a hitbox.
+//! Paint inside the host surface on native Wayland and mobile without stealing taps.
 use super::art;
 use gpui::*;
 use std::{cell::RefCell, rc::Rc, time::Instant};
@@ -8,39 +8,72 @@ mod motion;
 
 #[derive(Default)]
 pub(crate) struct Player {
-    play: motion::Play,
-    rect: Option<Bounds<Pixels>>,
+    pets: Vec<Walker>,
     last: Option<Instant>,
-    elapsed: f32,
+}
+#[derive(Default)]
+struct Walker {
+    play: motion::Play,
+    rect: Bounds<Pixels>,
+    clock: art::Playback,
+    hello: motion::Hello,
+}
+impl Walker {
+    fn sociable(&self) -> bool {
+        self.hello.ready() && matches!(self.play.motion, motion::Motion::Rest | motion::Motion::Walk(_))
+    }
 }
 
-pub(super) fn overlay(player: Rc<RefCell<Player>>, id: String, mono: bool) -> impl IntoElement {
+impl Player {
+    fn advance(&mut self, count: usize, area: Bounds<Pixels>, reduced: bool) {
+        let dt = self.last.replace(Instant::now()).map_or(0., |last| last.elapsed().as_secs_f32());
+        let columns = (area.size.width.as_f32() / 52.).max(1.) as usize;
+        self.pets.truncate(count);
+        while self.pets.len() < count {
+            let i = self.pets.len();
+            let x = area.right() - px(52. * (1 + i % columns) as f32);
+            let y = if reduced { area.bottom() - px(48. * (1 + i / columns) as f32) } else { area.top() };
+            self.pets.push(Walker {
+                rect: Bounds::new(point(x, y), size(px(48.), px(48.))),
+                ..Default::default()
+            });
+        }
+        for i in 0..count {
+            let (prev, next) = self.pets.split_at_mut(i);
+            let pet = &mut next[0];
+            if reduced {
+                pet.hello.clear();
+                pet.rect = motion::inside(pet.rect, area);
+                continue;
+            }
+            if pet.sociable() {
+                for friend in prev {
+                    if friend.sociable() && pet.hello.meet(pet.rect, &mut friend.hello, friend.rect) {
+                        break;
+                    }
+                }
+            }
+            if !pet.hello.hold(&mut pet.play) {
+                pet.rect = pet.play.step(pet.rect, area, dt);
+            }
+        }
+    }
+}
+pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |area, _, window, cx| {
-            if cx.reduce_motion() || area.size.width < px(52.) || area.size.height < px(52.) {
-                return;
+            if area.size.width < px(52.) || area.size.height < px(52.) || ids.is_empty() { return; }
+            let mut player = player.borrow_mut();
+            player.advance(ids.len(), area, cx.reduce_motion());
+            for (pet,id) in player.pets.iter_mut().zip(&ids) {
+                let pose = pet.hello.pose().or_else(|| pet.play.pose()).unwrap_or("idle");
+                if let Some(image) = art::desktop_clip(id, pose, mono) {
+                    let frame = pet.clock.show(&image, cx.reduce_motion());
+                    let _ = window.paint_image(pet.rect, pet.rect, Default::default(), 0., image, frame, false);
+                }
             }
-            let mut p = player.borrow_mut();
-            let dt = p
-                .last
-                .replace(Instant::now())
-                .map_or(0., |last| last.elapsed().as_secs_f32());
-            p.elapsed += dt;
-            let rect = p.rect.unwrap_or_else(|| {
-                Bounds::new(
-                    point(area.right() - px(60.), area.top()),
-                    size(px(48.), px(48.)),
-                )
-            });
-            let next = p.play.step(rect, area, dt);
-            p.rect = Some(next);
-            let pose = p.play.pose().unwrap_or("idle");
-            if let Some(image) = art::desktop_clip(&id, pose, mono) {
-                let frame = (p.elapsed * 6.) as usize % image.frame_count();
-                let _ = window.paint_image(next, next, Default::default(), 0., image, frame, false);
-                window.request_animation_frame();
-            }
+            if !cx.reduce_motion() { window.request_animation_frame(); }
         },
     )
     .absolute()
@@ -48,4 +81,22 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, id: String, mono: bool) -> im
     .right_0()
     .top_0()
     .bottom_0()
+}
+
+#[cfg(test)]
+mod tests {
+use super::Player;
+use gpui::{Bounds,point,px,size};
+#[test]
+fn keeps_separate_playback_for_identical_pets() {
+    let mut group = Player::default();
+    let area = Bounds::new(point(px(0.), px(0.)), size(px(380.), px(410.)));
+    group.advance(3, area, true);
+    assert_ne!(group.pets[0].rect, group.pets[1].rect);
+    group.advance(3, area, false);
+    assert_eq!(group.pets[0].hello.pose(), Some("greet-left"));
+    assert_eq!(group.pets[1].hello.pose(), Some("greet"));
+    group.advance(1, area, false);
+    assert_eq!(group.pets.len(), 1);
+}
 }

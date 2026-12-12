@@ -30,7 +30,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         addView(menuBtnIcon, LinearLayout.LayoutParams(dp(20), dp(20)))
         setOnClickListener { openChatsDrawer() }
     }
-    topRow.addView(menuBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+    topRow.addView(menuBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
 
     val titleCol = column().apply {
         gravity = Gravity.CENTER_HORIZONTAL
@@ -50,6 +50,8 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         ellipsize = TextUtils.TruncateAt.END
         visibility = View.GONE
     }
+    companion = ChatCompanion(this)
+    titleCol.addView(companion, LinearLayout.LayoutParams(dp(48), dp(48)))
     titleCol.addView(hostTitle, LinearLayout.LayoutParams(-1, -2))
     titleCol.addView(statusLine, LinearLayout.LayoutParams(-1, -2))
     topRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6); rightMargin = dp(6) })
@@ -61,7 +63,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         addView(iconView(CockpitIcon.FILE_DIFF, 17, CockpitTheme.muted), LinearLayout.LayoutParams(dp(17), dp(17)))
         setOnClickListener { showActiveModifiedFilesSheet() }
     }
-    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(4) })
+    topRow.addView(headerDiffBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
 
     deviceTransportIcon = iconView(CockpitIcon.WIFI, 18, CockpitTheme.muted)
     devicePillLabel = text("", 12, CockpitTheme.muted).apply {
@@ -76,7 +78,10 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         addView(devicePillLabel, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         setOnClickListener { if (localAiMode) exitLocalAiMode() else showNodes() }
     }
-    topRow.addView(devicePill, LinearLayout.LayoutParams(dp(36), dp(36)))
+    topRow.addView(devicePill, LinearLayout.LayoutParams(dp(48), dp(48)))
+    menuBtn.contentDescription = "Abrir menú"
+    headerDiffBtn.contentDescription = "Archivos modificados"
+    devicePill.contentDescription = "Conexión y equipos"
     topBar.addView(topRow)
     return topBar
 }

@@ -302,13 +302,12 @@ impl AgentCockpitApp {
         } else {
             None
         };
-        let bot_persona_opt = self.desktop_pets.get(&self.threads[t_ix].id)
-            .filter(|binding| binding.view.upgrade().is_some())
-            .map(|binding| binding.persona.clone())
-            .or_else(|| {
-                (native_resume.is_none() && self.threads[t_ix].is_assistant_bot)
-                    .then(|| self.assistant_bot.build_system_block()).flatten()
-            });
+        // Resolve by the destination thread, including background sends and queued turns.
+        let bot_persona_opt = self.threads[t_ix].is_assistant_bot
+            .then(|| self.bot_for_thread(self.threads[t_ix].id)).flatten()
+            // A persona edit already invalidates the native session in install_bot_profiles.
+            .filter(|_| native_resume.is_none())
+            .and_then(|bot| bot.build_system_block());
         // Coordination & delegation are always available on every local model
         let coordinating = true;
         let coord_ctx_opt = if native_resume.is_none()
@@ -434,6 +433,20 @@ impl AgentCockpitApp {
         let mut base_env = accounts::env_for(kind, self.account_choice[slot].as_deref());
         if coordinating && !from_remote {
             base_env.push(("COCKPIT_COORDINATOR".into(), "1".into()));
+            // Unspecified helper routes follow a manual chat, never the visible tab.
+            if self.threads[t_ix].model_selection.as_ref().is_some_and(|pin| !pin.automatic)
+                && let Some(id) = &resolved_model
+            {
+                let engine = match kind {
+                    AgentKind::CodexCli => "codex", AgentKind::ClaudeCode => "claude",
+                    AgentKind::Antigravity => "antigravity", AgentKind::OpenCode => "opencode",
+                };
+                base_env.push(("COCKPIT_PIN_ENGINE".into(), engine.into()));
+                base_env.push(("COCKPIT_PIN_MODEL".into(), id.clone()));
+                if let Some(effort) = &resolved_effort {
+                    base_env.push(("COCKPIT_PIN_EFFORT".into(), effort.clone()));
+                }
+            }
         }
         if from_remote {
             base_env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));

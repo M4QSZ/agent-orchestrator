@@ -2,7 +2,91 @@
 
 use super::*;
 
+use orchestrator_runtime::workspace_state::TodoItem;
+
+/// Keep just the changed row. Never rewind a whole workspace or a later edit.
+pub(super) struct TodoUndo {
+    index: usize,
+    before: Option<TodoItem>,
+    after: Option<TodoItem>,
+    reopened: Option<(ThreadId, Option<i64>)>,
+}
+
+impl TodoUndo {
+    fn restore(self, todos: &mut Vec<TodoItem>) -> bool {
+        if let Some(expected) = self.after {
+            let Some(i) = todos.iter().position(|item| item == &expected) else {
+                return false;
+            };
+            if let Some(original) = self.before {
+                todos[i] = original;
+            } else {
+                todos.remove(i);
+            }
+        } else if let Some(original) = self.before {
+            if todos.iter().any(|item| item.id == original.id) { return false; }
+            todos.insert(self.index.min(todos.len()), original);
+        }
+        true
+    }
+}
+
 impl AgentCockpitApp {
+    fn remember_todo(&mut self, index: usize, before: Option<TodoItem>, after: Option<TodoItem>,
+        reopened: Option<(ThreadId, Option<i64>)>, cx: &mut Context<Self>) {
+        if before == after { return; }
+        let expiry = cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(super::updates::NOTICE_LIFETIME).await;
+            let _ = weak.update(cx, |app, cx| {
+                app.todo_undo = None;
+                cx.notify();
+            });
+        });
+        self.todo_undo = Some((TodoUndo { index, before, after, reopened }, expiry));
+    }
+
+    pub(super) fn render_todo_undo(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (change, _) = self.todo_undo.as_ref()?;
+        let text = match (&change.before, &change.after) {
+            (None, _) => crate::i18n::t("Task added", "Tarea añadida"),
+            (_, None) => crate::i18n::t("Task deleted", "Tarea eliminada"),
+            _ => crate::i18n::t("Task updated", "Tarea actualizada"),
+        };
+        let dark = cx.theme().is_dark();
+        let pal = floating_palette(dark);
+        Some(h_flex().id("task-notice").occlude().absolute().bottom(px(18.)).right(px(18.))
+            .gap_2().pl_3().pr_1().py_1().text_xs().items_center()
+            .rounded(crate::theme::radius::surface()).border_1().border_color(pal.border)
+            .bg(pal.menu_bg).shadow(floating_card_shadow(dark, false))
+            .child(text)
+            .child(Button::new("undo-task").xsmall().primary()
+                .label(crate::i18n::t("Undo", "Deshacer"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some((change, _)) = this.todo_undo.take() {
+                        let reopened = change.reopened;
+                        if change.restore(&mut this.todos) {
+                            if let Some((tid, date)) = reopened
+                                && this.active_thread != Some(tid)
+                                && let Some(chat) = this.threads.iter_mut().find(|t| t.id == tid && !t.archived && !t.is_trashed() && t.active_run_id.is_none())
+                            {
+                                chat.archived = true;
+                                chat.archived_at = date;
+                            }
+                            this.sync_tray_attention_badge();
+                            this.save_workspace_snapshot();
+                        }
+                        cx.notify();
+                    }
+                })))
+            .child(Button::new("dismiss-task-notice").xsmall().ghost().icon(LucideIconName::Close)
+                .tooltip(crate::i18n::t("Dismiss", "Cerrar"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.todo_undo = None;
+                    cx.notify();
+                }))))
+    }
+
+
     pub(in crate::app) fn start_rename_thread(
         &mut self,
         thread_id: ThreadId,
@@ -499,6 +583,7 @@ impl AgentCockpitApp {
             created_at: now,
             completed_at: None,
         };
+        self.remember_todo(self.todos.len(), None, Some(item.clone()), None, cx);
         self.todos.push(item);
         self.todo_title_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -565,6 +650,7 @@ impl AgentCockpitApp {
             created_at: now,
             completed_at: None,
         };
+        self.remember_todo(self.todos.len(), None, Some(item.clone()), None, cx);
         self.todos.push(item);
         self.project_hub_todo_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -615,6 +701,7 @@ impl AgentCockpitApp {
             created_at: now,
             completed_at: None,
         };
+        self.remember_todo(self.todos.len(), None, Some(item.clone()), None, cx);
         self.todos.push(item);
         self.chat_tasks_collapsed.remove(&tid);
         self.chat_tasks_force_open.insert(tid);
@@ -633,6 +720,9 @@ impl AgentCockpitApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        let Some(index) = self.todos.iter().position(|t| t.id == todo_id) else { return; };
+        let original = self.todos[index].clone();
+        let mut reopened = None;
         let (next_completed, linked_tid_str) =
             if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
                 item.completed = !item.completed;
@@ -649,9 +739,11 @@ impl AgentCockpitApp {
                 .iter_mut()
                 .find(|t| !t.is_trashed() && t.id.to_string() == tid_s && t.archived)
         {
+            reopened = Some((t.id, t.archived_at));
             t.archived = false;
             t.archived_at = None;
         }
+        self.remember_todo(index, Some(original), Some(self.todos[index].clone()), reopened, cx);
         self.sync_tray_attention_badge();
         self.save_workspace_snapshot();
         cx.notify();
@@ -717,7 +809,10 @@ impl AgentCockpitApp {
         thread_id: Option<ThreadId>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
+        let Some(index) = self.todos.iter().position(|t| t.id == todo_id) else { return; };
+        let original = self.todos[index].clone();
+        {
+            let item = &mut self.todos[index];
             item.thread_id = thread_id.map(|id| id.to_string());
             if let Some(tid) = thread_id
                 && let Some(t) = self.threads.iter().find(|t| t.id == tid)
@@ -726,6 +821,7 @@ impl AgentCockpitApp {
                 item.project_dir = Some(t.working_dir.display().to_string());
             }
         }
+        self.remember_todo(index, Some(original), Some(self.todos[index].clone()), None, cx);
         self.todo_link_picker_for = None;
         self.save_workspace_snapshot();
         cx.notify();
@@ -759,11 +855,15 @@ impl AgentCockpitApp {
         if !is_general_chat_dir(&dir) {
             self.ensure_project_open(&dir);
         }
-        if let Some(item) = self.todos.iter_mut().find(|i| i.id == todo_id) {
+        let Some(index) = self.todos.iter().position(|t| t.id == todo_id) else { return; };
+        let original = self.todos[index].clone();
+        {
+            let item = &mut self.todos[index];
             item.thread_id = Some(tid.to_string());
             item.completed = false;
             item.completed_at = None;
         }
+        self.remember_todo(index, Some(original), Some(self.todos[index].clone()), None, cx);
         self.todo_link_picker_for = None;
         self.active_modal = None;
         self.switch_to_thread(tid, window, cx);
@@ -773,7 +873,10 @@ impl AgentCockpitApp {
 
     /// Elimina una tarea de la lista To-Do.
     pub(in crate::app) fn delete_todo_item(&mut self, todo_id: &str, cx: &mut Context<Self>) {
-        self.todos.retain(|i| i.id != todo_id);
+        let Some(index) = self.todos.iter().position(|t| t.id == todo_id) else { return; };
+        let original = self.todos.remove(index);
+        self.remember_todo(index, Some(original), None, None, cx);
+        self.sync_tray_attention_badge();
         if self.todo_link_picker_for.as_deref() == Some(todo_id) {
             self.todo_link_picker_for = None;
         }
@@ -2409,6 +2512,27 @@ pub(in crate::app) fn reorder_thread_in_vec(
 mod todo_logic_tests {
     use super::*;
     use orchestrator_runtime::workspace_state::TodoItem;
+
+    #[test]
+    fn undo_task_preserves_position_and_rejects_later_edits() {
+        let first = mk_todo("first", None, None, false);
+        let last = mk_todo("last", None, None, true);
+        let original = mk_todo("middle", Some("proj"), Some("chat"), true);
+        let mut tasks = vec![first.clone(), last.clone()];
+        let deleted = || TodoUndo { index: 1, before: Some(original.clone()), after: None, reopened: None };
+        assert!(deleted().restore(&mut tasks));
+        assert_eq!(tasks, vec![first, original.clone(), last]);
+        assert!(!deleted().restore(&mut tasks));
+        let mut changed = original.clone();
+        changed.completed = false;
+        let edited = || TodoUndo { index: 1, before: Some(original.clone()), after: Some(changed.clone()), reopened: None };
+        assert!(!edited().restore(&mut tasks));
+        tasks[1] = changed.clone();
+        assert!(edited().restore(&mut tasks));
+        assert_eq!(tasks[1], original);
+        assert!(TodoUndo { index: 1, before: None, after: Some(original), reopened: None }.restore(&mut tasks));
+        assert_eq!(tasks.len(), 2);
+    }
 
     fn mk_todo(id: &str, proj: Option<&str>, tid: Option<&str>, completed: bool) -> TodoItem {
         TodoItem {

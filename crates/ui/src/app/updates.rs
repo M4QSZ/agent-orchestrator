@@ -10,7 +10,21 @@ use crate::i18n::tr;
 
 use super::*;
 
+pub(super) const NOTICE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl AgentCockpitApp {
+    fn show_update_notice(&mut self, cx: &mut Context<Self>) {
+        self.update_banner_dismissed = false;
+        self.update_notice_timer = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(NOTICE_LIFETIME).await;
+            let _ = weak.update(cx, |app, cx| {
+                // The installer and restart controls still live in Settings and What's New.
+                app.update_banner_dismissed = true;
+                cx.notify();
+            });
+        }));
+    }
+
     pub(in crate::app) fn check_for_updates(&mut self, show_status: bool, cx: &mut Context<Self>) {
         if show_status {
             self.update_check_status = Some(
@@ -62,7 +76,7 @@ impl AgentCockpitApp {
                             .as_ref()
                             .is_none_or(|previous| previous.install_asset_url.is_none());
                     if changed_version || asset_just_arrived {
-                        this.update_banner_dismissed = false;
+                        this.show_update_notice(cx);
                         if this
                             .staged_update
                             .as_ref()
@@ -144,7 +158,7 @@ impl AgentCockpitApp {
                         let ver = staged.version.clone();
                         this.staged_update = Some(staged.clone());
                         // Asegurar que el botón de "Reiniciar y actualizar" siempre sea visible al terminar de descargar.
-                        this.update_banner_dismissed = false;
+                        this.show_update_notice(cx);
                         if apply_immediately {
                             this.apply_staged_update(staged, cx);
                         } else {
@@ -217,7 +231,7 @@ impl AgentCockpitApp {
         if self.disk_binary_pending_confirm == Some(current_meta) {
             self.disk_binary_updated = true;
             self.disk_binary_pending_confirm = None;
-            self.update_banner_dismissed = false;
+            self.show_update_notice(cx);
             let lang = self.ui_language;
             self.update_check_status = Some(
                 tr(
@@ -270,6 +284,9 @@ impl AgentCockpitApp {
         let accent_icon = cx.theme().button_primary;
         let row_hover = pal.row_hover;
 
+        if self.update_banner_dismissed {
+            return None;
+        }
         // Caso 1: el binario/app en disco ya fue actualizado -> icono limpio sin fondo.
         if self.disk_binary_updated {
             let tip: String = tr(
@@ -325,10 +342,6 @@ impl AgentCockpitApp {
             .staged_update
             .as_ref()
             .is_some_and(|s| s.version == update.latest_version);
-        // Cuando la actualización ya está descargada y lista para reiniciar, siempre mantener el botón visible.
-        if !is_staged && self.update_banner_dismissed {
-            return None;
-        }
         let can_ota = update.install_asset_url.is_some();
         let ver = update.latest_version.clone();
         let installing = self.update_installing;

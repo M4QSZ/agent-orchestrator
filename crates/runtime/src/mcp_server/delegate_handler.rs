@@ -113,12 +113,18 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
         .unwrap_or("auto");
     let proxy = router::detect_live_proxy_url();
 
-    let explicit_model = args
+    let requested_model = args
         .get("model")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let pin_engine = std::env::var("COCKPIT_PIN_ENGINE").ok();
+    let pin_model = std::env::var("COCKPIT_PIN_MODEL").ok();
+    let inherits = requested_model.is_none() && pin_model.is_some() && pin_engine.as_deref()
+        .is_some_and(|e| engine_raw.eq_ignore_ascii_case("auto") || engine_raw.eq_ignore_ascii_case(e));
+    let engine_raw = if inherits { pin_engine.as_deref().unwrap_or(engine_raw) } else { engine_raw };
+    let explicit_model = requested_model.or_else(|| if inherits { pin_model.as_deref() } else { None });
     let (kind, model, auto_reason) = if let Some(req_model) = explicit_model {
         // Explicit model (or short alias like `hydrogen`, `hydrogen-low`, `neon`, `opus`, `sol`)
         // ALWAYS has priority, even when engine == "auto".
@@ -279,6 +285,11 @@ pub(super) fn handle_delegate_agent(args: &Value) -> Value {
     };
     spec.allowed_bridges = allowed_bridges;
     spec.model = Some(model.clone());
+    let pin_effort = std::env::var("COCKPIT_PIN_EFFORT").ok();
+    spec.effort = args.get("effort").and_then(Value::as_str)
+        .or_else(|| (pin_model.as_deref() == Some(model.as_str())).then_some(pin_effort.as_deref()).flatten())
+        .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra"))
+        .map(str::to_owned);
     if let Ok(parent) = std::env::var("COCKPIT_RUN_ID") { spec.env.push(("COCKPIT_PARENT_RUN".into(), parent)); }
     spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
     if let Ok(thread) = std::env::var("COCKPIT_THREAD_ID") { spec.env.push(("COCKPIT_THREAD_ID".into(), thread)); }

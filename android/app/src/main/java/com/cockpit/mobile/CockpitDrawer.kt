@@ -12,7 +12,6 @@ import android.view.Window
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import java.net.URI
 import java.util.UUID
 import org.json.JSONArray
@@ -157,7 +156,9 @@ internal fun CockpitActivity.openChatsDrawer() {
     panel.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
     val listContainer = column()
-    val allThreads = threads()
+    val chats = threads()
+    val assistants = chats.filter { it.assistantName() != null }.sortedBy { it.optInt("assistant_order") }
+    val allThreads = chats.filter { it.assistantName() == null }
     val allProjects = snapshot.optJSONArray("projects") ?: JSONArray()
     val expandedProjects = mutableSetOf<String>()
     var currentSearchQuery = ""
@@ -265,27 +266,47 @@ internal fun CockpitActivity.openChatsDrawer() {
             it.optString("title").lowercase().contains(q) || it.optString("project").lowercase().contains(q)
         }
 
-        fun addThreadRow(t: JSONObject, showProject: Boolean) {
+        fun openThread(t: JSONObject) {
+            selected = t.optString("id")
+            selectedProjectFilter = null
+            localAiMode = false
+            visibleTranscript = ""
+            dialog.dismiss()
+            updateLayoutForConnection()
+            renderState()
+        }
+
+        val matches = assistants.filter { it.assistantName().orEmpty().lowercase().contains(q) }
+        fun addThreadRow(t: JSONObject, showProject: Boolean, group: List<JSONObject> = emptyList()) {
             val tid = t.optString("id")
-            val title = t.optString("title").ifBlank { "Chat sin título" }
+            val title = t.assistantName() ?: t.optString("title").ifBlank { "Chat sin título" }
             val proj = t.optString("project").orEmpty()
             val running = t.optBoolean("running")
             val queued = t.optInt("queued", 0)
-            val isCur = tid == selected && !localAiMode
+            val isCur = !localAiMode && (tid == selected || group.any { it.optString("id") == selected })
             val r = row().apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT, if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
+                minimumHeight = dp(48)
+                background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT,
+                    if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener {
-                    selected = tid
-                    selectedProjectFilter = null
-                    localAiMode = false
-                    visibleTranscript = ""
-                    dialog.dismiss()
-                    updateLayoutForConnection()
-                    renderState()
+                setOnClickListener { anchor ->
+                    if (group.size < 2) openThread(t)
+                    else android.widget.PopupMenu(this@openChatsDrawer, anchor).apply {
+                        group.forEachIndexed { i, chat ->
+                            menu.add(0, i + 1, i, chat.assistantName().orEmpty())
+                                .setCheckable(true).setChecked(chat.optString("id") == selected)
+                        }
+                        setOnMenuItemClickListener { item -> openThread(group[item.itemId - 1]); true }
+                        show()
+                    }
                 }
             }
+            val glyph = t.petBitmap("assistant_head")
+            if (glyph != null) {
+                r.addView(ImageView(this).apply { setImageBitmap(glyph) },
+                    LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(8) })
+            } else
             r.addView(View(this).apply {
                 background = circle(CockpitTheme.workingAmber)
                 visibility = if (running) View.VISIBLE else View.INVISIBLE
@@ -296,6 +317,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 ellipsize = TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
             val meta = when {
+                group.size > 1 -> "+${group.size - 1}  ⌄"
                 running -> "En curso"
                 queued > 0 -> "$queued cola"
                 showProject && proj.isNotBlank() -> proj.take(12)
@@ -307,6 +329,7 @@ internal fun CockpitActivity.openChatsDrawer() {
             listContainer.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
         }
 
+        matches.firstOrNull()?.let { addThreadRow(it, false, matches) }
         val pinned = filtered.filter { it.optBoolean("pinned") }
         if (pinned.isNotEmpty()) {
             listContainer.addView(sectionHeader("Fijados", "${pinned.size}"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
@@ -421,7 +444,7 @@ internal fun CockpitActivity.openChatsDrawer() {
         if (recents.isNotEmpty()) {
             listContainer.addView(sectionHeader("Recientes", "${recents.size}"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(2) })
             for (t in recents.take(24)) addThreadRow(t, showProject = true)
-        } else if (pinned.isEmpty()) {
+        } else if (pinned.isEmpty() && matches.isEmpty()) {
             listContainer.addView(text("Sin chats todavía.", 13, CockpitTheme.muted).apply { setPadding(dp(10), dp(18), dp(10), dp(12)) })
         }
 
@@ -521,7 +544,7 @@ internal fun CockpitActivity.openChatsDrawer() {
             dialog.dismiss()
             updateLayoutForConnection()
             renderState()
-            Toast.makeText(this@openChatsDrawer, if (proMode) "Modo Programador activado" else "Modo Sencillo activado", Toast.LENGTH_SHORT).show()
+            this@openChatsDrawer.showNotice(if (proMode) "Modo Programador activado" else "Modo Sencillo activado")
         }
     }
     val modeCol = column()

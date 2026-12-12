@@ -85,7 +85,8 @@ impl AgentCockpitApp {
             archived: false,
             archived_at: None,
             trashed_at: None,
-            is_assistant_bot: orig.is_assistant_bot,
+            // Explicit forks are regular chats, never a second owner of an assistant profile.
+            is_assistant_bot: false,
             pinned_rules: orig.pinned_rules.clone(),
             worktree: None,
             needs_attention: None,
@@ -247,7 +248,7 @@ impl AgentCockpitApp {
     // =========================================================================
     fn assistant_identity(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::theme::controls::HEADER_CTRL_SIZE;
-        let bot = &self.assistant_bot;
+        let bot = self.active_bot();
         let name = bot.display_name().to_owned();
         let side = if compact { 54. } else { 68. };
         let customize = crate::i18n::t("Customize assistant", "Personalizar asistente");
@@ -322,7 +323,7 @@ impl AgentCockpitApp {
     }
 
     fn assistant_welcome(&self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let bot = &self.assistant_bot;
+        let bot = self.active_bot();
         let compact = width < 480.;
         let muted = cx.theme().muted_foreground;
         let chips = [

@@ -33,7 +33,7 @@ struct ChatView: View {
             if !reduceMotion, !store.localAiMode, let thread = store.activeThread,
                playingThread == thread.id, let encoded = thread.assistantIcon,
                let data = Data(base64Encoded: encoded), let image = UIImage(data: data) {
-                ChatPet(image: image)
+                ChatPet(image: image, strideSheet: thread.assistantStride)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

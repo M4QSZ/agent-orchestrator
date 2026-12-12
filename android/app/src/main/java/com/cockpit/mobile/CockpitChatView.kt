@@ -38,7 +38,8 @@ internal fun CockpitActivity.renderState() {
 
     val titleText = if (isPendingNewThread) "Nuevo chat" else thread?.optString("title").orEmpty().ifBlank { "Cockpit" }
     val projectTag = thread?.optString("project").orEmpty()
-    hostTitle.text = titleText
+    companion.bind(thread)
+    hostTitle.text = thread?.assistantName() ?: titleText
 
     val queued = thread?.optInt("queued") ?: 0
     isRunning = thread?.optBoolean("running") == true

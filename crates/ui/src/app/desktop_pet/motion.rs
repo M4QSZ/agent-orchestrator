@@ -64,10 +64,10 @@ impl Play {
     pub fn pose(&self) -> Option<&'static str> {
         match self.motion {
             Motion::Rest => None,
-            Motion::Walk(_) => Some("walk"),
+            Motion::Walk(vx) => Some(if vx < 0. {"walk-left"} else {"walk"}),
             Motion::Wall { left: true, .. } => Some("wall-left"),
             Motion::Wall { left: false, .. } => Some("wall-right"),
-            Motion::Ceiling { .. } => Some("ceiling"),
+            Motion::Ceiling { vx, .. } => Some(if vx > 0. {"ceiling-right"} else {"ceiling"}),
             Motion::Air { .. } => Some("drag"),
         }
     }
@@ -184,6 +184,53 @@ impl Play {
     }
 }
 
+// Local two-way interaction. Each pet must be free, nearby, and past its
+// cooldown. A greeting stops walking briefly, then both turn away.
+#[derive(Default)]
+pub(super) struct Hello {
+    encounter: Option<(std::time::Instant, bool)>,
+}
+
+impl Hello {
+    pub fn pose(&self) -> Option<&'static str> {
+        self.encounter.and_then(|(at, right)| {
+            (at.elapsed().as_millis() < 1100).then_some(if right { "greet" } else { "greet-left" })
+        })
+    }
+
+    pub fn ready(&self) -> bool {
+        self.encounter.is_none_or(|(at, _)| at.elapsed().as_secs() >= 9)
+    }
+
+    pub fn clear(&mut self) {
+        self.encounter = None;
+    }
+
+    pub fn meet(&mut self, here: Bounds<Pixels>, other: &mut Self, there: Bounds<Pixels>) -> bool {
+        let delta = there.center() - here.center();
+        let span = (here.size.width + there.size.width) / 2.;
+        if !self.ready() || !other.ready() || delta.x.abs() > span * 1.22 || delta.y.abs() > span * 0.4 {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        self.encounter = Some((now, delta.x >= px(0.)));
+        other.encounter = Some((now, delta.x < px(0.)));
+        true
+    }
+
+    pub fn hold(&mut self, play: &mut Play) -> bool {
+        let Some((at, right)) = self.encounter else { return false; };
+        if self.pose().is_some() {
+            play.motion = Motion::Walk(if right { -135. } else { 135. });
+            return true;
+        }
+        if at.elapsed().as_secs() >= 9 {
+            self.clear();
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +240,27 @@ mod tests {
     }
     fn pet() -> Bounds<Pixels> {
         Bounds::new(point(px(-300.), px(58.)), size(px(96.), px(96.)))
+    }
+
+    #[test]
+    fn friends_greet_each_other_then_walk_apart() {
+        let (mut a, mut b) = (Hello::default(), Hello::default());
+        let mut there = pet();
+        there.origin.x += px(170.);
+        assert!(!a.meet(pet(), &mut b, there));
+        there.origin.x -= px(70.);
+        assert!(a.meet(pet(), &mut b, there));
+        assert_eq!(a.pose(), Some("greet"));
+        assert_eq!(b.pose(), Some("greet-left"));
+        let mut play = Play::default();
+        assert!(a.hold(&mut play));
+        assert_eq!(play.pose(), Some("walk-left"));
+        assert!(b.hold(&mut play));
+        assert_eq!(play.pose(), Some("walk"));
+        a.encounter.as_mut().unwrap().0 -= std::time::Duration::from_secs(2);
+        assert!(!a.hold(&mut play));
+        assert!(!a.ready());
+        assert!(!a.meet(pet(), &mut b, there));
     }
 
     #[test]

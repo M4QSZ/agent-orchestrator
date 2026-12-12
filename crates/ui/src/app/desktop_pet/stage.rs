@@ -30,10 +30,14 @@ mod motion;
 mod windows;
 use motion::{Motion, Play, inside};
 
-pub(super) fn options(w: &Window, cx: &App) -> WindowOptions {
+pub(super) fn options(w: &Window, cx: &App, slot: usize) -> WindowOptions {
     let area = work_area(w, cx);
+    let columns = ((area.size.width.as_f32() - 24.) / (SMALL + 8.)).max(1.) as usize;
     let bounds = Bounds::new(
-        point(area.right() - px(SMALL + 32.), area.bottom() - px(SMALL)),
+        point(
+            area.right() - px(SMALL + 32. + (slot % columns) as f32 * (SMALL + 8.)),
+            area.bottom() - px(SMALL + (slot / columns) as f32 * SMALL),
+        ),
         size(px(SMALL), px(SMALL)),
     );
     WindowOptions {
@@ -56,6 +60,35 @@ pub(super) fn options(w: &Window, cx: &App) -> WindowOptions {
     }
 }
 
+// The registry contains only weak views, never conversation state. Coordinate
+// greetings within one main window, on the UI thread, without polling other apps.
+#[derive(Default)]
+struct Companions(Vec<WeakEntity<DesktopPet>>);
+impl Global for Companions {}
+
+// A single long move is not a shake. Accumulate backtracking over a short
+// window, including quick successive drags, ignoring small pointer tremors.
+#[derive(Default)]
+struct Shake {
+    since: Option<Instant>,
+    travel: f32,
+    net: (f32, f32),
+}
+impl Shake {
+    fn sample(&mut self, now: Instant, dx: f32, dy: f32) -> bool {
+        if self.since.is_none_or(|start| now.duration_since(start).as_millis() > 1600) {
+            *self = Self { since: Some(now), ..Default::default() };
+        }
+        let distance = dx.hypot(dy);
+        if distance >= 3. {
+            self.travel += distance;
+            self.net.0 += dx;
+            self.net.1 += dy;
+        }
+        self.travel - self.net.0.hypot(self.net.1) >= 245.
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Stage {
     open: bool,
@@ -75,6 +108,13 @@ pub(super) struct Stage {
     awaiting_permission: bool,
     blocked: bool,
     dragging: bool,
+    anchor: Point<Pixels>,
+    drag_pos: Point<Pixels>,
+    shake: Shake,
+    dizzy: bool,
+    clock: art::Playback,
+    hello: motion::Hello,
+    position: Option<(DisplayId, Bounds<Pixels>)>,
 }
 impl Stage {
     pub(super) fn new() -> Self {
@@ -89,6 +129,7 @@ impl Stage {
         px(if self.large { 144. } else { SMALL })
     }
     fn react(&mut self, action: &'static str) {
+        self.hello.clear();
         if action != "drag" {
             self.paused = false;
         }
@@ -106,10 +147,11 @@ impl Stage {
         if self.paused {
             return "paused";
         }
+        if self.dragging { return if self.dizzy { "dizzy" } else { "drag" }; }
         if let Some((pose, _)) = self.reaction {
             return pose;
         }
-        self.play.pose().unwrap_or(if action == "idle" {
+        self.hello.pose().or_else(|| self.play.pose()).unwrap_or(if action == "idle" {
             LOOK[self.gaze]
         } else {
             action
@@ -124,6 +166,36 @@ impl Stage {
             && self.pressed.is_none()
             && !self.dragging
     }
+    fn sociable(&self) -> bool {
+        self.free() && self.hello.ready() && self.reaction.is_none()
+            && !self.ledges.attached() && matches!(self.play.motion, Motion::Rest | Motion::Walk(_))
+    }
+
+    fn greet(&mut self, main: AnyWindowHandle, cx: &mut Context<DesktopPet>) -> bool {
+        let Some((display, here)) = self.position else { return false };
+        if !self.sociable() { return false; }
+        let pets = &cx.global::<Companions>().0;
+        if pets.len() < 2 { return false; }
+        for pet in pets.clone() {
+            if pet.entity_id() == cx.entity_id() { continue; }
+            if pet.update(cx, |other, cx| {
+                let s = &mut other.stage;
+                if other.main == main && s.sociable()
+                    && let Some((screen, there)) = s.position
+                    && screen == display
+                    && self.hello.meet(here, &mut s.hello, there)
+                {
+                    self.joy = (self.joy + 4).min(100);
+                    s.joy = (s.joy + 4).min(100);
+                    cx.notify();
+                    return true;
+                }
+                false
+            }).unwrap_or(false) { return true; }
+        }
+        false
+    }
+
     // Keep the pet under the pointer even when the bubble opens against a screen edge.
     fn layout(
         &mut self,
@@ -156,6 +228,14 @@ impl Stage {
 
 impl DesktopPet {
     pub(super) fn start(w: &Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let id = view.entity_id();
+        cx.default_global::<Companions>().0.push(view);
+        cx.on_release(move |_, cx| {
+            if cx.has_global::<Companions>() {
+                cx.global_mut::<Companions>().0.retain(|other| other.entity_id() != id);
+            }
+        }).detach();
         // Keep climb targets current while the menu is open. Sample off the UI thread.
         cx.spawn_in(w, async move |weak, cx| {
             loop {
@@ -225,6 +305,7 @@ impl DesktopPet {
             let mut delay = 120;
             let mut previous = None;
             let mut drag_sample = None;
+            let mut next_meeting = Instant::now();
             let mut blocked_steps = 0;
             let mut last = Instant::now();
             loop {
@@ -235,7 +316,8 @@ impl DesktopPet {
                 last = Instant::now();
                 let Ok(moving) = weak.update_in(cx, |this, w, cx| {
                     let s = &mut this.stage;
-                    let mut changed = false;
+                    let mut changed = s.clock.tick();
+                    let reduced = cx.reduce_motion();
                     if s.reaction.is_some_and(|(_, until)| Instant::now() >= until) {
                         s.reaction = None;
                         changed = true;
@@ -244,19 +326,39 @@ impl DesktopPet {
                         // A native drag can consume the mouse-up event. On compositors
                         // without button state, wait for placement to settle.
                         let pos = w.bounds().origin;
+                        let delta = pos - s.drag_pos;
+                        s.drag_pos = pos;
+                        if !reduced && !s.paused && !s.dizzy
+                            && s.shake.sample(last, delta.x.as_f32(), delta.y.as_f32()) {
+                            s.dizzy = true;
+                            changed = true;
+                        }
                         let (prev, since) = drag_sample.get_or_insert((pos, Instant::now()));
                         if *prev != pos {
                             *prev = pos;
                             *since = Instant::now();
                         }
-                        if native::left_down()
-                            .unwrap_or_else(|| since.elapsed() < Duration::from_millis(220))
-                        {
+                        let down = native::left_down();
+                        if down.unwrap_or_else(|| since.elapsed() < Duration::from_millis(220)) {
+                            // Native modal move loops can swallow all intermediate events.
+                            // Follow the pointer from our own timer where button state is available.
+                            if down.is_some() {
+                                let (x, y) = native::cursor(w);
+                                let mut r = w.bounds();
+                                r.origin += point(px(x), px(y)) - s.anchor;
+                                if r.origin != pos { native::place(w, r, cx); }
+                            }
+                            if changed { cx.notify(); }
                             return true;
                         }
                         drag_sample = None;
                         s.dragging = false;
                         s.reaction = None;
+                        if std::mem::take(&mut s.dizzy) && !reduced && !s.paused {
+                            s.shake = Shake::default();
+                            s.reaction = Some(("dizzy", last + Duration::from_millis(2050)));
+                            s.energy = s.energy.saturating_sub(3);
+                        }
                         if s.open {
                             let rect = s.layout(w.bounds(), work_area(w, cx), false, s.large);
                             native::place(w, rect, cx);
@@ -297,8 +399,18 @@ impl DesktopPet {
                     let current = w.bounds();
                     let area = work_area(w, cx);
                     let above_floor = current.bottom() + px(0.75) < area.bottom();
-                    if s.free()
-                        && (!cx.reduce_motion() || s.play.motion != Motion::Rest || above_floor)
+                    if reduced {
+                        s.hello.clear();
+                    } else if last >= next_meeting {
+                        next_meeting = last + Duration::from_millis(90);
+                        s.position = w.display(cx).map(|d| (d.id(), current));
+                        changed |= s.greet(this.main, cx);
+                    }
+                    let greeting = s.hello.hold(&mut s.play);
+                    changed |= !greeting && matches!(s.reaction, None) && !s.hello.ready() && s.play.motion != Motion::Rest && previous.is_none();
+                    let recovering = matches!(s.reaction, Some(("dizzy", _)));
+                    if s.free() && !greeting && (!recovering || above_floor || s.play.motion != Motion::Rest)
+                        && (!reduced || s.play.motion != Motion::Rest || above_floor)
                     {
                         // Stop retrying if a compositor forbids programmatic placement.
                         if previous == Some(current.origin) {
@@ -326,7 +438,7 @@ impl DesktopPet {
                         previous = None;
                         blocked_steps = 0;
                     }
-                    if !moving && !s.paused {
+                    if !moving && !s.paused && !reduced && !greeting {
                         let (x, y) = native::cursor(w);
                         let axis = |p: f32| {
                             if p < -20. {
@@ -348,11 +460,11 @@ impl DesktopPet {
                     if changed {
                         cx.notify()
                     }
-                    moving
+                    moving || greeting || s.reaction.is_some() || s.pressed.is_some()
                 }) else {
                     break;
                 };
-                delay = if moving { 16 } else { 120 };
+                delay = if moving { 16 } else { 60 };
             }
         })
         .detach();
@@ -373,6 +485,7 @@ impl DesktopPet {
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.stage;
         s.reaction = None;
+        s.hello.clear();
         s.ledges.detach();
         s.play.rest();
         let large = s.large;
@@ -455,7 +568,7 @@ impl DesktopPet {
             self.stage.ledges.detach();
             self.stage.play.rest();
         }
-        let s = &self.stage;
+        let s = &mut self.stage;
         let pose = s.pose(action);
         let side = s.side();
         let sprite = div()
@@ -472,6 +585,7 @@ impl DesktopPet {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    this.stage.hello.clear();
                     this.stage.pressed = Some(ev.position);
                     this.stage.ledges.detach();
                     this.stage.play.rest();
@@ -487,9 +601,13 @@ impl DesktopPet {
                     this.stage.perched = false;
                     this.stage.blocked = false;
                     this.stage.dragging = true;
+                    this.stage.drag_pos = w.bounds().origin;
+                    this.stage.anchor = p;
                     this.stage.react("drag");
                     cx.notify();
-                    w.start_window_move();
+                    if native::left_down().is_none() {
+                        w.start_window_move();
+                    }
                 }
             }))
             .on_mouse_up_out(
@@ -508,7 +626,10 @@ impl DesktopPet {
                 }),
             )
             .when_some(art::desktop_clip(&self.pet, pose, mono), |el, pic| {
-                el.child(img(pic).id(pose).size(side))
+                let frame = s.clock.show(&pic, cx.reduce_motion());
+                el.child(canvas(|_, _, _| (), move |bounds, _, w, _| {
+                    let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, frame, false);
+                }).size(side))
             });
         if !s.open {
             return sprite.into_any_element();
@@ -724,6 +845,17 @@ impl DesktopPet {
 mod tests {
     use super::{SMALL, Stage, inside};
     use gpui::{Bounds, point, px, size};
+    #[test]
+    fn shake_requires_recent_backtracking_not_a_long_drag() {
+        use std::time::{Instant, Duration};
+        let mut shake = super::Shake::default();
+        let now = Instant::now();
+        for _ in 0..30 { assert!(!shake.sample(now, 40., 1.)); }
+        let later = now + Duration::from_secs(2);
+        assert!(!shake.sample(later, -160., 0.));
+        assert!(shake.sample(later + Duration::from_millis(100), 145., 0.));
+        assert!(!shake.sample(later + Duration::from_secs(3), 1., -1.));
+    }
     #[test]
     fn reactions_preserve_real_permission_requests() {
         let mut stage = Stage::new();

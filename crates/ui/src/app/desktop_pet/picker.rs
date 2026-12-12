@@ -10,7 +10,7 @@ pub(crate) fn picker<V: 'static>(
     selected: Option<&str>,
     accent: u32,
     english: bool,
-    apply: fn(&mut V, Simple),
+    apply: fn(&mut V, Option<Simple>, u32, &mut Context<V>),
     cx: &Context<V>,
 ) -> AnyElement {
     let current = selected.and_then(Simple::parse);
@@ -26,7 +26,10 @@ pub(crate) fn picker<V: 'static>(
         let size = if group == "pet-color" { 28. } else { 44. };
         div()
             .id((group, i))
+            .role(Role::Button)
             .aria_label(name)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .tab_stop(true)
             .size(px(size))
             .flex_shrink_0()
             .rounded(px(if size < 30. { 14. } else { 12. }))
@@ -39,7 +42,8 @@ pub(crate) fn picker<V: 'static>(
             .justify_center()
             .hover(move |s| s.bg(muted.opacity(0.19)))
             .on_click(cx.listener(move |view, _, _, cx| {
-                apply(view, design);
+                let update = (group != "pet-color" || current.is_some()).then_some(design);
+                apply(view, update, design.color, cx);
                 cx.notify();
             }))
             .child(if group == "pet-color" {
@@ -63,8 +67,8 @@ pub(crate) fn picker<V: 'static>(
     let mut controls = v_flex()
         .gap_1p5()
         .child(section(label((
-            "Create a simple pet",
-            "Crea una mascota sencilla",
+            "Shapes",
+            "Figuras",
         ))))
         .child(
             h_flex()
@@ -97,6 +101,9 @@ pub(crate) fn picker<V: 'static>(
                         )
                     })),
             )
+            ;
+    }
+    controls
             .child(section(label(("Color", "Color"))))
             .child(
                 h_flex()
@@ -124,7 +131,5 @@ pub(crate) fn picker<V: 'static>(
                             base.color == color,
                         )
                     })),
-            );
-    }
-    controls.into_any_element()
+            ).into_any_element()
 }

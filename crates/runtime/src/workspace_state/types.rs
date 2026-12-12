@@ -319,6 +319,9 @@ pub struct SavedWorkspaceState {
     pub new_chat_draft: String,
     #[serde(default)]
     pub selected_model_ix: usize,
+    // Stable even if providers reorder, temporarily disappear or rename entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_chat_model: Option<SavedModelSelection>,
     #[serde(default)]
     pub auto_mode: bool,
     #[serde(default)]

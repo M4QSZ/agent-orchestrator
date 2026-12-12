@@ -147,24 +147,11 @@ impl AgentCockpitApp {
                 })
                 .await;
             let _ = weak_self.update(cx, |this, cx| {
-                let prev_selected = this
-                    .available_models()
-                    .get(this.selected_model_ix)
-                    .map(|m| (m.kind, m.id.clone()));
+                let pinned = this.new_chat_selection();
                 let before = this.discovered_models.len();
                 this.discovered_models = cache.models;
                 this.models_syncing = false;
-                if let Some((prev_kind, prev_id)) = prev_selected {
-                    let next_list = this.available_models();
-                    if let Some(ix) = next_list
-                        .iter()
-                        .position(|m| m.kind == prev_kind && m.id.eq_ignore_ascii_case(&prev_id))
-                        .or_else(|| next_list.iter().position(|m| m.kind == prev_kind && !m.id.is_empty()))
-                        .or_else(|| next_list.iter().position(|m| m.kind == prev_kind))
-                    {
-                        this.selected_model_ix = ix;
-                    }
-                }
+                this.new_chat_model = Some(pinned);
                 let after = this.discovered_models.len();
                 if this.active_modal == Some(ActiveModal::Models) {
                     this.model_notice = Some(format!(
@@ -262,28 +249,36 @@ impl AgentCockpitApp {
         .detach();
     }
 
-    pub(in crate::app) fn current_model(&self) -> ActiveModel {
+    pub(in crate::app) fn new_chat_selection(&self) -> SavedModelSelection {
+        let model = self.new_chat_model.as_ref().map(|m| (m.kind, m.id.clone(), m.label.clone()))
+            .or_else(|| self.available_models().get(self.selected_model_ix)
+                .map(|m| (m.kind, m.id.clone(), m.label.clone())))
+            .unwrap_or((AgentKind::OpenCode, String::new(), String::new()));
+        SavedModelSelection {
+            kind: model.0, id: model.1, label: model.2,
+            automatic: self.auto_mode, coordinator: self.coordinator_mode,
+            effort: self.effort_choice.map(str::to_owned),
+        }
+    }
+
+    pub(in crate::app) fn thread_model(&self, id: ThreadId) -> ActiveModel {
         let list = self.available_models();
-        if let Some(thread) = self.active_thread_ref() {
-            if let Some(ix) = thread.model_index(&list) {
-                return list[ix].clone();
+        if let Some(thread) = self.threads.iter().find(|th| th.id == id) {
+            if let Some(pin) = &thread.model_selection {
+                return pinned_model(&list, pin);
             }
-            if let Some(selection) = &thread.model_selection {
-                if models::has_authoritative_discovery(selection.kind, &self.discovered_models)
-                    && let Some(replacement) = list
-                        .iter()
-                        .find(|m| m.kind == selection.kind && !m.id.is_empty())
-                        .or_else(|| list.iter().find(|m| m.kind == selection.kind))
-                {
-                    return replacement.clone();
-                }
-                return unavailable_model(selection.kind, &selection.id, &selection.label);
+            if let Some(index) = thread.model_index(&list) {
+                return list[index].clone();
             }
         }
-        list.get(self.selected_model_ix)
-            .or_else(|| list.last())
-            .cloned()
-            .unwrap_or_else(|| unavailable_model(AgentKind::OpenCode, "", ""))
+        pinned_model(&list, &self.new_chat_selection())
+    }
+
+    pub(in crate::app) fn current_model(&self) -> ActiveModel {
+        if let Some(tid) = self.active_thread {
+            return self.thread_model(tid);
+        }
+        pinned_model(&self.available_models(), &self.new_chat_selection())
     }
 
     pub(in crate::app) fn automatic_model(&self) -> bool {
@@ -354,6 +349,10 @@ impl AgentCockpitApp {
         } else {
             if let Some(ix) = index {
                 self.selected_model_ix = ix;
+                self.new_chat_model = Some(SavedModelSelection {
+                    kind: model.kind, id: model.id, label: model.label,
+                    automatic, coordinator: true, effort: effort.map(str::to_owned),
+                });
             }
             self.auto_mode = automatic;
             self.coordinator_mode = true;
@@ -372,4 +371,28 @@ impl AgentCockpitApp {
         self.threads.iter_mut().find(|t| t.id == id)
     }
 
+}
+
+/// A failed discovery must never redirect a manual selection to another model.
+/// Send the original identifier to the provider so its error remains actionable.
+fn pinned_model(catalog: &[ActiveModel], choice: &SavedModelSelection) -> ActiveModel {
+    catalog.iter().find(|m| m.kind == choice.kind && m.id == choice.id)
+        .cloned().unwrap_or_else(|| unavailable_model(choice.kind, &choice.id, &choice.label))
+}
+
+#[cfg(test)]
+#[test]
+fn manual_selection_survives_provider_outage_and_reordering() {
+    let choice = SavedModelSelection {
+        kind: AgentKind::CodexCli, id: "gpt-6.3-astra".into(), label: "Astra".into(),
+        automatic: false, coordinator: true, effort: Some("max".into()),
+    };
+    let mut list = vec![unavailable_model(choice.kind, "different", "Astra")];
+    let missing = pinned_model(&list, &choice);
+    assert_eq!(resolve_active_model(&missing, saved_effort(choice.effort.as_deref())),
+        (Some(choice.id.clone()), Some("max".to_string())));
+    list.push(unavailable_model(choice.kind, &choice.id, "New label"));
+    assert_eq!(pinned_model(&list, &choice).label, "New label");
+    list.reverse();
+    assert_eq!(pinned_model(&list, &choice).id, choice.id);
 }

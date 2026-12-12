@@ -278,12 +278,14 @@ impl AgentCockpitApp {
                     cx.notify();
                 } else if matches!(event, InputEvent::PressEnter { .. })
                     && this.active_modal == Some(ActiveModal::CommandPalette)
-                    && this.assistant_bot.enabled
-                    && modals_search_palette::assistant_shortcut(
-                        input.read(cx).value().as_ref(), this.assistant_bot.display_name(),
-                    )
                 {
-                    this.open_or_create_personal_bot_chat(window, cx);
+                    let profile = this.assistant_bots.iter().find(|bot| bot.enabled
+                        && modals_search_palette::assistant_shortcut(
+                            input.read(cx).value().as_ref(), bot.display_name(),
+                        )).map(|bot| bot.profile_id);
+                    if let Some(id) = profile {
+                        this.open_bot_chat(id, window, cx);
+                    }
                 }
             },
         ).detach();
@@ -342,21 +344,14 @@ impl AgentCockpitApp {
                 "Nueva sección (ej. Clientes, Personal)…",
             ))
         });
-        let assistant_bot = orchestrator_runtime::assistant_bot::load_personal_bot();
+        let assistant_bots = orchestrator_runtime::assistant_bot::load_bot_profiles();
+        let assistant_bot = &assistant_bots.primary;
         let bot_name_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder(crate::i18n::t(
-                "Bot name (e.g. Dot, Nova)…",
-                "Nombre del bot (ej. Dot, Nova)…",
+                "Assistant name…",
+                "Nombre del asistente…",
             ));
             s.set_value(&assistant_bot.name, window, cx);
-            s
-        });
-        let bot_emoji_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder(crate::i18n::t(
-                "Icon or emoji (e.g. ●, ✦, 🤖)…",
-                "Icono o emoji (ej. ●, ✦, 🤖)…",
-            ));
-            s.set_value(&assistant_bot.avatar_emoji, window, cx);
             s
         });
         let bot_tagline_input = cx.new(|cx| {
@@ -377,6 +372,13 @@ impl AgentCockpitApp {
             s.set_value(&assistant_bot.persona_prompt, window, cx);
             s
         });
+        for field in [&bot_name_input, &bot_tagline_input] {
+            cx.subscribe(field, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) && this.active_modal == Some(ActiveModal::AssistantBot) {
+                    cx.notify();
+                }
+            }).detach();
+        }
         let profile_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
                 "Your display name (e.g. Alex)…",
@@ -649,6 +651,7 @@ impl AgentCockpitApp {
             })
             .collect();
         let has_saved_ws = saved_ws.is_some();
+        let new_chat_model = saved_ws.as_ref().and_then(|ws| ws.new_chat_model.clone());
         let emergency_draft = workspace_state::load_composer_draft();
         let default_dir = default_working_dir();
 
@@ -897,6 +900,9 @@ impl AgentCockpitApp {
             window_active: window.is_window_active(),
             _window_activation_sub: Some(cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
+                if this.window_active {
+                    this.refresh_bot_profiles();
+                }
                 cx.notify();
             })),
             ui_language,
@@ -920,15 +926,11 @@ impl AgentCockpitApp {
             cached_git_diff_stat: HashMap::new(),
             last_cumulative_usage: HashMap::new(),
             turn_model_ids: HashMap::new(),
-            effort_choice: match saved_settings.effort.as_str() {
-                "low" => Some("low"),
-                "medium" => Some("medium"),
-                "high" => Some("high"),
-                "xhigh" => Some("xhigh"),
-                "max" => Some("max"),
-                "ultra" => Some("ultra"),
-                _ => None,
+            effort_choice: match &new_chat_model {
+                Some(model) => saved_effort(model.effort.as_deref()),
+                None => saved_effort(Some(&saved_settings.effort)),
             },
+            new_chat_model,
             access: saved_access,
             browser: saved_settings.browser,
             pc_control: saved_settings.pc_control,
@@ -1070,6 +1072,9 @@ impl AgentCockpitApp {
             license_notice: None,
             available_update: None,
             update_banner_dismissed: false,
+            update_notice_timer: None,
+            notice_timers: HashMap::new(),
+            vpn_setup_notified: false,
             update_check_status: None,
             checking_update: false,
             update_installing: false,
@@ -1228,6 +1233,7 @@ impl AgentCockpitApp {
             todo_selected_project: None,
             todo_selected_chat: None,
             todo_link_picker_for: None,
+            todo_undo: None,
             project_hub_todo_input,
             _project_hub_todo_sub,
             project_hub_todo_target_chat: None,
@@ -1253,15 +1259,16 @@ impl AgentCockpitApp {
             adding_section: false,
             new_section_input,
             _new_section_sub,
-            assistant_bot,
+            assistant_bots,
             bot_name_input,
-            bot_emoji_input,
             bot_tagline_input,
             bot_persona_input,
             bot_notice: None,
             bot_draft: Default::default(),
             #[cfg(target_os = "linux")]
             embedded_pet: None,
+            #[cfg(target_os = "linux")]
+            embedded_profiles: HashSet::new(),
             desktop_pets: HashMap::new(),
             roblox_explorer,
             colab_status: orchestrator_runtime::colab_runner::cached_status_snapshot(),
@@ -1269,6 +1276,7 @@ impl AgentCockpitApp {
             colab_notice: None,
             colab_guide_open: false,
         };
+        app.restore_bot_threads();
         let onboarding_done = orchestrator_runtime::skills::app_data_dir().join("onboarding_done.json");
         if !onboarding_done.exists() && app.threads.is_empty() {
             if !has_saved_ws {

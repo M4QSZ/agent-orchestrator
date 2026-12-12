@@ -57,7 +57,7 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
         return None;
     }
     let mut parts = vec![
-        "Code (save 60-85% tok): `fs_fast_context`, `fs_skeleton`, `fs_read_range(symbol/compact/focus_query/hashline)`, `fs_patch(symbol/verify:true)`, `cockpit_memory(code_search)`, `cockpit_rts`, `cockpit_batch`, `cockpit_docs_lookup`, `cockpit_lsp`, `cockpit_debug_probes`, `cockpit_diff_radar`, `cockpit_cartridge`, `cockpit_delegate_agent(auto)`".to_string(),
+        "Code: fs_fast_context, fs_read_range, fs_patch(verify:true), cockpit_batch. Discover tools with cockpit_tool_search.".to_owned(),
     ];
     if browser {
         let tag = if cfg!(test) {
@@ -116,10 +116,9 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
             "Scarlet[{scr_tag}]: `scarlet` official MCP (`project_list`/`project_select`/dialogue cuts/transcript/captions/styles/export) for interactive AI video editing"
         ));
     }
-    parts.push("Math/Music: `cockpit_evolve` (`novelty_radar`/`lean_verify`/`math_solve`/`sat_solve`/`music_render`/`midi_humanize`/`music_analyze`/`music_master`/`stem_separate`/`audio_to_midi`/`audio_preview`/`visual_feedback`/`faust_dsp`/`music_score`/`map_elites`/`playbook`)".into());
-    parts.push("Canva Studio ($0, Win/Mac/Linux + 2026 Canva MCP live-edit): `cockpit_canva_studio` (`presets`/`extract_style`/`compose_pack`[20 archetypes+`fill_photos`]/`import_pptx`[preserves photos/logos]/`polish_pack`[auto-WCAG/safe-zone/align + `before_after`]/`remove_bg`/`vectorize_svg`[<=5 Canva colors]/`before_after`/`audit`/`verify_parity`/`contact_sheet`/`resize_pack`/`rebrand`/`svg_pack`/`fetch_photo`/`sales_kit`/`stage_ephemeral_url`/`open_for_drag`) + official `canva` MCP (`search-designs`/`start-editing-transaction`/`perform-editing-operations`/`commit-editing-transaction` + `edit_design_url`)".into());
-    parts.push("WhatsApp 2026 ($0, Win/Mac/Linux): `cockpit_whatsapp` (Meta Cloud API + Coexistence + Relay 24/7 webhook + SQLite FTS5 `inbox`/`thread`/`search` + Whisper `.ogg` voice notes + Flows/buttons/lists/catalog/media + 24h guard + draft confirmation + prompt-injection taint) + bridges `whatsapp-business` (official Meta MCP) / `whatsapp-personal` (opt-in QR)".into());
-    parts.push("Video: `cockpit_video_keyframes` + `cockpit_video_edit`".into());
+    if !office_active.is_empty() {
+        parts.push("Design: cockpit_canva_studio / Canva MCP".into());
+    }
     let tail = if pc_control {
         "; PC: `pc_ui_tree` -> `pc_act` first, then `pc_screenshot(low, diff_prev:true)`."
     } else {
@@ -355,7 +354,7 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         return None;
     }
     Some(
-        "[Cockpit Self-Config] Manage live app settings, per-project config, and persistent rules via `cockpit_settings`: app (`set`/`get`/`list_themes`: `simple_mode`, `auto_mode`, `coordinator_mode`, `game_mode`, `caveman_mode`, `lean_mcp`, `browser`, `pc_control`, `theme_preset`, `ui_language`, `permission_profile`, `effort`, `model`, `preset`, `bridges`), project (`project_get`/`project_set`: `default_model`, `default_effort`, `permission_profile`, `caveman_mode`, `lean_mcp`, `enabled_bridges`, `verify_command`, `custom_instructions`), and rules (`rule_list`/`rule_add`/`rule_remove`/`rule_clear` with `scope:\"project\"|\"chat\"`). Apply directly when the user sets persistent preferences or rules."
+        "[Cockpit Self-Config] Use cockpit_settings to apply requested persistent preferences: get/set, project_get/project_set or rule_list/rule_add/rule_remove/rule_clear for project/chat."
             .to_string(),
     )
 }

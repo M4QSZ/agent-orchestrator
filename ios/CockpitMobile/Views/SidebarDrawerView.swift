@@ -323,9 +323,36 @@ struct SidebarDrawerView: View {
     @ViewBuilder
     private var remoteDrawerList: some View {
         let visible = filteredThreads
-        let assistants = visible.filter { $0.assistant != nil }
-        ForEach(assistants) { thread in
-            threadRow(thread, showProject: false)
+        let assistants = visible.filter { $0.assistant != nil }.sorted { $0.assistantOrder < $1.assistantOrder }
+        if let first = assistants.first {
+            if assistants.count == 1 {
+                threadRow(first, showProject: false)
+            } else {
+                Menu {
+                    ForEach(assistants) { chat in
+                        Button { store.selectThread(chat.id) } label: {
+                            if store.activeThread?.id == chat.id {
+                                Label(chat.assistant ?? chat.title, systemImage: "checkmark")
+                            } else {
+                                Text(chat.assistant ?? chat.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        assistantGlyph(first)
+                        Text(first.assistant ?? first.title).lineLimit(1)
+                        Spacer()
+                        Text("+\(assistants.count - 1)").monospacedDigit()
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(CockpitTheme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(CockpitTheme.elevated))
+                }
+            }
         }
         let pinned = visible.filter { $0.pinned && $0.assistant == nil }
         if !pinned.isEmpty {
@@ -494,6 +521,18 @@ struct SidebarDrawerView: View {
         }
     }
 
+    @ViewBuilder
+    private func assistantGlyph(_ chat: ChatThread) -> some View {
+        if let encoded = chat.assistantHead, let data = Data(base64Encoded: encoded),
+           let glyph = UIImage(data: data) {
+            Image(uiImage: glyph).renderingMode(.original).interpolation(.high).resizable()
+                .colorMultiply(CockpitTheme.isDark ? .white : Color(white: 0.72))
+                .frame(width: 16, height: 16).accessibilityHidden(true)
+        } else {
+            Image(systemName: "sparkle").frame(width: 16).accessibilityHidden(true)
+        }
+    }
+
     private func threadRow(_ t: ChatThread, showProject: Bool) -> some View {
         let isCur = t.id == store.activeThread?.id && !store.localAiMode
         let meta: String = {
@@ -507,15 +546,7 @@ struct SidebarDrawerView: View {
         } label: {
             HStack(spacing: 8) {
                 if t.assistant != nil {
-                    if let encoded = t.assistantHead, let data = Data(base64Encoded: encoded),
-                       let glyph = UIImage(data: data) {
-                        Image(uiImage: glyph).renderingMode(.original).interpolation(.high).resizable()
-                            .colorMultiply(CockpitTheme.isDark ? .white : Color(white: 0.72))
-                            .frame(width: 15, height: 15)
-                            .accessibilityHidden(true)
-                    } else {
-                        Text(t.assistantEmoji ?? "✦").font(.system(size: 14)).frame(width: 15)
-                    }
+                    assistantGlyph(t)
                 } else if t.running {
                     Circle().fill(CockpitTheme.workingAmber).frame(width: 7, height: 7)
                 }
@@ -531,7 +562,7 @@ struct SidebarDrawerView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 10)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
             .background {
                 if isCur {

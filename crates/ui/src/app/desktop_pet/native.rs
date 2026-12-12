@@ -42,6 +42,10 @@ mod os {
         width: f64,
         height: f64,
     }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGWindowLevelForKey(key: i32) -> i32;
+    }
     #[link(name = "objc")]
     unsafe extern "C" {
         fn objc_msgSend();
@@ -69,6 +73,10 @@ mod os {
             send!(p,c"setHasShadow:",(),0=>i8);
             send!(p,c"setHidesOnDeactivate:",(),0=>i8);
             send!(p,c"setExcludedFromWindowsMenu:",(),1=>i8);
+            // kCGStatusWindowLevelKey, above ordinary and floating app windows.
+            // Leave system menus, protected surfaces and the pointer to AppKit.
+            let level = CGWindowLevelForKey(9) as isize;
+            send!(p,c"setLevel:",(),level=>isize);
             // All Spaces, skip window cycling, allow alongside full-screen apps.
             send!(p,c"setCollectionBehavior:",(),1|64|256=>usize);
             let clear = send!(objc_getClass(c"NSColor".as_ptr()), c"clearColor", Id);
@@ -217,7 +225,23 @@ mod os {
         fn xcb_configure_window(c: *mut c_void, id: u32, mask: u16, values: *const u32) -> Cookie;
         fn xcb_flush(c: *mut c_void) -> i32;
     }
-    pub fn setup(_: &Window) {}
+    pub fn setup(w: &Window) {
+        use x11rb::{connection::Connection, protocol::xproto::*};
+        let Some(RawWindowHandle::Xcb(h)) = HasWindowHandle::window_handle(w).ok().map(|v| v.as_raw()) else {
+            return;
+        };
+        let Ok((connection, screen)) = x11rb::connect(None) else { return };
+        let root = connection.setup().roots[screen].root;
+        let atom = |name: &[u8]| Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom);
+        let (Some(state), Some(above)) = (atom(b"_NET_WM_STATE"), atom(b"_NET_WM_STATE_ABOVE")) else {
+            return;
+        };
+        // EWMH ADD for this mapped client only. The window manager owns stacking.
+        let event = ClientMessageEvent::new(32, h.window.get(), state, [1, above, 0, 1, 0]);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        let _ = connection.send_event(false, root, mask, event);
+        let _ = connection.flush();
+    }
     pub fn cursor(_: &Window) -> Option<(f32, f32)> {
         None
     }

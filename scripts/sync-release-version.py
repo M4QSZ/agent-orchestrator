@@ -1,5 +1,7 @@
 """Copy the Cargo workspace version into Cockpit distribution files."""
+import json
 import re
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +34,19 @@ def sync(path, *prefixes, count=1, build_prefix=None):
     file.write_bytes(text.encode("utf-8"))
 
 
+# Capture the version transition once, including when the action is retried.
+manifest = ROOT / "package.json"
+previous = json.loads(manifest.read_bytes())
 sync("package.json", '"version": "')
+if previous["version"] != version and version not in previous["releaseTimes"]:
+    times = previous["releaseTimes"]
+    times[version] = int(time.time())
+    text = manifest.read_text(encoding="utf-8")
+    block = json.dumps(dict(list(times.items())[-24:]), indent=2).replace("\n", "\n  ")
+    text, hits = re.subn(r'"releaseTimes": \{[^}]*\}', '"releaseTimes": ' + block, text)
+    if hits != 1:
+        raise ValueError("Invalid release history in package.json")
+    manifest.write_text(text, encoding="utf-8")
 sync("ios/project.yml", 'MARKETING_VERSION: "', build_prefix='CURRENT_PROJECT_VERSION: "')
 sync("android/app/build.gradle.kts", 'versionName = "', build_prefix="versionCode = ")
 sync("scripts/build-installer.ps1", "AppVersion=")

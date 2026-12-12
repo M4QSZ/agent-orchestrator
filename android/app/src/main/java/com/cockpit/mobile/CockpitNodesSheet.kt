@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.net.URI
 import java.util.UUID
 import org.json.JSONArray
@@ -74,7 +73,7 @@ internal fun CockpitActivity.removeNode(target: Node) {
                     updateLayoutForConnection()
                 }
             }
-            Toast.makeText(this, "Equipo eliminado", Toast.LENGTH_SHORT).show()
+            this.showNotice("Equipo eliminado")
         }
     }
 }
@@ -309,11 +308,7 @@ internal fun CockpitActivity.showLinkPcsSheet(items: List<Node>) {
                     if (isDestroyed) return@post
                     if (resA.isSuccess && resB.isSuccess) {
                         dialog.dismiss()
-                        Toast.makeText(
-                            this,
-                            "Solicitud enviada a ${hostOf(a)} y ${hostOf(b)}. Pulsa Aceptar en ambas PCs.",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        this.showNotice("Solicitud enviada a ${hostOf(a)} y ${hostOf(b)}. Pulsa Aceptar en ambas PCs.")
                     } else {
                         sendBtnSheet.isEnabled = true
                         sendBtnSheet.alpha = 1f

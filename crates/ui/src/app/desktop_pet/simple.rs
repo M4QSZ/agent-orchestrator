@@ -6,7 +6,7 @@ use tiny_skia::{
     SpreadMode, Stroke, Transform,
 };
 
-pub(crate) const SHAPES: [(&str, &str); 8] = [
+pub(crate) const SHAPES: [(&str, &str); 12] = [
     ("Bloom", "Flor"),
     ("Orb", "Esfera"),
     ("Peak", "Triángulo"),
@@ -15,6 +15,10 @@ pub(crate) const SHAPES: [(&str, &str); 8] = [
     ("Heart", "Corazón"),
     ("Diamond", "Rombo"),
     ("Bear", "Osito"),
+    ("Skipper", "Velita"),
+    ("Seedling", "Brote"),
+    ("Tide", "Marea"),
+    ("Comet", "Cometa"),
 ];
 pub(crate) const EYES: [(&str, &str); 4] = [
     ("Oval", "Ovalados"),
@@ -128,6 +132,43 @@ fn outline(shape: usize) -> Path {
             p.cubic_to(135., 84., 105., 111., 64., 111.);
             p.cubic_to(23., 111., -7., 84., 22., 46.);
         }
+        // A curved mainsail with a separate, tucked leeward tip.
+        8 => {
+            p.move_to(12., 81.);
+            p.cubic_to(43., 68., 57., 37., 56., 18.);
+            p.quad_to(56., 5., 67., 14.);
+            p.cubic_to(84., 26., 102., 50., 101., 74.);
+            p.quad_to(125., 64., 117., 85.);
+            p.cubic_to(101., 126., 37., 121., 14., 96.);
+            p.quad_to(5., 86., 12., 81.);
+        }
+        9 => {
+            p.move_to(57., 43.);
+            p.cubic_to(33., 42., 20., 27., 29., 17.);
+            p.quad_to(44., 7., 61., 31.);
+            p.cubic_to(72., 6., 102., 6., 103., 15.);
+            p.quad_to(106., 34., 69., 42.);
+            p.cubic_to(134., 50., 122., 116., 62., 116.);
+            p.cubic_to(1., 116., -3., 49., 57., 43.);
+        }
+        10 => {
+            p.move_to(14., 83.);
+            p.cubic_to(5., 43., 35., 14., 65., 14.);
+            p.cubic_to(101., 14., 119., 49., 114., 84.);
+            p.cubic_to(112., 113., 99., 119., 87., 101.);
+            p.quad_to(81., 93., 76., 106.);
+            p.cubic_to(70., 122., 54., 118., 50., 105.);
+            p.quad_to(46., 93., 39., 103.);
+            p.quad_to(21., 123., 14., 83.);
+        }
+        11 => {
+            p.move_to(19., 53.);
+            p.cubic_to(40., 22., 78., 37., 99., 14.);
+            p.quad_to(115., 3., 105., 35.);
+            p.cubic_to(100., 51., 131., 34., 111., 67.);
+            p.cubic_to(101., 86., 102., 111., 61., 115.);
+            p.cubic_to(23., 119., -1., 83., 19., 53.);
+        }
         // Pointed ears for the small cat, fox and dog icons.
         _ => {
             p.move_to(16., 53.);
@@ -169,9 +210,9 @@ pub(crate) fn glyph(id: Option<&str>, accent: u32) -> RgbaImage {
         .map(|s| s.shape)
         .unwrap_or(match id {
             Some("oso" | "panda" | "rana") => 7,
-            Some("gato" | "zorro" | "perro") => 8,
+            Some("gato" | "zorro" | "perro") => SHAPES.len(),
             Some("robot" | "hongo") => 3,
-            Some("brote") => 4,
+            Some("brote") => 9,
             Some("estrella") => 6,
             Some("pollito" | "pato" | "pinguino" | "foca") => 1,
             _ => 0,
@@ -199,7 +240,7 @@ pub(crate) fn glyph(id: Option<&str>, accent: u32) -> RgbaImage {
 fn face_y(shape: usize) -> f32 {
     match shape {
         2 | 7 => 70.,
-        4 => 74.,
+        4 | 8 | 9 | 11 => 74.,
         5 => 59.,
         _ => 63.,
     }
@@ -207,6 +248,10 @@ fn face_y(shape: usize) -> f32 {
 
 impl Simple {
     pub fn render(self, look: usize, blink: bool, lift: u32, grounded: bool) -> RgbaImage {
+        self.pose(look, blink, lift, grounded, None)
+    }
+
+    fn pose(self, look: usize, blink: bool, lift: u32, grounded: bool, dizzy: Option<f32>) -> RgbaImage {
         let mut canvas = Pixmap::new(128, 128).unwrap();
         let mut body = Paint::default();
         body.shader = LinearGradient::new(
@@ -233,6 +278,21 @@ impl Simple {
         let y = face_y(self.shape) + ((look / 3) as f32 - 1.) * 5.;
         for dir in [-1., 1.] {
             let x = 64. + dir * 14. + dx;
+            if let Some(phase) = dizzy {
+                let mut spiral = PathBuilder::new();
+                spiral.move_to(x, y);
+                for i in 1..=48 {
+                    let t = i as f32 / 48.;
+                    let (sy, sx) = (std::f32::consts::TAU * (1.5 * t + phase)).sin_cos();
+                    spiral.line_to(x + dir * sx * t * 10., y + sy * t * 10.);
+                }
+                let mut paint = Paint::default();
+                paint.set_color(ink);
+                canvas.stroke_path(&spiral.finish().unwrap(), &paint,
+                    &Stroke { width: 3.4, line_cap: tiny_skia::LineCap::Round, ..Default::default() },
+                    Transform::identity(), None);
+                continue;
+            }
             if blink {
                 fill(&mut canvas, &oval(x, y, 6., 1.7), ink);
                 continue;
@@ -283,7 +343,7 @@ mod tests {
                 let pet = Simple {
                     shape,
                     eyes,
-                    color: COLORS[shape],
+                    color: COLORS[shape % COLORS.len()],
                 };
                 assert_eq!(Simple::parse(&pet.id()), Some(pet));
                 let a = pet.render(0, false, 3, false);
@@ -300,7 +360,7 @@ mod tests {
         }
         for bad in [
             "gato",
-            "simple:8:0:abcdef",
+            "simple:12:0:abcdef",
             "simple:1:5:123456",
             "simple:1:1:+ffabc",
             "simple:0:0:ff0000:x",
@@ -338,8 +398,9 @@ pub(super) fn animation(
     let steps: &[(bool, u32, u32)] = match action {
         "paused" => &[(false, 0, 1000)],
         "sleep" => &[(true, 0, 1300), (true, 1, 1300)],
+        "dizzy" => &[(false, 1, 115), (false, 3, 115), (false, 2, 115), (false, 0, 115)],
         "walk" | "wall-left" | "wall-right" | "ceiling" | "pet" | "done" => {
-            &[(false, 0, 220), (false, 3, 220)]
+            &[(false, 0, 90), (false, 3, 70), (false, 5, 90), (false, 4, 65), (false, 2, 70)]
         }
         _ => &[
             (false, 0, 1800),
@@ -350,8 +411,10 @@ pub(super) fn animation(
     };
     let frames = steps
         .iter()
-        .map(|&(blink, lift, ms)| {
-            let mut rgba = pet.render(look, blink, lift, grounded);
+        .enumerate()
+        .map(|(i, &(blink, lift, ms))| {
+            let phase = (action == "dizzy").then_some(i as f32 / steps.len() as f32);
+            let mut rgba = pet.pose(look, blink, lift, grounded, phase);
             if grounded {
                 rgba = match action {
                     "wall-left" => imageops::rotate90(&rgba),

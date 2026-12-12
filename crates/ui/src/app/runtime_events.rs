@@ -3,6 +3,62 @@
 use super::*;
 
 impl AgentCockpitApp {
+    fn expire_vpn_notice(&mut self, cx: &mut Context<Self>) {
+        self.vpn_banner_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(super::updates::NOTICE_LIFETIME).await;
+            let _ = weak.update(cx, |app, cx| {
+                app.vpn_banner = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    // Each changed message replaces its old timer. Approval requests, conflicts
+    // and actions awaiting a decision are separate state and never expire here.
+    pub(super) fn sync_notices(&mut self, cx: &mut Context<Self>) {
+        let setup = self.vpn_policy == VpnGuardPolicy::StrictAppOnly
+            && self.vpn_info.service_status.available_profiles.is_empty()
+            && !self.vpn_info.state.is_protected();
+        if !setup {
+            self.vpn_setup_notified = false;
+        } else if !self.vpn_setup_notified && self.vpn_banner.is_none() {
+            self.vpn_setup_notified = true;
+            self.vpn_banner = Some(GuardBanner {
+                blocked: true, ok: false,
+                text: crate::i18n::t("Strict mode requires a Cockpit tunnel for Claude and Codex.",
+                    "El modo estricto requiere un túnel de Cockpit para Claude y Codex.").to_owned(),
+            });
+            self.expire_vpn_notice(cx);
+        }
+        macro_rules! expire {
+            ($($field:ident),+) => {$({
+                let key = stringify!($field);
+                if let Some(message) = &self.$field {
+                    if self.notice_timers.get(key).is_none_or(|(seen, _)| seen != message) {
+                        let timer = cx.spawn(async move |weak, cx| {
+                            cx.background_executor().timer(super::updates::NOTICE_LIFETIME).await;
+                            let _ = weak.update(cx, |app, cx| {
+                                if let Some((seen, _)) = app.notice_timers.remove(key)
+                                    && app.$field.as_ref() == Some(&seen)
+                                {
+                                    app.$field = None;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        self.notice_timers.insert(key, (message.clone(), timer));
+                    }
+                } else if !self.notice_timers.is_empty() {
+                    self.notice_timers.remove(key);
+                }
+            })+}
+        }
+        expire!(worktree_status_msg, attach_notice, prompt_opt_notice, git_publish_notice,
+            terminal_notice, preview_notice, bot_notice, skill_notice, model_notice, profile_notice,
+            account_notice, remote_notice, cloud_notice, privacy_notice, bridge_notice, colab_notice,
+            bench_notice, license_notice, bug_notice, onboarding_notice, update_check_status);
+    }
+
     pub(in crate::app) fn apply_runtime_events(&mut self, events: Vec<RuntimeEvent>, cx: &mut Context<Self>) {
         let mut touched_active = false;
         let mut should_notify = false;
@@ -28,22 +84,7 @@ impl AgentCockpitApp {
                             ok: success,
                             text: message,
                         });
-                        if success {
-                            self.vpn_banner_task = Some(cx.spawn(async move |weak, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_secs(5))
-                                    .await;
-                                let _ = weak.update(cx, |this, cx| {
-                                    if this.vpn_banner.as_ref().is_some_and(|b| b.ok) {
-                                        this.vpn_banner = None;
-                                        this.vpn_banner_task = None;
-                                        cx.notify();
-                                    }
-                                });
-                            }));
-                        } else {
-                            self.vpn_banner_task = None;
-                        }
+                        self.expire_vpn_notice(cx);
                     }
                     VpnEvent::AgentGuardTriggered {
                         agent_name,
@@ -53,7 +94,7 @@ impl AgentCockpitApp {
                         ..
                     } => {
                         let prefix = if blocked { "BLOQUEADO" } else { "AVISO" };
-                        self.vpn_banner_task = None;
+                        self.expire_vpn_notice(cx);
                         self.vpn_banner = Some(GuardBanner {
                             blocked,
                             ok: false,

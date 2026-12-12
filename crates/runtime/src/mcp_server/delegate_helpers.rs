@@ -312,7 +312,7 @@ pub(super) fn resolve_subagent_permission_profile(
     use orchestrator_core::PermissionProfile;
     let parent_cap = match parent_env.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
-        Some("full" | "full_auto" | "total") => PermissionProfile::FullAutoBypass,
+        Some("full" | "full_auto" | "full_access" | "turbo" | "total") => PermissionProfile::FullAutoBypass,
         _ => PermissionProfile::AcceptEdits,
     };
     if read_only_flag || parent_cap == PermissionProfile::SafeReadOnly {
@@ -321,7 +321,7 @@ pub(super) fn resolve_subagent_permission_profile(
     let desired = match requested.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("read_only" | "readonly" | "lectura") => PermissionProfile::SafeReadOnly,
         Some("edit" | "accept_edits" | "escritura") => PermissionProfile::AcceptEdits,
-        Some("full" | "full_auto" | "total") => PermissionProfile::FullAutoBypass,
+        Some("full" | "full_auto" | "full_access" | "turbo" | "total") => PermissionProfile::FullAutoBypass,
         _ => parent_cap,
     };
     match (parent_cap, desired) {
@@ -379,5 +379,17 @@ pub(super) fn run_verify_cmd_quiet(cwd: &std::path::Path, cmd_str: &str) -> Resu
         let combined = format!("{}\n{}", stdout.trim(), stderr.trim());
         let clipped: String = combined.trim().chars().take(900).collect();
         Err(format!("exit {:?}: {}", out.status.code(), clipped))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn turbo_inheritance_never_raises_a_restricted_parent() {
+    use orchestrator_core::PermissionProfile::*;
+    for full in ["turbo", "full_access", "full"] {
+        assert_eq!(resolve_subagent_permission_profile(Some(full), false, None), FullAutoBypass);
+        assert_eq!(resolve_subagent_permission_profile(Some(full), true, None), SafeReadOnly);
+        assert_eq!(resolve_subagent_permission_profile(Some("edit"), false, Some(full)), AcceptEdits);
+        assert_eq!(resolve_subagent_permission_profile(Some("read_only"), false, Some(full)), SafeReadOnly);
     }
 }

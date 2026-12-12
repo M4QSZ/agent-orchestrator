@@ -121,7 +121,8 @@ struct ChatThread: Identifiable, Equatable {
     let model: String
     let turns: [ChatTurn]
     var assistant: String? = nil
-    var assistantEmoji: String? = nil
+    var assistantOrder: Int = 0
+    var assistantStride: String? = nil
     var assistantIcon: String? = nil
     var assistantHead: String? = nil
     var assistantGaze: String? = nil

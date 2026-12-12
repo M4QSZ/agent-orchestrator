@@ -282,6 +282,104 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.85",
+        date: "2026-12-11",
+        headline_es: "Varios asistentes y controles más claros",
+        headline_en: "Multiple assistants and clearer controls",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Perfiles",
+            title_en: "Profiles",
+            detail_es: "Elige un asistente o añade otro desde la barra lateral. Cada uno tiene su propio aspecto y conversación.",
+            detail_en: "Choose an assistant or add another from the sidebar. Each has its own look and conversation.",
+        }, ReleaseHighlight {
+            badge_es: "Tareas",
+            badge_en: "Tasks",
+            title_es: "Deshacer",
+            title_en: "Undo",
+            detail_es: "Tienes 20 segundos para deshacer el último cambio de una tarea o recuperar la que acabas de eliminar.",
+            detail_en: "You have 20 seconds to undo your latest task change or bring back a task you just deleted.",
+        }, ReleaseHighlight {
+            badge_es: "Modelo",
+            badge_en: "Model",
+            title_es: "Tu selección se conserva",
+            title_en: "Your selection stays in place",
+            detail_es: "Los chats conservan el modelo elegido aunque cambie el catálogo. Si falta, puedes elegir otro.",
+            detail_en: "Chats keep your chosen model through catalog changes. If it is unavailable, you can choose a replacement.",
+        }],
+    },
+    ReleaseNotesEntry {
+        version: "0.2.84",
+        date: "2026-12-11",
+        headline_es: "Tu mascota en el chat",
+        headline_en: "Your pet in chat",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Mascotas",
+            title_en: "Pets",
+            detail_es: "Personaliza su aspecto y abre el navegador del asistente desde la cabecera.",
+            detail_en: "Customize your companion and open the assistant browser from the chat header.",
+        }],
+    },
+    ReleaseNotesEntry {
+        version: "0.2.83",
+        date: "2026-12-11",
+        headline_es: "Mascotas en las ventanas",
+        headline_en: "Pets on windows",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Mascotas",
+            title_en: "Pets",
+            detail_es: "Las mascotas pueden caminar por los bordes de las ventanas compatibles.",
+            detail_en: "Pets can walk along the edges of supported windows.",
+        }],
+    },
+    ReleaseNotesEntry {
+        version: "0.2.82",
+        date: "2026-12-11",
+        headline_es: "Movimiento y controles",
+        headline_en: "Motion and controls",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Mascotas",
+            title_en: "Pets",
+            detail_es: "Ajustamos la posición de las mascotas al cambiar de animación.",
+            detail_en: "Pets stay aligned when switching animations.",
+        }],
+    },
+    ReleaseNotesEntry {
+        version: "0.2.81",
+        date: "2026-12-11",
+        headline_es: "Gravedad y paredes",
+        headline_en: "Gravity and walls",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Mascotas",
+            title_en: "Pets",
+            detail_es: "Las mascotas reaccionan a las paredes y al suelo.",
+            detail_en: "Pets respond to walls and the floor.",
+        }],
+    },
+    ReleaseNotesEntry {
+        version: "0.2.80",
+        date: "2026-12-11",
+        headline_es: "Mascotas de escritorio",
+        headline_en: "Desktop pets",
+        items: &[ReleaseHighlight {
+            badge_es: "Asistente",
+            badge_en: "Assistant",
+            title_es: "Mascotas",
+            title_en: "Pets",
+            detail_es: "Puedes sacar a tu mascota del chat en el escritorio.",
+            detail_en: "Let your pet out of the chat on desktop.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.14",
         date: "2026-12-09",
         headline_es: "Botón de actualización y reinicio automático garantizado, What's New completo y UX de scroll inteligente",
@@ -353,19 +451,44 @@ pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     },
 ];
 
-pub fn current_release_notes() -> &'static ReleaseNotesEntry {
-    RELEASE_NOTES
-        .iter()
-        .find(|entry| entry.version == CURRENT_VERSION)
-        .unwrap_or(&RELEASE_NOTES[0])
+// Release times are recorded when the version changes. Convert once to the
+// user's calendar date, never the time the app was opened or built locally.
+fn release_history() -> &'static [ReleaseNotesEntry] {
+    static NOTES: std::sync::LazyLock<Vec<ReleaseNotesEntry>> = std::sync::LazyLock::new(|| {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json")
+        )).unwrap_or_default();
+        let mut entries = RELEASE_NOTES.to_vec();
+        if !entries.iter().any(|n| n.version == CURRENT_VERSION) {
+            entries.insert(0, ReleaseNotesEntry {
+                version: CURRENT_VERSION,
+                date: "",
+                headline_es: "Actualización de Cockpit",
+                headline_en: "Cockpit update",
+                items: &[],
+            });
+        }
+        for entry in &mut entries {
+            if let Some(ts) = manifest["releaseTimes"][entry.version].as_i64()
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            {
+                // Only one allocation per recorded version for the process lifetime.
+                entry.date = ts.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string().leak();
+            }
+        }
+        entries
+    });
+    &NOTES
 }
 
-/// Devuelve hasta `limit` versiones anteriores distintas a `current_release_notes()` para mostrar historial completo.
+pub fn current_release_notes() -> &'static ReleaseNotesEntry {
+    release_history().iter().find(|n| n.version == CURRENT_VERSION).unwrap()
+}
+
 pub fn recent_release_notes(limit: usize) -> Vec<&'static ReleaseNotesEntry> {
-    let current = current_release_notes().version;
-    RELEASE_NOTES
+    release_history()
         .iter()
-        .filter(|entry| entry.version != current)
+        .filter(|entry| super::is_newer_semver(entry.version, CURRENT_VERSION))
         .take(limit)
         .collect()
 }
@@ -439,6 +562,11 @@ mod tests {
         let cur = current_release_notes();
         let history = recent_release_notes(4);
         assert_eq!(history.len(), 4);
-        assert!(history.iter().all(|entry| entry.version != cur.version));
+        assert_eq!(cur.version, CURRENT_VERSION);
+        assert!(history.iter().all(|entry| super::super::is_newer_semver(entry.version, cur.version)));
+        let previous = release_history().iter().find(|n| n.version == "0.2.84").unwrap();
+        let expected = chrono::DateTime::from_timestamp(1797051751, 0).unwrap()
+            .with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        assert_eq!(previous.date, expected);
     }
 }

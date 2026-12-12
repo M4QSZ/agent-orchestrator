@@ -243,6 +243,7 @@ impl AgentCockpitApp {
                 .collect(),
             new_chat_draft: self.new_chat_draft.clone(),
             selected_model_ix: self.selected_model_ix,
+            new_chat_model: Some(self.new_chat_selection()),
             auto_mode: self.auto_mode,
             coordinator_mode: self.coordinator_mode,
             auto_include_go: self.auto_include_go,

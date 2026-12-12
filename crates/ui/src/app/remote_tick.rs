@@ -78,20 +78,19 @@ impl AgentCockpitApp {
             });
             let (model, auto_eff) = if let Some(wanted) = wanted_model {
                 let avail = self.available_models();
-                let wanted_low = wanted.to_ascii_lowercase();
-                let m = avail
-                    .iter()
+                let Some(m) = avail.into_iter()
                     .find(|m| m.id.eq_ignore_ascii_case(wanted) || m.label.eq_ignore_ascii_case(wanted))
-                    .or_else(|| {
-                        avail.iter().find(|m| {
-                            m.id.to_ascii_lowercase().contains(&wanted_low)
-                                || m.label.to_ascii_lowercase().contains(&wanted_low)
-                        })
-                    })
-                    .cloned()
-                    .unwrap_or_else(|| self.current_model());
+                else {
+                    if let Some(th) = self.threads.iter_mut().find(|t| t.id == req.thread_id) {
+                        th.needs_attention = Some(format!("Modelo no disponible: {wanted}"));
+                        th.draft_text = [th.draft_text.as_str(), req.prompt.as_str()].join("\n").trim().to_owned();
+                    }
+                    self.save_workspace_snapshot();
+                    continue;
+                };
                 (m, None)
-            } else if explicit_auto {
+            } else if explicit_auto || self.threads.iter().find(|t| t.id == req.thread_id)
+                .and_then(|th| th.model_selection.as_ref()).is_some_and(|s| s.automatic) {
                 if let Some(dec) = self.live_routing_preview(&req.prompt, false)
                     && let Some(found) = self
                         .available_models()
@@ -100,14 +99,14 @@ impl AgentCockpitApp {
                 {
                     (found, Some(dec.effort))
                 } else {
-                    (self.current_model(), self.current_effort())
+                    (self.thread_model(req.thread_id), None)
                 }
             } else {
-                // Respect the user's currently selected model (only auto-route if Auto Mode is actually ON).
-                let (chosen, chosen_eff, _) = self.resolve_model_for_send(&req.prompt, false);
-                (chosen, chosen_eff)
+                (self.thread_model(req.thread_id), None)
             };
-            let effort = req_effort.or(auto_eff);
+            let effort = req_effort.or_else(|| self.threads.iter().find(|th| th.id == req.thread_id)
+                .and_then(|th| th.model_selection.as_ref())
+                .and_then(|pin| saved_effort(pin.effort.as_deref()))).or(auto_eff);
 
             let is_busy = self
                 .threads
@@ -350,9 +349,9 @@ impl AgentCockpitApp {
         {
             let active = self.active_thread;
             let pending = remote.pending_counts();
-            // Keep the dedicated assistant in the snapshot even after 50 project chats.
+            // Preserve every dedicated assistant even after the 50-chat cutoff.
             let extra_assistant = self.threads.iter().skip(50)
-                .find(|t| t.is_assistant_bot && !t.archived && !t.is_trashed());
+                .filter(|t| t.is_assistant_bot && !t.archived && !t.is_trashed());
             let threads = self.threads.iter().take(50).chain(extra_assistant).map(|thread| {
                 let turns = thread.turns.iter().rev().take(if Some(thread.id) == active { 18 } else { 6 }).collect::<Vec<_>>()
                     .into_iter().rev().map(|turn| {
@@ -388,26 +387,23 @@ impl AgentCockpitApp {
                             "subagents": turn_subs,
                         })
                     }).collect::<Vec<_>>();
+                let assistant = thread.is_assistant_bot.then(|| self.bot_for_thread(thread.id)).flatten();
                 // Extra keys are additive so older Android builds keep working seamlessly.
                 let queued = thread.queued_prompts.len() + pending.get(&thread.id).copied().unwrap_or_default();
                 serde_json::json!({
                     "id": thread.id,
                     "title": thread.title,
-                    "assistant": thread.is_assistant_bot.then(|| self.assistant_bot.display_name()),
-                    "assistant_emoji": thread.is_assistant_bot.then(|| self.assistant_bot.display_emoji()),
-                    "assistant_head": if thread.is_assistant_bot {
-                        desktop_pet::mobile_icon(
-                            self.assistant_bot.pet_id.as_deref().unwrap_or_default(),
-                            "head", self.assistant_bot.accent_rgb_u32(),
-                        )
-                    } else { None },
-                    "assistant_gaze": if thread.is_assistant_bot {
-                        self.assistant_bot.pet_id.as_deref().and_then(|id| desktop_pet::mobile_icon(id, "gaze", 0))
-                    } else { None },
-                    "assistant_icon": if thread.is_assistant_bot {
-                        self.assistant_bot.pet_id.as_deref().and_then(|id|
-                            desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false), self.assistant_bot.accent_rgb_u32()))
-                    } else { None },
+                    "assistant": assistant.map(|bot| bot.display_name()),
+                    "assistant_order": assistant.and_then(|bot| self.assistant_bots.iter().position(|b| b.profile_id == bot.profile_id)),
+                    "assistant_stride": assistant.and_then(|bot| bot.pet_id())
+                        .and_then(|id| desktop_pet::mobile_icon(id, "stride", 0)),
+                    "assistant_head": assistant.and_then(|bot| desktop_pet::mobile_icon(
+                        bot.pet_id().unwrap_or_default(), "head", bot.accent_rgb_u32(),
+                    )),
+                    "assistant_gaze": assistant.and_then(|bot| bot.pet_id())
+                        .and_then(|id| desktop_pet::mobile_icon(id, "gaze", 0)),
+                    "assistant_icon": assistant.and_then(|bot| bot.pet_id().and_then(|id|
+                        desktop_pet::mobile_icon(id, desktop_pet::state(Some(thread), false), bot.accent_rgb_u32()))),
                     "pinned": thread.pinned,
                     "project": thread.working_dir.file_name().and_then(|s| s.to_str()),
                     "project_path": thread.working_dir.display().to_string(),
@@ -566,13 +562,23 @@ impl AgentCockpitApp {
                         .map(str::trim)
                         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
                     let (model, auto_eff) = if let Some(wanted) = wanted_model {
-                        let m = self
-                            .available_models()
-                            .into_iter()
+                        let Some(m) = self.available_models().into_iter()
                             .find(|m| m.id.eq_ignore_ascii_case(wanted) || m.label.eq_ignore_ascii_case(wanted))
-                            .unwrap_or_else(|| self.current_model());
+                        else {
+                            // Keep the request pending. Never silently send to the foreground chat's provider.
+                            if let Some(th) = self.threads.iter_mut().find(|t| t.id == prompt.thread) {
+                                let message = format!("Modelo no disponible: {wanted}");
+                                if th.needs_attention.as_ref() != Some(&message) {
+                                    th.needs_attention = Some(message);
+                                    cx.notify();
+                                }
+                            }
+                            deferred.insert(prompt.thread);
+                            continue;
+                        };
                         (m, None)
-                    } else if !desktop {
+                    } else if !desktop && (prompt.model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("auto"))
+                        || thread.model_selection.as_ref().is_none_or(|m| m.automatic)) {
                         // Android "Automático": route smartly honoring the 3-stop pace / effort.
                         if req_effort == Some("low")
                             && let Some((fast_m, fast_eff)) = self.pick_fast_healthy_model()
@@ -595,20 +601,10 @@ impl AgentCockpitApp {
                         {
                             (found, Some(dec.effort))
                         } else {
-                            let m = self
-                                .available_models()
-                                .into_iter()
-                                .find(|m| m.kind == thread.last_kind && m.label == thread.last_model_label)
-                                .unwrap_or_else(|| self.current_model());
-                            (m, None)
+                            (self.thread_model(prompt.thread), None)
                         }
                     } else {
-                        let m = self
-                            .available_models()
-                            .into_iter()
-                            .find(|m| m.kind == thread.last_kind && m.label == thread.last_model_label)
-                            .unwrap_or_else(|| self.current_model());
-                        (m, None)
+                        (self.thread_model(prompt.thread), None)
                     };
                     let kind = model.kind;
                     let hint = if desktop {
@@ -691,16 +687,10 @@ impl AgentCockpitApp {
         let cwd = thread.working_dir.clone();
         let context = thread.history_capsule(0, "").text;
         let prompt = format!("Genera un resumen de transición de hasta 600 tokens: objetivo, restricciones, archivos, decisiones, pruebas observadas y siguiente acción pendiente. No ejecutes herramientas ni cambies archivos. Conserva rutas y errores exactos.\n{context}");
-        let budgets = router::compute_engine_budgets(&self.account_telemetry, self.current_engine_cooldowns());
-        let candidates = self.routing_candidates();
-        let free: Vec<CandidateModelInfo> = candidates.into_iter().filter(|candidate| {
-            router::classify_cost_tier(candidate.kind, &candidate.id, candidate.is_free_hint) == router::CostTier::Free
-        }).collect();
-        let decision = router::recommend_model("resume en pocas palabras", false, &free, &budgets, &self.benchmarks, false);
-        let Some(decision) = decision else {
-            self.command_result("No hay un modelo gratuito disponible para resumir. Usa /compact para hacerlo localmente.".into(), cx); return;
-        };
-        let mut spec = AgentLaunchSpec::new(decision.kind, prompt, cwd.clone()); spec.model = Some(decision.model_id);
+        let (model, effort, _) = self.resolve_model_for_send("resume en pocas palabras", false);
+        let mut spec = AgentLaunchSpec::new(model.kind, prompt, cwd.clone());
+        (spec.model, spec.effort) = resolve_active_model(&model, effort);
+        spec.lean_mcp = true;
         spec.permission_profile = PermissionProfile::SafeReadOnly;
         spec.proxy_url = self.vpn_proxy().map(str::to_string);
         self.compact_busy = true; self.command_result("Generando resumen compacto; el chat original se conserva…".into(), cx);

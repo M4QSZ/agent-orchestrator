@@ -50,7 +50,7 @@ struct PetHeading: View {
                     Image(uiImage: image).interpolation(image.size.width == 48 ? .none : .high)
                         .resizable().scaledToFit()
                 } else {
-                    Text(thread.assistantEmoji ?? "✦").font(.title)
+                    Image(systemName: "sparkle").font(.title)
                 }
             }
             .frame(width: side, height: side)
@@ -106,7 +106,7 @@ struct PetHeading: View {
             return frames[animating ? (blink ? 9 : pointer.look) : 4]
         }
         // Older hosts supply just the full body.
-        guard let encoded = thread.assistantIcon, let data = Data(base64Encoded: encoded) else { return nil }
+        guard let encoded = thread.assistantIcon ?? thread.assistantHead, let data = Data(base64Encoded: encoded) else { return nil }
         return UIImage(data: data)
     }
 
@@ -126,6 +126,9 @@ struct PetHeading: View {
 /// Keep optional roaming play inside the conversation.
 struct ChatPet: View {
     let image: UIImage
+    let strideSheet: String?
+    @State private var strideFrames: [UIImage] = []
+    @State private var step = 0
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pet = PetMotion()
@@ -136,8 +139,20 @@ struct ChatPet: View {
             let width = max(0, proxy.size.width - side)
             let height = max(0, proxy.size.height - side)
             if width > 0, height > 0, phase == .active, !reduceMotion {
-                Image(uiImage: image).interpolation(image.size.width == 48 ? .none : .high).resizable()
+                let frame = strideFrames.count == 4 && pet.state != .air ? strideFrames[step] : image
+                Image(uiImage: frame).interpolation(frame.size.width == 48 ? .none : .high).resizable()
                     .frame(width: side, height: side)
+                    .scaleEffect(x: pet.direction < 0 ? -1 : 1, y: 1)
+                    .task(id: strideSheet) {
+                        strideFrames = []
+                        guard let value = strideSheet, let data = Data(base64Encoded: value),
+                              let atlas = UIImage(data: data)?.cgImage,
+                              atlas.width == 4 * atlas.height, atlas.height <= 256 else { return }
+                        let h = atlas.height
+                        strideFrames = (0..<4).compactMap { i in
+                            atlas.cropping(to: CGRect(x: i * h, y: 0, width: h, height: h)).map { UIImage(cgImage: $0) }
+                        }
+                    }
                     .rotationEffect(pet.angle)
                     .offset(x: pet.x, y: pet.y)
                     .accessibilityHidden(true)
@@ -145,9 +160,10 @@ struct ChatPet: View {
                         pet = PetMotion(x: width * 0.75)
                         var last = ProcessInfo.processInfo.systemUptime
                         while !Task.isCancelled {
-                            do { try await Task.sleep(nanoseconds: 25_000_000) }
+                            do { try await Task.sleep(nanoseconds: 16_666_667) }
                             catch { return }
                             let now = ProcessInfo.processInfo.systemUptime
+                            step = Int(now * 8) % 4
                             let elapsed = min(now - last, 0.15)
                             let steps = max(1, Int(ceil(elapsed * 60)))
                             for _ in 0..<steps {

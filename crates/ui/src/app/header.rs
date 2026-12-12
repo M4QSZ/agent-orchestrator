@@ -22,7 +22,7 @@ impl AgentCockpitApp {
         let is_real_proj = !is_general_chat_dir(&cur_proj);
         let personal = self.project_hub_dir.is_none() && thread.is_some_and(|t| t.is_assistant_bot);
         let project_name = if personal {
-            self.assistant_bot.display_name().to_owned()
+            self.active_bot().display_name().to_owned()
         } else if !is_real_proj {
             crate::i18n::t("No project", "Sin proyecto").to_string()
         } else {

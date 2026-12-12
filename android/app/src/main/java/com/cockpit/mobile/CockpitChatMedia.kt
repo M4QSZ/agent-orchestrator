@@ -10,7 +10,6 @@ import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Toast
 import java.net.HttpURLConnection
 import org.json.JSONArray
 
@@ -32,7 +31,7 @@ internal fun CockpitActivity.buildCodeBlockView(lang: String, code: String): Vie
         setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("code", code))
-            Toast.makeText(this@buildCodeBlockView, "Copiado", Toast.LENGTH_SHORT).show()
+            this@buildCodeBlockView.showNotice("Copiado")
         }
         addView(iconView(CockpitIcon.COPY, 12, CockpitTheme.ink), LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
         addView(text("Copiar", 11, CockpitTheme.ink))
@@ -208,7 +207,7 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                 val rowCard = sheetOptionCard(title = name, subtitle = path, leadingIcon = CockpitIcon.FILE_DIFF) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("path", path))
-                    Toast.makeText(this@showActiveModifiedFilesSheet, "Ruta copiada", Toast.LENGTH_SHORT).show()
+                    this@showActiveModifiedFilesSheet.showNotice("Ruta copiada")
                 }
                 contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
@@ -253,7 +252,7 @@ internal fun CockpitActivity.showActiveModifiedFilesSheet() {
                         ) {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("path", fPath))
-                            Toast.makeText(this@showActiveModifiedFilesSheet, "Ruta copiada: $fPath", Toast.LENGTH_SHORT).show()
+                            this@showActiveModifiedFilesSheet.showNotice("Ruta copiada: $fPath")
                         }
                         contentHost.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }

@@ -101,6 +101,7 @@ final class CockpitStore: ObservableObject {
     @Published var liveDiff: MobileDiffSnapshot?
     @Published var isLoadingDiff = false
     @Published var toastMessage: String?
+    private var toastExpiry: Task<Void, Never>?
     @Published var errorAlert: (title: String, message: String)?
 
     private var shownDeviceReqId: String?
@@ -445,10 +446,12 @@ final class CockpitStore: ObservableObject {
     }
 
     func showToast(_ message: String) {
+        toastExpiry?.cancel()
         toastMessage = message
-        Task {
-            try? await Task.sleep(nanoseconds: 2_400_000_000)
-            if toastMessage == message { toastMessage = nil }
+        toastExpiry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 20_000_000_000) }
+            catch { return }
+            self?.toastMessage = nil
         }
     }
 

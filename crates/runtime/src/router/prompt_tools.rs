@@ -14,7 +14,7 @@ use super::types::{
 
 /// Política de coordinación técnica con delegación consciente de niveles y cuotas.
 pub fn coordinator_context() -> &'static str {
-    "[Coordinator] Solve short tasks directly. Delegate via cockpit_delegate_agent(engine:auto) using verified Nov-2026 tiers: Read/Search/Summary($0)->DeepSeek V4.1 Flash Free / 3.8 Flash (NEVER for complex code or 3D); Daily Code/Build->GPT-6.2 Sol -> Gemini 4 Neon -> Sonnet 5.5 -> Hydrogen; Audit/Review/Polish->Gemini 4 Neon -> Opus 5.5 -> GPT-6.2 Sol -> Sonnet 5.5; Hard Arch/3D/Blender/Roblox->Opus 5.5 -> GPT-6.2 Astra -> Neon -> Argon; Vision/UI->GPT-6.1 Terra -> Neon -> Sonnet 5.5. NEVER use opencode-go/* or groq/qwen3.8-27b. Explicit model wins. Pass goal, paths, verify. Use read_only for inspection, lean:false when external bridges needed. Max 3 parallel, disjoint files. Use background:true for heavy edits/3D/builds (>120s) + poll via cockpit_tasks(action:'delegate_status'). Multi-chat & RAM offload: use cockpit_offload(action:'chats'|'watch'|'dispatch'|'status') to monitor other local/remote chats and move extra/heavy chats to a paired PC when RAM>=72% or Modo Juego is ON."
+    "[Coordinator] Handle short tasks directly. Delegate independent work via cockpit_delegate_agent(engine:auto), up to 3 with separate files. Respect the selected model and effort. No opencode-go/* or groq/qwen3.8-27b. Include goal, paths and checks. Use read_only for review. Poll background work with cockpit_tasks."
 }
 
 /// Política simplificada para el Modo Simple sin exponer jerga técnica al usuario.

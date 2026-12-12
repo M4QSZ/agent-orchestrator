@@ -166,6 +166,7 @@ impl AgentCockpitApp {
                 m.id.eq_ignore_ascii_case(wanted) || m.label.eq_ignore_ascii_case(wanted)
             }) {
                 self.selected_model_ix = ix;
+                self.new_chat_model = None;
                 self.auto_mode = false;
             }
         }

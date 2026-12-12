@@ -74,6 +74,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         collapsed_folders: vec!["C:\\RepoA".into()],
         new_chat_draft: "borrador".into(),
         selected_model_ix: 2,
+        new_chat_model: None,
         auto_mode: false,
         coordinator_mode: false,
         auto_include_go: false,

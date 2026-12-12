@@ -163,8 +163,151 @@ const variants={
  pato:['#fff7cf','#ffb049','#4ebacb',1],
  foca:['#cce5fc','#85acd8','#7371dd',2]
 }
+// Build each silhouette from back to front. The feet share a ground plane,
+// while knees, shoulders, fins and stems follow the body on the upstroke.
+function disc(x,y,w,h,c){
+ oval(x,y,w,h,ink)
+ oval(x,y,w-1,h-1,c)
+}
+function tube(points,r,color){
+ for(const edge of [1,0])for(let j=1;j<points.length;j++){
+  const [ax,ay]=points[j-1],[bx,by]=points[j],n=Math.max(Math.abs(ax-bx),Math.abs(ay-by),1)
+  for(let i=0;i<=n;i++)oval(ax+(bx-ax)*i/n,ay+(by-ay)*i/n,r+edge,r+edge,edge?ink:color)
+ }
+}
+function star(){
+ // Continuous five-point outline, no extra human arms or legs.
+ const widths=[1,2,3,3,4,4,5,5,6,7,11,17,20,21,21,20,19,18,17,16,15,14,13,13,13,13,14,14,14,15,15,15,15,14,13,11]
+ for(let i=0;i<widths.length;i++){
+  const r=widths[i],y=i-17,hole=Math.max(0,i-30)*2
+  for(const s of [-1,1])for(let x=hole;x<=r;x++){
+   const edge=x>=Math.min(r,widths[i-1]??0,widths[i+1]??0)||i>=30&&x<hole+2||!i||i===35
+   box(x*s,y,1,1,edge?ink:y>10||x>r-3?'#ffb354':'#ffe982')
+  }
+ }
+ spark(-1,-11,white);box(-14,-4,4,1,white)
+}
+function body(id,fur,shade,accent,pose){
+ const {wave,step,walk,climb,drag,happy,greet,eat,bot,fox}=pose
+ const bird=['pollito','pinguino','pato'].includes(id),frog=id==='rana',penguin=id==='pinguino'
+ const float=Math.round(wave*1.5),stride=(walk||climb)?step:0
+ const raise=drag?3:climb?2:0
+ if(id==='estrella')return
+ if(id==='fantasma'){
+  // A continuous sheet with a rippling hem and two little arms.
+  for(const side of [-1,1])tube([[side*9,7],[side*15,7+(greet&&side===1?-7:float)]],3,fur)
+  for(let x=-14;x<=14;x++){
+   const y=17+Math.round(2*Math.cos(x*.59+wave*2))
+   box(x,0,1,y+1,ink)
+   if(Math.abs(x)<14)box(x,0,1,y,shade)
+   if(Math.abs(x)<13)box(x,0,1,y-2,fur)
+  }
+  return
+ }
+ if(id==='pulpo'){
+  // Four rear arms, four curled foreground arms, each rooted at the mantle.
+  for(const s of [-1,1])for(let i=0;i<2;i++){
+   const y=13+Math.round(2*Math.sin(wave*3+i+s))
+   const tip=greet&&s>0&&i===0?1:y-4
+   tube([[s*7,5],[s*13,y],[s*(19-i*6),tip+i*4]],2,shade)
+  }
+  for(const s of [-1,1])for(let i=1;i>=0;i--){
+   const x=s*(3+7*i),y=17+Math.round(2*Math.sin(wave*3+i+s))
+   tube([[s*6,6],[x,y-2],[x+s*2,y],[x+s*4,y-2]],2,fur)
+   oval(x+s*2,y,1,1,'#ffdae0')
+  }
+  return
+ }
+ if(id==='foca'){
+  // Taper the trunk into a split rear flipper, brace on the front pair.
+  tube([[6,14],[14,14],[18,11+float]],3,shade)
+  for(const s of [-1,1])disc(18+s*2,9+float+s,3,4,fur)
+  disc(1,12,15,9,shade);oval(0,11,13,8,fur);oval(-2,14,10,6,white)
+  for(const s of [-1,1]){
+   const y=greet&&s===1?7:18-s*stride*2
+   tube([[s*8,13],[s*12,y],[s*15,y]],2,fur)
+   box(s*13-1,y+1,3,1,shade)
+  }
+  return
+ }
+ if(bot){
+  for(const s of [-1,1]){
+   const x=s*6,flame=3+Math.round(wave)+stride*s
+   box(x-3,14,7,5,ink);box(x-2,16,5,2,shade)
+   box(x-2,19,5,flame,cyan);box(x-1,19,3,Math.max(1,flame-1),white)
+   const y=greet&&s===1?5:14-s*stride*3
+   tube([[s*8,10],[s*12,y]],2,shade)
+   disc(s*12,y,3,3,fur)
+  }
+  pill(-10,5,21,12,ink);pill(-9,6,19,10,fur);pill(-6,10,13,5,shade)
+  for(const x of [-4,0,4])box(x-1,11,2,3,cyan)
+  return
+ }
+ if(id==='brote'||id==='hongo'){
+  const root=id==='brote'
+  for(const s of [-1,1]){
+   const x=s*(6+stride*2),y=19-Math.max(0,s*stride)*3-raise
+   tube([[s*4,14],[x,y],[x+2,y]],2,root?'#61ad5b':'#ffe5ad')
+   const h=greet&&s===1?5:13-s*stride*3
+   if(root){
+    disc(s*10,h,6,4,'#58c87d');box(s*10-2,h,5,1,'#bcf68c')
+   }else disc(s*9,h,3,3,fur)
+  }
+  disc(0,10,8,9,root?shade:'#edbc80');oval(0,10,7,7,fur)
+  if(root)oval(0,13,4,4,'#f3ffb9')
+  else for(const s of [-1,1])box(s*4-1,11,2,3,'#eabb91')
+  return
+ }
+ if(frog){
+  for(const s of [-1,1]){
+   const y=15-s*stride*2
+   disc(s*10,y,5,5,shade)
+   const foot=y+4-raise
+   for(let i=0;i<3;i++)disc(s*(10+3*i),foot-i,2,2,fur)
+  }
+  disc(0,10,11,10,fur);oval(0,12,8,7,'#f7ffc6')
+  for(const s of [-1,1]){
+   const y=greet&&s===1?6:19-raise+Math.min(0,s*stride)*3
+   tube([[s*8,10],[s*6,y]],2,fur)
+   for(let i=-1;i<=1;i++)oval(s*6+2*i,y+1,1,1,'#c5ff89')
+  }
+  return
+ }
+ for(const s of [-1,1]){
+  const x=s*6+stride*2*s,y=20-Math.max(0,s*stride)*3-raise
+  const paw=bird?'#ffac48':id==='panda'?'#575073':fox?shade:fur
+  tube([[s*5,13],[x,y-1]],2,paw)
+  disc(x,y,bird?5:4,2,paw)
+  if(!bird)box(x-1,y,3,1,id==='oso'?'#ffce8b':white)
+ }
+ disc(0,11,bird?12:10,9,shade)
+ oval(0,10,bird?11:9,8,fur)
+ oval(0,13,bird?8:6,6,id==='pollito'?'#fff5b0':white)
+ for(const s of [-1,1]){
+  const reach=greet&&s>0
+  const y=reach?5+step*2:drag?10:climb?11+s*step*3:walk?14-s*step*3:eat?11:happy?11:15
+  if(bird){
+   tube([[s*10,10],[s*13,y],[s*(reach?16:12),y+1]],penguin?2:3,penguin?shade:fur)
+   box(s*12-1,y,3,1,penguin?'#6583bf':'#f9c173')
+  }else{
+   const paw=id==='panda'?'#575073':fox?shade:fur
+   tube([[s*8,10],[s*(reach?15:10),y]],2,paw)
+   disc(s*(reach?15:10),y,3,3,paw)
+   if(reach)oval(s*15,y,1,1,pink)
+  }
+ }
+ if(bird)return
+ pill(-9,8,19,5,ink);pill(-8,9,17,3,accent)
+ if(fox){box(-12,10,5,6,ink);box(-11,10,3,5,accent)}
+ disc(0,13,3,3,gold);box(-1,12,2,1,white)
+}
+
 function drawFriend(id,fur,shade,wave){
- const disc=(x,y,w,h,c)=>{oval(x,y,w,h,ink);oval(x,y,w-1,h-1,c)}
+ if(id==='estrella')return star()
+ if(id==='fantasma'){
+  disc(0,-1,14,13,shade);oval(0,0,13,12,fur);box(-13,1,27,12,fur)
+  oval(-6,-9,3,1,white);return
+ }
  const bear=id==='oso'||id==='panda',bird=['pollito','pinguino','pato'].includes(id)
  if(bear)for(const s of [-1,1]){
   disc(s*11,-10,6,6,shade);oval(s*11,-10,3,3,id==='oso'?pink:ink)
@@ -174,12 +317,6 @@ function drawFriend(id,fur,shade,wave){
   for(const s of [-1,1])disc(s*5,-16+s*Math.round(wave),6,3,s===1?'#5dd578':'#9aed63')
  }
  if(id==='pollito'||id==='pato')for(const s of [-1,1])disc(s*2,-12+s,2,4,fur)
- if(id==='estrella'){
-  for(const s of [-1,1])disc(15*s,-3,7,5,fur)
-  disc(0,-12,6,8,fur)
- }
-
- if(id==='foca')for(const s of [-1,1])disc(14+s*3,13-s*2,4,4,fur)
  if(id==='hongo'){
   disc(0,-7,20,12,shade)
   for(let s=-1;s<=1;s++)oval(s*12,-15+Math.abs(s)*4,3,3,white)
@@ -193,7 +330,7 @@ function drawFriend(id,fur,shade,wave){
   for(const side of [-1,1])box(side*6-2,-6,4,1,id==='oso'?'#efac75':shade)
  }
  if(id==='perro'){
-  oval(-7,-2,5,7,shade);oval(0,1,2,7,white)
+  oval(-7,-2,5,7,shade);oval(0,-2,2,7,white)
  }
  if(id==='pollito'||id==='pato')for(const side of [-1,1])oval(side*7,3,6,4,id==='pollito'?'#fff09b':white)
  if(id==='foca')for(const side of [-1,1])oval(side*9,-6,2,1,white)
@@ -208,19 +345,20 @@ function drawFriend(id,fur,shade,wave){
  if(id==='rana')oval(0,6,8,4,'#d9fba2')
  if(bird)disc(0,5,id==='pato'?6:3,3,'#ffab38')
  if(id==='pulpo'||id==='fantasma')oval(-6,-8,3,1,white)
- if(id==='estrella')spark(0,-12,white)
+
 }
 function draw(p,k,m,t){
  const fox=k===1,bot=k===2
  const [fur,shade,accent]=variants[p.id]||[[white,'#efbba6','#f54f75'],['#ff8937','#ce4b24','#18bca6'],['#adcaff','#6479cd',cyan]][k]
  const wave=Math.sin(t/330+k),blink=(t+710*Math.max(k,0))%3300<145,happy=m===5||m===6
- const step=[0,1,0,-1][p.step||0],walk=m===7,climb=m===8,drag=m===9,eat=m===10
- const lift=walk?Math.abs(step)*2:climb?1+step:drag?2:happy?Math.round(Math.abs(Math.sin(t/180))*(bot?1:3)):0
+ const dizzy=m===11,greet=m===12
+ const f=p.step||0,step=[0,1,0,-1][f%4],walk=m===7,climb=m===8,drag=m===9,eat=m===10
+ const lift=walk?Math.abs(step):climb?1+step:drag?1:greet?Math.max(0,step)*2:happy?Math.round(Math.abs(Math.sin(t/180))*2):0
  const bird=['pollito','pato','pinguino'].includes(p.id)
- const floating=['fantasma','pulpo'].includes(p.id)
- const frog=p.id==='rana',seal=p.id==='foca'
+ const floating=['fantasma','pulpo','estrella'].includes(p.id)
+ const frog=p.id==='rana'
  ctx.save()
- ctx.translate(24+(walk||drag?step:0)+(m===4?Math.round(Math.sin(t/40)):0),24-lift)
+ ctx.translate(23+(drag?step:dizzy?Math.round(Math.sin(f*Math.PI/4)*2):0)+(m===4?Math.round(Math.sin(t/40)):0),24-lift)
  if(!bot){
   if(!p.id||p.id==='perro'){
   const sway=Math.round(wave*2)
@@ -235,38 +373,10 @@ function draw(p,k,m,t){
   }
   ctx.restore()
   }
-  if(!floating&&!seal)for(const side of [-1,1]){
-   const stride=walk?side*step*2:0,foot=21-(climb||drag?2+side*step*2:walk?Math.max(0,side*step)*2:0)
-   oval(side*5+stride,foot,5,2,ink);oval(side*5+stride,foot,4,1,fox?shade:bird?'#ffac48':frog?fur:white)
-  }
- }else{
-  for(const side of [-1,1]){
-   box(side*5-2,15,5,5,cyan);box(side*5-1,17,3,4+Math.round(wave*2),white)
-  }
  }
- ctx.translate(0,bot?Math.round(wave*2)-3:floating?Math.round(wave*1.5)-2:Math.round(wave*.8))
- if(floating){
-  oval(0,9,14,9,ink);oval(0,9,13,8,fur)
- }else if(seal){
-  oval(2,13,14,8,ink);oval(2,13,13,7,fur);oval(1,15,10,5,white)
-  for(const s of [-1,1]){oval(s*10,16,5,3,ink);oval(s*10,16,4,2,fur)}
- }else{
- oval(0,12,10,9,ink);oval(0,12,9,8,shade);oval(0,11,8,7,fur);oval(0,14,5,5,white)
- for(const s of [-1,1]){
-  const y=climb?6+s*step*5:drag?6:walk?13-s*step*2:eat?10:m===3&&s===1?5:happy?8:15
-  oval(s*9,y,3,4,ink);oval(s*9,y,2,3,bot?fur:fox?shade:bird?'#ffac48':frog?fur:white)
- }
- pill(-10,8,20,5,ink);pill(-9,9,18,3,accent)
- if(fox){box(-12,10,5,6,ink);box(-11,10,3,5,accent)}
- oval(0,13,3,3,ink);oval(0,13,2,2,bot?cyan:gold);box(-1,12,2,1,white)
- }
- if(floating)for(let i=-2;i<=2;i++){
-  const y=17+Math.round(Math.sin(wave*2+i)*1.5)
-  oval(i*6,y,4,4,ink);oval(i*6,y,3,3,fur)
-  if(p.id==='fantasma')box(i*6-3,y-5,7,6,fur)
-  else oval(i*6,y+1,1,1,'#ffd6e1')
- }
- ctx.translate(m===2?-1:0,eat?step+1:m===4?2:0)
+ ctx.translate(0,bot?Math.round(wave)-1:floating?Math.round(wave):0)
+ body(p.id,fur,shade,accent,{wave,step,walk,climb,drag,happy,greet,eat,bot,fox})
+ ctx.translate((m===2?-1:0)+(walk?1:0),eat?step+1:m===4?1:Math.round(wave*.8))
  if(p.id){
   drawFriend(p.id,fur,shade,wave)
  }else if(bot){
@@ -301,8 +411,13 @@ function draw(p,k,m,t){
   }else{box(-2,-10,4,3,'#ffc461');box(-1,-7,2,2,'#ffc461')}
  }
  for(let s of [-1,1]){
-  const x=s*(frog?7:6)+p.dx,y=(frog?-8:0)+p.dy,c=bot?cyan:ink
-  if(happy||blink){
+  const x=s*(frog?7:6)+p.dx+(walk||climb||greet?1:0),y=(frog?-8:0)+p.dy,c=bot?cyan:ink
+  if(dizzy){
+   const swirl=['0111110','1000001','1011101','1010101','1000101','0111100','0000000']
+   swirl.forEach((row,j)=>[...row].forEach((v,i)=>{
+    if(+v)box(x+(f%2?3-i:i-3),y+j-3,1,1,c)
+   }))
+  }else if(happy||blink){
    if(happy){
     box(x-3,y,2,2,c);box(x+2,y,2,2,c);box(x-2,y-2,5,2,c)
    }else box(x-2,y,5,1,c)
@@ -317,12 +432,14 @@ function draw(p,k,m,t){
   box(s*10-2,frog?0:4,4,2,bot?'#9581ff':happy?'#ff7299':'#ff9a9f')
  }
  const mouth=bot?cyan:ink
- if(m===3){
+ if(dizzy){
+  box(-3,5,3,1,mouth);box(0,6,3,1,mouth);box(3,5,1,1,mouth)
+ }else if(m===3){
   oval(0,5,2,2,mouth);box(-1,6,3,1,pink)
  }else if(m===4){
   box(-2,5,5,1,mouth);box(-3,6,1,1,mouth);box(3,6,1,1,mouth)
- }else if(happy){
-  oval(0,5,3,3,ink);oval(0,6,2,1,pink)
+ }else if(happy&&!bird){
+  oval(0,5,3,3,mouth);oval(0,6,2,1,pink)
  }else if(bird){
   box(p.id==='pato'?-5:-2,5,p.id==='pato'?11:5,1,'#ac572b')
  }else if(frog){
@@ -352,6 +469,14 @@ function draw(p,k,m,t){
   pill(12,-20,12,13,ink);pill(13,-19,10,11,m===3?gold:pink)
   const glyph=m===3?['11111','10001','00001','00111','00100','00000','00100']:['00100','00100','00100','00100','00100','00000','00100']
   glyph.forEach((row,y)=>[...row].forEach((v,x)=>{if(+v)box(15+x,y-17,1,1,ink)}))
+ }else if(dizzy){
+  for(let i=0;i<3;i++){
+   const a=(f/8+i/3)*Math.PI*2
+   spark(Math.round(Math.cos(a)*16),-16+Math.round(Math.sin(a)*3),[gold,white,cyan][i])
+  }
+ }else if(greet){
+  const x=17,y=-11+step
+  spark(x,y,white);spark(x+2,y-4,gold)
  }else if(m===6)heart(11,-19)
  else if(m===5)for(let i=0;i<15;i++)box((i*17)%43-21,(i*7+Math.floor(t/60))%36-18,2,2,[gold,pink,cyan][i%3])
  ctx.restore()

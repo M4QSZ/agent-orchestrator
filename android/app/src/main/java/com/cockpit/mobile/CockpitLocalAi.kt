@@ -4,7 +4,6 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.Toast
 import java.net.HttpURLConnection
 import java.util.UUID
 import org.json.JSONArray
@@ -139,7 +138,7 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
                     enterLocalAiView()
                 } else {
                     updateAiPillUi()
-                    Toast.makeText(this@openLocalAiKeySheet, "API key guardada", Toast.LENGTH_SHORT).show()
+                    this@openLocalAiKeySheet.showNotice("API key guardada")
                 }
             }
         })

@@ -6,7 +6,6 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.Toast
 
 /**
  * Selector nativo de las 18 apariencias de Cockpit (4 categorías),
@@ -45,11 +44,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
                 }
             }
             dialog.dismiss()
-            Toast.makeText(
-                this,
-                if (themeSyncWithDesktop) "Sincronizando tema con tu PC" else "Tema independiente en el teléfono",
-                Toast.LENGTH_SHORT,
-            ).show()
+            this.showNotice(if (themeSyncWithDesktop) "Sincronizando tema con tu PC" else "Tema independiente en el teléfono")
         }
         body.addView(syncRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 

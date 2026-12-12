@@ -46,13 +46,13 @@ impl AgentCockpitApp {
                                                 .items_center()
                                                 .gap_1p5()
                                                 .when(personal, |row| row
-                                                    .child(desktop_pet::avatar(self.assistant_bot.pet_id.as_deref(),
-                                                        self.assistant_bot.display_emoji().to_owned(),
+                                                    .child(desktop_pet::avatar(self.active_bot().pet_id.as_deref(),
+                                                        self.active_bot().display_emoji().to_owned(),
                                                         if is_active { "thinking" } else { "idle" },
                                                         self.theme_monochrome_accent, 32.))
                                                     .child(div().max_w(px(145.)).truncate().text_sm()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .child(self.assistant_bot.display_name().to_owned())))
+                                                        .child(self.active_bot().display_name().to_owned())))
                                                 .when(!personal, |row| row.child(crate::usage_ring::provider_mark_for_model(
                                                     turn.kind,
                                                     &turn.model_label,

@@ -92,6 +92,7 @@ impl AgentCockpitApp {
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
+        self.sync_notices(cx);
         crate::thumb_cache::drain_gpu_drops(window);
         let eff_glass = self.effective_glass_active();
         let eff_glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
@@ -1298,6 +1299,7 @@ impl Render for AgentCockpitApp {
                         .child(self.render_floating_modal_overlay(modal, is_fullscreen, cx)),
                 )
             })
+            .when_some(self.render_todo_undo(cx), |root, notice| root.child(notice))
             .when_some(right_win_controls, |root, ctrls| root.child(ctrls))
             .when_some(drag_overlay, |root, ov| root.child(ov));
 

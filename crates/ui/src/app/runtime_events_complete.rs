@@ -535,16 +535,7 @@ impl AgentCockpitApp {
                                 .map(|m| m.body)
                                 .collect::<Vec<_>>()
                                 .join("\n");
-                            let steer_model = self
-                                .threads
-                                .iter()
-                                .find(|t| t.id == t_id)
-                                .and_then(|th| {
-                                    self.available_models()
-                                        .into_iter()
-                                        .find(|m| m.kind == th.last_kind && m.label == th.last_model_label)
-                                })
-                                .unwrap_or_else(|| self.current_model());
+                            let steer_model = self.thread_model(t_id);
                             let steer_atts = self
                                 .pending_steer_attachments
                                 .remove(&t_id)
@@ -635,14 +626,15 @@ impl AgentCockpitApp {
                             } else {
                                 let next_step = step_count + 1;
                                 let need_rebase = (next_step % rebase_every == 0) || input_tok > 110_000;
-                                let next_model = self
-                                    .live_routing_preview(&goal, false)
+                                let automatic = self.threads.iter().find(|t| t.id == t_id)
+                                    .and_then(|t| t.model_selection.as_ref()).is_some_and(|m| m.automatic);
+                                let next_model = automatic.then(|| self.live_routing_preview(&goal, false)).flatten()
                                     .and_then(|dec| {
                                         self.available_models()
                                             .into_iter()
                                             .find(|m| m.kind == dec.kind && m.id == dec.model_id)
                                     })
-                                    .unwrap_or_else(|| self.current_model());
+                                    .unwrap_or_else(|| self.thread_model(t_id));
                                 if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
                                     if let Some(m) = th.marathon.as_mut() {
                                         m.step_count = next_step;

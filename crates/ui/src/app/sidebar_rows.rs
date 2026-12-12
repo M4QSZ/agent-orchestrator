@@ -14,25 +14,9 @@ impl AgentCockpitApp {
     pub(in crate::app) fn render_vpn_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // Never nag about `.conf` unless StrictAppOnly is explicitly selected and unprotected.
         let no_conf = self.vpn_info.service_status.available_profiles.is_empty();
-        let needs_conf_banner = self.vpn_policy == VpnGuardPolicy::StrictAppOnly
-            && no_conf
-            && !self.vpn_info.state.is_protected();
-        if self.vpn_banner.is_none() && !needs_conf_banner {
-            return None;
-        }
+        let banner = self.vpn_banner.as_ref()?;
+        let (blocked, ok, text) = (banner.blocked, banner.ok, banner.text.clone());
         let is_dark = cx.theme().is_dark();
-        let (blocked, ok, text) = match &self.vpn_banner {
-            Some(b) => (b.blocked, b.ok, b.text.clone()),
-            None => (
-                false,
-                false,
-                crate::i18n::t(
-                    "Strict mode requires the Cockpit tunnel for Claude and Codex. Other engines continue without the internal proxy.",
-                    "El modo estricto requiere el túnel de Cockpit para Claude y Codex. Los demás motores siguen sin el proxy interno.",
-                )
-                .to_string(),
-            ),
-        };
         let pal = floating_palette(is_dark);
         let theme_pal = crate::theme::current_palette();
         let bg = pal.menu_bg;
@@ -312,21 +296,8 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap(px(ICON_GAP))
-                            .when(is_bot_thread && !is_renaming, |row| {
-                                let bot_col = gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32()));
-                                row.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .size(px(14.))
-                                        .rounded_full()
-                                        .bg(bot_col.opacity(0.20))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(8.5))
-                                        .text_color(bot_col)
-                                        .child(self.assistant_bot.display_emoji().to_string()),
-                                )
+                            .when_some(self.bot_for_thread(tid).filter(|_| is_bot_thread && !is_renaming), |row, bot| {
+                                row.child(desktop_pet::icon(bot.pet_id(), bot.accent_rgb_u32(), 14.))
                             })
                             .child(if is_renaming {
                                 div()
@@ -400,7 +371,7 @@ impl AgentCockpitApp {
                                 .child(
                                     sidebar_action(("cancel-rename-btn", row_id_key))
                                     .ghost()
-                                    .tooltip(crate::i18n::tr(lang, "Cancel (Esc)", "Cancelar (Esc)"))
+                                    .tooltip(crate::i18n::tr(lang, "Cancel", "Cancelar"))
                                     .child(
                                         Icon::new(LucideIconName::Close)
                                             .size(px(11.))

@@ -25,7 +25,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -49,6 +48,8 @@ class CockpitActivity : Activity() {
     internal lateinit var menuBtn: LinearLayout
     internal lateinit var menuBtnIcon: ImageView
     internal lateinit var hostTitle: TextView
+    internal lateinit var companion: ChatCompanion
+    internal var notice: TextView? = null
     internal lateinit var statusLine: TextView
     internal lateinit var devicePill: LinearLayout
     internal lateinit var deviceTransportIcon: ImageView
@@ -243,6 +244,7 @@ class CockpitActivity : Activity() {
 
     private fun buildMainContent(savedDraft: String = "") {
         val root = column().apply { setBackgroundColor(CockpitTheme.bg) }
+        if (::companion.isInitialized) companion.stop()
         root.addView(buildTopBar())
         root.addView(buildPairingView(), LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -312,6 +314,7 @@ class CockpitActivity : Activity() {
     override fun onStop() {
         started = false
         ui.removeCallbacks(refreshTick)
+        companion.stop()
         super.onStop()
     }
 
@@ -340,7 +343,7 @@ class CockpitActivity : Activity() {
                 ensureVoiceControllers()
                 liveVoiceManager?.start()
             } else {
-                Toast.makeText(this, "Activa el permiso de Micrófono para Voz en Vivo", Toast.LENGTH_SHORT).show()
+                this.showNotice("Activa el permiso de Micrófono para Voz en Vivo")
             }
         }
     }
@@ -639,6 +642,7 @@ class CockpitActivity : Activity() {
     internal fun updateLayoutForConnection() {
         val hasNode = node != null
         val inLocalAi = localAiMode
+        if (!hasNode || inLocalAi) companion.bind(null)
         topBar.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
         pairingScroll.visibility = if (hasNode || inLocalAi) View.GONE else View.VISIBLE
         chatScroll.visibility = if (hasNode || inLocalAi) View.VISIBLE else View.GONE
@@ -806,7 +810,7 @@ class CockpitActivity : Activity() {
         val thread = selected ?: return
         val text = input.text.toString().trim()
         if (text.isEmpty()) {
-            Toast.makeText(this, "Escribe primero la guía en la caja de texto", Toast.LENGTH_SHORT).show()
+            this.showNotice("Escribe primero la guía en la caja de texto")
             return
         }
         worker.execute {

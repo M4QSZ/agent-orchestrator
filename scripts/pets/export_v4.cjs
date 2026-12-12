@@ -41,10 +41,14 @@ function canvas(width,height){
 const api = new Function('document',slice('let ctx','const pets=')+slice('const ink=','function render(')+
  'return {scene,variants,frame(c,p,k,m,t){ctx=c.getContext();draw(p,k,m,t)}}')({createElement:()=>canvas(144,120)});
 const scenes=[0,1,2].map(i=>api.scene(i));
-const data={scenes:scenes.map(s=>s.encode()),pets:{}};
+// Leave the legacy V3 states and PNGs intact. Both apps append these V4
+// reactions to the state table before finding the nine gaze rows.
+const effects=[{id:'dizzy',frames:8,ms:110},{id:'greet',frames:4,ms:165}];
+meta.states.push(...effects);
+const data={effects,scenes:scenes.map(s=>s.encode()),pets:{}};
 const preview=canvas(576,480);
 const ids=['gato','zorro','robot'];
-const modes={idle:0,walk:7,climb:8,drag:9,eat:10,thinking:1,permission:3,error:4,done:5,pet:6};
+const modes={idle:0,walk:7,climb:8,drag:9,eat:10,thinking:1,permission:3,error:4,done:5,pet:6,dizzy:11,greet:12};
 const side=meta.frame;
 // Use one pixel-aligned translation for a whole clip so bobbing and jumps survive.
 function centerClip(frames){

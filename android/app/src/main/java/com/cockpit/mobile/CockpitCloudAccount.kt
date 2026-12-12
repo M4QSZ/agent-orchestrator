@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -70,7 +69,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
     }
     val err = data.getQueryParameter("error_description") ?: data.getQueryParameter("error")
     if (!err.isNullOrBlank()) {
-        Toast.makeText(this, "Inicio de sesión cancelado: $err", Toast.LENGTH_LONG).show()
+        this.showNotice("Inicio de sesión cancelado: $err")
         return
     }
     val code = data.getQueryParameter("code")?.takeIf { it.isNotBlank() }
@@ -80,7 +79,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
     val implicitExp = (data.getQueryParameter("expires_in") ?: fragParams["expires_in"])?.toLongOrNull() ?: 3600L
 
     val cfg = cloudSupabaseConfig() ?: run {
-        Toast.makeText(this, "Configura tu proyecto Supabase primero.", Toast.LENGTH_SHORT).show()
+        this.showNotice("Configura tu proyecto Supabase primero.")
         return
     }
 
@@ -112,7 +111,7 @@ internal fun CockpitActivity.handleCloudAuthIntent(intent: Intent?) {
         ui.post {
             if (isDestroyed) return@post
             result.onSuccess { email ->
-                Toast.makeText(this, "Sesión iniciada: $email", Toast.LENGTH_SHORT).show()
+                this.showNotice("Sesión iniciada: $email")
                 showCloudAccountSheet()
             }.onFailure { e ->
                 showErrorDialog("No se pudo iniciar sesión", e.message ?: "Error OAuth")
@@ -172,7 +171,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                     bold = isFirst,
                 ) {
                     startAndroidOAuth(prov) { errMsg ->
-                        Toast.makeText(this@showCloudAccountSheet, errMsg, Toast.LENGTH_LONG).show()
+                        this@showCloudAccountSheet.showNotice(errMsg)
                     }
                 }.apply {
                     minHeight = dp(46)
@@ -309,7 +308,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                         if (status == "OTP_SENT") {
                             otpSent = true
                             syncFormLabels()
-                            Toast.makeText(this@showCloudAccountSheet, "Código enviado a $email", Toast.LENGTH_SHORT).show()
+                            this@showCloudAccountSheet.showNotice("Código enviado a $email")
                         } else {
                             dialog.dismiss()
                             showCloudAccountSheet()
@@ -356,7 +355,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
                             dialog.dismiss()
                             showCloudAccountSheet()
                         } else {
-                            Toast.makeText(this@showCloudAccountSheet, "Cuenta creada. Revisa tu correo y confirma.", Toast.LENGTH_LONG).show()
+                            this@showCloudAccountSheet.showNotice("Cuenta creada. Revisa tu correo y confirma.")
                         }
                     }.onFailure { e ->
                         errView.text = e.message ?: "No se pudo crear la cuenta"
@@ -399,7 +398,7 @@ internal fun CockpitActivity.showCloudAccountSheet() {
             store.put("cloud_sb_key", k)
             errView.visibility = View.GONE
             sbWrap.visibility = View.GONE
-            Toast.makeText(this@showCloudAccountSheet, "Servidor Supabase guardado", Toast.LENGTH_SHORT).show()
+            this@showCloudAccountSheet.showNotice("Servidor Supabase guardado")
         }, LinearLayout.LayoutParams(-1, -2))
 
         val cfgToggle = text(
@@ -518,7 +517,7 @@ private fun CockpitActivity.showCloudDevicesSheet(email: String) {
             store.remove("cloud_provider")
             store.remove("cloud_expires_at")
             dialog.dismiss()
-            Toast.makeText(this@showCloudDevicesSheet, "Sesión cerrada", Toast.LENGTH_SHORT).show()
+            this@showCloudDevicesSheet.showNotice("Sesión cerrada")
         }.apply {
             minHeight = dp(42)
             background = cardDrawable(CockpitTheme.dangerTint, CockpitTheme.dangerRed, 12)

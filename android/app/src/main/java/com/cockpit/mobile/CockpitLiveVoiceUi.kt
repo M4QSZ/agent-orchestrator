@@ -21,7 +21,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -546,7 +545,7 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
                 pillButton("Borrar", CockpitTheme.dangerRed, CockpitTheme.dangerTint, CockpitTheme.dangerRed, 12, bold = true) {
                     keyField.setText("")
                     mgr.saveSettings("", chosenVoice, chosenMode, chosenEcho)
-                    Toast.makeText(this@openLiveVoiceSettingsSheet, "Clave eliminada", Toast.LENGTH_SHORT).show()
+                    this@openLiveVoiceSettingsSheet.showNotice("Clave eliminada")
                 },
                 LinearLayout.LayoutParams(-2, -2),
             )
@@ -648,10 +647,10 @@ internal fun CockpitActivity.openLiveVoiceSettingsSheet(autoStartAfterSave: Bool
                             mgr.start()
                         }
                     } else {
-                        Toast.makeText(this@openLiveVoiceSettingsSheet, "Ingresa tu GEMINI_API_KEY primero", Toast.LENGTH_SHORT).show()
+                        this@openLiveVoiceSettingsSheet.showNotice("Ingresa tu GEMINI_API_KEY primero")
                     }
                 } else {
-                    Toast.makeText(this@openLiveVoiceSettingsSheet, "Ajustes de Voz en Vivo guardados", Toast.LENGTH_SHORT).show()
+                    this@openLiveVoiceSettingsSheet.showNotice("Ajustes de Voz en Vivo guardados")
                 }
             },
             LinearLayout.LayoutParams(-1, -2),

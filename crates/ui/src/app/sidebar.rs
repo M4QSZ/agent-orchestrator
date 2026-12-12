@@ -21,6 +21,7 @@ fn assistant_action(id: &'static str, icon: LucideIconName, tooltip: &'static st
         .px_0()
         .rounded(px(999.))
         .icon(icon)
+        .accessibility_label(tooltip)
         .tooltip(tooltip)
 }
 
@@ -43,7 +44,7 @@ impl AgentCockpitApp {
         let cur_folder_expanded = !is_general_chat_dir(&self.working_dir)
             && !self.collapsed_folders.contains(&self.working_dir);
         // Avoid duplicating threads already shown under the currently expanded project folder
-        // and keep the single personal assistant chat exclusively in the top-left assistant card.
+        // and keep assistant chats exclusively in the top-left assistant card.
         let recent_threads: Vec<&ChatThread> = self
             .threads
             .iter()
@@ -258,7 +259,7 @@ impl AgentCockpitApp {
                                         .xsmall().size(px(HEADER_SIZE)).px_0()
                                         .ghost()
                                         .icon(LucideIconName::Close)
-                                        .tooltip(crate::i18n::tr(lang, "Close menu (Esc)", "Cerrar menú (Esc)"))
+                                        .tooltip(crate::i18n::tr(lang, "Close menu", "Cerrar menú"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.sidebar_menu_open = false;
                                             cx.notify();
@@ -429,9 +430,9 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child({
-                        let bot_name = self.assistant_bot.display_name().to_string();
-                        let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
-                        let has_pet = self.assistant_bot.pet_id.is_some();
+                        let bot_name = self.assistant_bots.primary.display_name().to_string();
+                        let bot_tagline = self.assistant_bots.primary.role_tagline.trim().to_string();
+                        let has_pet = self.assistant_bots.primary.pet_id.is_some();
                         let bot_active = self
                             .active_thread_ref()
                             .is_some_and(|t| t.is_assistant_bot);
@@ -441,7 +442,10 @@ impl AgentCockpitApp {
                             .px(px(BODY_INSET))
                             .pb_1p5()
                             .items_center()
-                            .child(
+                            .gap_1()
+                            .child(if !self.assistant_bots.additional_assistants.is_empty() {
+                                self.bot_switcher(0, bot_active, false, cx)
+                            } else {
                                 h_flex()
                                     .id("sidebar-personal-bot-btn")
                                     .aria_label(bot_name.clone())
@@ -475,7 +479,7 @@ impl AgentCockpitApp {
                                         move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
                                     })
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_or_create_personal_bot_chat(window, cx);
+                                        this.open_bot_chat(0, window, cx);
                                     }))
                                     .child(
                                         h_flex()
@@ -484,8 +488,8 @@ impl AgentCockpitApp {
                                             .items_center()
                                             .gap(px(ICON_GAP))
                                             .child(desktop_pet::icon(
-                                                self.assistant_bot.pet_id.as_deref(),
-                                                self.assistant_bot.accent_rgb_u32(),
+                                                self.assistant_bots.primary.pet_id.as_deref(),
+                                                self.assistant_bots.primary.accent_rgb_u32(),
                                                 NAV_ICON,
                                             ))
                                             .child(
@@ -519,20 +523,27 @@ impl AgentCockpitApp {
                                                     crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         cx.stop_propagation();
-                                                        this.clear_personal_bot_chat(window, cx);
+                                                        this.clear_bot_chat(0, window, cx);
                                                     })),
                                             )
-                                            .when(has_pet && self.assistant_bot.enabled, |actions| {
+                                            .when(has_pet && self.assistant_bots.primary.enabled, |actions| {
                                                 actions.child(
                                                     assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
                                                         crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
                                                         .on_click(cx.listener(|this, _, window, cx| {
                                                             cx.stop_propagation();
-                                                            this.show_saved_pet(window, cx);
+                                                            this.show_saved_pet(0, window, cx);
                                                         })),
                                                 )
                                             }),
-                                    ),
+                                    ).into_any_element()
+                            })
+                            .child(
+                                assistant_action("sidebar-bot-add", LucideIconName::Plus,
+                                    crate::i18n::t("Add assistant", "Añadir asistente"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_bot_editor(None, window, cx);
+                                    })),
                             )
                     })
                     .child({

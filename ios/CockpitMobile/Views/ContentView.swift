@@ -57,7 +57,11 @@ struct ContentView: View {
                 if let toast = store.toastMessage {
                     VStack {
                         Spacer()
-                        Text(toast)
+                        Button { store.toastMessage = nil } label: {
+                            Text(toast).lineLimit(4)
+                        }
+                            .accessibilityHint("Toca para cerrar")
+                            .buttonStyle(.plain)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(CockpitTheme.ink)
                             .padding(.horizontal, 14)
@@ -153,8 +157,9 @@ struct ContentView: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 19, weight: .medium))
                     .foregroundColor(CockpitTheme.ink)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Abrir menú")
 
             let assistant = store.localAiMode ? nil : store.activeThread.flatMap { $0.assistant == nil ? nil : $0 }
             let heading = isLandscape ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 0))
@@ -195,7 +200,7 @@ struct ContentView: View {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.system(size: 16))
                         .foregroundColor(CockpitTheme.muted)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                 }
             }
 
@@ -247,7 +252,7 @@ struct ContentView: View {
                 Image(systemName: iconName)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundColor(iconColor)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
             }
         }
     }

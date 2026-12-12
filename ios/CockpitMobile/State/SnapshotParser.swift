@@ -137,7 +137,8 @@ enum SnapshotParser {
                     model: model,
                     turns: turns,
                     assistant: nonNullString(t["assistant"]),
-                    assistantEmoji: nonNullString(t["assistant_emoji"]),
+                    assistantOrder: t["assistant_order"] as? Int ?? 0,
+                    assistantStride: nonNullString(t["assistant_stride"]),
                     assistantIcon: nonNullString(t["assistant_icon"]),
                     assistantHead: nonNullString(t["assistant_head"]),
                     assistantGaze: nonNullString(t["assistant_gaze"])

@@ -155,7 +155,7 @@ pub(super) fn codex_bridge_args(
                 "cockpit_ask_oracle",
                 "cockpit_gemini_plan",
                 "cockpit_benchmark_models",
-                "cockpit_list_connections",
+                "cockpit_resources",
                 "cockpit_use_skill",
                 "fs_tree",
                 "fs_search",
@@ -165,6 +165,11 @@ pub(super) fn codex_bridge_args(
                 "fs_read_range",
             ];
             if coordinator {
+                for key in ["COCKPIT_PIN_ENGINE", "COCKPIT_PIN_MODEL", "COCKPIT_PIN_EFFORT"] {
+                    if let Some(value) = env_value(key) {
+                        env.push((key.into(), value.into()));
+                    }
+                }
                 env.push((
                     "COCKPIT_COORD_PROJECT".into(),
                     spec.working_dir.to_string_lossy().into_owned(),
@@ -217,6 +222,14 @@ pub(super) fn codex_bridge_args(
                     "pc_launch_app",
                     "pc_run_command_queued",
                 ]);
+            }
+            // Only local Turbo sessions can reuse approval for these routine tools.
+            // Keep interactive, sensitive and external actions on their own policies.
+            if spec.permission_profile == PermissionProfile::FullAutoBypass {
+                approved_tools.push("cockpit_memory");
+                if spec.pc_control && env_value("COCKPIT_BROWSER_READER") == Some("1") {
+                    approved_tools.push("cockpit_browser");
+                }
             }
             for name in approved_tools {
                 policy.extend([

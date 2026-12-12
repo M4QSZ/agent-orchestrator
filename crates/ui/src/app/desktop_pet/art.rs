@@ -8,17 +8,73 @@ pub(crate) mod simple;
 mod picker;
 pub(crate) use picker::picker;
 use gpui::RenderImage;
+use std::time::{Duration, Instant};
+
+// GPUI's img deliberately pauses on inactive windows. The floating pet is
+// normally inactive, so derive its frame directly from elapsed clip time.
+#[derive(Default)]
+pub(crate) struct Playback {
+    clip: Option<(Arc<RenderImage>, Instant)>,
+    frame: usize,
+}
+
+impl Playback {
+    pub(crate) fn show(&mut self, pic: &Arc<RenderImage>, reduced: bool) -> usize {
+        if reduced {
+            self.clip = None;
+            self.frame = 0;
+        } else if self.clip.as_ref().is_none_or(|(old, _)| old.id != pic.id) {
+            self.clip = Some((pic.clone(), Instant::now()));
+            self.frame = 0;
+        } else {
+            self.tick();
+        }
+        self.frame
+    }
+
+    pub(crate) fn tick(&mut self) -> bool {
+        let Some((clip, start)) = &self.clip else { return false };
+        let delay = |i| Duration::from(clip.delay(i)).as_millis().max(1);
+        let count = clip.frame_count();
+        if count <= 1 { return false; }
+        let mut elapsed = start.elapsed().as_millis() % (0..count).map(delay).sum::<u128>();
+        let mut frame = 0;
+        while elapsed >= delay(frame) {
+            elapsed -= delay(frame);
+            frame += 1;
+        }
+        std::mem::replace(&mut self.frame, frame) != frame
+    }
+}
+
+pub(crate) fn orient(mut pixels: image::RgbaImage, pose: &str) -> image::RgbaImage {
+    use image::imageops;
+    if matches!(pose, "wall-left" | "walk-left" | "ceiling-right" | "greet-left") {
+        imageops::flip_horizontal_in_place(&mut pixels);
+    }
+    match pose {
+        "wall-left" => imageops::rotate90(&pixels),
+        "wall-right" => imageops::rotate270(&pixels),
+        "ceiling" | "ceiling-right" => imageops::rotate180(&pixels),
+        _ => pixels,
+    }
+}
+
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
 };
 
 pub(super) static META: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(concat!(
+    let mut meta: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/assets/pets/pets.json"
     )))
-    .unwrap()
+    .unwrap();
+    if let Some(effects) = ART["effects"].as_array() {
+        meta["states"].as_array_mut().unwrap().extend(effects.iter().cloned());
+    }
+    meta
 });
 
 pub(super) static ART: LazyLock<serde_json::Value> = LazyLock::new(|| {
@@ -78,11 +134,22 @@ fn cached_clip(
         return Some(image.clone());
     }
     let art = &ART["pets"][id];
-    let sheet = decode(&art["atlas"])?;
+    // Reuse the decoded atlas across poses and across instances of one species.
+    static SHEETS: LazyLock<Mutex<HashMap<String, Arc<image::RgbaImage>>>> = LazyLock::new(Default::default);
+    let mut sheets = SHEETS.lock().ok()?;
+    let sheet = if let Some(sheet) = sheets.get(id) {
+        sheet.clone()
+    } else {
+        let sheet = Arc::new(decode(&art["atlas"])?);
+        sheets.insert(id.to_owned(), sheet.clone());
+        sheet
+    };
+    drop(sheets);
     let surface = action;
     let action = match action {
         "wall-left" | "wall-right" => "climb",
-        "ceiling" => "walk",
+        "ceiling" | "ceiling-right" | "walk-left" => "walk",
+        "greet-left" => "greet",
         other => other,
     };
     let gaze = action
@@ -108,7 +175,7 @@ fn cached_clip(
         .iter()
         .find(|item| item["id"] == id)?;
     let tempo = pet["motion"]["tempo"].as_f64()?;
-    let frame_ms = spec["ms"].as_f64()? * tempo;
+    let frame_ms = if matches!(action, "walk" | "climb") { 105. } else { spec["ms"].as_f64()? } * tempo;
     let side = META["frame"].as_u64()? as u32;
     let mut frames = Vec::new();
     let count = if frozen {
@@ -130,18 +197,13 @@ fn cached_clip(
     };
     for col in 0..count {
         let mut pixels =
-            image::imageops::crop_imm(&sheet, col * side, row as u32 * side, side, side).to_image();
+            image::imageops::crop_imm(&*sheet, col * side, row as u32 * side, side, side).to_image();
         if inset > 0 {
             let mut aligned = image::RgbaImage::new(side, side);
             image::imageops::overlay(&mut aligned, &pixels, 0, inset.into());
             pixels = aligned;
         }
-        pixels = match surface {
-            "wall-left" => image::imageops::rotate90(&pixels),
-            "wall-right" => image::imageops::rotate270(&pixels),
-            "ceiling" => image::imageops::rotate180(&pixels),
-            _ => pixels,
-        };
+        pixels = orient(pixels, surface);
         for pixel in pixels.pixels_mut() {
             if mono {
                 let gray = ((54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32)
@@ -201,6 +263,19 @@ fn cached_clip(
 mod tests {
     use super::*;
     #[test]
+    fn inactive_player_loops_and_freezes_for_reduced_motion() {
+        for id in ["rana", "simple:4:1:f56ba8"] {
+            let clip = desktop_clip(id, "walk", false).unwrap();
+            let mut clock = Playback::default();
+            assert_eq!(clock.show(&clip, false), 0);
+            clock.clip.as_mut().unwrap().1 -= Duration::from(clip.delay(0));
+            assert!(clock.tick());
+            assert_eq!(clock.frame, 1);
+            assert_eq!(clock.show(&clip, true), 0);
+            assert!(!clock.tick());
+        }
+    }
+    #[test]
     fn roaming_clips_touch_their_supporting_surface() {
         for (pose, edge) in ["walk", "wall-left", "wall-right", "ceiling"]
             .into_iter()
@@ -254,7 +329,8 @@ mod tests {
                     );
                 }
             }
-            assert_ne!(tile(13, 0), tile(15, 0), "{id}");
+            let gaze = META["states"].as_array().unwrap().len() as u32;
+            assert_ne!(tile(gaze+3, 0), tile(gaze+5, 0), "{id}");
             assert_eq!(clip(id, "paused", false, false).unwrap().frame_count(), 1);
         }
     }

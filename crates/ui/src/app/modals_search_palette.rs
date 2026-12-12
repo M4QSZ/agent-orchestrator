@@ -277,7 +277,7 @@ impl AgentCockpitApp {
         #[derive(Clone, Copy)]
         enum PaletteCmd {
             NewChat,
-            PersonalAssistant,
+            PersonalAssistant(u64),
             SearchChats,
             ForkLatest,
             OpenUsage,
@@ -297,11 +297,6 @@ impl AgentCockpitApp {
                 crate::i18n::t("New chat", "Nuevo chat"),
                 crate::i18n::t("Opens a fresh conversation in the active folder", "Abre una conversación limpia en la carpeta activa"),
                 PaletteCmd::NewChat,
-            ),
-            (
-                crate::i18n::t("Personal assistant", "Asistente personal"),
-                crate::i18n::t("Open chat", "Abrir chat"),
-                PaletteCmd::PersonalAssistant,
             ),
             (
                 crate::i18n::t("Search across all chats (Ctrl+F)", "Buscar en todos los chats (Ctrl+F)"),
@@ -365,14 +360,13 @@ impl AgentCockpitApp {
             ),
         ];
 
-        let matched_actions: Vec<(&str, &str, PaletteCmd)> = actions
-            .iter()
-            .copied()
-            .filter(|(label, desc, cmd)| {
-                if matches!(cmd, PaletteCmd::PersonalAssistant) {
-                    if !self.assistant_bot.enabled { return false; }
-                    if self.assistant_bot.display_name().to_lowercase().contains(&query) { return true; }
-                }
+        let assistants = self.assistant_bots.iter().filter(|bot| bot.enabled).map(|bot| (
+            crate::i18n::t("Personal assistant", "Asistente personal"),
+            bot.display_name(), PaletteCmd::PersonalAssistant(bot.profile_id),
+        ));
+        let matched_actions: Vec<(&str, &str, PaletteCmd)> = actions[..1]
+            .iter().copied().chain(assistants).chain(actions[1..].iter().copied())
+            .filter(|(label, desc, _)| {
                 query.is_empty()
                     || label.to_lowercase().contains(&query)
                     || desc.to_lowercase().contains(&query)
@@ -413,7 +407,7 @@ impl AgentCockpitApp {
                         this.active_modal = None;
                         match cmd {
                             PaletteCmd::NewChat => this.new_chat(window, cx),
-                            PaletteCmd::PersonalAssistant => this.open_or_create_personal_bot_chat(window, cx),
+                            PaletteCmd::PersonalAssistant(profile) => this.open_bot_chat(profile, window, cx),
                             PaletteCmd::SearchChats => {
                                 this.active_modal = Some(ActiveModal::QuickSearch);
                                 this.quick_search_input.update(cx, |s, cx| s.focus(window, cx));
@@ -448,11 +442,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(label))
                             .child(div().text_size(px(11.)).text_color(muted).truncate().child(
-                                if matches!(cmd, PaletteCmd::PersonalAssistant) {
-                                    self.assistant_bot.display_name().to_string()
-                                } else {
-                                    desc.to_string()
-                                },
+                                desc.to_string(),
                             )),
                     )
             }))

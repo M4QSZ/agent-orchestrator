@@ -38,6 +38,40 @@ fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
     Some(strip)
 }
 
+// Four walk frames are cached once per design. Mobile playback uses a local
+// clock, so motion never depends on the network snapshot refresh rate.
+fn mobile_stride(id: &str) -> Option<image::RgbaImage> {
+    use image::GenericImage;
+    let pet = simple::Simple::parse(id);
+    let side = if pet.is_some() { 128 } else { META["frame"].as_u64()? as u32 };
+    let sheet = if pet.is_none() { Some(decode(&ART["pets"][id]["atlas"])?) } else { None };
+    let states = META["states"].as_array()?;
+    let row = states.iter().position(|s| s["id"] == "walk")?;
+    let count = states[row]["frames"].as_u64()? as u32;
+    let mut strip = image::RgbaImage::new(side * 4, side);
+    for i in 0..4 {
+        let sprite = if let Some(design) = pet {
+            design.render(4, false, [0, 2, 4, 2][i as usize], true)
+        } else {
+            image::imageops::crop_imm(sheet.as_ref()?, i * count / 4 * side,
+                row as u32 * side, side, side).to_image()
+        };
+        strip.copy_from(&sprite, i * side, 0).ok()?;
+    }
+    Some(strip)
+}
+
+#[test]
+fn mobile_walk_is_a_moving_four_frame_strip() {
+    for id in ["rana", "simple:4:1:f56ba8"] {
+        let strip = mobile_stride(id).unwrap();
+        let side = strip.height();
+        assert_eq!(strip.width(), side * 4);
+        let tile = |i: u32| image::imageops::crop_imm(&strip, i * side, 0, side, side).to_image();
+        assert!((1..4).any(|i| tile(i) != tile(0)));
+    }
+}
+
 // Send transparent thumbnails to paired clients, never the private persona or memory.
 pub(super) fn mobile_icon(id: &str, action: &'static str, accent: u32) -> Option<String> {
     use base64::Engine;
@@ -51,7 +85,9 @@ pub(super) fn mobile_icon(id: &str, action: &'static str, accent: u32) -> Option
     if cache.len() >= 96 {
         cache.clear();
     }
-    let sprite = if action == "gaze" {
+    let sprite = if action == "stride" {
+        mobile_stride(id)?
+    } else if action == "gaze" {
         mobile_gaze(id)?
     } else if action == "head" {
         simple::glyph(Some(id), accent)
@@ -197,7 +233,6 @@ pub(super) fn avatar(
 
 pub(super) struct Binding {
     pub(super) view: WeakEntity<DesktopPet>,
-    pub(super) persona: String,
     handle: gpui::AnyWindowHandle,
 }
 
@@ -214,84 +249,54 @@ pub(super) struct DesktopPet {
 }
 
 impl AgentCockpitApp {
-    pub(super) fn sync_saved_pet(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let Some(binding) = self.desktop_pets.get_mut(&thread) else {
-            return;
-        };
-        let config = &self.assistant_bot;
-        if let (Some(pet), Some(persona)) = (&config.pet_id, config.build_system_block()) {
-            binding.persona = persona;
-            let _ = binding.view.update(cx, |view, cx| {
-                view.pet = pet.clone();
-                view.name = config.display_name().to_owned();
-                cx.notify();
-            });
-        } else {
-            let handle = binding.handle;
-            self.desktop_pets.remove(&thread);
-            cx.defer(move |cx| {
-                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
-            });
-        }
-    }
-
     #[cfg(target_os = "linux")]
     pub(super) fn embedded_pet_view(&self) -> Option<AnyElement> {
         let player = self.embedded_pet.clone()?;
-        if !self.assistant_bot.enabled || !self.pending_approvals.is_empty() {
+        if !self.pending_approvals.is_empty() {
             return None;
         }
-        let id = self.assistant_bot.pet_id.clone()?;
-        Some(embedded::overlay(player, id, self.theme_monochrome_accent).into_any_element())
+        let ids: Vec<_> = self.assistant_bots.iter()
+            .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
+            .filter_map(|bot| bot.pet_id.clone()).collect();
+        if ids.is_empty() { return None; }
+        Some(embedded::overlay(player, ids, self.theme_monochrome_accent).into_any_element())
     }
 
-    // The sidebar belongs to the personal bot even while a project is in focus.
-    pub(super) fn show_saved_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let config = &self.assistant_bot;
-        let Some(pet) = config.pet_id.clone() else {
-            return;
-        };
-        let Some(persona) = config.build_system_block() else {
-            self.bot_notice = Some("Activa el personaje para vincularlo.".into());
-            cx.notify();
-            return;
-        };
+    pub(super) fn show_saved_pet(&mut self, profile: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(config) = self.assistant_bots.iter().find(|bot| bot.profile_id == profile && bot.enabled)
+            else { return };
+        let Some(pet) = config.pet_id.clone() else { return };
+        let name = config.display_name().to_owned();
         #[cfg(target_os = "linux")]
         if matches!(
             raw_window_handle::HasWindowHandle::window_handle(window)
                 .ok().map(|h| h.as_raw()),
             Some(raw_window_handle::RawWindowHandle::Wayland(_))
         ) {
-            if self.embedded_pet.take().is_none() && !cx.reduce_motion() {
-                self.embedded_pet = Some(Default::default());
+            if !self.embedded_profiles.remove(&profile) && !cx.reduce_motion() {
+                self.embedded_profiles.insert(profile);
+                self.embedded_pet.get_or_insert_with(Default::default);
             }
             cx.notify();
             return;
         }
-        let name = config.display_name().to_string();
-        let thread = self.ensure_single_personal_bot_thread();
+        let Some(thread) = self.ensure_bot_thread(profile) else { return };
         self.save_workspace_snapshot();
         self.desktop_pets
             .retain(|_, binding| binding.view.upgrade().is_some());
-        if let Some(binding) = self.desktop_pets.get_mut(&thread) {
-            binding.persona = persona;
-            let _ = binding.view.update(cx, |view, cx| {
-                view.name = name;
-                view.pet = pet;
-                cx.notify();
-            });
+        if let Some(binding) = self.desktop_pets.get(&thread) {
             let handle = binding.handle;
             window.defer(cx, move |_, cx| {
                 let _ = cx.update_window(handle, |_, window, _| window.activate());
             });
-            self.active_modal = None;
-            cx.notify();
             return;
         }
         let owner = cx.entity();
         let main = window.window_handle();
-        let options = stage::options(window, cx);
-        window.defer(cx, move |_, cx| {
+        window.defer(cx, move |window, cx| {
+            let pets = &owner.read(cx).desktop_pets;
+            if pets.contains_key(&thread) { return; }
+            let options = stage::options(window, cx, pets.len());
             let mut view = None;
             let result = cx.open_window(options, |window, cx| {
                 native::setup(window);
@@ -330,16 +335,14 @@ impl AgentCockpitApp {
                             thread,
                             Binding {
                                 view,
-                                persona,
                                 handle: handle.into(),
                             },
                         );
                         app.active_modal = None;
                     }
                     (Err(error), _) => {
+                        app.open_bot_editor(Some(profile), window, cx);
                         app.bot_notice = Some(error.to_string());
-                        app.active_modal = Some(ActiveModal::AssistantBot);
-                        app.modal_standalone = true;
                     }
                     _ => {}
                 }
@@ -354,6 +357,9 @@ impl AgentCockpitApp {
         text: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !self.bot_for_thread(id).is_some_and(|bot| bot.enabled && bot.pet_id.is_some()) {
+            return Err(t("Assistant unavailable", "Asistente no disponible").into());
+        }
         let models = self.available_models();
         let thread = self
             .threads
@@ -516,6 +522,13 @@ impl Render for DesktopPet {
             .threads
             .iter()
             .find(|item| item.id == self.thread && !item.is_trashed());
+        let Some(bot) = app.bot_for_thread(self.thread)
+            .filter(|bot| thread.is_some() && bot.enabled && bot.pet_id.is_some()) else {
+            window.remove_window();
+            return div().into_any_element();
+        };
+        self.name = bot.display_name().to_owned();
+        self.pet.clone_from(bot.pet_id.as_ref().unwrap());
         if let Some(request) = &self.reviewing {
             if app.pending_approvals.contains(request) {
                 return self.review(request, cx);
@@ -529,7 +542,7 @@ impl Render for DesktopPet {
         let accent = if mono {
             cx.theme().muted_foreground
         } else {
-            gpui::rgb_to_hsla(rgb(app.assistant_bot.accent_rgb_u32()))
+            gpui::rgb_to_hsla(rgb(bot.accent_rgb_u32()))
         };
         let message = thread
             .and_then(|item| item.turns.iter().rev().find(|turn| !turn.is_user))
