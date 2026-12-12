@@ -183,7 +183,7 @@ fn app_icon(hwnd: isize, kind: usize) -> isize {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
-        fn LoadImageW(module: isize, id: *const u16, kind: u32, w: i32, h: i32, flags: u32) -> isize;
+        fn LoadImageW(module: isize, id: usize, kind: u32, w: i32, h: i32, flags: u32) -> isize;
     }
     // ICON_BIG uses SM_CXICON / SM_CYICON. Both small variants use
     // SM_CXSMICON / SM_CYSMICON. LR_SHARED keeps ownership with the module.
@@ -192,7 +192,7 @@ fn app_icon(hwnd: isize, kind: usize) -> isize {
         let dpi = GetDpiForWindow(hwnd).max(96);
         LoadImageW(
             GetModuleHandleW(std::ptr::null()),
-            1usize as *const u16,
+            1, // MAKEINTRESOURCEW(1)
             1,
             GetSystemMetricsForDpi(x, dpi),
             GetSystemMetricsForDpi(y, dpi),
