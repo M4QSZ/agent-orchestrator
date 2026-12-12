@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.88] - 2026-12-12
+
+- Center the assistant editor in the full window, align choices to the left and keep Save visible while scrolling.
+- Match the assistant button to the main sidebar pill for one or several profiles. Keep touch controls accessible on phones.
+- Shorten modal and list transitions, animate only the selected tile and respect reduced motion on macOS and Windows.
+
 ## [0.2.87] - 2026-12-11
 
 - Connect to a running Cluster desktop session. Query selected tasks and chats, change assignments and restore items from the library.

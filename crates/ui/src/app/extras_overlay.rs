@@ -265,9 +265,7 @@ impl AgentCockpitApp {
 
         let modal_seq = self.modal_anim_seq;
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
-        let modal_max_w = if modal == ActiveModal::AssistantBot && !show_hub_sidebar {
-            620.
-        } else if show_hub_sidebar {
+        let modal_max_w = if show_hub_sidebar {
             MODAL_HUB_MAX_W
         } else {
             MODAL_MAX_W
@@ -283,10 +281,8 @@ impl AgentCockpitApp {
             .flex()
             .items_center()
             .justify_center()
-            .when(modal == ActiveModal::AssistantBot, |overlay| overlay.justify_end())
             .px_4()
-            .pb_4()
-            .pt(if reserve_top_win_bar { px(46.) } else { px(16.) })
+            .py(if reserve_top_win_bar { px(46.) } else { px(16.) })
             .when(reserve_top_win_bar, |bg| {
                 // Keep the top window drag bar interactive above modals on Windows/Linux
                 // so `— □ ×` controls never collide with or clip behind modal cards.
@@ -434,22 +430,12 @@ impl AgentCockpitApp {
                                             .child(title),
                                     ),
                             )
-                            .when(modal == ActiveModal::AssistantBot, |row| {
-                                row.child(
-                                    Button::new("bot-save-btn")
-                                        .small()
-                                        .primary()
-                                        .label(crate::i18n::tr(lang, "Save", "Guardar"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if this.save_assistant_bot_form(cx) {
-                                                this.active_modal = None;
-                                            }
-                                        })),
-                                )
-                            })
                             .child(
                                 div()
                                     .id("close-modal-btn")
+                                    .role(gpui::Role::Button)
+                                    .aria_label(crate::i18n::tr(lang, "Close", "Cerrar"))
+                                    .tab_stop(true)
                                     .size(px(26.))
                                     .rounded_full()
                                     .flex()
@@ -484,7 +470,9 @@ impl AgentCockpitApp {
                             .when(show_hub_sidebar, |row| {
                                 row.child(self.render_modal_hub_sidebar(modal, is_fullscreen, cx))
                             })
-                            .child(if modal == ActiveModal::Profile {
+                            .child(if modal == ActiveModal::AssistantBot {
+                                self.render_assistant_bot_modal(cx).into_any_element()
+                            } else if modal == ActiveModal::Profile {
                                 div()
                                     .flex_1()
                                     .h_full()
@@ -532,7 +520,7 @@ impl AgentCockpitApp {
                                         ActiveModal::Appearance => {
                                             self.render_appearance_modal(cx).into_any_element()
                                         }
-                                        ActiveModal::Profile => unreachable!(),
+                                        ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),
                                         ActiveModal::GitPublish => {
                                             self.render_git_publish_modal(cx).into_any_element()
                                         }
@@ -554,9 +542,6 @@ impl AgentCockpitApp {
                                         ActiveModal::ProjectSettings => {
                                             self.render_projects_modal(false, cx).into_any_element()
                                         }
-                                        ActiveModal::AssistantBot => {
-                                            self.render_assistant_bot_modal(cx).into_any_element()
-                                        }
                                         ActiveModal::WhatsNew => {
                                             self.render_whats_new_modal(cx).into_any_element()
                                         }
@@ -573,19 +558,18 @@ impl AgentCockpitApp {
                                     .into_any_element()
                             }),
                     )
-                    .with_spring(
+                    // Translate without changing the card's measured height. The
+                    // backdrop fades its entire subtree, including the card, once.
+                    .with_animation(
                         ("floating-modal-card-in", modal_seq),
-                        gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
-                        |card, t| {
-                            let k = t.clamp(0.0, 1.0);
-                            card.opacity(k).mt(px(18.0 * (1.0 - k)))
-                        },
+                        crate::theme::motion::entrance(),
+                        |card, t| card.relative().top(px(8. * (1. - t))),
                     ),
             )
             .with_animation(
                 ("floating-modal-backdrop-in", modal_seq),
-                Animation::new(Duration::from_millis(240)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
-                |bg, delta| bg.opacity(delta),
+                crate::theme::motion::entrance(),
+                |bg, t| bg.opacity(t),
             )
     }
 

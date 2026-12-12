@@ -356,7 +356,13 @@ struct SidebarDrawerView: View {
                         .foregroundColor(CockpitTheme.ink)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(CockpitTheme.elevated))
+                        .contentShape(Capsule())
+                        .background {
+                            if !store.localAiMode && assistants.contains(where: { $0.id == store.activeThread?.id }) {
+                                Capsule().fill(CockpitTheme.elevated)
+                                    .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                            }
+                        }
                     }
                 }
                 if editable {
@@ -598,13 +604,8 @@ struct SidebarDrawerView: View {
             .contentShape(Rectangle())
             .background {
                 if isCur {
-                    if t.assistant != nil {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(CockpitTheme.elevated)
-                    } else {
-                        Capsule().fill(CockpitTheme.elevated)
-                            .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
-                    }
+                    Capsule().fill(CockpitTheme.elevated)
+                        .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
                 }
             }
         }

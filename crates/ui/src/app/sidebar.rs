@@ -6,7 +6,7 @@ pub(super) use crate::theme::controls::{
     ACTION_CENTER, ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H,
 };
 use crate::theme::controls::{
-    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, PILL_H, ROW_GAP,
+    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, ROW_GAP, sidebar_pill,
 };
 
 pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
@@ -14,12 +14,8 @@ pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
 }
 
 fn assistant_action(id: &'static str, icon: LucideIconName, tooltip: &'static str) -> Button {
-    Button::new(id)
-        .xsmall()
+    sidebar_action(id)
         .ghost()
-        .size(px(22.))
-        .px_0()
-        .rounded(px(999.))
         .icon(icon)
         .accessibility_label(tooltip)
         .tooltip(tooltip)
@@ -99,8 +95,6 @@ impl AgentCockpitApp {
         let row_hover_bg = pal.row_hover;
         let sidebar_card_bg = pal.glass_sidebar_bg();
         let sidebar_card_border = pal.glass_panel_border();
-        let new_chat_pill_bg = pal.pill_bg;
-        let new_chat_pill_hover = pal.pill_active_bg;
 
         let lang = self.ui_language;
         let new_chat_shortcut = if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" };
@@ -314,14 +308,7 @@ impl AgentCockpitApp {
                         .min_w_0()
                         .min_h_0()
                         .child(self.render_sidebar_menu_panel(is_fullscreen, cx))
-                        .with_spring(
-                            ("sidebar-menu-in", self.sidebar_menu_anim_seq),
-                            gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
-                            |el, t| {
-                                let k = t.clamp(0.0, 1.0);
-                                el.opacity(k).mt(px(14.0 * (1.0 - k)))
-                            },
-                        ),
+                        .map(|list| crate::theme::motion::reveal(list, ("sidebar-menu-in", self.sidebar_menu_anim_seq))),
                 )
             })
             .when(!self.sidebar_menu_open, |sb| {
@@ -380,21 +367,13 @@ impl AgentCockpitApp {
                             .pb_1p5()
                             .items_center()
                             .child(
-                                h_flex()
+                                sidebar_pill(false)
                                     .id("new-chat-btn")
-                                    .w_full()
                                     .flex_1()
-                                    .h(px(PILL_H))
                                     .pl(px(ICON_PAD - 1.)).pr_3()
-                                    .rounded_full()
-                                    .bg(new_chat_pill_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .items_center()
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(new_chat_pill_hover))
                                     .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
                                     .child(
                                         h_flex()
@@ -441,109 +420,114 @@ impl AgentCockpitApp {
                             .w_full()
                             .px(px(BODY_INSET))
                             .pb_1p5()
-                            .items_center()
-                            .gap_1()
-                            .child(if !self.assistant_bots.additional_assistants.is_empty() {
-                                self.bot_switcher(0, bot_active, false, cx)
-                            } else {
-                                h_flex()
-                                    .id("sidebar-personal-bot-btn")
-                                    .aria_label(bot_name.clone())
-                                    .group(bot_grp.clone())
-                                    .relative()
-                                    .w_full()
-                                    .flex_1()
-                                    .h(px(ROW_H))
-                                    .pl(px(ICON_PAD))
-                                    .pr(px(ACTION_PAD))
-                                    .rounded(px(10.))
-                                    .when(bot_active, |d| d.bg(pal.row_active))
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .when(!bot_active, |d| d.hover(move |s| s.bg(row_hover_bg)))
-                                    .tooltip({
-                                        let tip = if bot_tagline.is_empty() {
-                                            format!(
-                                                "{bot_name} · {}",
-                                                crate::i18n::tr(
-                                                    lang,
-                                                    "Editable personal assistant",
-                                                    "Asistente personal editable",
-                                                )
-                                            )
-                                        } else {
-                                            format!("{bot_name} · {bot_tagline}")
-                                        };
-                                        move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_bot_chat(0, window, cx);
-                                    }))
-                                    .child(
+                            .child(
+                                sidebar_pill(bot_active)
+                                    .id("sidebar-assistant-row")
+                                    .gap(px(ROW_GAP))
+                                    .pr(px(ACTION_PAD - 1.))
+                                    .child(if !self.assistant_bots.additional_assistants.is_empty() {
+                                        self.bot_switcher(0, bot_active, false, cx)
+                                    } else {
                                         h_flex()
+                                            .id("sidebar-personal-bot-btn")
+                                            .aria_label(bot_name.clone())
+                                            .group(bot_grp.clone())
+                                            .relative()
+                                            .w_full()
                                             .flex_1()
+                                            .h_full()
+                                            .pl(px(ICON_PAD - 1.))
                                             .min_w_0()
+                                            .rounded_full()
+                                            .role(gpui::Role::Button)
+                                            .tab_stop(true)
+                                            .focus_visible(move |s| s.bg(row_hover_bg))
                                             .items_center()
-                                            .gap(px(ICON_GAP))
-                                            .child(desktop_pet::icon(
-                                                self.assistant_bots.primary.pet_id.as_deref(),
-                                                self.assistant_bots.primary.accent_rgb_u32(),
-                                                NAV_ICON,
-                                            ))
+                                            .justify_between()
+                                            .gap_2()
+                                            .cursor_pointer()
+                                            .tooltip({
+                                                let tip = if bot_tagline.is_empty() {
+                                                    format!(
+                                                        "{bot_name} · {}",
+                                                        crate::i18n::tr(
+                                                            lang,
+                                                            "Editable personal assistant",
+                                                            "Asistente personal editable",
+                                                        )
+                                                    )
+                                                } else {
+                                                    format!("{bot_name} · {bot_tagline}")
+                                                };
+                                                move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)
+                                            })
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_bot_chat(0, window, cx);
+                                            }))
                                             .child(
-                                                div()
+                                                h_flex()
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(bot_name),
-                                            ),
-                                    )
+                                                    .items_center()
+                                                    .gap(px(ICON_GAP))
+                                                    .child(desktop_pet::icon(
+                                                        self.assistant_bots.primary.pet_id.as_deref(),
+                                                        self.assistant_bots.primary.accent_rgb_u32(),
+                                                        NAV_ICON,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(bot_name),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_shrink_0()
+                                                    .items_center()
+                                                    .gap(px(2.))
+                                                    .when(!bot_active, |el| el.opacity(0.65)
+                                                        .group_hover(bot_grp, |s| s.opacity(1.)))
+                                                    .child(
+                                                        assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
+                                                            crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
+                                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                                cx.stop_propagation();
+                                                                this.open_assistant_bot_modal(window, cx);
+                                                            })),
+                                                    )
+                                                    .child(
+                                                        assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
+                                                            crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
+                                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                                cx.stop_propagation();
+                                                                this.clear_bot_chat(0, window, cx);
+                                                            })),
+                                                    )
+                                                    .when(has_pet && self.assistant_bots.primary.enabled, |actions| {
+                                                        actions.child(
+                                                            assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
+                                                                crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
+                                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.show_saved_pet(0, window, cx);
+                                                                })),
+                                                        )
+                                                    }),
+                                            ).into_any_element()
+                                    })
                                     .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap(px(2.))
-                                            .when(!bot_active, |el| el.opacity(0.)
-                                                .group_hover(bot_grp, |s| s.opacity(1.)))
-                                            .child(
-                                                assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
-                                                    crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.open_assistant_bot_modal(window, cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
-                                                    crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.clear_bot_chat(0, window, cx);
-                                                    })),
-                                            )
-                                            .when(has_pet && self.assistant_bots.primary.enabled, |actions| {
-                                                actions.child(
-                                                    assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
-                                                        crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
-                                                        .on_click(cx.listener(|this, _, window, cx| {
-                                                            cx.stop_propagation();
-                                                            this.show_saved_pet(0, window, cx);
-                                                        })),
-                                                )
-                                            }),
-                                    ).into_any_element()
-                            })
-                            .child(
-                                assistant_action("sidebar-bot-add", LucideIconName::Plus,
-                                    crate::i18n::t("Add assistant", "Añadir asistente"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_bot_editor(None, window, cx);
-                                    })),
+                                        assistant_action("sidebar-bot-add", LucideIconName::Plus,
+                                            crate::i18n::t("Add assistant", "Añadir asistente"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_bot_editor(None, window, cx);
+                                            })),
+                                    )
                             )
                     })
                     .child({
@@ -1198,14 +1182,7 @@ impl AgentCockpitApp {
                                                                         }),
                                                                 )
                                                             })
-                                                            .with_spring(
-                                                                "recents-list-reveal",
-                                                                gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
-                                                                |el, t| {
-                                                                    let k = t.clamp(0.0, 1.0);
-                                                                    el.opacity(k).mt(px(-6.0 * (1.0 - k)))
-                                                                },
-                                                            ),
+                                                            .map(|list| crate::theme::motion::reveal(list, "recents-list-reveal")),
                                                     )
                                                 }),
                                         )
@@ -1479,14 +1456,7 @@ impl AgentCockpitApp {
                                                                     )
                                                                 }),
                                                         )
-                                                        .with_spring(
-                                                            "sidebar-more-reveal",
-                                                            gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
-                                                            |el, t| {
-                                                                let k = t.clamp(0.0, 1.0);
-                                                                el.opacity(k).mt(px(-4.0 * (1.0 - k)))
-                                                            },
-                                                        ),
+                                                        .map(|list| crate::theme::motion::reveal(list, "sidebar-more-reveal")),
                                                 )
                                             })
                                     }),

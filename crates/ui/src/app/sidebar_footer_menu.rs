@@ -705,7 +705,7 @@ impl AgentCockpitApp {
                                         std::rc::Rc::new(move |window, cx| {
                                             v_bot.update(cx, |this, cx| {
                                                 this.sync_assistant_bot_inputs(window, cx);
-                                                this.modal_standalone = false;
+                                                this.modal_standalone = true;
                                                 this.active_modal = Some(ActiveModal::AssistantBot);
                                                 cx.notify();
                                             });

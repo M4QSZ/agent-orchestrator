@@ -27,13 +27,22 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
     }
     val message = text("Cargando asistentes", 14, CockpitTheme.ink)
     root.addView(message)
+    val save = android.widget.Button(this).apply { text = "Guardar" }
+    val cancel = android.widget.Button(this).apply { text = "Cancelar" }
+    val content = column().apply {
+        addView(ScrollView(context).apply { addView(root) }, LinearLayout.LayoutParams(-1, -2, 1f))
+        addView(row().apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+            addView(save)
+            addView(cancel)
+        })
+    }
     val dialog = AlertDialog.Builder(this)
         .setTitle(if (thread == null) "Nuevo asistente" else "Editar asistente")
-        .setView(ScrollView(this).apply { addView(root) })
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Guardar", null)
+        .setView(content)
         .show()
-    val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+    cancel.setOnClickListener { dialog.dismiss() }
     save.isEnabled = false
     fun ready() = !isDestroyed && !isFinishing && dialog.isShowing && node == host && isTrustedDevice == true
     fun request(payload: JSONObject, done: (JSONObject?) -> Unit) {
@@ -66,8 +75,8 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         val preview = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         root.addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-            addView(preview, LinearLayout.LayoutParams(dp(60), dp(60)))
+            addView(preview, LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginEnd = dp(8) })
+            addView(name, LinearLayout.LayoutParams(0, -2, 1f))
         })
         val cache = mutableMapOf<String, Bitmap>()
         fun bitmap(item: JSONObject) = runCatching {
@@ -99,7 +108,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         fun select(v: View, test: () -> Boolean, onPick: () -> Unit) {
             highlights.add {
                 v.isSelected = test()
-                v.background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 12).apply {
+                v.background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, if (v is ImageView) 12 else 24).apply {
                     if (v.isSelected) setStroke(dp(2), Color.parseColor("#" + color))
                 }
             }
@@ -111,7 +120,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             }
         }
         fun section(title: String) = text(title, 15, CockpitTheme.ink, true).apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setPadding(0, 0, dp(8), 0)
             minimumHeight = dp(44)
         }
@@ -121,17 +130,16 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
         }
         select(icon, { pet.isEmpty() }) { pet = "" }
         root.addView(row().apply {
-            addView(section("Color"), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(section("Color"), LinearLayout.LayoutParams(-2, -2))
             addView(icon, LinearLayout.LayoutParams(-2, dp(48)))
         })
         fun grid(count: Int, columns: Int, height: Int, build: (Int) -> View): LinearLayout {
             val grid = column()
             for (offset in 0 until count step columns) {
                 val line = row()
-                val empty = (columns - (count - offset)).coerceAtLeast(0)
                 repeat(columns) { col ->
-                    val index = offset + col - empty
-                    val tile = if (col >= empty) build(index) else View(this)
+                    val index = offset + col
+                    val tile = if (index < count) build(index) else View(this)
                     line.addView(tile, LinearLayout.LayoutParams(0, dp(height), 1f).apply {
                         setMargins(dp(3), dp(3), dp(3), dp(3))
                     })
@@ -198,7 +206,7 @@ internal fun CockpitActivity.openAssistantEditor(thread: String?) {
             fun busy(active: Boolean) {
                 save.isEnabled = !active
                 name.isEnabled = !active
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = !active
+                cancel.isEnabled = !active
                 dialog.setCancelable(!active)
                 save.text = if (active) "Guardando…" else "Guardar"
             }

@@ -3,7 +3,7 @@ use super::{
     clip,
     simple::{COLORS, EYES, SHAPES, Simple},
 };
-use gpui::*;
+use gpui::{prelude::FluentBuilder as _, *};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 
 pub(crate) fn picker<V: 'static>(
@@ -24,7 +24,7 @@ pub(crate) fn picker<V: 'static>(
     let label = |pair: (&'static str, &'static str)| if english { pair.0 } else { pair.1 };
     let tile = |group: &'static str, i: usize, name: &'static str, design: Simple, on: bool| {
         let swatch = group == "pet-color";
-        let size = if swatch && !cfg!(any(target_os = "ios", target_os = "android")) { 28. } else { 44. };
+        let size = if swatch && !cfg!(any(target_os = "ios", target_os = "android")) { 32. } else { 44. };
         div()
             .id((group, i))
             .role(Role::Button)
@@ -49,7 +49,7 @@ pub(crate) fn picker<V: 'static>(
             }))
             .child(if swatch {
                 div()
-                    .size(px(20.))
+                    .size(px(22.))
                     .rounded_full()
                     .bg(rgb(design.color))
                     .into_any_element()
@@ -62,9 +62,16 @@ pub(crate) fn picker<V: 'static>(
                 let pic = clip(&design.id(), "paused", false, false).unwrap();
                 img(pic).size(px(38.)).into_any_element()
             })
+            .map(|tile| {
+                if on {
+                    crate::theme::motion::selection(tile, (group, i)).into_any_element()
+                } else {
+                    tile.into_any_element()
+                }
+            })
     };
     let section = |title: &'static str| {
-        h_flex().w_full().gap_2().items_center().justify_between().child(
+        v_flex().w_full().min_w_0().gap_1p5().child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
@@ -72,7 +79,7 @@ pub(crate) fn picker<V: 'static>(
                 .child(title),
         )
     };
-    let choices = || h_flex().flex_1().min_w_0().flex_wrap().justify_end();
+    let choices = || h_flex().w_full().min_w_0().flex_wrap().justify_start();
     let colors = [
         ("Pearl", "Perla"),
         ("Pink", "Rosa"),
@@ -88,8 +95,8 @@ pub(crate) fn picker<V: 'static>(
     let mut controls =
         v_flex()
             .w_full()
-            .gap_2()
-            .child(section("Color").child(choices().gap_1().children(
+            .gap_3()
+            .child(section("Color").child(choices().gap_1p5().children(
                 COLORS.iter().enumerate().map(|(i, &color)| {
                     tile(
                         "pet-color",
@@ -101,7 +108,7 @@ pub(crate) fn picker<V: 'static>(
                 }),
             )))
             .child(
-                section(label(("Shapes", "Figuras"))).child(choices().max_w(px(294.)).gap_1p5().children(
+                section(label(("Shapes", "Figuras"))).child(choices().gap_1p5().children(
                     SHAPES.iter().enumerate().map(|(i, &name)| {
                         tile(
                             "pet-shape",

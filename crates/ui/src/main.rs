@@ -192,6 +192,7 @@ fn main() {
     app.run(move |cx| {
         let launch_ui = move |cx: &mut gpui::App| {
             gpui_kit::init(cx);
+            theme::motion::configure(cx);
             install_app_menus(cx);
             #[cfg(target_os = "macos")]
             install_macos_webview_edit_shortcuts();

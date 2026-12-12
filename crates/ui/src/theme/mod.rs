@@ -8,6 +8,7 @@
 
 mod apply;
 pub(crate) mod controls;
+pub(crate) mod motion;
 mod presets;
 mod presets_catalog;
 mod presets_catalog_warm;

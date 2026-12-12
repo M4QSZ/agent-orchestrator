@@ -293,7 +293,7 @@ internal fun CockpitActivity.openChatsDrawer() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(48)
                 background = cardDrawable(if (isCur) CockpitTheme.elevated else Color.TRANSPARENT,
-                    if (isCur) CockpitTheme.border else Color.TRANSPARENT, 11)
+                    if (isCur) CockpitTheme.border else Color.TRANSPARENT, 24)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 setOnClickListener { anchor ->
                     if (group.size < 2) openThread(t)

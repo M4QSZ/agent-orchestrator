@@ -43,6 +43,7 @@ struct MobilePetEditor: View {
     @State private var thumbnail: UIImage?
     @State private var failure = ""
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var accent: Color { Color(hex: UInt32(hex, radix: 16) ?? 0xf56ba8) }
     private var simple: Bool { pet.hasPrefix("simple:") }
     private var design: String { simple ? "simple:\(shape):\(eyes):\(hex)" : pet }
@@ -51,13 +52,9 @@ struct MobilePetEditor: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .trailing, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     if let catalog {
                         HStack(spacing: 10) {
-                            TextField("Nombre del asistente", text: $name)
-                                .textFieldStyle(.roundedBorder)
-                                .submitLabel(.done)
-                                .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
                             Group {
                                 if let thumbnail {
                                     Image(uiImage: thumbnail).interpolation(.none).resizable().scaledToFit()
@@ -68,16 +65,19 @@ struct MobilePetEditor: View {
                             .frame(width: 60, height: 60)
                             .accessibilityHidden(true)
                             .task(id: design + hex) { await refreshPreview() }
+                            TextField("Nombre del asistente", text: $name)
+                                .textFieldStyle(.roundedBorder)
+                                .submitLabel(.done)
+                                .onChange(of: name) { if $0.count > 40 { name = String($0.prefix(40)) } }
                         }
                         HStack {
-                            Spacer()
                             Text("Color").font(.headline)
                             Button { pet = "" } label: {
                                 Label("Solo icono", systemImage: pet.isEmpty ? "checkmark.circle.fill" : "person.crop.circle")
                                     .frame(minHeight: 44)
                             }.accessibilityAddTraits(pet.isEmpty ? .isSelected : [])
                         }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: 5), spacing: 4) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4, alignment: .leading), count: 5), spacing: 4) {
                             ForEach(catalog.colors, id: \.self) { color in
                                 Button { hex = color } label: {
                                     Circle().fill(Color(hex: UInt32(color, radix: 16) ?? 0))
@@ -102,7 +102,10 @@ struct MobilePetEditor: View {
                     } else {
                         Button("Reintentar") { Task { await load() } }
                     }
-                }.padding().disabled(saving)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding().disabled(saving)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: simple)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(CockpitTheme.sidebarBg.ignoresSafeArea())
@@ -115,14 +118,17 @@ struct MobilePetEditor: View {
             .navigationTitle(target.thread == nil ? "Nuevo asistente" : "Editar asistente")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { dismiss() }.disabled(saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .navigationBarLeading) {
                     if saving { ProgressView() } else {
                         Button("Guardar") { Task { await save() } }
                             .disabled(catalog == nil || cleanName.isEmpty)
+                            .fontWeight(.semibold)
                     }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                    }.accessibilityLabel("Cerrar").disabled(saving)
                 }
             }
         }
@@ -131,15 +137,10 @@ struct MobilePetEditor: View {
     }
 
     private func tiles(_ title: String, _ items: [PetCatalog.Tile], selected: Int?, pick: @escaping (Int) -> Void) -> some View {
-        VStack(alignment: .trailing, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 48), spacing: 8), count: 4), spacing: 8) {
                 ForEach(items.indices, id: \.self) { i in
-                    if i == items.count / 4 * 4 {
-                        ForEach(0..<(4 - items.count % 4), id: \.self) { _ in
-                            Color.clear.frame(height: 1).accessibilityHidden(true)
-                        }
-                    }
                     let tile = items[i]
                     Button { pick(i) } label: {
                         Group {

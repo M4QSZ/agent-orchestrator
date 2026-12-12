@@ -282,6 +282,25 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.88",
+        date: "2026-12-12",
+        headline_es: "Tu asistente en el centro de la ventana",
+        headline_en: "Your assistant at the center of the window",
+        items: &[ReleaseHighlight {
+            badge_es: "Mascotas", badge_en: "Pets",
+            title_es: "Personaliza tu asistente",
+            title_en: "Customize your assistant",
+            detail_es: "Elige un color, una figura o un personaje desde la izquierda. Guardar queda a la vista mientras recorres las opciones.",
+            detail_en: "Pick a color, shape or character from the left. Save stays in view as you scroll through the options.",
+        }, ReleaseHighlight {
+            badge_es: "Interfaz", badge_en: "Interface",
+            title_es: "Accesos y animaciones",
+            title_en: "Shortcuts and motion",
+            detail_es: "La barra lateral reúne los controles en una sola píldora. Los menús se abren con una transición más corta y la mascota elegida reacciona al seleccionarla.",
+            detail_en: "The assistant controls share one pill in the sidebar. Menus open faster and the character you choose gives a little hop.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.87",
         date: "2026-12-11",
         headline_es: "Tus tareas de Cluster en Cockpit",

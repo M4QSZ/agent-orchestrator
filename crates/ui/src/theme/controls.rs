@@ -22,6 +22,23 @@ pub(crate) const MENU_ICON: f32 = 16.;
 pub(crate) const MENU_GAP: f32 = 10.;
 pub(crate) const PICKER_H: f32 = 44.;
 
+/// The main action and the assistant occupy the same full-width capsule.
+/// Its one-pixel border counts towards the icon and action column insets.
+pub(crate) fn sidebar_pill(active: bool) -> gpui::Div {
+    use gpui::{InteractiveElement as _, Styled as _, px};
+    let pal = super::current_palette();
+    gpui_kit::component::h_flex()
+        .w_full()
+        .min_w_0()
+        .h(px(PILL_H))
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if active { pal.row_active_border } else { pal.hairline })
+        .bg(if active { pal.row_active } else { pal.pill_bg })
+        .hover(move |s| s.bg(pal.pill_active_bg))
+}
+
 pub(crate) const fn inset(size: f32) -> f32 {
     ACTION_CENTER - BODY_INSET - size / 2.
 }

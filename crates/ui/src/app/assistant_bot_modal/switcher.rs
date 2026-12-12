@@ -25,10 +25,10 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let target = cx.entity();
         let trigger = Button::new(("bot-switcher", slot)).ghost()
-            .h(px(ROW_H)).rounded(px(10.)).px_0()
-            .when(icon_only, |b| b.size(px(ROW_H)))
-            .when(!icon_only, |b| b.w_full().pl(px(ICON_PAD)).pr_2())
-            .when(active, |b| b.bg(pal.row_active))
+            .h(px(ROW_H)).px_0()
+            .when(icon_only, |b| b.size(px(ROW_H.max(32.))))
+            .when(!icon_only, |b| b.w_full().pl(px(if slot == 0 { ICON_PAD - 1. } else { ICON_PAD })).pr_1())
+            .when(active && slot != 0, |b| b.bg(pal.row_active))
             .accessibility_label(label.clone())
             .tooltip(label)
             .child(h_flex().items_center().gap(px(ICON_GAP))
@@ -67,7 +67,7 @@ impl AgentCockpitApp {
                     let name = bot.display_name().to_owned();
                     let selected = active && app.active_bot().profile_id == id;
                     h_flex().flex_shrink_0().w_full().items_center().gap_0p5()
-                        .rounded(px(9.)).pr_1()
+                        .rounded_full().pr_1()
                         .when(selected, |row| row.bg(pal.row_active))
                         .child(button("bot-open", index, id, Action::Chat, t("Open chat", "Abrir chat"))
                             .flex_1().min_w_0().h(px(36.)).pl_2().accessibility_label(name.clone())
