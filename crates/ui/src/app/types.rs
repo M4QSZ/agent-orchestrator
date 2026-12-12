@@ -30,6 +30,7 @@ pub(in crate::app) enum ActiveModal {
     ProjectSettings,
     AssistantBot,
     WhatsNew,
+    Drafts,
     StarredOutputs,
     TodoList,
     Trash,

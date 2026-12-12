@@ -123,6 +123,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showLiveVoiceSettingsSheet) {
             LiveVoiceSettingsSheetView(liveVoice: liveVoice).environmentObject(store)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            store.flushDrafts()
+        }
         .onAppear { [weak store] in
             liveVoice.onDispatchPrompt = { [weak store] prompt, model, newChat in
                 store?.dispatchFromLiveVoice(prompt: prompt, modelOverride: model, newChat: newChat)

@@ -4,7 +4,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 <p align="center">
   <a href="https://cockpit-web.pages.dev"><img src="https://img.shields.io/badge/Official_Website-cockpit--web.pages.dev-111827?style=for-the-badge" alt="Official Website" /></a>
-  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.90-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.90" /></a>
+  <a href="https://cockpit-web.pages.dev/#descargar"><img src="https://img.shields.io/badge/Download_v0.2.91-Win_%7C_macOS_%7C_Linux_%7C_Android_%7C_iOS-10b981?style=for-the-badge" alt="Download Cockpit v0.2.91" /></a>
   <a href="https://cockpit-web.pages.dev/#planes"><img src="https://img.shields.io/badge/Cockpit_Cloud_%26_Pro-4G_Relay_%2B_Live_Voice-6366f1?style=for-the-badge" alt="Cockpit Cloud & Pro" /></a>
 </p>
 
@@ -37,7 +37,7 @@ Cockpit is a native desktop workspace for **Claude Code**, **Codex CLI**, **Anti
 
 Download directly from **[cockpit-web.pages.dev/#descargar](https://cockpit-web.pages.dev/#descargar)** or grab the latest release binary below:
 
-| Platform | Direct Download (`v0.2.90`) |
+| Platform | Direct Download (`v0.2.91`) |
 |---|---|
 | **Windows 10/11 (x64)** | [Download `Cockpit-windows-x86_64.zip`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-windows-x86_64.zip) |
 | **macOS (Apple Silicon)** | [Download `Cockpit-macos-arm64.dmg`](https://github.com/M4QSZ/agent-orchestrator/releases/latest/download/Cockpit-macos-arm64.dmg) |

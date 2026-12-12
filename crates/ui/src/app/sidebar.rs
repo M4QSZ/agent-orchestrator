@@ -531,6 +531,25 @@ impl AgentCockpitApp {
                             )
                     })
                     .child({
+                        let count = self.draft_count();
+                        let label = crate::i18n::tr(lang, "Drafts", "Borradores");
+                        let active = self.active_modal == Some(ActiveModal::Drafts);
+                        let accent = if count > 0 || active { cx.theme().primary } else { muted };
+                        h_flex().w_full().px(px(BODY_INSET)).pb_1p5().child(
+                            sidebar_pill(active).id("sidebar-drafts").flex_1()
+                                .pl(px(ICON_PAD)).pr_3().gap(px(ICON_GAP)).cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.modal_standalone = true;
+                                    this.active_modal = Some(ActiveModal::Drafts);
+                                    cx.notify();
+                                }))
+                                .child(Icon::new(LucideIconName::Pencil).size(px(NAV_ICON)).text_color(accent))
+                                .child(div().min_w_0().flex_1().truncate().text_xs().text_color(cx.theme().foreground).child(label))
+                                .when(count > 0, |r| r.child(div().text_size(px(11.)).font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(accent).child(count.to_string())))
+                        )
+                    })
+                    .child({
                         // To-Do row shares the same icon and text columns.
                         let fg_now = cx.theme().foreground;
                         let count_col = gpui::Hsla { alpha: 0.65, ..muted };

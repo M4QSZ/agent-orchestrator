@@ -5,9 +5,9 @@ use super::*;
 impl AgentCockpitApp {
     pub(crate) fn save_workspace_on_close(&self, cx: &gpui::App) {
         let live_draft = self.prompt_input.read(cx).value().to_string();
-        workspace_state::save_composer_draft(&live_draft);
+        self.flush_draft_index(&live_draft);
         let mut snap = self.build_workspace_snapshot();
-        if let Some(tid) = self.active_thread {
+        if let drafts::Owner::Chat(tid) = self.composers.owner {
             let tid_s = tid.to_string();
             if let Some(t) = snap.threads.iter_mut().find(|t| t.id == tid_s) {
                 t.draft_text = live_draft;
@@ -269,7 +269,7 @@ impl AgentCockpitApp {
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect(),
-            new_chat_draft: self.new_chat_draft.clone(),
+            new_chat_draft: self.composers.projects.get(&self.working_dir).cloned().unwrap_or_default(),
             selected_model_ix: self.selected_model_ix,
             new_chat_model: Some(self.new_chat_selection()),
             auto_mode: self.auto_mode,
@@ -338,38 +338,7 @@ impl AgentCockpitApp {
             cx.notify();
         }
 
-        self.draft_revision = self.draft_revision.wrapping_add(1);
-        if self.draft_save_task.is_none() {
-            let mut seen = self.draft_revision;
-            self.draft_save_task = Some(cx.spawn(async move |weak, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(1200))
-                        .await;
-                    let mut done = true;
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.draft_revision != seen {
-                            seen = this.draft_revision;
-                            done = false;
-                            return;
-                        }
-                        let draft = this.prompt_input.read(cx).value().to_string();
-                        if let Some(tid) = this.active_thread
-                            && let Some(t) = this.threads.iter_mut().find(|x| x.id == tid)
-                        {
-                            t.draft_text = draft.clone();
-                        } else {
-                            this.new_chat_draft = draft.clone();
-                        }
-                        workspace_state::save_composer_draft_async(draft);
-                        this.draft_save_task = None;
-                    });
-                    if done {
-                        break;
-                    }
-                }
-            }));
-        }
+        self.update_draft_text(text_snap, cx);
     }
 
     pub(in crate::app) fn ensure_project_open(&mut self, dir: &Path) {
@@ -447,30 +416,29 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn store_current_draft_before_switch(&mut self, cx: &mut Context<Self>) {
         self.suggested_pin_rule = None;
-        let current_txt = self.prompt_input.read(cx).value().to_string();
-        let current_atts = std::mem::take(&mut self.attachments);
-        if let Some(tid) = self.active_thread
-            && let Some(t) = self.threads.iter_mut().find(|x| x.id == tid)
-        {
-            t.draft_text = current_txt;
-            t.draft_attachments = current_atts;
-        } else {
-            self.new_chat_draft = current_txt;
-            self.new_chat_attachments = current_atts;
+        self.update_draft_text(self.prompt_input.read(cx).value().to_string(), cx);
+        let files = std::mem::take(&mut self.attachments);
+        match &self.composers.owner {
+            drafts::Owner::Chat(id) => {
+                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == *id) {
+                    thread.draft_attachments = files;
+                }
+            }
+            drafts::Owner::New(dir) => {
+                self.composers.files.insert(dir.clone(), files);
+            }
         }
     }
 
     pub(in crate::app) fn restore_draft_into_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (target, atts) = if let Some(tid) = self.active_thread
-            && let Some(t) = self.threads.iter().find(|x| x.id == tid)
-        {
-            (t.draft_text.clone(), t.draft_attachments.clone())
-        } else {
-            (self.new_chat_draft.clone(), self.new_chat_attachments.clone())
+        self.composers.owner = drafts::Owner::at(self.active_thread, &self.working_dir);
+        let target = self.composers.text(&self.threads).to_owned();
+        self.attachments = match self.active_thread {
+            Some(id) => self.threads.iter_mut().find(|t| t.id == id)
+                .map(|t| std::mem::take(&mut t.draft_attachments)).unwrap_or_default(),
+            None => self.composers.files.remove(&self.working_dir).unwrap_or_default(),
         };
-        self.attachments = atts;
         self.draft_was_empty = target.trim().is_empty();
-        workspace_state::save_composer_draft_async(target.clone());
         self.prompt_input.update(cx, |i, cx| {
             i.set_value(&target, window, cx);
         });

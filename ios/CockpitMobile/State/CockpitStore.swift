@@ -40,9 +40,9 @@ final class CockpitStore: ObservableObject {
     let transport = CockpitTransport()
 
     @Published var savedNodes: [Node] = []
-    @Published var node: Node?
+    @Published var node: Node? { didSet { bindDraft() } }
     @Published var snapshot = ParsedSnapshot()
-    @Published var selectedThreadId: String?
+    @Published var selectedThreadId: String? { didSet { bindDraft() } }
     @Published var selectedProjectFilter: String?
 
     @Published var isConnected = false
@@ -52,9 +52,9 @@ final class CockpitStore: ObservableObject {
     @Published var statusBanner: String?
 
     @Published var proMode = false
-    @Published var localAiMode = false
+    @Published var localAiMode = false { didSet { bindDraft() } }
     @Published var localChats: [LocalAiChat] = []
-    @Published var activeLocalChatId: String?
+    @Published var activeLocalChatId: String? { didSet { bindDraft() } }
     @Published var localTurns: [LocalAiTurn] = []
 
     // Apariencia (18 paletas + monocromo + sync Desktop)
@@ -72,7 +72,87 @@ final class CockpitStore: ObservableObject {
     @Published var selectedEffort = "auto"
     @Published var selectedProfile = "SafeReadOnly"
 
-    @Published var composerText = ""
+    struct Draft: Codable, Identifiable {
+        let server: String?
+        let thread: String
+        let project: String?
+        let text: String
+        var id: String { (server ?? "local") + "|" + thread }
+    }
+
+    private static let draftsKey = "unsent_chat_drafts_v1"
+    @Published private(set) var drafts: [Draft] = []
+    private var restoringDraft = false
+    private var draftWrite: Task<Void, Never>?
+    @Published var composerText = "" {
+        didSet {
+            guard !restoringDraft, oldValue != composerText, let owner = draftOwner else { return }
+            drafts.removeAll { $0.id == owner.id }
+            if !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                drafts.insert(owner, at: 0)
+            }
+            persistDrafts(immediate: composerText.isEmpty)
+        }
+    }
+
+    private var draftOwner: Draft? {
+        guard localAiMode || node != nil else { return nil }
+        let id = (localAiMode ? activeLocalChatId : selectedThreadId) ?? "new"
+        return Draft(server: localAiMode ? nil : node?.url, thread: id,
+                     project: localAiMode ? nil : selectedProjectFilter, text: composerText)
+    }
+
+    var visibleDrafts: [Draft] {
+        drafts.filter { $0.server == nil || $0.server == node?.url }
+    }
+
+    private func bindDraft() {
+        let id = draftOwner?.id
+        let value = drafts.first { $0.id == id }?.text ?? ""
+        guard value != composerText else { return }
+        restoringDraft = true
+        composerText = value
+        restoringDraft = false
+    }
+
+    private func persistDrafts(immediate: Bool) {
+        draftWrite?.cancel()
+        if immediate { flushDrafts(); return }
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
+            self?.flushDrafts()
+        }
+    }
+
+    func flushDrafts() {
+        draftWrite?.cancel()
+        draftWrite = nil
+        if let data = try? JSONEncoder().encode(drafts), let raw = String(data: data, encoding: .utf8) {
+            store.put(Self.draftsKey, value: raw)
+        }
+    }
+
+    func resumeDraft(_ draft: Draft) {
+        if draft.server == nil {
+            selectLocalChat(draft.thread)
+        } else if draft.server == node?.url {
+            if draft.thread == "new" {
+                drafts.removeAll { $0.id == draft.id }
+                startNewChat(project: draft.project)
+                composerText = draft.text
+                flushDrafts()
+            } else { selectThread(draft.thread, project: draft.project) }
+        }
+    }
+
+    private func finishDraft(_ submitted: Draft?) {
+        guard let submitted, drafts.contains(where: { $0.id == submitted.id && $0.text == submitted.text }) else { return }
+        if draftOwner?.id == submitted.id && composerText == submitted.text { composerText = "" }
+        else {
+            drafts.removeAll { $0.id == submitted.id }
+            flushDrafts()
+        }
+    }
     @Published var isSending = false
     @Published var isScanningLan = false
     @Published var discoveredHosts: [DiscoveredHost] = []
@@ -129,13 +209,22 @@ final class CockpitStore: ObservableObject {
         localChats = loadLocalChats()
         refreshCloudEmail()
 
+        if let raw = store.get(Self.draftsKey) {
+            drafts = (try? JSONDecoder().decode([Draft].self, from: Data(raw.utf8))) ?? []
+        }
         savedNodes = store.loadNodes()
         if let last = savedNodes.last {
             node = last
+            if let previous = store.get("last_thread:\(last.url)"),
+               let saved = drafts.first(where: { $0.server == last.url && $0.thread == previous }) {
+                selectedThreadId = previous
+                selectedProjectFilter = saved.project
+            }
             transport.resetForNode(last)
             activeTransportTag = transport.activeTransportTag
             activeEndpoint = transport.activeEndpoint
         }
+        bindDraft()
     }
 
     var isPendingNewThread: Bool {
@@ -634,8 +723,8 @@ final class CockpitStore: ObservableObject {
             statusBanner = "El mensaje supera el tamaño permitido."
             return
         }
+        let submitted = draftOwner
         let thread = selectedThreadId ?? UUID().uuidString.lowercased()
-        selectedThreadId = thread
         let item = OutboxPrompt(
             id: UUID().uuidString.lowercased(),
             thread: thread,
@@ -648,7 +737,12 @@ final class CockpitStore: ObservableObject {
         var queue = store.loadOutbox(for: target.url)
         queue.append(item)
         store.saveOutbox(queue, for: target.url)
-        composerText = ""
+        guard store.loadOutbox(for: target.url).contains(where: { $0.id == item.id }) else {
+            statusBanner = "No se pudo guardar el mensaje."
+            return
+        }
+        finishDraft(submitted)
+        selectedThreadId = thread
         statusBanner = "Enviando mensaje…"
         Task { await refreshNow() }
     }
@@ -798,10 +892,11 @@ final class CockpitStore: ObservableObject {
             showToast("Escribe primero la guía en la caja de texto")
             return
         }
+        let submitted = draftOwner
         Task {
             do {
                 _ = try await transport.callNode(target: target, path: "/v1/steer", body: ["thread": thread, "text": text])
-                composerText = ""
+                finishDraft(submitted)
                 statusBanner = "Guía enviada en vivo al agente"
             } catch {
                 statusBanner = "Error al guiar: \(error.localizedDescription)"
@@ -955,6 +1050,7 @@ final class CockpitStore: ObservableObject {
             openLocalAiKeySheet(openAfterSave: true)
             return
         }
+        let submitted = draftOwner
         if activeLocalChatId == nil {
             activeLocalChatId = UUID().uuidString.lowercased()
         }
@@ -962,7 +1058,7 @@ final class CockpitStore: ObservableObject {
         localTurns.append(LocalAiTurn(isUser: true, text: text))
         persistActiveLocalTurns(firstPromptHint: text)
         let historySnapshot = Array(localTurns.suffix(12))
-        composerText = ""
+        finishDraft(submitted)
         statusBanner = "Pensando en teléfono…"
         Task {
             let reply = await CockpitLocalAi.send(history: historySnapshot, apiKey: key)

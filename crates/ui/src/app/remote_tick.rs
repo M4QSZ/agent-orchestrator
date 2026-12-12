@@ -85,6 +85,10 @@ impl AgentCockpitApp {
                         th.needs_attention = Some(format!("Modelo no disponible: {wanted}"));
                         th.draft_text = [th.draft_text.as_str(), req.prompt.as_str()].join("\n").trim().to_owned();
                     }
+                    if self.composers.owner == drafts::Owner::Chat(req.thread_id) {
+                        self.composers.reload = Some(req.thread_id);
+                    }
+                    self.schedule_draft_write(true, cx);
                     self.save_workspace_snapshot();
                     continue;
                 };

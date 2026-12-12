@@ -18,12 +18,11 @@ impl AgentCockpitApp {
 
         self.autocomplete = None;
         self.draft_was_empty = true;
-        self.draft_save_task = None;
+        self.update_draft_text(String::new(), cx);
         self.prompt_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
-        workspace_state::save_composer_draft_async(String::new());
         let staged = std::mem::take(&mut self.attachments);
         self.attach_notice = None;
         if let Some(thread) = self.active_thread_mut() {
@@ -50,8 +49,6 @@ impl AgentCockpitApp {
                 return;
             }
             thread.queue_paused = false;
-        } else {
-            self.new_chat_draft.clear();
         }
         self.dispatch_turn_with(trimmed, model, kind, slot, staged, eff_override, auto_reason, cx);
     }

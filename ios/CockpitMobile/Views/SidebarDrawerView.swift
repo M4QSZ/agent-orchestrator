@@ -7,6 +7,7 @@ import UIKit
 /// - En modo PC: fijados, carpetas expandibles, recientes, equipos, selector de 18 apariencias y Sencillo/Programador.
 struct SidebarDrawerView: View {
     @EnvironmentObject var store: CockpitStore
+    @State private var draftsOpen = false
     @State private var query = ""
     @State private var expandedProjects: Set<String> = []
     @State private var expandedFull = false
@@ -116,6 +117,35 @@ struct SidebarDrawerView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        draftsOpen.toggle()
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "pencil")
+                            Text("Borradores")
+                            Spacer()
+                            Text("\(store.visibleDrafts.count)").monospacedDigit()
+                            Image(systemName: draftsOpen ? "chevron.down" : "chevron.right")
+                        }
+                        .font(.system(size: 14, weight: .medium)).foregroundColor(CockpitTheme.ink)
+                        .padding(.horizontal, 12).frame(minHeight: 42).background(CockpitTheme.elevated).clipShape(Capsule())
+                    }
+                    if draftsOpen {
+                        if store.visibleDrafts.isEmpty {
+                            Text("No tienes borradores").font(.caption).foregroundColor(CockpitTheme.muted).padding(10)
+                        }
+                        ForEach(store.visibleDrafts) { draft in
+                            Button { store.resumeDraft(draft) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(draft.server == nil ? (store.localChats.first { $0.id == draft.thread }?.title ?? "Chat local")
+                                         : (store.snapshot.threads.first { $0.id == draft.thread }?.title ?? draft.project ?? "Chat nuevo"))
+                                        .font(.subheadline).foregroundColor(CockpitTheme.ink).lineLimit(1)
+                                    Text(draft.text).font(.caption).foregroundColor(CockpitTheme.muted).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                            }
+                        }
+                    }
                     if store.localAiMode {
                         localAiDrawerList
                     } else {

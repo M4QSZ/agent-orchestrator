@@ -163,10 +163,63 @@ internal fun CockpitActivity.openChatsDrawer() {
     val expandedProjects = mutableSetOf<String>()
     var currentSearchQuery = ""
 
+    var draftsOpen = false
     fun populateDrawer(query: String) {
         currentSearchQuery = query
         listContainer.removeAllViews()
         val q = query.trim().lowercase()
+        val drafts = chatDrafts.visible()
+        val draftButton = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardDrawable(CockpitTheme.elevated, CockpitTheme.border, 22)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener {
+                draftsOpen = !draftsOpen
+                populateDrawer(query)
+            }
+        }
+        draftButton.addView(iconView(CockpitIcon.PENCIL, 15, CockpitTheme.ink),
+            LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(9) })
+        draftButton.addView(text("Borradores", 14, CockpitTheme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        draftButton.addView(text(drafts.size.toString(), 13, CockpitTheme.muted))
+        listContainer.addView(draftButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        if (draftsOpen) {
+            val local = loadLocalChats()
+            if (drafts.isEmpty()) listContainer.addView(text("No tienes borradores", 12, CockpitTheme.muted))
+            for (draft in drafts) {
+                val thread = draft.getString("thread")
+                val offline = draft.getString("server") == "local"
+                val title = (if (offline) local else allThreads).find { it.optString("id") == thread }
+                    ?.optString("title").orEmpty().ifBlank { if (offline) "Chat local" else draft.optString("project").ifBlank { "Chat nuevo" } }
+                val line = column().apply {
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    addView(text(title, 14, CockpitTheme.ink, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                    addView(text(draft.getString("text"), 12, CockpitTheme.muted).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                    setOnClickListener {
+                        dialog.dismiss()
+                        val project = draft.optString("project").takeIf { it.isNotEmpty() }
+                        if (offline) {
+                            selectLocalChat(thread)
+                        } else if (thread == "new") {
+                            val text = draft.getString("text")
+                            startNewChat(project)
+                            input.setText(text)
+                            input.setSelection(text.length)
+                            chatDrafts.finish(draft.getString("server") + "|new", text.trim())
+                        } else {
+                            selected = thread
+                            selectedProjectFilter = project
+                            localAiMode = false
+                            showingInbox = false
+                            visibleTranscript = ""
+                            updateLayoutForConnection()
+                            renderState()
+                        }
+                    }
+                }
+                listContainer.addView(line)
+            }
+        }
 
         if (localAiMode) {
             val exitRow = row().apply {

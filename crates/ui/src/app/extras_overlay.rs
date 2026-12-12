@@ -14,6 +14,7 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
             | ActiveModal::BugReport
+            | ActiveModal::Drafts
     )
 }
 
@@ -249,6 +250,10 @@ impl AgentCockpitApp {
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit").into(),
             ),
+            ActiveModal::Drafts => (
+                LucideIconName::Pencil,
+                format!("{} ({})", crate::i18n::tr(lang, "Drafts", "Borradores"), self.draft_count()),
+            ),
             ActiveModal::StarredOutputs => (
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "Starred outputs", "Outputs favoritos").into(),
@@ -265,10 +270,13 @@ impl AgentCockpitApp {
 
         let modal_seq = self.modal_anim_seq;
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
-        let modal_max_w = if show_hub_sidebar {
-            MODAL_HUB_MAX_W
+        let (modal_max_w, modal_max_h) = if modal == ActiveModal::Drafts {
+            let rows = self.draft_count().clamp(1, 6) as f32;
+            (620.0, 152.0 + 70.0 * rows)
+        } else if show_hub_sidebar {
+            (MODAL_HUB_MAX_W, MODAL_MAX_H)
         } else {
-            MODAL_MAX_W
+            (MODAL_MAX_W, MODAL_MAX_H)
         };
         let reserve_top_win_bar =
             !is_fullscreen && !cfg!(target_os = "macos") && !prefers_left_window_controls();
@@ -322,7 +330,7 @@ impl AgentCockpitApp {
                     .w_full()
                     .max_w(px(modal_max_w))
                     .h_full()
-                    .max_h(px(MODAL_MAX_H))
+                    .max_h(px(modal_max_h))
                     .min_w_0()
                     .min_h_0()
                     .rounded(crate::theme::radius::panel())
@@ -473,6 +481,8 @@ impl AgentCockpitApp {
                             })
                             .child(if modal == ActiveModal::AssistantBot {
                                 self.render_assistant_bot_modal(cx).into_any_element()
+                            } else if modal == ActiveModal::Drafts {
+                                self.render_drafts(cx).into_any_element()
                             } else if modal == ActiveModal::Profile {
                                 div()
                                     .flex_1()
@@ -546,6 +556,7 @@ impl AgentCockpitApp {
                                         ActiveModal::WhatsNew => {
                                             self.render_whats_new_modal(cx).into_any_element()
                                         }
+                                        ActiveModal::Drafts => unreachable!("dedicated draft list"),
                                         ActiveModal::StarredOutputs => {
                                             self.render_starred_outputs_modal(cx).into_any_element()
                                         }
@@ -947,6 +958,7 @@ mod modal_hub_tests {
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
         assert!(!is_menu_hub_modal(ActiveModal::BugReport));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
+        assert!(!should_show_hub_sidebar(ActiveModal::Drafts, false));
         assert!(!is_menu_hub_modal(ActiveModal::CommandPalette));
         assert!(!should_show_hub_sidebar(ActiveModal::TodoList, true));
         assert!(!should_show_hub_sidebar(ActiveModal::AssistantBot, true));

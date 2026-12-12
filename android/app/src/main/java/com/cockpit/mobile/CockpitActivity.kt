@@ -128,6 +128,7 @@ class CockpitActivity : Activity() {
     internal var lastLanProbeMs: Long = 0L
     internal var shownDeviceReqId: String? = null
     internal var selected: String? = null
+    internal val chatDrafts by lazy { ChatDrafts(this) }
     internal var snapshot = JSONObject()
     internal var visibleTranscript = ""
     internal var visibleThread: String? = null
@@ -175,6 +176,11 @@ class CockpitActivity : Activity() {
         node = runCatching { nodes().lastOrNull() }.getOrNull()
         ensureVoiceControllers()
         buildMainContent()
+        node?.let { target ->
+            val previous = store.get("last_thread:" + target.url)
+            if (previous != null && chatDrafts.hasDraft(target.url, previous)) selected = previous
+        }
+        chatDrafts.bind()
         applySystemBarAppearance()
         updateAiPillUi()
         updateLayoutForConnection()
@@ -312,6 +318,7 @@ class CockpitActivity : Activity() {
     }
 
     override fun onStop() {
+        chatDrafts.flush()
         started = false
         ui.removeCallbacks(refreshTick)
         companion.stop()
@@ -754,6 +761,7 @@ class CockpitActivity : Activity() {
             return
         }
         val target = node ?: return
+        val submitted = chatDrafts.owner
         val thread = selected ?: UUID.randomUUID().toString().also { selected = it }
         if (text.toByteArray().size > 24_000) {
             statusLine.text = "El mensaje supera el tamaño permitido."
@@ -773,7 +781,7 @@ class CockpitActivity : Activity() {
                 store.put(name, pending.toString())
             }
             ui.post {
-                if (stored.isSuccess && input.text.toString().trim() == text) input.setText("")
+                if (stored.isSuccess) chatDrafts.finish(submitted, text)
                 statusLine.text = if (stored.isSuccess) "Enviando…" else "No se pudo guardar el mensaje"
                 statusLine.visibility = View.VISIBLE
                 updateSendStopUi()
@@ -813,11 +821,12 @@ class CockpitActivity : Activity() {
             this.showNotice("Escribe primero la guía en la caja de texto")
             return
         }
+        val submitted = chatDrafts.owner
         worker.execute {
             val res = runCatching { callNode(target, "/v1/steer", JSONObject().put("thread", thread).put("text", text)) }
             ui.post {
                 if (res.isSuccess) {
-                    input.setText("")
+                    chatDrafts.finish(submitted, text)
                     statusLine.text = "Guía enviada en vivo al agente"
                 } else {
                     statusLine.text = "Error al guiar: ${res.exceptionOrNull()?.message ?: "red"}"

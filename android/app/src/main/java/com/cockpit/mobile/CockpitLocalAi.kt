@@ -205,6 +205,7 @@ internal fun CockpitActivity.openLocalAiChat() {
 }
 
 internal fun CockpitActivity.renderLocalAiMessages() {
+    chatDrafts.bind()
     hostTitle.text = currentLocalChatTitle()
     messages.removeAllViews()
     if (localTurns.isEmpty()) {

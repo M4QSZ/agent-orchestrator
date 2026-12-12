@@ -282,6 +282,25 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.91",
+        date: "2026-12-12",
+        headline_es: "Tus borradores en un solo lugar",
+        headline_en: "Your drafts in one place",
+        items: &[ReleaseHighlight {
+            badge_es: "Chats", badge_en: "Chats",
+            title_es: "Borradores con contador",
+            title_en: "Drafts with a live count",
+            detail_es: "Abre Borradores en la barra lateral para ver el texto sin enviar y volver al chat correspondiente.",
+            detail_en: "Open Drafts in the sidebar to preview unsent messages and continue in the right conversation.",
+        }, ReleaseHighlight {
+            badge_es: "Proyectos", badge_en: "Projects",
+            title_es: "Un borrador por proyecto",
+            title_en: "A draft for each project",
+            detail_es: "Al empezar un chat, cada proyecto conserva su propio texto aunque cambies de carpeta o reinicies Cockpit.",
+            detail_en: "When you start a new chat, each project keeps its own text as you change folders or restart Cockpit.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.90",
         date: "2026-12-12",
         headline_es: "Más control sobre tus conversaciones",

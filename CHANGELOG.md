@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.91] - 2026-12-12
+
+- Open Drafts from the sidebar to resume unsent messages. Save chat text automatically and keep new conversations separate by project.
+- Restore the correct composer after changing chats, switching split panes or restarting the app.
+
 ## [0.2.90] - 2026-12-12
 
 - Center the chat timeline beside the sidebar. Preview individual exchanges and confirm before removing them or clearing a conversation. Preserve starred exchanges, drafts and memory.

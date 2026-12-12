@@ -129,6 +129,7 @@ mod model_picker_simple_stage2;
 mod model_picker_stage1;
 mod native_browser;
 mod onboarding_modal;
+mod drafts;
 mod persistence;
 mod preview_panel;
 mod profile_modal;

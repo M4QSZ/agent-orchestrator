@@ -510,6 +510,17 @@ impl AgentCockpitApp {
             },
         );
 
+        // set_value intentionally skips InputEvent::Change. Queue edits, slash commands
+        // and recovered prompts still need to update the same draft as typed input.
+        cx.observe(&prompt_input, |this, field, cx| {
+            let value = field.read(cx).value();
+            if this.composers.reload.is_none() && this.composers.text(&this.threads) != &*value {
+                this.draft_was_empty = value.trim().is_empty();
+                this.update_draft_text(value.to_string(), cx);
+                cx.notify();
+            }
+        }).detach();
+
         let _input_sub = cx.subscribe_in(
             &prompt_input,
             window,
@@ -654,7 +665,6 @@ impl AgentCockpitApp {
             .collect();
         let has_saved_ws = saved_ws.is_some();
         let new_chat_model = saved_ws.as_ref().and_then(|ws| ws.new_chat_model.clone());
-        let emergency_draft = workspace_state::load_composer_draft();
         let default_dir = default_working_dir();
 
         let RestoredWorkspace {
@@ -678,7 +688,7 @@ impl AgentCockpitApp {
             ui_language,
             todos,
             trashed_projects,
-            restored_threads,
+            mut restored_threads,
             restored_active_thread,
             next_turn_uid,
         } = restore_saved_workspace(saved_ws, default_dir, cx);
@@ -695,17 +705,10 @@ impl AgentCockpitApp {
             cx,
         );
 
-        let restored_input_text = if !emergency_draft.is_empty() {
-            emergency_draft
-        } else if let Some(tid) = restored_active_thread {
-            restored_threads
-                .iter()
-                .find(|t| t.id == tid)
-                .map(|t| t.draft_text.clone())
-                .unwrap_or_default()
-        } else {
-            new_chat_draft.clone()
-        };
+        let composers = drafts::Composers::load(
+            &mut restored_threads, restored_active_thread, &working_dir, new_chat_draft,
+        );
+        let restored_input_text = composers.text(&restored_threads).to_owned();
         if !restored_input_text.is_empty() {
             prompt_input.update(cx, |input, cx| {
                 input.set_value(&restored_input_text, window, cx);
@@ -847,8 +850,7 @@ impl AgentCockpitApp {
             open_projects,
             project_sections,
             collapsed_folders,
-            new_chat_draft,
-            new_chat_attachments: Vec::new(),
+            composers,
             new_chat_pinned_rules: Vec::new(),
             pin_rule_input,
             _pin_rule_sub,
@@ -1206,8 +1208,7 @@ impl AgentCockpitApp {
             _event_bridge_task,
             _auto_resume_task,
             draft_save_task: None,
-            draft_revision: 0,
-            draft_was_empty: true,
+            draft_was_empty: restored_input_text.trim().is_empty(),
             copy_parts_cache: std::cell::RefCell::new(HashMap::new()),
             steps_scroll_handles: std::cell::RefCell::new(HashMap::new()),
             _input_sub,

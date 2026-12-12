@@ -382,7 +382,6 @@ impl AgentCockpitApp {
         } else {
             format!("{base_title} (fork)")
         };
-        self.store_current_draft_before_switch(cx);
         self.threads.insert(
             0,
             ChatThread {

@@ -111,6 +111,19 @@ impl Render for AgentCockpitApp {
                 cx,
             );
         }
+        if let Some(id) = self.composers.reload.take()
+            && self.composers.owner == drafts::Owner::Chat(id)
+        {
+            let draft = self.composers.text(&self.threads).to_owned();
+            self.draft_was_empty = draft.trim().is_empty();
+            self.prompt_input.update(cx, |input, cx| input.set_value(draft, window, cx));
+        }
+        // Archive, split panes, imports and remote focus can change the active
+        // thread without going through switch_to_thread.
+        if self.composers.owner != drafts::Owner::at(self.active_thread, &self.working_dir) {
+            self.store_current_draft_before_switch(cx);
+            self.restore_draft_into_input(window, cx);
+        }
         if self.rendered_thread != self.active_thread {
             self.rendered_thread = self.active_thread;
             self.scroll_chat_to_bottom();
