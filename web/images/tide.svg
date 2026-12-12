@@ -1,29 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-126 -126 252 252" preserveAspectRatio="xMidYMid meet">
-<defs>
-<linearGradient id="bands" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#213363"/><stop offset="19%" stop-color="#508ec3"/><stop offset="27%" stop-color="#295d8b"/><stop offset="38%" stop-color="#153e7d"/><stop offset="48%" stop-color="#6695ba"/><stop offset="51%" stop-color="#3775b3"/><stop offset="59%" stop-color="#194576"/><stop offset="67%" stop-color="#386889"/><stop offset="70%" stop-color="#14305e"/><stop offset="84%" stop-color="#1b2847"/><stop offset="100%" stop-color="#081328"/></linearGradient>
-<radialGradient id="night" cx=".16" cy=".075" r=".92"><stop offset="0%" stop-color="#b7d8ff" stop-opacity=".1"/><stop offset="26%" stop-color="#172c49" stop-opacity=".06"/><stop offset="52%" stop-color="#080f23" stop-opacity=".52"/><stop offset="76%" stop-color="#030713" stop-opacity=".93"/><stop offset="100%" stop-color="#01020a"/></radialGradient>
-<radialGradient id="rim" ><stop offset="0%" stop-color="#79b0ff" stop-opacity="0"/><stop offset="91%" stop-color="#79b0ff" stop-opacity="0"/><stop offset="97%" stop-color="#79b0ff" stop-opacity=".15"/><stop offset="99%" stop-color="#79b0ff" stop-opacity=".5"/><stop offset="100%" stop-color="#fff1df" stop-opacity=".99"/></radialGradient>
-<radialGradient id="light" cx=".16" cy=".075" r=".92"><stop offset="0%" stop-color="#fff"/><stop offset="40%" stop-color="#fff"/><stop offset="70%" stop-color="#111"/><stop offset="100%" stop-color="#000"/></radialGradient>
-<radialGradient id="air" ><stop offset="0%" stop-color="#79b0ff" stop-opacity=".7"/><stop offset="73%" stop-color="#79b0ff" stop-opacity=".6"/><stop offset="81%" stop-color="#79b0ff" stop-opacity=".38"/><stop offset="90%" stop-color="#79b0ff" stop-opacity=".09"/><stop offset="100%" stop-color="#79b0ff" stop-opacity="0"/></radialGradient>
-<mask id="sun"><circle r="125" fill="url(#light)"/></mask><clipPath id="disk"><circle r="100"/></clipPath>
-<filter id="drift" color-interpolation-filters="sRGB">
-  <feTurbulence type="fractalNoise" baseFrequency=".015 .054" numOctaves="4" seed="5" result="gas"/>
-  <feDisplacementMap in="SourceGraphic" in2="gas" scale="33" xChannelSelector="R" yChannelSelector="G"/>
-</filter>
-<filter id="texture" color-interpolation-filters="sRGB">
-  <feTurbulence type="fractalNoise" baseFrequency=".42" numOctaves="4" seed="4"/>
-  <feColorMatrix type="saturate" values="0"/>
-</filter>
-</defs>
-<g transform="rotate(-20)"><circle r="125" fill="url(#air)" mask="url(#sun)"/><g clip-path="url(#disk)">
-<g filter="url(#drift)"><rect x="-120" y="-120" width="240" height="240" fill="url(#bands)"/>
-<path stroke="#ffeed4" opacity=".16" stroke-width="0.6" fill="none" d="M-120 -30q120 27 240 0M-120 83q120 27 240 0M-120 30q120 27 240 0M-120 92q120 27 240 0M-120 -1q120 27 240 0M-120 -39q120 27 240 0M-120 -2q120 27 240 0M-120 95q120 27 240 0M-120 30q120 27 240 0M-120 26q120 27 240 0M-120 71q120 27 240 0M-120 97q120 27 240 0M-120 78q120 27 240 0M-120 -23q120 27 240 0M-120 -19q120 27 240 0M-120 -92q120 27 240 0M-120 77q120 27 240 0M-120 -102q120 27 240 0M-120 -32q120 27 240 0M-120 1q120 27 240 0M-120 23q120 27 240 0M-120 -97q120 27 240 0M-120 -64q120 27 240 0M-120 -23q120 27 240 0M-120 -43q120 27 240 0M-120 -95q120 27 240 0M-120 45q120 27 240 0M-120 9q120 27 240 0M-120 91q120 27 240 0M-120 3q120 27 240 0M-120 -16q120 27 240 0M-120 -3q120 27 240 0"/>
-<path stroke="#ffeed4" opacity=".16" stroke-width="1.5" fill="none" d="M-120 -1q120 27 240 0M-120 -91q120 27 240 0M-120 -94q120 27 240 0M-120 96q120 27 240 0M-120 80q120 27 240 0M-120 3q120 27 240 0M-120 -43q120 27 240 0M-120 -43q120 27 240 0M-120 16q120 27 240 0M-120 -72q120 27 240 0M-120 -27q120 27 240 0M-120 72q120 27 240 0M-120 16q120 27 240 0M-120 -27q120 27 240 0M-120 -79q120 27 240 0M-120 20q120 27 240 0"/>
-<path stroke="#230e25" opacity=".16" stroke-width="0.6" fill="none" d="M-120 93q120 27 240 0M-120 -28q120 27 240 0M-120 37q120 27 240 0M-120 -52q120 27 240 0M-120 -14q120 27 240 0M-120 0q120 27 240 0M-120 -101q120 27 240 0M-120 -27q120 27 240 0M-120 35q120 27 240 0M-120 3q120 27 240 0M-120 -90q120 27 240 0M-120 -40q120 27 240 0M-120 81q120 27 240 0M-120 72q120 27 240 0M-120 -73q120 27 240 0M-120 -16q120 27 240 0M-120 37q120 27 240 0M-120 38q120 27 240 0M-120 -90q120 27 240 0M-120 98q120 27 240 0M-120 -99q120 27 240 0M-120 60q120 27 240 0M-120 34q120 27 240 0M-120 66q120 27 240 0M-120 80q120 27 240 0M-120 78q120 27 240 0M-120 97q120 27 240 0M-120 57q120 27 240 0M-120 -71q120 27 240 0M-120 -83q120 27 240 0M-120 -95q120 27 240 0M-120 -10q120 27 240 0"/>
-<path stroke="#230e25" opacity=".16" stroke-width="1.5" fill="none" d="M-120 -18q120 27 240 0M-120 -85q120 27 240 0M-120 61q120 27 240 0M-120 -24q120 27 240 0M-120 -82q120 27 240 0M-120 28q120 27 240 0M-120 13q120 27 240 0M-120 -50q120 27 240 0M-120 -51q120 27 240 0M-120 -100q120 27 240 0M-120 -6q120 27 240 0M-120 35q120 27 240 0M-120 -69q120 27 240 0M-120 90q120 27 240 0M-120 8q120 27 240 0M-120 -76q120 27 240 0"/>
-</g>
-<rect x="-100" y="-100" width="200" height="200" filter="url(#texture)" opacity=".28" style="mix-blend-mode:overlay"/>
-<circle r="100" fill="url(#night)"/><circle r="100" fill="url(#rim)" mask="url(#sun)"/>
-</g>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-150 -150 300 300">
+  <defs>
+    <radialGradient id="glow"><stop offset=".72" stop-color="#4dffee" stop-opacity=".62"/><stop offset="1" stop-color="#45bbec" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ocean" x1=".7" y1="0" x2=".33" y2="1">
+      <stop stop-color="#454fc9"/><stop offset=".5" stop-color="#247ac4"/><stop offset=".76" stop-color="#1ed1d0"/><stop offset="1" stop-color="#b4ffd8"/>
+    </linearGradient>
+    <linearGradient id="night" x1="1" y1="0" x2="0" y2="1">
+      <stop stop-color="#0c113a"/><stop offset=".62" stop-color="#142064"/><stop offset="1" stop-color="#294dab"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".16" y1=".88" x2=".75" y2=".1">
+      <stop stop-color="#fff6d0"/><stop offset=".28" stop-color="#7effea"/><stop offset="1" stop-color="#7a8bea" stop-opacity=".1"/>
+    </linearGradient>
+    <clipPath id="disk"><circle r="117"/></clipPath>
+  </defs>
+  <circle cx="-6" cy="4" r="143" fill="url(#glow)"/>
+  <g clip-path="url(#disk)">
+    <circle r="117" fill="url(#ocean)"/>
+    <path fill="#4890e0" d="M-120-23C-96-5-67-22-60-15C-37 2 13-14 87-24L108-55Q-21-39-64-48L-55-37Q-99-50-120-43Z"/>
+    <path fill="#31b8d0" d="M-124-16C-89-5-108 0-71-2C-22-5-48 13 57-8L114-6Q-12 29-72 12L-42 12C-59 3-106 20-124 0Z"/>
+    <path fill="#1662b1" d="M-130 27Q-107 23-79 26C-31 29-19 14 22 20C-9 25-17 37-43 33Q-60 29-82 33Q-39 35-30 42C-65 44-85 31-110 43L-130 41Z"/>
+    <path fill="#6af6de" d="M-116 7Q-87 24-69 15Q-104 31-116 7M-113 39Q-86 26-66 41T-5 37Q-11 48-54 55C-74 56-62 35-113 39M-101 57L-64 59Q-83 62-101 57M-66 69Q-33 55-12 58Q-47 61-66 69"/>
+    <path fill="#1c98b7" d="M-98 64C-58 78-59 69-22 67S33 47 49 53Q105 68 128 50L122 75Q66 56 37 71C17 86-1 63-32 79Q-94 104-98 64"/>
+    <path fill="#8affdf" d="M-85 78Q-54 91-3 76Q-53 103-85 78M-42 96Q-6 99 27 84Q16 99-42 96"/>
+    <path fill="#173882" opacity=".67" d="M-110-98C-57-96-56-50-44 4S25 91 122 74L145-117Z"/>
+    <path fill="url(#night)" d="M-119-130C-5-81-59-10 8 41Q61 79 126 45V-141Z"/>
+    <path fill="#3842a2" opacity=".48" d="M-47-76Q21-49 101-87Q33-45-47-76M-19-41Q27-20 118-55V-48Q33-15-19-41M-14-3Q11 3 114-6Q39 9-14-3M41 20Q103 8 125 21L123 33Q77 18 41 20"/>
+    <circle r="116" stroke="url(#rim)" stroke-width="4" fill="none"/>
+  </g>
 </svg>

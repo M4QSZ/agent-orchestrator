@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 365">
+  <defs>
+    <linearGradient id="stone" x1=".08" y1=".28" x2=".89" y2=".74">
+      <stop stop-color="#622c56"/><stop offset=".34" stop-color="#282044"/><stop offset="1" stop-color="#080924"/>
+    </linearGradient>
+    <linearGradient id="ember" x2=".65" y2="1">
+      <stop stop-color="#ffed9d"/><stop offset=".38" stop-color="#ff925e"/><stop offset="1" stop-color="#c54059"/>
+    </linearGradient>
+    <g id="a">
+      <path fill="url(#stone)" d="M0 40 16 15 42 2 74 8 90 3 98 24 124 41 120 70 105 81 94 103 63 111 28 97 9 78 12 73Z"/>
+      <path fill="url(#ember)" d="M0 40 16 15 42 2 74 8 90 3 98 24 74 15 59 24 69 10 25 21 8 50 12 73ZM16 32 50 20 37 30 30 50 30 31ZM19 71 28 85 42 92 28 88Z"/>
+      <path fill="#854058" d="M35 53 51 20 59 24 72 18 53 37 40 73ZM82 17 98 24 124 41 101 37ZM8 50 24 24 13 52 17 72 12 73ZM28 97 59 105 63 111Z"/>
+      <path fill="#110f2c" d="M33 81 48 49 68 44 63 52 47 51ZM76 60 115 46 120 70 105 81 94 103 63 111 75 87 70 82 98 68 102 53ZM49 87 59 75 67 78 57 87Z"/>
+    </g>
+    <g id="b">
+      <path fill="url(#stone)" d="M0 15 29 0 58 3 91 24 85 44 67 63 34 66 15 54Z"/>
+      <path fill="url(#ember)" d="M0 15 29 0 58 3 35 5 22 15 14 14 6 18 15 48ZM45 10 58 5 69 11Z"/>
+      <path fill="#93485c" d="M6 18 20 15 15 38ZM27 13 55 6 45 10 31 26ZM15 54 28 48 34 66Z"/>
+      <path fill="#14122f" d="M35 38 58 15 90 25 71 26 57 44 75 40 60 60 41 59Z"/>
+    </g>
+  </defs>
+  <use href="#a" transform="translate(334 138) rotate(19) scale(1.46)"/>
+  <use href="#a" transform="translate(403 50) scale(.32)"/>
+  <use href="#b" transform="translate(201 103) rotate(-17) scale(.85)"/>
+  <use href="#b" transform="translate(134 227) rotate(-29) scale(.62)"/>
+  <use href="#a" transform="translate(81 142) scale(.19)"/>
+  <use href="#b" transform="translate(124 101) scale(.14)"/>
+  <use href="#b" transform="translate(320 66) rotate(25) scale(.31)"/>
+  <use href="#a" transform="translate(224 242) rotate(19) scale(.14)"/>
+  <use href="#b" transform="translate(422 8) scale(.14)"/>
+  <use href="#b" transform="translate(50 240) scale(.28)"/>
+  <path fill="#211736" d="m27 196 8-6 6 7-9 4zm225-35 12-2-1 8-6 5zm-30-110 8 4-4 6-7-5zm-106 221 15 6-5 9-14-7zM392 112l11-4 11 9-5 13-13-5Z"/>
+</svg>

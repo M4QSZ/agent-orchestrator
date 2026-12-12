@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 440" preserveAspectRatio="none">
+  <defs>
+    <radialGradient id="aura">
+      <stop stop-color="#fffad8"/><stop offset=".1" stop-color="#ffe595"/>
+      <stop offset=".28" stop-color="#ff8b55" stop-opacity=".78"/><stop offset=".67" stop-color="#ff625b" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#ff6a72" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun">
+      <stop stop-color="white"/><stop offset=".3" stop-color="#fffad3"/><stop offset=".75" stop-color="#ffe695" stop-opacity=".51"/>
+      <stop offset="1" stop-color="#ffca74" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#282e76"/><stop offset=".22" stop-color="#5de1d6"/>
+      <stop offset=".4" stop-color="#efad94"/><stop offset=".52" stop-color="#fffac2"/>
+      <stop offset=".67" stop-color="#ff9660"/><stop offset="1" stop-color="#c96689"/>
+    </linearGradient>
+    <linearGradient id="world" x1=".44" y1="0" x2=".47" y2=".9">
+      <stop stop-color="#f98467"/><stop offset=".1" stop-color="#a6537a"/><stop offset=".31" stop-color="#413170"/>
+      <stop offset=".66" stop-color="#101940"/><stop offset="1" stop-color="#070c20"/>
+    </linearGradient>
+    <linearGradient id="sea" x1=".35" y1=".14" x2=".52" y2=".59">
+      <stop stop-color="#4cb7bc"/><stop offset=".45" stop-color="#255789"/><stop offset="1" stop-color="#172552"/>
+    </linearGradient>
+    <linearGradient id="shadow" x1=".28" y1=".55" x2=".97" y2=".4">
+      <stop stop-color="#130e39" stop-opacity="0"/><stop offset="1" stop-color="#080c2c" stop-opacity=".76"/>
+    </linearGradient>
+    <path id="limb" d="M350 465Q965 120 1790 247"/>
+    <clipPath id="globe"><path d="M350 465Q965 120 1790 247V600H350Z"/></clipPath>
+  </defs>
+  <ellipse cx="1088" cy="221" rx="623" ry="191" fill="url(#aura)" transform="rotate(-7 1088 221)"/>
+  <g fill="none" stroke="url(#edge)">
+    <use href="#limb" stroke-width="42" opacity=".13"/>
+    <use href="#limb" stroke-width="24" opacity=".27"/>
+    <use href="#limb" stroke-width="15" opacity=".63"/>
+    <use href="#limb" stroke-width="1.2" y="-26" opacity=".64"/>
+    <use href="#limb" stroke-width=".8" y="-35" opacity=".52"/>
+    <use href="#limb" stroke-width="1" y="-71" opacity=".22"/>
+  </g>
+  <g transform="rotate(-7 1090 226)">
+    <circle cx="1090" cy="224" r="89" fill="url(#sun)"/>
+    <path fill="#fffcd6" opacity=".85" d="M620 224 1076 219 1090 168 1095 219 1510 224 1098 227 1090 270 1084 227Z"/>
+    <circle cx="1090" cy="226" r="24" fill="#fffef0"/>
+  </g>
+  <g clip-path="url(#globe)">
+    <path fill="url(#world)" d="M245 184H1670V460H245z"/>
+    <path fill="url(#sea)" d="M334 470Q598 255 1082 228L1006 249 1068 243 996 263 1079 260 1027 275 1173 251 1139 265 1253 258 1154 284Q1247 273 1290 279L1205 306 1341 280 1411 288 1320 305 1520 277 1680 310V481Z"/>
+    <path fill="#ffc388" d="M463 415Q766 251 1077 228L985 247 934 251 973 249 867 270 793 289 880 265ZM1015 249Q1109 221 1314 216L1197 225 1145 235 1159 225ZM1048 256 1102 240 1138 242ZM1130 260 1194 239 1185 246 1323 224 1273 237 1492 217 1379 237 1414 238 1287 242 1241 253 1261 242ZM1500 229 1574 222 1644 235Z"/>
+    <path fill="#62d7ca" d="M541 392Q679 310 886 281L776 313 802 312 713 336 753 318ZM783 336 928 282 879 303 914 300 853 326 873 310ZM929 294 1019 266 960 289ZM717 365 811 349 743 371Z"/>
+    <path fill="#e58170" d="M1023 278 1079 266 1065 268 1178 244 1153 257 1262 242 1152 263 1162 256ZM1185 293 1246 264 1360 244 1298 264 1401 250 1512 239 1460 250 1600 239 1594 260 1512 252 1378 269 1409 255ZM1022 297 1114 287 1072 301ZM1308 290 1361 272 1451 269Z"/>
+    <path fill="#303066" d="M971 355 1074 308 1138 303 1099 329 1237 286 1181 322 1332 302 1276 329 1517 272 1642 266V441H971Z"/>
+    <path fill="#16183e" d="M558 450 715 393 826 357 788 377 868 368 910 345 1089 306 1012 346 1059 342 991 370 1168 353 1262 316 1220 338 1398 308 1361 328 1512 303 1650 298V460Z"/>
+    <path fill="#253366" d="M863 398 914 379 1022 355 982 372ZM1054 384 1199 348 1168 368 1341 335 1193 374ZM1372 360 1499 325 1453 348 1629 317V367Z"/>
+    <path fill="#0a112f" d="M748 442 883 394 943 393 868 416 1068 377 1010 404 1114 396 1207 367 1191 382 1429 352 1352 381 1589 343 1610 357V447Z"/>
+    <path fill="url(#shadow)" d="M410 254Q1110 209 1650 233V469H410Z"/>
+  </g>
+  <use href="#limb" fill="none" stroke="url(#edge)" stroke-width="5"/>
+  <path fill="#fffbdb" d="M820 274Q1084 213 1386 213Q1060 205 820 274"/>
+</svg>

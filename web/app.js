@@ -22,6 +22,8 @@ const I18N = {
     suiteIntro: "From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.",
     start: "Get Started",
     explore: "Explore the Suite",
+    pause: "Pause animations",
+    resume: "Resume animations",
     zoom: "Enlarge screenshot",
     close: "Close",
     features: "Feature screenshots",
@@ -64,7 +66,7 @@ const I18N = {
     capabilities: "Cockpit integrations",
     updates: "What's new",
     dec11: "Dec 11, 2026",
-    suiteNews: "Explore Cockpit and Cluster side by side, with a first look at Kepler and Tess.",
+    suiteNews: "Select the Cockpit or Cluster icon in the new interactive galaxy to explore each app.",
     cpNews: "Create and edit assistants from a paired phone. Each assistant keeps a separate chat.",
     clNews: "Find starred tasks and conversations in the library, restore archived items and undo a deletion.",
     closing: "Your work. Your tools. Your Cockpit.",
@@ -180,6 +182,8 @@ const I18N = {
     suiteIntro: "Programa con IA, organiza proyectos en equipo, planifica turnos y gestiona tu restaurante. Cockpit Suite reúne cuatro apps nativas que se adaptan a tu manera de trabajar.",
     start: "Empezar",
     explore: "Explora la suite",
+    pause: "Pausar animaciones",
+    resume: "Reanudar animaciones",
     zoom: "Ampliar captura",
     close: "Cerrar",
     features: "Capturas de las funciones",
@@ -222,7 +226,7 @@ const I18N = {
     capabilities: "Integraciones de Cockpit",
     updates: "Novedades",
     dec11: "11 dic 2026",
-    suiteNews: "Explora Cockpit y Cluster y descubre en qué estamos trabajando con Kepler y Tess.",
+    suiteNews: "Elige el icono de Cockpit o Cluster en la nueva galaxia interactiva para explorar sus funciones.",
     cpNews: "Crea y edita asistentes desde un móvil vinculado. Cada uno conserva su propia conversación.",
     clNews: "Encuentra tareas y conversaciones favoritas en la biblioteca, recupera elementos archivados y deshaz eliminaciones.",
     closing: "Tu trabajo. Tus herramientas. Tu Cockpit.",
@@ -919,6 +923,91 @@ function setupTours() {
   window.addEventListener("scroll", syncGlass, { passive: true });
 }
 
+// Decorative motion runs only while the hero is visible. Pointer and scroll
+// share a frame and the interpolation stops as soon as the view settles.
+function setupMotion() {
+  const scene = document.querySelector(".universe");
+  const control = scene.querySelector(".motion-toggle");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const fine = matchMedia("(hover: hover) and (pointer: fine)");
+  const key = "cockpit_web_pause";
+  let paused = false;
+  try { paused = localStorage.getItem(key) === "1"; } catch {}
+  let visible = true;
+  let running = false;
+  let frame = 0;
+  let x = 0, y = 0, targetX = 0, targetY = 0;
+
+  function paint() {
+    frame = 0;
+    const moving = Math.abs(targetX - x) + Math.abs(targetY - y) > .1;
+    x = moving ? x + (targetX - x) * .105 : targetX;
+    y = moving ? y + (targetY - y) * .105 : targetY;
+    scene.style.setProperty("--pan-x", x.toFixed(2) + "px");
+    scene.style.setProperty("--pan-y", y.toFixed(2) + "px");
+    scene.style.setProperty("--scroll", Math.max(0, window.scrollY) + "px");
+    if (moving) schedule();
+  }
+  function schedule() {
+    if (running && !frame) frame = requestAnimationFrame(paint);
+  }
+  function center() {
+    targetX = targetY = 0;
+    schedule();
+  }
+  function sync() {
+    const enabled = !paused && !reduced.matches;
+    running = enabled && visible && !document.hidden;
+    document.documentElement.classList.toggle("motion-enabled", enabled);
+    scene.classList.toggle("moving", running);
+    control.hidden = reduced.matches;
+    control.dataset.label = paused ? "resume" : "pause";
+    control.setAttribute("aria-label", t(control.dataset.label));
+    if (running) schedule();
+    else {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (reduced.matches) {
+        x = y = targetX = targetY = 0;
+        for (const prop of ["--pan-x", "--pan-y", "--scroll"]) scene.style.removeProperty(prop);
+      }
+    }
+  }
+  scene.addEventListener("pointermove", event => {
+    if (!running || !fine.matches || event.pointerType === "touch") return;
+    targetX = (event.clientX / innerWidth - .5) * 32;
+    targetY = (event.clientY / innerHeight - .5) * 22;
+    schedule();
+  });
+  scene.addEventListener("pointerleave", center);
+  window.addEventListener("scroll", schedule, { passive: true });
+  document.addEventListener("visibilitychange", sync);
+  reduced.addEventListener("change", sync);
+  control.addEventListener("click", () => {
+    paused = !paused;
+    try { localStorage.setItem(key, paused ? "1" : "0"); } catch {}
+    sync();
+  });
+  sync();
+  if (!("IntersectionObserver" in window)) return;
+  const view = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    sync();
+  });
+  view.observe(scene);
+
+  const reveal = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      reveal.unobserve(entry.target);
+      if (!paused && !reduced.matches) entry.target.classList.add("arrive");
+    }
+  }, { rootMargin: "0px 0px -4% 0px" });
+  for (const el of document.querySelectorAll(".product-head, .gallery, .upcoming article, .native, .updates, footer p")) {
+    reveal.observe(el);
+  }
+}
+
 function init() {
   void loadIosRelease();
   setupResponsiveNavbar();
@@ -953,6 +1042,7 @@ function init() {
   }
 
   setupTours();
+  setupMotion();
 
   const copyBtn = document.getElementById("copy-command");
   if (copyBtn) {

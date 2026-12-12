@@ -35,5 +35,11 @@ Se tomaron con perfiles de prueba aislados y el renderizador de GPUI.
 Los nombres, encargos y equipos de las capturas son ficticios.
 
 `app-icons.svg` conserva la geometría de los dos símbolos oficiales. Las vistas
-`#cockpit` y `#cluster` comparten el acabado del icono. El fondo y los planetas
-son SVG independientes para poder componer las dos orientaciones de pantalla.
+`#cockpit` y `#cluster` comparten el acabado del icono. La nebulosa, las estrellas, las órbitas,
+los planetas, el amanecer y los asteroides son capas SVG independientes. La portada
+las distribuye según el ancho de pantalla. Los enlaces de Cockpit y Cluster se
+mantienen fuera de las capas decorativas para poder usarlos con teclado o pantalla táctil.
+
+El control de pausa guarda la preferencia en el navegador. La opción de reducir
+movimiento del sistema tiene prioridad. La portada también suspende las animaciones
+cuando sale de la pantalla o se oculta la pestaña.

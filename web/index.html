@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com https://cockpit-cloud-billing.maqzdev.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <meta name="theme-color" content="#040509">
+  <meta name="theme-color" content="#090a2c">
   <meta name="cockpit-billing-url" content="https://cockpit-cloud-billing.maqzdev.workers.dev">
   <meta name="description" content="Meet Cockpit Suite. Code with AI in Cockpit, plan projects in Cluster and preview what’s coming for staff scheduling and restaurants with Kepler and Tess.">
   <meta property="og:title" content="Cockpit Suite | Four apps. One ecosystem.">
@@ -72,12 +72,18 @@
   <main id="main">
     <section class="universe" aria-labelledby="suite-heading">
       <div class="sky" aria-hidden="true">
+        <div class="nebula"></div>
+        <div class="starfield"></div>
+        <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <img class="orbits" src="/images/orbits.svg" alt="">
-        <img class="planet ringed" src="/images/saturn.svg" alt="">
+        <div class="meteors"><i></i><i></i><i></i></div>
         <img class="planet polar" src="/images/tide.svg" alt="">
         <img class="planet copper" src="/images/cinder.svg" alt="">
         <img class="planet moon" src="/images/cinder.svg" alt="">
         <img class="planet satellite" src="/images/tide.svg" alt="">
+        <img class="dawn" src="/images/dawn.svg" alt="">
+        <img class="planet ringed" src="/images/saturn.svg" alt="">
+        <img class="belt" src="/images/asteroids.svg" alt="">
       </div>
       <div class="intro">
         <h1 id="suite-heading">Cockpit Suite</h1>
@@ -87,6 +93,10 @@
       </div>
       <a class="floating left" href="#cockpit" aria-label="Cockpit"><img src="/images/app-icons.svg#cockpit" width="230" height="230" alt=""></a>
       <a class="floating right" href="#cluster" aria-label="Cluster"><img src="/images/app-icons.svg#cluster" width="230" height="230" alt=""></a>
+      <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
+        <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
+      </button>
       <a class="explore" href="#cockpit"><span data-i18n="explore">Explore the Suite</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
     </section>
     <section class="product section container" id="cockpit" aria-labelledby="cockpit-heading">
@@ -264,7 +274,7 @@
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
         <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit Suite</h3>
-          <p data-i18n="suiteNews">Explore Cockpit and Cluster side by side, with a first look at Kepler and Tess.</p>
+          <p data-i18n="suiteNews">Select the Cockpit or Cluster icon in the new interactive galaxy to explore each app.</p>
         </article>
         <article><time datetime="2026-12-11" data-i18n="dec11">Dec 11, 2026</time><h3>Cockpit 0.2.86</h3>
           <p data-i18n="cpNews">Create and edit assistants from a paired phone. Each assistant keeps a separate chat.</p>

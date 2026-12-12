@@ -123,3 +123,28 @@ test("all suite screenshots, illustrations, font and localized videos ship with 
   }
   for (const path of files) assert.ok(existsSync(new URL(path, import.meta.url)), path);
 });
+
+test("the interactive universe keeps both app links accessible and its artwork local", () => {
+  const page = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const hero = page.match(/<section class="universe"[\s\S]+?<\/section>/)?.[0];
+  assert.ok(hero);
+  assert.match(hero, /class="sky" aria-hidden="true"/);
+  assert.match(hero, /<button[^>]+class="motion-toggle"[^>]+aria-label="[^"]+"/);
+  for (const name of ["Cockpit", "Cluster"]) {
+    const id = name.toLowerCase();
+    assert.ok(hero.includes(`href="#${id}" aria-label="${name}"`));
+    assert.ok(hero.includes(`src="/images/app-icons.svg#${id}"`));
+  }
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  const art = new Set(Array.from((hero + css).matchAll(/["'](\/images\/[\w-]+\.svg)["']/g), m => m[1]));
+  assert.ok(art.size > 0);
+  for (const path of art) {
+    const svg = readFileSync(new URL("." + path, import.meta.url), "utf8");
+    assert.match(svg, /<svg\b[^>]*\bviewBox=/, path);
+    assert.doesNotMatch(svg, /<(?:image|script|foreignObject)\b|href=["'][^#]/i, path);
+    const ids = new Set(Array.from(svg.matchAll(/\bid="([^"]+)"/g), m => m[1]));
+    for (const [, id] of svg.matchAll(/(?:url\(#|href="#)([\w-]+)/g)) {
+      assert.ok(ids.has(id), path + " missing #" + id);
+    }
+  }
+});
