@@ -347,6 +347,7 @@ impl AgentCockpitApp {
                         h_flex()
                             .gap_1p5()
                             .flex_wrap()
+                            .justify_center()
                             .children(BOT_PERSONA_PRESETS.iter().chain(BOT_PET_PRESETS).enumerate().map(|(ix, preset)| {
                                 let p_accent = gpui::rgb_to_hsla(rgb(
                                     u32::from_str_radix(preset.accent_hex.trim_start_matches('#'), 16)
@@ -355,16 +356,18 @@ impl AgentCockpitApp {
                                 let p_accent = if self.theme_monochrome_accent { muted } else { p_accent };
                                 let is_sel = self.bot_draft.pet_id.as_deref() == preset.pet
                                     && (preset.pet.is_some() || self.bot_draft.name.eq_ignore_ascii_case(preset.name));
-                                h_flex()
+                                v_flex()
                                     .id(("bot-preset-chip", ix))
-                                    .flex_col()
+                                    .flex_shrink_0()
                                     .justify_center()
                                     .w(px(75.))
                                     .h(px(80.))
                                     .rounded(crate::theme::radius::control())
                                     .border_1()
                                     .when(is_sel, |d| d.border_color(p_accent).bg(p_accent.opacity(0.14)))
-                                    .when(!is_sel, |d| d.border_color(pal.hairline).bg(pal.pill_bg))
+                                    .when(!is_sel, |d| d.bg(pal.pill_bg).border_color(pal.hairline)
+                                        .when(preset.pet.is_some(), |d| d.border_color(p_accent.opacity(0.65))
+                                            .hover(move |s| s.border_color(p_accent))))
                                     .items_center()
                                     .gap_1p5()
                                     .cursor_pointer()

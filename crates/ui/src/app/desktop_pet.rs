@@ -77,6 +77,7 @@ type Clips = HashMap<(String, &'static str, bool, bool), Arc<RenderImage>>;
 #[test]
 fn all_pets_have_status_clips() {
     for id in orchestrator_runtime::assistant_bot::BOT_PET_IDS {
+        let sheet = decode(&ART["pets"][*id]["atlas"]).unwrap();
         for (action, count) in [
             ("idle", 4),
             ("pet", 4),
@@ -87,6 +88,23 @@ fn all_pets_have_status_clips() {
             ("done", 10),
         ] {
             if action != "portrait" {
+                // Check the union, not individual frames: the animation must still move.
+                let row = META["states"].as_array().unwrap().iter()
+                    .position(|s| s["id"] == action).unwrap() as u32;
+                let mut margins = [48; 4];
+                for y in 0..48 {
+                    for x in 0..48 * count as u32 {
+                        if sheet.get_pixel(x, row * 48 + y)[3] != 0 {
+                            let x = x % 48;
+                            for (min, value) in margins.iter_mut().zip([x, 47 - x, y, 47 - y]) {
+                                *min = (*min).min(value);
+                            }
+                        }
+                    }
+                }
+                let [left, right, top, bottom] = margins;
+                assert!(left < 48 && left.abs_diff(right) <= 1 && top.abs_diff(bottom) <= 1,
+                    "{id}/{action}: {margins:?}");
                 let icon = mobile_icon(id, action).unwrap();
                 assert_eq!(decode(&serde_json::Value::String(icon)).unwrap().dimensions(), (48, 48));
             }
@@ -145,7 +163,7 @@ fn clip(id: &str, action: &'static str, mono: bool, large: bool) -> Option<Arc<R
             }
             let sprite =
                 image::imageops::resize(&pixels, 96, 96, image::imageops::FilterType::Nearest);
-            image::imageops::overlay(&mut scene, &sprite, 24, 2);
+            image::imageops::overlay(&mut scene, &sprite, 24, 12);
             pixels = scene;
         } else if large {
             // Pre-scale oversized sprites on the pixel grid before GPUI's linear sampling.

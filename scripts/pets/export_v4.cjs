@@ -46,6 +46,27 @@ const preview=canvas(576,480);
 const ids=['gato','zorro','robot'];
 const modes={idle:0,thinking:1,permission:3,error:4,done:5,pet:6};
 const side=meta.frame;
+// Use one pixel-aligned translation for a whole clip so bobbing and jumps survive.
+function centerClip(frames){
+ let left=side,top=side,right=-1,bottom=-1;
+ for(const {pixels} of frames){
+  for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+   if(!pixels[(y*side+x)*4+3])continue;
+   left=Math.min(left,x);right=Math.max(right,x);
+   top=Math.min(top,y);bottom=Math.max(bottom,y);
+  }
+ }
+ if(right<left)throw new Error('Empty pet clip');
+ const x=Math.floor((side-(right-left+1))/2);
+ const y=Math.floor((side-(bottom-top+1))/2);
+ return frames.map(({pixels})=>{
+  const tile=canvas(side,side);
+  for(let j=top;j<=bottom;j++){
+   pixels.copy(tile.pixels,((y+j-top)*side+x)*4,(j*side+left)*4,(j*side+right+1)*4);
+  }
+  return tile;
+ });
+}
 // Optional companion strip for Cluster: 16 columns, idle and working rows.
 const companion=canvas(meta.pets.length*side,side*2);
 for(const {id} of meta.pets){
@@ -53,20 +74,24 @@ for(const {id} of meta.pets){
  const atlas=canvas(meta.cols*side,meta.states.length*side);
  for(const [row,state] of meta.states.entries()){
   if(!(state.id in modes))continue;
+  const frames=[];
   for(let f=0;f<state.frames;f++){
    const tile=canvas(side,side);
    const m=state.id==='thinking'&&f>=4?2:modes[state.id];
    const t=f===3&&state.id==='idle'?3350-710*Math.max(k,0):200+f*state.ms;
    const dx=m===1?(f<2?-1:1):m===3?1:0;
    api.frame(tile,{id:k<0?id:null,dx,dy:m===1?1:0},k,m,t);
+   frames.push(tile);
+  }
+  for(const [f,tile] of centerClip(frames).entries()){
    if(!row&&!f){
     const index=Object.keys(data.pets).length;
     for(let y=0;y<120;y++)for(let x=0;x<144;x++){
      const dest=((Math.floor(index/4)*120+y)*576+index%4*144+x)*4;
      const off=(y*144+x)*4;
      scenes[scene].pixels.copy(preview.pixels,dest,off,off+4);
-     if(x>=24&&x<120&&y>=2&&y<98){
-      const pos=(Math.floor((y-2)/2)*48+Math.floor((x-24)/2))*4;
+     if(x>=24&&x<120&&y>=12&&y<108){
+      const pos=(Math.floor((y-12)/2)*48+Math.floor((x-24)/2))*4;
       if(tile.pixels[pos+3])tile.pixels.copy(preview.pixels,dest,pos,pos+4);
      }
     }

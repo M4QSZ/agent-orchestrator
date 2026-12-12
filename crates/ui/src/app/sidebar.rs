@@ -354,6 +354,7 @@ impl AgentCockpitApp {
                         let bot_emoji = self.assistant_bot.display_emoji().to_string();
                         let bot_tagline = self.assistant_bot.role_tagline.trim().to_string();
                         let bot_accent = if self.theme_monochrome_accent { cx.theme().muted_foreground } else { gpui::rgb_to_hsla(rgb(self.assistant_bot.accent_rgb_u32())) };
+                        let has_pet = self.assistant_bot.pet_id.is_some();
                         let bot_state = desktop_pet::state(self.threads.iter().find(|thread| thread.is_assistant_bot), !self.pending_approvals.is_empty());
                         let bot_active = self
                             .active_thread_ref()
@@ -378,11 +379,18 @@ impl AgentCockpitApp {
                                     .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
                                     .border_1()
                                     .border_color(pal.hairline)
+                                    .when(has_pet, |d| d
+                                        // Match the 4px vertical inset of the 36px avatar in the 46px pill.
+                                        .pl(px(4.))
+                                        .border_color(bot_accent.opacity(if bot_active { 1. } else { 0.65 })))
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .when(!bot_active, |d| d.hover(move |s| s.bg(new_chat_pill_hover)))
+                                    .when(!bot_active, |d| d.hover(move |s| {
+                                        let s = s.bg(new_chat_pill_hover);
+                                        if has_pet { s.border_color(bot_accent) } else { s }
+                                    }))
                                     .tooltip({
                                         let tip = if bot_tagline.is_empty() {
                                             format!(
@@ -411,7 +419,7 @@ impl AgentCockpitApp {
                                                 div()
                                                     .flex_shrink_0()
                                                     .size(px(36.))
-                                                    .when(self.assistant_bot.pet_id.is_none(), |d| d.rounded_full()
+                                                    .when(!has_pet, |d| d.rounded_full()
                                                         .bg(bot_accent.opacity(if is_dark { 0.24 } else { 0.16 })))
                                                     .flex()
                                                     .items_center()
