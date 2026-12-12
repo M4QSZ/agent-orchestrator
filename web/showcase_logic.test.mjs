@@ -144,19 +144,21 @@ test("local art, fonts and release media use the suite paths", () => {
   if (process.env.CHECK_SITE_ASSETS === "1") assert.deepEqual(missing, [], "Missing media " + missing.join(", "));
 });
 
-test("the interactive universe keeps both app links accessible and its artwork local", () => {
+test("the interactive universe keeps all four app links accessible and its artwork local", () => {
   const page = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-  const hero = page.match(/<section class="universe"[\s\S]+?<\/section>/)?.[0];
+  const hero = page.match(/<section class="scene universe"[\s\S]+?<\/section>/)?.[0];
   assert.ok(hero);
   assert.match(hero, /class="sky" aria-hidden="true"/);
   assert.match(hero, /<button[^>]+class="motion-toggle"[^>]+aria-label="[^"]+"/);
-  for (const name of ["Cockpit", "Cluster"]) {
+  for (const name of ["Cockpit", "Cluster", "Kepler", "Tess"]) {
     const id = name.toLowerCase();
-    assert.ok(hero.includes(`href="#${id}" aria-label="${name}"`));
-    assert.ok(hero.includes(`src="/images/Logo${name}.svg"`));
+    const link = hero.split(`href="#${id}">`).at(-1).split("</a>")[0];
+    assert.ok(link.includes(`<span class="app-label">${name}</span>`));
+    const asset = ["Kepler", "Tess"].includes(name) ? id : "Logo" + name;
+    assert.ok(link.includes(`src="/images/${asset}.svg"`));
   }
   const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-  const art = new Set(Array.from((hero + css).matchAll(/["'](\/images\/[\w-]+\.svg)["']/g), m => m[1]));
+  const art = new Set(Array.from((page + css).matchAll(/["'](\/images\/[\w-]+\.svg)["']/g), m => m[1]));
   assert.ok(art.size > 0);
   for (const path of art) {
     const svg = readFileSync(new URL("." + path, import.meta.url), "utf8");
@@ -169,11 +171,15 @@ test("the interactive universe keeps both app links accessible and its artwork l
   }
 });
 
-test("four interactive scenes with local artwork and a single initial selection", () => {
+test("five interactive scenes with local artwork and no theme selector", () => {
   const page = readFileSync(new URL("index.html", import.meta.url), "utf8");
-  const options = [...page.matchAll(/data-sky="(\w+)" aria-pressed="(\w+)"/g)];
-  assert.deepEqual(options.map(m => m[1]), ["orbit", "aurora", "eclipse", "atlas"]);
-  assert.equal(options.filter(m => m[2] === "true").length, 1);
+  const scenes = [...page.matchAll(/data-universe="(\w+)"/g)];
+  assert.deepEqual(scenes.map(m => m[1]), ["eclipse", "orbit", "aurora", "atlas", "ember"]);
+  assert.doesNotMatch(page, /data-sky=|scene-menu/);
+  for (const app of ["kepler", "tess"]) {
+    assert.ok(page.includes(`/releases/tag/${app}-v`));
+    assert.ok(page.includes(`/images/${app}.svg`));
+  }
   assert.doesNotMatch(page, /app-icons\.svg|Noobie/i);
   assert.ok(page.includes("https://github.com/M4QSZ/Agenda-Equipo/releases/latest"));
   for (const app of ["Cockpit", "Cluster"]) {
@@ -185,10 +191,10 @@ test("four interactive scenes with local artwork and a single initial selection"
 
 test("Each orbit keeps its logo between two synchronized halves", () => {
   const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
-  const systems = [...html.matchAll(/<span class="system"[^>]*>([\s\S]+?)<\/a>/g)];
-  assert.equal(systems.length, 2);
+  const systems = [...html.matchAll(/<span class="system"[^>]*>([\s\S]+?)\n\s*<\/span>/g)];
+  assert.equal(systems.length, 8);
   for (const [, system] of systems) {
-    assert.match(system, /class="track far"[\s\S]*?<img src="\/images\/Logo\w+\.svg"[\s\S]*?class="track near"/);
+    assert.match(system, /class="track far"[\s\S]*?<img src="\/images\/(?:LogoCockpit|LogoCluster|kepler|tess)\.svg"[\s\S]*?class="track near"/);
   }
   assert.doesNotMatch(html, /class="orbits"/);
 });

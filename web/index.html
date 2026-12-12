@@ -7,22 +7,25 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com https://cockpit-cloud-billing.maqzdev.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="theme-color" content="#090a2c">
   <meta name="cockpit-billing-url" content="https://cockpit-cloud-billing.maqzdev.workers.dev">
-  <meta name="description" data-content="description" content="Meet Cockpit Suite. Code with AI in Cockpit, plan projects in Cluster and preview what’s coming for staff scheduling and restaurants with Kepler and Tess.">
-  <meta property="og:title" data-content="title" content="Cockpit Suite | Four apps. One ecosystem.">
-  <meta property="og:description" data-content="summary" content="Explore Cockpit, Cluster, Kepler and Tess.">
+  <meta name="description" data-content="description" content="Code with AI in Cockpit and manage projects and billing in Cluster. Preview Kepler for staff scheduling and Tess for restaurant service.">
+  <meta property="og:title" data-content="title" content="Cockpit Suite · AI coding, projects, shifts and restaurants">
+  <meta property="og:description" data-content="summary" content="Explore the four apps, watch Cockpit and Cluster in action and find the right version for your device.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cockpit-web.pages.dev/">
   <meta property="og:image" content="https://cockpit-web.pages.dev/images/en/cockpit-suite.jpg">
   <meta property="og:image:width" content="1600">
   <meta property="og:image:height" content="840">
-  <meta property="og:image:alt" data-content="suiteAlt" content="Cockpit and Cluster icons floating among the planets of Cockpit Suite.">
+  <meta property="og:image:alt" data-content="suiteAlt" content="Four app icons orbit the glowing rim of an eclipse around the Cockpit Suite title.">
   <meta name="twitter:card" content="summary_large_image">
-  <title data-i18n="title">Cockpit Suite | Four apps. One ecosystem.</title>
+  <title data-i18n="title">Cockpit Suite · AI coding, projects, shifts and restaurants</title>
   <link rel="preload" href="/fonts/jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/images/LogoCockpit.svg" type="image/svg+xml">
   <link rel="modulepreload" href="/showcase_logic.mjs">
-  <link rel="stylesheet" href="/pricing.css">
+  <link rel="preload" href="/images/eclipse.svg" as="image" fetchpriority="high">
+  <link rel="modulepreload" href="/locale.js">
+  <link rel="stylesheet" href="/pricing.css" id="plan-styles" media="print">
   <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
 </head>
 <body id="top">
   <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -34,13 +37,12 @@
     <symbol id="close-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
     <symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
     <symbol id="code-icon" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 3l-4 18"/></symbol>
-    <symbol id="clock-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   </svg>
   <a data-i18n="skip" class="skip" href="#main">Skip to content</a>
   <header class="topbar" id="site-header">
     <div class="topbar-bar">
       <div class="container topbar-inner">
-        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="40" height="40" alt="">Cockpit</a>
+        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="40" height="40" alt="">Cockpit<span class="brand-suffix"> Suite</span></a>
         <nav class="site-nav" data-label="nav" aria-label="Main navigation">
           <button
             type="button"
@@ -58,10 +60,14 @@
             <li><a href="#cluster">Cluster</a></li>
             <li><a href="#kepler">Kepler</a></li>
             <li><a href="#tess">Tess</a></li>
-            <li><a href="#code" data-i18n="code">Code</a></li>
-            <li><a href="#planes" data-i18n="pricing">Pricing</a></li>
+            <li><a href="#updates" data-i18n="updates">What’s new</a></li>
+            <li><a href="#code" data-i18n="code">Technology</a></li>
+            <li><a href="#planes" data-i18n="pricing">Plans</a></li>
           </ul>
         </nav>
+        <button class="search-trigger" type="button" aria-haspopup="dialog" aria-controls="finder" aria-keyshortcuts="Control+k Meta+k" data-label="findFeature" aria-label="Search features">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.25"/><path d="m16 16 5 5"/></svg>
+        </button>
         <div class="lang-switch" role="group" data-label="language" aria-label="Language">
           <button type="button" data-lang="en" data-label="english" aria-label="EN, English" aria-pressed="true">EN</button>
           <button type="button" data-lang="es" data-label="spanish" aria-label="ES, Spanish" aria-pressed="false">ES</button>
@@ -71,189 +77,441 @@
     </div>
   </header>
   <main id="main">
-    <section class="universe" aria-labelledby="suite-heading">
+    <section class="scene universe" data-universe="eclipse" aria-labelledby="suite-heading">
       <div class="sky" aria-hidden="true">
         <div class="nebula"></div>
         <div class="starfield"></div>
-        <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
-          <path stroke="#b4fbff" stroke-width="1.6" fill="none" vector-effect="non-scaling-stroke"/>
-          <circle r=".44" fill="#fff2bf"/>
-        </svg>
         <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <div class="meteors"><i></i><i></i><i></i></div>
-        <img class="planet polar" src="/images/tide.svg" alt="">
-        <img class="planet copper" src="/images/cinder.svg" alt="">
-        <img class="planet moon" src="/images/cinder.svg" alt="">
-        <img class="planet satellite" src="/images/tide.svg" alt="">
-        <img class="dawn" src="/images/dawn.svg" alt="">
-        <img class="planet ringed" src="/images/saturn.svg" alt="">
-        <img class="belt" src="/images/asteroids.svg" alt="">
       </div>
       <div class="intro">
         <h1 id="suite-heading">Cockpit Suite</h1>
-        <p class="tagline" data-i18n="headline">Four apps. One ecosystem.</p>
-        <p class="intro-copy" data-i18n="suiteIntro">From AI-powered development to team collaboration, staff scheduling and restaurant management, Cockpit Suite brings together four native apps built around the way you work.</p>
+        <p class="intro-copy" data-i18n="suiteIntro">Code with AI, manage client projects, plan shifts or run a restaurant. Pick the app that fits your day.</p>
         <div class="intro-actions">
-          <a class="btn-primary start" href="#descargar"><span data-i18n="start">Get Started</span><svg class="icon" aria-hidden="true"><use href="#right-icon"/></svg></a>
+          <a class="btn-primary start" href="#cockpit"><span data-i18n="start">Explore the apps</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
           <button class="btn-secondary demo-trigger" type="button" data-demo="suite" aria-haspopup="dialog" aria-controls="demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watchSuite">Watch trailer</span></button>
         </div>
       </div>
-      <a class="floating left" href="#cockpit" aria-label="Cockpit">
+      <a class="floating cockpit" href="#cockpit">
         <span class="system" aria-hidden="true">
           <span class="track far"><b></b></span>
           <img src="/images/LogoCockpit.svg" width="230" height="230" alt="">
           <span class="track near"><b></b></span>
         </span>
-      </a>
-      <a class="floating right" href="#cluster" aria-label="Cluster">
+        <span class="app-label">Cockpit</span></a>
+      <a class="floating cluster" href="#cluster">
         <span class="system" aria-hidden="true">
           <span class="track far"><b></b></span>
           <img src="/images/LogoCluster.svg" width="230" height="230" alt="">
           <span class="track near"><b></b></span>
         </span>
-      </a>
-      <div class="scene-menu" role="group" data-label="chooseSky" aria-label="Choose a universe" hidden>
-        <button type="button" data-sky="orbit" aria-pressed="true"><span data-i18n="orbit">Orbits</span></button>
-        <button type="button" data-sky="aurora" aria-pressed="false"><span data-i18n="aurora">Aurora</span></button>
-        <button type="button" data-sky="eclipse" aria-pressed="false"><span data-i18n="eclipse">Eclipse</span></button>
-        <button type="button" data-sky="atlas" aria-pressed="false"><span data-i18n="atlas">Constellations</span></button>
-      </div>
+        <span class="app-label">Cluster</span></a>
+      <a class="floating kepler" href="#kepler">
+        <span class="system" aria-hidden="true">
+          <span class="track far"><b></b></span>
+          <img src="/images/kepler.svg" width="230" height="230" alt="">
+          <span class="track near"><b></b></span>
+        </span>
+        <span class="app-label">Kepler</span></a>
+      <a class="floating tess" href="#tess">
+        <span class="system" aria-hidden="true">
+          <span class="track far"><b></b></span>
+          <img src="/images/tess.svg" width="230" height="230" alt="">
+          <span class="track near"><b></b></span>
+        </span>
+        <span class="app-label">Tess</span></a>
       <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
         <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
       </button>
-      <a class="explore" href="#cockpit"><span data-i18n="explore">Explore the Suite</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
     </section>
-    <section class="product section container" id="cockpit" aria-labelledby="cockpit-heading">
-      <div class="product-head">
-        <div>
-          <div class="overline"><img src="/images/LogoCockpit.svg" width="36" height="36" alt=""><span data-i18n="cockpitUse">AI workspace</span></div>
-          <h2 id="cockpit-heading">Cockpit</h2>
-          <p class="lead" data-i18n="cockpitIntro">Use Claude Code, Codex and local models in one workspace. Review edits as they happen and pick up the same conversation on your phone.</p>
+    <section class="product" id="cockpit" aria-labelledby="cockpit-heading">
+      <div class="scene world" data-universe="orbit">
+        <div class="sky" aria-hidden="true">
+          <div class="nebula"></div>
+          <div class="starfield"></div>
+          <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="meteors"><i></i><i></i><i></i></div>
+          <img loading="lazy" decoding="async" class="planet polar" src="/images/tide.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet copper" src="/images/cinder.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet moon" src="/images/cinder.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet satellite" src="/images/tide.svg" alt="">
+          <img loading="lazy" decoding="async" class="dawn" src="/images/dawn.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet ringed" src="/images/saturn.svg" alt="">
+          <img loading="lazy" decoding="async" class="belt" src="/images/asteroids.svg" alt="">
         </div>
-        <div class="actions">
-            <a href="#descargar" class="btn-primary"><span data-i18n="download">Download</span><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg></a>
-            <button class="btn-secondary demo-trigger" type="button" id="watch-demo" data-demo="cockpit" aria-haspopup="dialog" aria-controls="demo" data-label="watchCockpit" aria-label="Watch demo · Cockpit"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
-        </div>
-      </div>
-      <div class="gallery" id="vista-real">
-        <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
-          <button type="button" data-shot="/images/desktop-cockpit-graphite.jpg" data-preview="/previews/desktop-cockpit-graphite.webp" aria-pressed="true" aria-controls="cockpit-capture">
-            <span class="feature-title" data-i18n="cockpitView0">Code review</span>
-            <span class="feature-copy" data-i18n="cockpitView0Text">Inspect the files an agent changed, compare the diff and check the test results without leaving the chat.</span>
-          </button>
-          <button type="button" data-shot="/images/cockpit-chat.png" data-preview="/previews/cockpit-chat.webp" aria-pressed="false" aria-controls="cockpit-capture">
-            <span class="feature-title" data-i18n="cockpitView1">Simple mode</span>
-            <span class="feature-copy" data-i18n="cockpitView1Text">Keep the conversation in focus. Switch projects, pick a model and give your assistant the next task.</span>
-          </button>
-          <button type="button" data-shot="/images/cockpit-assistants.png" data-preview="/previews/cockpit-assistants.webp" aria-pressed="false" aria-controls="cockpit-capture">
-            <span class="feature-title" data-i18n="cockpitView2">Assistants</span>
-            <span class="feature-copy" data-i18n="cockpitView2Text">Meet Pit. Pick a name, a character and a color for each assistant. Each one keeps a separate conversation.</span>
-          </button>
-          <button type="button" data-shot="/images/mobile-cockpit-graphite.png" aria-pressed="false" aria-controls="cockpit-capture">
-            <span class="feature-title" data-i18n="cockpitView3">Mobile</span>
-            <span class="feature-copy" data-i18n="cockpitView3Text">Pair your phone with your desktop to follow a run and send the next instruction over Wi-Fi or a mobile connection.</span>
-          </button>
-        </div>
-        <figure class="photograph" id="cockpit-capture">
-          <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
-            <img alt="Cockpit · Code review" width="2560" height="1600" loading="lazy" decoding="async">
-            <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
-          </button>
-          <figcaption class="media-failure" hidden>
-            <p role="status"></p>
-            <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
-          </figcaption>
-        </figure>
-      </div>
-      <details class="theme-showcase">
-        <summary><span class="swatches" aria-hidden="true"></span><span data-i18n="themeDemo">Compare Cockpit themes on desktop and mobile</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-        <div class="theme-body">
-          <div class="segmented device-picker" role="group" data-label="devices" aria-label="Device view">
-            <button data-i18n="both" type="button" data-view="both" aria-pressed="true">PC + Phone</button>
-            <button data-i18n="desktop" type="button" data-view="desktop" aria-pressed="false">Desktop (PC)</button>
-            <button data-i18n="phone" type="button" data-view="phone" aria-pressed="false">Phone (4G/Wi-Fi)</button>
-            <button data-i18n="simple" type="button" data-view="simple" aria-pressed="false">Simple Mode</button>
-          </div>
-          <figure id="stage" data-mode="both">
-            <div class="capture-grid">
-              <div class="desktop-frame" id="desktop-frame"></div>
-              <div class="phone-frame" id="phone-frame"></div>
+        <div class="container product-head">
+          <div class="product-copy">
+            <div class="overline"><span data-i18n="cockpitUse">AI coding workspace</span></div>
+            <h2 id="cockpit-heading">Cockpit</h2>
+            <p class="lead" data-i18n="cockpitIntro">Ask one model to fix a bug and another to review it. Follow the changes, run tests and pick up the same conversation on your phone.</p>
+            <div class="actions">
+              <a href="#descargar" class="btn-primary"><span data-i18n="cockpitGet">Download Cockpit</span><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg></a>
+              <button class="btn-secondary demo-trigger" type="button" id="watch-demo" data-demo="cockpit" aria-haspopup="dialog" aria-controls="demo" data-label="watchCockpit" aria-label="Watch the Cockpit demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
             </div>
-            <figcaption><span data-i18n="caption">Real captures of the native Rust + GPUI desktop and the mobile client, using synthetic demo workspaces.</span> <span id="capture-status" role="status"></span></figcaption>
-          </figure>
-          <div class="theme-panel">
-            <div><h3 data-i18n="featured">Featured captures</h3><div id="featured-themes" role="group" data-label="featured"></div></div>
-            <div><h3 data-i18n="palette">All 18 themes</h3><ul id="palette" data-label="palette"></ul></div>
+          </div>
+          <div class="emblem cockpit" aria-hidden="true">
+            <span class="system" aria-hidden="true">
+              <span class="track far"><b></b></span>
+              <img src="/images/LogoCockpit.svg" width="230" height="230" alt="">
+              <span class="track near"><b></b></span>
+            </span>
           </div>
         </div>
-      </details>
+        <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
+        </button>
+      </div>
+      <div class="container tour">
+        <div class="gallery" id="vista-real">
+          <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
+            <button id="cockpit-review" type="button" data-shot="/images/desktop-cockpit-graphite.jpg" data-preview="/previews/desktop-cockpit-graphite.webp" aria-pressed="true" aria-controls="cockpit-capture">
+              <span class="feature-title" data-i18n="cockpitView0">Code review</span>
+              <span class="feature-copy" data-i18n="cockpitView0Text">Open the files an agent touched. Compare each change with the original and read the test output beside the conversation.</span>
+            </button>
+            <button id="cockpit-simple" type="button" data-shot="/images/cockpit-chat.png" data-preview="/previews/cockpit-chat.webp" aria-pressed="false" aria-controls="cockpit-capture">
+              <span class="feature-title" data-i18n="cockpitView1">Simple mode</span>
+              <span class="feature-copy" data-i18n="cockpitView1Text">Focus on the conversation, switch projects or choose a model. Open developer mode when you need the terminal and the full timeline.</span>
+            </button>
+            <button id="cockpit-assistants" type="button" data-shot="/images/cockpit-assistants.png" data-preview="/previews/cockpit-assistants.webp" aria-pressed="false" aria-controls="cockpit-capture">
+              <span class="feature-title" data-i18n="cockpitView2">Assistants</span>
+              <span class="feature-copy" data-i18n="cockpitView2Text">Start with Pit or create a profile for each kind of work. Give each assistant a name, a character and a color. Each has its own chat.</span>
+            </button>
+            <button id="cockpit-mobile" type="button" data-shot="/images/mobile-cockpit-graphite.png" aria-pressed="false" aria-controls="cockpit-capture">
+              <span class="feature-title" data-i18n="cockpitView3">Mobile</span>
+              <span class="feature-copy" data-i18n="cockpitView3Text">Scan a QR code to pair your phone. Check progress and send the next instruction while Cockpit runs on your computer.</span>
+            </button>
+          </div>
+          <figure class="photograph" id="cockpit-capture">
+            <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
+              <img alt="Cockpit · Code review" width="2560" height="1600" loading="lazy" decoding="async">
+              <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
+            </button>
+            <figcaption class="media-failure" hidden>
+              <p role="status"></p>
+              <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
+            </figcaption>
+          </figure>
+        </div>
+        <details class="theme-showcase">
+          <summary><span class="swatches" aria-hidden="true"></span><span data-i18n="themeDemo">Compare themes on desktop and mobile</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <div class="theme-body">
+            <div class="segmented device-picker" role="group" data-label="devices" aria-label="Device view">
+              <button data-i18n="both" type="button" data-view="both" aria-pressed="true">Side by side</button>
+              <button data-i18n="desktop" type="button" data-view="desktop" aria-pressed="false">Desktop</button>
+              <button data-i18n="phone" type="button" data-view="phone" aria-pressed="false">Phone</button>
+              <button data-i18n="simple" type="button" data-view="simple" aria-pressed="false">Simple mode</button>
+            </div>
+            <figure id="stage" data-mode="both">
+              <div class="capture-grid">
+                <div class="desktop-frame" id="desktop-frame"></div>
+                <div class="phone-frame" id="phone-frame"></div>
+              </div>
+              <figcaption><span data-i18n="caption">Desktop and mobile screenshots use sample projects.</span> <span id="capture-status" role="status"></span></figcaption>
+            </figure>
+            <div class="theme-panel">
+              <div><h3 data-i18n="featured">Preview a theme</h3><div id="featured-themes" role="group" data-label="featured"></div></div>
+              <div><h3 data-i18n="palette">18 color palettes</h3><ul id="palette" data-label="palette"></ul></div>
+            </div>
+          </div>
+        </details>
+        <div class="topics" id="cockpit-features">
+          <h3 data-i18n="cockpitFeatures">What you can do in Cockpit</h3>
+          <div class="topic-grid">
+            <details id="cockpit-models">
+              <summary><span data-i18n="cockpitTopic1">Models, quotas and automatic routing</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic1Text">Choose a model for each message or let Auto weigh available quota and benchmark results. Compare models on the same task and check token usage, response times and account limits.</p>
+            </details>
+            <details id="cockpit-projects">
+              <summary><span data-i18n="cockpitTopic2">Projects, rules and parallel work</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic2Text">Give each project its own model, permissions and instructions. Pin a rule to one chat, fork a conversation, queue the next request or delegate a separate check to a subagent.</p>
+            </details>
+            <details id="cockpit-tests">
+              <summary><span data-i18n="cockpitTopic3">Code search, tests and previews</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic3Text">Find a symbol across files, inspect references with a language server and edit one function at a time. Run affected tests, review the diff, open a terminal per worktree and detach the preview.</p>
+            </details>
+            <details id="cockpit-history">
+              <summary><span data-i18n="cockpitTopic4">Drafts, memory and chat history</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic4Text">Resume an unsent message, revisit images in the gallery or jump to an exchange on the timeline. Clearing a chat keeps starred exchanges, saved memory and your draft. File changes stay in place.</p>
+            </details>
+            <details id="cockpit-voice">
+              <summary><span data-i18n="cockpitTopic5">Live Voice and connected devices</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic5Text">Speak to Cockpit through Gemini Live with your key or managed minutes. Check a run from a paired device, send a follow-up and choose when another computer should take on a demanding job.</p>
+            </details>
+            <details id="cockpit-pets">
+              <summary><span data-i18n="cockpitTopic6">Pit, pixel pets and themes</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic6Text">Edit assistant profiles on desktop or a paired phone. Choose an icon or a character, pick its eyes and color, and let it walk across the desktop. Compare 18 palettes in four collections and adjust glass and contrast.</p>
+            </details>
+            <details id="cockpit-permissions">
+              <summary><span data-i18n="cockpitTopic7">Permissions and reusable tools</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic7Text">Review project access before an agent runs commands. Set actions to run around tool calls, connect MCP servers, and sync skills and rules through Git. Choose whether to enable cloud sync and telemetry.</p>
+            </details>
+            <details id="cockpit-cluster">
+              <summary><span data-i18n="cockpitTopic8">Cluster tasks and chats</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="cockpitTopic8Text">Connect an open Cluster admin session on the same computer. Ask about a conversation, change an assignee or restore an archived task. Cluster applies its permissions and offers Undo for supported changes.</p>
+            </details>
+          </div>
+        </div>
+      </div>
     </section>
-    <section class="product section container" id="cluster" aria-labelledby="cluster-heading">
-      <div class="product-head">
-        <div>
-          <div class="overline"><img src="/images/LogoCluster.svg" width="36" height="36" alt=""><span data-i18n="clusterUse">Team workspace</span></div>
-          <h2 id="cluster-heading">Cluster</h2>
-          <p class="lead" data-i18n="clusterIntro">Keep messages, tasks and clients together. See who owns each delivery, what’s due next and how much time the team has logged.</p>
+    <section class="product" id="cluster" aria-labelledby="cluster-heading">
+      <div class="scene world" data-universe="aurora">
+        <div class="sky" aria-hidden="true">
+          <div class="nebula"></div>
+          <div class="starfield"></div>
+          <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="meteors"><i></i><i></i><i></i></div>
+          <img loading="lazy" decoding="async" class="planet polar" src="/images/tide.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet satellite" src="/images/tide.svg" alt="">
+          <img loading="lazy" decoding="async" class="dawn" src="/images/dawn.svg" alt="">
+          <img loading="lazy" decoding="async" class="planet ringed" src="/images/saturn.svg" alt="">
         </div>
-        <div class="actions">
-            <a class="btn-secondary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/latest" rel="noreferrer"><span data-i18n="clusterBuild">Download Cluster on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
-            <button class="btn-secondary demo-trigger" type="button" data-demo="cluster" aria-haspopup="dialog" aria-controls="demo" data-label="watchCluster" aria-label="Watch demo · Cluster"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
-            <small data-i18n="restricted">Cluster downloads require repository access.</small>
+        <div class="container product-head">
+          <div class="product-copy">
+            <div class="overline"><span data-i18n="clusterUse">Projects, messages and billing</span></div>
+            <h2 id="cluster-heading">Cluster</h2>
+            <p class="lead" data-i18n="clusterIntro">Turn a client request into a task without losing the original message. Assign it, reserve time on the calendar and bill for the hours you log.</p>
+            <div class="actions">
+              <a class="btn-primary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/latest" rel="noreferrer"><span data-i18n="clusterBuild">Get Cluster on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+              <button class="btn-secondary demo-trigger" type="button" data-demo="cluster" aria-haspopup="dialog" aria-controls="demo" data-label="watchCluster" aria-label="Watch the Cluster demo"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span data-i18n="watch">Watch demo</span></button>
+              <small data-i18n="restricted">You need access to the private GitHub repository.</small>
+            </div>
+          </div>
+          <div class="emblem cluster" aria-hidden="true">
+            <span class="system" aria-hidden="true">
+              <span class="track far"><b></b></span>
+              <img src="/images/LogoCluster.svg" width="230" height="230" alt="">
+              <span class="track near"><b></b></span>
+            </span>
+          </div>
         </div>
+        <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
+        </button>
       </div>
-      <div class="gallery" id="team-views">
-        <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
-          <button type="button" data-shot="/images/cluster-board.png" data-preview="/previews/cluster-board.webp" aria-pressed="true" aria-controls="cluster-capture">
-            <span class="feature-title" data-i18n="clusterView0">Task board</span>
-            <span class="feature-copy" data-i18n="clusterView0Text">Move tasks from to do to done. Assign an owner, set a due date or start a timer directly on a card.</span>
-          </button>
-          <button type="button" data-shot="/images/cluster-timeline.png" data-preview="/previews/cluster-timeline.webp" aria-pressed="false" aria-controls="cluster-capture">
-            <span class="feature-title" data-i18n="clusterView1">Timeline</span>
-            <span class="feature-copy" data-i18n="clusterView1Text">See deadlines across projects on a shared timeline. Connect tasks that depend on each other and mark key milestones.</span>
-          </button>
-          <button type="button" data-shot="/images/cluster-portfolio.png" data-preview="/previews/cluster-portfolio.webp" aria-pressed="false" aria-controls="cluster-capture">
-            <span class="feature-title" data-i18n="clusterView2">Portfolio</span>
-            <span class="feature-copy" data-i18n="clusterView2Text">Compare progress, billable time and project health before you open a board or share a client view.</span>
-          </button>
-          <button type="button" data-shot="/images/cluster-mobile.png" aria-pressed="false" aria-controls="cluster-capture">
-            <span class="feature-title" data-i18n="clusterView3">Compact view</span>
-            <span class="feature-copy" data-i18n="clusterView3Text">Check task status and due dates on a narrow screen with the same project board.</span>
-          </button>
+      <div class="container tour">
+        <div class="gallery" id="team-views">
+          <div class="feature-list" role="group" aria-label="Feature screenshots" data-label="features">
+            <button id="cluster-board" type="button" data-shot="/images/cluster-board.png" data-preview="/previews/cluster-board.webp" aria-pressed="true" aria-controls="cluster-capture">
+              <span class="feature-title" data-i18n="clusterView0">Task board</span>
+              <span class="feature-copy" data-i18n="clusterView0Text">Put the right people on a card, set its priority and start a timer. Open the original thread to check what the client asked for.</span>
+            </button>
+            <button id="cluster-timeline" type="button" data-shot="/images/cluster-timeline.png" data-preview="/previews/cluster-timeline.webp" aria-pressed="false" aria-controls="cluster-capture">
+              <span class="feature-title" data-i18n="clusterView1">Timeline</span>
+              <span class="feature-copy" data-i18n="clusterView1Text">Link the design review to the release. If a dependency or subtask is still open, you can see what needs to happen first.</span>
+            </button>
+            <button id="cluster-portfolio" type="button" data-shot="/images/cluster-portfolio.png" data-preview="/previews/cluster-portfolio.webp" aria-pressed="false" aria-controls="cluster-capture">
+              <span class="feature-title" data-i18n="clusterView2">Portfolio</span>
+              <span class="feature-copy" data-i18n="clusterView2Text">Compare milestones, progress and billable hours across projects. Open the board that needs attention or check the client view.</span>
+            </button>
+            <button id="cluster-mobile" type="button" data-shot="/images/cluster-mobile.png" aria-pressed="false" aria-controls="cluster-capture">
+              <span class="feature-title" data-i18n="clusterView3">Compact view</span>
+              <span class="feature-copy" data-i18n="clusterView3Text">Check who owns a task and when it’s due from a narrow window. Open its card for the full discussion.</span>
+            </button>
+          </div>
+          <figure class="photograph" id="cluster-capture">
+            <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
+              <img alt="Cluster · Task board" width="2560" height="1640" loading="lazy" decoding="async">
+              <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
+            </button>
+            <figcaption class="media-failure" hidden>
+              <p role="status"></p>
+              <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
+            </figcaption>
+          </figure>
         </div>
-        <figure class="photograph" id="cluster-capture">
-          <button type="button" class="shot" aria-haspopup="dialog" aria-controls="viewer" data-label="zoom" aria-label="Enlarge screenshot">
-            <img alt="Cluster · Task board" width="2560" height="1640" loading="lazy" decoding="async">
-            <span class="zoom"><svg class="icon" aria-hidden="true"><use href="#expand-icon"/></svg></span>
-          </button>
-          <figcaption class="media-failure" hidden>
-            <p role="status"></p>
-            <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
-          </figcaption>
-        </figure>
+        <div class="topics" id="cluster-features">
+          <h3 data-i18n="clusterFeatures">How a project moves through Cluster</h3>
+          <div class="topic-grid">
+            <details id="cluster-channels">
+              <summary><span data-i18n="clusterTopic1">Channels, calls and shared files</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic1Text">Keep replies in threads, mention teammates and follow a notification back to the source. Pin decisions, find files and links, and keep project notes in Docs. Configured cloud workspaces also support calls.</p>
+            </details>
+            <details id="cluster-tasks">
+              <summary><span data-i18n="clusterTopic2">Tasks and saved views</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic2Text">Choose a board, list, table, calendar or timeline. Add subtasks, dependencies, recurring work and milestones. Filter for blockers, missing estimates or unanswered questions, then save that view.</p>
+            </details>
+            <details id="cluster-calendar">
+              <summary><span data-i18n="clusterTopic3">Calendar and time tracking</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic3Text">Drag tasks into a day or week and resize blocks in five-minute steps. Compare planned time with timer entries and manual logs. Each person can record their own hours on a shared block.</p>
+            </details>
+            <details id="cluster-billing">
+              <summary><span data-i18n="clusterTopic4">Clients, rates and invoices</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic4Text">Link a company to its projects, monitor budgets and review unbilled time. Prepare invoices, keep the rate used at issue, follow payment status and export records to PDF or CSV.</p>
+            </details>
+            <details id="cluster-members">
+              <summary><span data-i18n="clusterTopic5">Teams and access</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic5Text">Invite members, manage roles and choose who can open each channel or delete it. Members review their own activity. Administrators can review team time within the areas they can access.</p>
+            </details>
+            <details id="cluster-assistants">
+              <summary><span data-i18n="clusterTopic6">Pit and project proposals</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic6Text">Ask the assistant to set up a client project with a Friday review. Check the proposed actions before applying them together. Connect Cockpit to work with the same tasks and messages while Cluster is open.</p>
+            </details>
+            <details id="cluster-drafts">
+              <summary><span data-i18n="clusterTopic7">Drafts, favorites and recovery</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic7Text">Return to unsent channel, thread and assistant messages. Star important work, archive it or restore it from Trash. After deleting a task you have 20 seconds to undo it from the notice.</p>
+            </details>
+            <details id="cluster-appearance">
+              <summary><span data-i18n="clusterTopic8">Workspace and appearance</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="clusterTopic8Text">Reorder the home screen and sidebar, collapse groups and keep your layout per profile. Preview themes, adjust glass, customize Pit or pick a pixel pet. Drafts and local project data stay on this device unless you set up sharing.</p>
+            </details>
+          </div>
+        </div>
       </div>
     </section>
-    <div class="future">
-      <div class="container upcoming">
-        <article id="kepler">
-          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#clock-icon"/></svg><span data-i18n="building">Under construction</span></div>
-          <h2>Kepler</h2>
-          <p class="lead" data-i18n="keplerIntro">Plan shifts, assign tasks and track hours and time off across your team.</p>
-        </article>
-        <article id="tess">
-          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#clock-icon"/></svg><span data-i18n="building">Under construction</span></div>
-          <h2>Tess</h2>
-          <p class="lead" data-i18n="tessIntro">Manage tables, send orders to the kitchen and close the register at the end of service.</p>
-        </article>
+    <section class="product" id="kepler" aria-labelledby="kepler-heading">
+      <div class="scene world" data-universe="atlas">
+        <div class="sky" aria-hidden="true">
+          <div class="nebula"></div>
+          <div class="starfield"></div>
+          <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="meteors"><i></i><i></i><i></i></div>
+          <svg class="trace" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
+            <path stroke="#b4fbff" stroke-width="1.6" fill="none" vector-effect="non-scaling-stroke"/>
+            <circle r="3.5" fill="#fff2bf"/>
+          </svg>
+        </div>
+        <div class="container product-head">
+          <div class="product-copy">
+            <div class="overline"><span data-i18n="keplerUse">Staff scheduling and time tracking</span><span class="preview-state" data-i18n="early">Preview</span></div>
+            <h2 id="kepler-heading">Kepler</h2>
+            <p class="lead" data-i18n="keplerIntro">See who can cover a shift before you assign it. Spot late clock-ins as the day starts and compare hours worked with the weekly plan.</p>
+            <div class="actions">
+            <a class="btn-primary" href="#kepler-features"><span data-i18n="seeFeatures">Explore features</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
+            <a class="btn-secondary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/tag/kepler-v0.5.2" rel="noreferrer"><span data-i18n="previewBuild">View preview on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+            <small data-i18n="restricted">You need access to the private GitHub repository.</small>
+          </div>
+          </div>
+          <div class="emblem kepler" aria-hidden="true">
+            <span class="system" aria-hidden="true">
+              <span class="track far"><b></b></span>
+              <img src="/images/kepler.svg" width="230" height="230" alt="">
+              <span class="track near"><b></b></span>
+            </span>
+          </div>
+        </div>
+        <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
+        </button>
       </div>
-    </div>
+      <div class="container tour">
+        <div class="topics" id="kepler-features">
+          <h3 data-i18n="keplerFeatures">From the schedule to the timesheet</h3>
+        <p class="scope" data-i18n="keplerScope">This preview saves schedules and time records on each device. Clock-ins stay on the device where you record them.</p>
+          <div class="topic-grid">
+            <details id="kepler-availability">
+              <summary><span data-i18n="keplerTopic1">Availability and time off</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic1Text">Set working hours, days off and a weekly target for each person. Review leave requests before building the schedule. Approved time off blocks those dates.</p>
+            </details>
+            <details id="kepler-shifts">
+              <summary><span data-i18n="keplerTopic2">Weekly and overnight shifts</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic2Text">Select a person and a day to assign a shift, including one that runs past midnight. Copy a week forward, skip duplicates and resolve conflicts before saving the new schedule.</p>
+            </details>
+            <details id="kepler-coverage">
+              <summary><span data-i18n="keplerTopic3">Today’s coverage</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic3Text">See who should be working now. A line marks the current time so you can spot shifts that have started without a clock-in. A paused shift stays open until you end it.</p>
+            </details>
+            <details id="kepler-tasks">
+              <summary><span data-i18n="keplerTopic4">Tasks and handoffs</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic4Text">Assign priorities and deadlines. Move cards on the board or review the list by row. Find overdue work, today’s tasks, outstanding leave requests and weekly reviews in one place.</p>
+            </details>
+            <details id="kepler-clock">
+              <summary><span data-i18n="keplerTopic5">Clock-ins, breaks and hours</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic5Text">Clock in, pause, resume and finish a shift. Compare scheduled hours with actual time after breaks, even when a shift spans two weeks. Reopen the app to continue an active shift.</p>
+            </details>
+            <details id="kepler-reviews">
+              <summary><span data-i18n="keplerTopic6">Timesheet review and CSV export</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="keplerTopic6Text">Submit weekly totals for manual review. Approve them or return them with a reason. If the total changes, Kepler flags it for another review and keeps the original entries. Export the team report as CSV.</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="product" id="tess" aria-labelledby="tess-heading">
+      <div class="scene world" data-universe="ember">
+        <div class="sky" aria-hidden="true">
+          <div class="nebula"></div>
+          <div class="starfield"></div>
+          <div class="flares"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="meteors"><i></i><i></i><i></i></div>
+          <div class="ember-disc"></div>
+          <div class="ember-moons"><i></i><i></i></div>
+        </div>
+        <div class="container product-head">
+          <div class="product-copy">
+            <div class="overline"><span data-i18n="tessUse">Restaurant service and point of sale</span><span class="preview-state" data-i18n="early">Preview</span></div>
+            <h2 id="tess-heading">Tess</h2>
+            <p class="lead" data-i18n="tessIntro">Seat a party, send each course to the kitchen and track ingredients as you go. At closing time, see which checks still need attention.</p>
+            <div class="actions">
+            <a class="btn-primary" href="#tess-features"><span data-i18n="seeFeatures">Explore features</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></a>
+            <a class="btn-secondary" href="https://github.com/M4QSZ/Agenda-Equipo/releases/tag/tess-v0.5.2" rel="noreferrer"><span data-i18n="previewBuild">View preview on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+            <small data-i18n="restricted">You need access to the private GitHub repository.</small>
+          </div>
+          </div>
+          <div class="emblem tess" aria-hidden="true">
+            <span class="system" aria-hidden="true">
+              <span class="track far"><b></b></span>
+              <img src="/images/tess.svg" width="230" height="230" alt="">
+              <span class="track near"><b></b></span>
+            </span>
+          </div>
+        </div>
+        <button class="motion-toggle" type="button" hidden aria-label="Pause animations" data-label="pause">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12"/></svg>
+          <svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg>
+        </button>
+      </div>
+      <div class="container tour">
+        <div class="topics" id="tess-features">
+          <h3 data-i18n="tessFeatures">From the first reservation to closing time</h3>
+        <p class="scope" data-i18n="tessScope">Each location has its own local records. Run service from one device. Card payments and refunds go through an external terminal.</p>
+          <div class="topic-grid">
+            <details id="tess-locations">
+              <summary><span data-i18n="tessTopic1">Locations and floor plans</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic1Text">Set up a restaurant, café, bar or terrace. Build zones on the isometric floor plan, then move, rotate or duplicate furniture. Each location has its own team, menu, stock and register.</p>
+            </details>
+            <details id="tess-reservations">
+              <summary><span data-i18n="tessTopic2">Reservations and waitlist</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic2Text">Enter the party size, arrival and duration. Tess suggests the smallest table available for the entire visit. Seat guests, transfer an open check, cancel a reservation or record a no-show. Reservations are entered locally.</p>
+            </details>
+            <details id="tess-menu">
+              <summary><span data-i18n="tessTopic3">Menu and ingredient costs</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic3Text">Group items by category, set prices and extras, and decide which items guests can order. Find sold-out dishes, missing recipes and prices below ingredient cost before service.</p>
+            </details>
+            <details id="tess-kitchen">
+              <summary><span data-i18n="tessTopic4">Dining room, pickup and kitchen</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic4Text">Open a table or a named pickup order. Add preparation notes and send items in separate tickets. The kitchen sorts each queue by time, so staff can mark tickets ready and confirm delivery.</p>
+            </details>
+            <details id="tess-inventory">
+              <summary><span data-i18n="tessTopic5">Inventory and recipes</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic5Text">Record deliveries, counts, waste and minimum levels in units, liters or kilograms. Link a recipe to each dish. Sending an order deducts ingredients together. If stock runs short, the entire ticket waits.</p>
+            </details>
+            <details id="tess-production">
+              <summary><span data-i18n="tessTopic6">Batch production</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic6Text">Enter a formula and its yield. Before making a batch of lemonade, see how many batches the available ingredients allow. Production updates stock and the average cost of the finished base.</p>
+            </details>
+            <details id="tess-service">
+              <summary><span data-i18n="tessTopic7">Supervised self-service</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic7Text">Open the guest view with a temporary PIN. Guests can customize an order and choose to pay at the register or redeem a single-use code after staff confirm payment on a separate terminal.</p>
+            </details>
+            <details id="tess-register">
+              <summary><span data-i18n="tessTopic8">Register and end of service</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+              <p data-i18n="tessTopic8Text">Enter the opening float, calculate cash change and keep local receipts. Resolve open checks and unused payment codes before closing. The preview does not calculate taxes or issue fiscal documents.</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
     <section class="section container engineering" id="code" aria-labelledby="native-title">
       <div class="native">
         <div>
-          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#code-icon"/></svg><span data-i18n="engineering">Under the hood</span></div>
-          <h2 id="native-title" data-i18n="nativeTitle">Built with Rust and GPUI.</h2>
-          <p class="lead" data-i18n="nativeInfo">The desktop apps render their interfaces with GPUI. Cockpit turns the output of four coding tools into one stream of events. Cluster stores projects, tasks and messages in SQLite.</p>
-          <a class="text-link" href="https://github.com/M4QSZ/agent-orchestrator"><span data-i18n="source">View Cockpit on GitHub</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
+          <div class="overline"><svg class="icon" aria-hidden="true"><use href="#code-icon"/></svg><span data-i18n="engineering">Desktop technology</span></div>
+          <h2 id="native-title" data-i18n="nativeTitle">What runs on your computer?</h2>
+          <p class="lead" data-i18n="nativeInfo">All four desktop apps use Rust and GPUI. Cockpit brings four coding tools into one conversation. Cluster, Kepler and Tess keep local records in SQLite.</p>
+          <a class="text-link" href="https://github.com/M4QSZ/agent-orchestrator"><span data-i18n="source">Browse the Cockpit source code</span><svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
         </div>
         <figure class="source">
           <figcaption><a href="https://github.com/M4QSZ/agent-orchestrator/blob/main/crates/core/src/agent/types.rs#L65-L72">crates/core/src/agent/types.rs <svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a></figcaption>
@@ -268,39 +526,47 @@
         </figure>
       </div>
       <div id="capacidades" class="studios">
-        <h3 data-i18n="capabilities">Cockpit integrations</h3>
-        <details>
-          <summary><span data-i18n="core1">Multi-AI orchestration</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc1">Work across Claude Code, Codex CLI, Antigravity, OpenCode, Ollama, LM Studio, OpenRouter or any custom API. Code hands-free with Live Voice, 9 LSPs and token-saving MCP tools.</p>
+        <h3 data-i18n="capabilities">Tools you can connect to Cockpit</h3>
+        <details id="tools-providers">
+          <summary><span data-i18n="core1">AI providers and local models</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc1">Switch between Claude Code, Codex CLI, Antigravity and OpenCode. Run a local model with Ollama or LM Studio, or connect OpenRouter, Groq, Gemini, Anthropic or a compatible API.</p>
         </details>
-        <details>
-          <summary><span data-i18n="core2">Encrypted mobile control</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc2">Pair the Kotlin Android app, SwiftUI iOS app or mobile web PWA. Switch between your local network and the Cloudflare Relay on 4G with AES-256-GCM encryption.</p>
+        <details id="tools-remote">
+          <summary><span data-i18n="core2">Phones, tablets and remote desktops</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc2">Pair Android, iPhone, iPad, a mobile browser or another desktop. Use the local network or set up a relay for remote access. Choose a self-hosted Cloudflare Worker or managed Cockpit Cloud.</p>
         </details>
-        <details>
-          <summary><span data-i18n="core3">Canva Editable Template Studio 2026</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc3">Build from 20 parametric archetypes. Import and polish .pptx decks, compare before and after, remove backgrounds and vectorize SVGs with up to five colors. Edit live through Canva MCP.</p>
+        <details id="tools-design">
+          <summary><span data-i18n="core3">Canva, Figma and presentations</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc3">Start with a template or import a PowerPoint deck. Resize layouts, apply brand assets, compare revisions, remove backgrounds and turn artwork into SVGs. Connect Canva or Figma to work with existing designs.</p>
         </details>
-        <details>
-          <summary><span data-i18n="core4">WhatsApp Business 2026</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc4">Connect Meta Cloud API v23 with Coexistence and a 24/7 relay webhook. Search messages with SQLite FTS5 and transcribe voice notes with Whisper. Prompt-injection checks and human review keep replies under your control.</p>
+        <details id="tools-whatsapp">
+          <summary><span data-i18n="core4">WhatsApp messages and voice notes</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc4">Find messages with local search and transcribe voice notes with Whisper. For WhatsApp Business, connect the Meta Cloud API, set up a webhook and review proposed replies before sending.</p>
         </details>
-        <details>
-          <summary><span data-i18n="core5">Roblox Studio & Blender 3D</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc5">Inspect the live Roblox Studio Explorer, audit layouts and track changes during play. Use the $0 Blender pipeline to check topology, rig characters and prepare assets for export.</p>
+        <details id="tools-3d">
+          <summary><span data-i18n="core5">Roblox Studio, Blender, Unity and Godot</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc5">Inspect a live scene in Roblox Studio and watch changes during play. Check layouts, dependencies and performance. Review topology and rigs in Blender, inspect Unity prefabs or edit Godot scenes and scripts.</p>
         </details>
-        <details>
-          <summary><span data-i18n="core6">Math, Music &amp; Video Lab</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
-          <p data-i18n="desc6">Verify proofs in Lean 4 and solve with Z3/SymPy. Master audio in LUFS, convert audio to MIDI, connect your DAW and edit video with FFmpeg keyframes &amp; cut lists.</p>
+        <details id="tools-studio">
+          <summary><span data-i18n="core6">Audio, video and the math lab</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc6">Pull keyframes and plan cuts in FFmpeg. Connect a recording session, turn audio into MIDI and check loudness. For math projects, verify proofs in Lean 4 or solve constraints with Z3 and SymPy.</p>
+        </details>
+        <details id="tools-office">
+          <summary><span data-i18n="core7">Documents, email and team tools</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc7">Connect Google Workspace, Microsoft 365, Slack, Notion or Atlassian. Review email, update a spreadsheet, prepare a slide deck or work with PDFs, Word, Excel and PowerPoint files.</p>
+        </details>
+        <details id="tools-devops">
+          <summary><span data-i18n="core8">Browsers, data and deployments</span><svg class="icon" aria-hidden="true"><use href="#arrow-icon"/></svg></summary>
+          <p data-i18n="desc8">Test a flow with Playwright or Chrome DevTools. Follow issues in GitHub, Linear or Sentry. Connect SQLite or Supabase and work with deployments on Vercel or Cloudflare.</p>
         </details>
       </div>
-      <aside id="telemetria"><h3 data-i18n="observatory">Local observatory</h3> <p data-i18n="observatoryText">Inspect model latency, token usage, edits and mobile relay health.</p> <a data-i18n="example" class="text-link" data-local-link href="/observatory">Explore sample data</a></aside>
+      <aside id="telemetria"><h3 data-i18n="observatory">Usage and diagnostics</h3> <p data-i18n="observatoryText">Compare response times, token use, file changes and the status of your mobile connection. The example uses demo data.</p> <a data-i18n="example" class="text-link" data-local-link href="/observatory">Open the sample dashboard</a></aside>
     </section>
     <section id="updates" class="section container updates">
       <h2 data-i18n="updates">What's new</h2>
       <div class="update-list">
         <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit Suite</h3>
-          <p data-i18n="suiteNews">Watch the suite trailer or explore Cockpit and Cluster in separate demos. Switch languages or change the video format without losing your place.</p>
+          <p data-i18n="suiteNews">Each app now has its own interactive background. The trailer and both demos have separate scores. Switch language or orientation without losing your place.</p>
         </article>
         <article><time datetime="2026-12-12" data-i18n="dec12">Dec 12, 2026</time><h3>Cockpit v0.2.95</h3>
           <p data-i18n="cpNews">Link assistants to projects, chats and tasks. Choose whether to use subagents in Effort and select exchanges to clear on the developer timeline.</p>
@@ -314,19 +580,19 @@
       </div>
     </section>
     <section class="section container" id="descargar">
-      <h2 data-i18n="downloadTitle">Get Cockpit</h2>
-      <p data-i18n="downloadIntro" class="lead">Install the native desktop app or pair a mobile client.</p>
+      <h2 tabindex="-1" data-i18n="downloadTitle">Install Cockpit</h2>
+      <p data-i18n="downloadIntro" class="lead">Start on your computer. To follow a session on your phone, keep the desktop app open and pair the two devices.</p>
       <div class="download-box">
         <div id="platforms" class="segmented" role="group" data-label="platform" aria-label="Operating system"></div>
         <h3 id="artifact"></h3><p id="platform-note"></p>
         <div id="install-block" hidden>
-          <div class="command-head"><strong data-i18n="install">Install command</strong> <button type="button" id="copy-command" data-i18n="copy" aria-live="polite">Copy</button></div>
+          <div class="command-head"><strong data-i18n="install">Install from the command line</strong> <button type="button" id="copy-command" data-i18n="copy" aria-live="polite">Copy</button></div>
           <pre><code id="install-command"></code></pre>
         </div>
         <p id="mac-extra" hidden><span data-i18n="macNote">If Gatekeeper blocks the app in /Applications, run</span> <code>xattr -dr com.apple.quarantine /Applications/Cockpit.app</code>. <a data-i18n="cask" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/blob/main/scripts/homebrew/cockpit.rb">Homebrew Cask template</a></p>
         <div class="actions">
           <a id="artifact-link" class="btn-primary" hidden></a>
-          <button type="button" id="ios-guide-toggle" class="btn-secondary" data-i18n="iosOpenGuide" aria-controls="ios" aria-expanded="false" hidden>Step-by-step iOS guide</button>
+          <button type="button" id="ios-guide-toggle" class="btn-secondary" data-i18n="iosOpenGuide" aria-controls="ios" aria-expanded="false" hidden>Compare iOS setup options</button>
           <a data-i18n="releases" class="text-link" href="https://github.com/M4QSZ/agent-orchestrator/releases">All releases</a>
         </div>
       </div>
@@ -334,24 +600,24 @@
     <section class="section container" id="ios" aria-labelledby="ios-title" tabindex="-1" hidden>
       <div class="ios-head">
         <h2 id="ios-title" data-i18n="iosTitle">Cockpit on iPhone and iPad</h2>
-        <button type="button" id="ios-guide-close" class="btn-secondary" data-i18n="iosCloseGuide">Hide iOS guide</button>
+        <button type="button" id="ios-guide-close" class="btn-secondary" data-i18n="iosCloseGuide">Close setup guide</button>
       </div>
-      <p class="lead" data-i18n="iosIntro">We build and publish Cockpit-iOS.ipa automatically on every release. Install it for free in 2 minutes or connect instantly from Safari.</p>
+      <p class="lead" data-i18n="iosIntro">Install the iOS app with your own signature, or pair Safari with the desktop app. Choose the method that works for your device.</p>
       <div class="ios-methods-grid" role="list">
         <a class="ios-method-card is-recommended" href="#ios-native" role="listitem">
-          <span class="ios-badge" data-i18n="iosRecBadge">Recommended · Native .ipa</span>
+          <span class="ios-badge" data-i18n="iosRecBadge">Native app</span>
           <strong data-i18n="iosCardNativeTitle">Sideloadly (Windows / Mac)</strong>
-          <span data-i18n="iosCardNativeDesc">Free Apple Account, USB install in 2 min, QR scanner, E2EE LAN/4G & Live Voice.</span>
+          <span data-i18n="iosCardNativeDesc">Use a USB cable and an Apple Account to sign the app. Scan the pairing code to connect to your computer.</span>
         </a>
         <a class="ios-method-card" href="#ios-sidestore" role="listitem">
-          <span class="ios-badge" data-i18n="iosWirelessBadge">No PC to refresh</span>
+          <span class="ios-badge" data-i18n="iosWirelessBadge">Alternative signing tools</span>
           <strong data-i18n="iosCardSideStoreTitle">SideStore / AltStore</strong>
-          <span data-i18n="iosCardSideStoreDesc">Import Cockpit-iOS.ipa directly from Files on iPhone and refresh over Wi-Fi.</span>
+          <span data-i18n="iosCardSideStoreDesc">Import the IPA from Files and manage signing in an app you already use.</span>
         </a>
         <a class="ios-method-card" href="#ios-safari" role="listitem">
-          <span class="ios-badge" data-i18n="iosInstantBadge">30 sec · Zero install</span>
+          <span class="ios-badge" data-i18n="iosInstantBadge">No installation</span>
           <strong data-i18n="iosCardSafariTitle">Safari Web App (PWA)</strong>
-          <span data-i18n="iosCardSafariDesc">Open your PC’s Wi-Fi or 4G Relay URL in Safari and Add to Home Screen.</span>
+          <span data-i18n="iosCardSafariDesc">Open your computer’s local or relay address in Safari. You can add a shortcut to your Home Screen.</span>
         </a>
       </div>
       <div class="download-box ios-guide">
@@ -362,20 +628,20 @@
           <a class="btn-secondary" data-i18n="iosSideloadly" href="https://sideloadly.io/" target="_blank" rel="noopener">Download Sideloadly</a>
           <a id="ios-release-link" class="text-link" data-i18n="iosReleaseLink" href="https://github.com/M4QSZ/agent-orchestrator/releases">All releases</a>
         </div>
-        <p id="ios-ipa-status" class="ios-status" data-i18n="iosIpaLookup" role="status">Cockpit-iOS.ipa is built automatically by GitHub Actions on every release.</p>
+        <p id="ios-ipa-status" class="ios-status" data-i18n="iosIpaLookup" role="status">Check the release files for the iOS package before signing it.</p>
         <ol class="ios-steps">
-          <li><strong data-i18n="iosStep1Head">Download both files:</strong> <span data-i18n="iosSideloadSetup">Download Cockpit-iOS.ipa above and install Sideloadly. On Windows, install the web versions of iTunes and iCloud linked on Sideloadly’s page (not the Microsoft Store versions).</span></li>
-          <li><strong data-i18n="iosStep2Head">Install to your device:</strong> <span data-i18n="iosSideloadConnect">Connect and unlock your iPhone or iPad via USB and tap Trust. Open Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your free Apple Account, and click Start.</span></li>
-          <li><strong data-i18n="iosStep3Head">Trust & enable Developer Mode (first time only):</strong> <span data-i18n="iosSideloadTrust">On iPhone/iPad, open Settings → General → VPN & Device Management and trust your Apple Account. Then open Settings → Privacy & Security → Developer Mode, turn it on, and restart.</span></li>
-          <li><strong data-i18n="iosStep4Head">Pair with Cockpit Desktop:</strong> <span data-i18n="iosNativePair">Open Cockpit on your computer → Devices → This device → Generate QR. Open Cockpit on iPhone/iPad and scan the QR on the same Wi-Fi (or enable 4G Relay for remote access).</span></li>
+          <li><strong data-i18n="iosStep1Head">Download the files.</strong> <span data-i18n="iosSideloadSetup">Download Cockpit-iOS.ipa above and install Sideloadly. On Windows, install the web versions of iTunes and iCloud linked on Sideloadly’s page (not the Microsoft Store versions).</span></li>
+          <li><strong data-i18n="iosStep2Head">Install the app.</strong> <span data-i18n="iosSideloadConnect">Connect and unlock your iPhone or iPad via USB and tap Trust. Open Sideloadly, select your device, drag in Cockpit-iOS.ipa, enter your free Apple Account, and click Start.</span></li>
+          <li><strong data-i18n="iosStep3Head">Trust your signature and enable Developer Mode.</strong> <span data-i18n="iosSideloadTrust">On iPhone/iPad, open Settings → General → VPN & Device Management and trust your Apple Account. Then open Settings → Privacy & Security → Developer Mode, turn it on, and restart.</span></li>
+          <li><strong data-i18n="iosStep4Head">Pair with the desktop app.</strong> <span data-i18n="iosNativePair">Open Cockpit on your computer → Devices → This device → Generate QR. Open Cockpit on iPhone/iPad and scan the QR on the same Wi-Fi (or enable 4G Relay for remote access).</span></li>
         </ol>
         <p class="ios-tip" data-i18n="iosRenew">7-day renewal tip: Free Apple signatures expire every 7 days. Enable automatic Wi-Fi refresh in Sideloadly so it renews automatically whenever your PC and iPhone share Wi-Fi, or use SideStore below to refresh directly on your phone.</p>
 
         <div class="ios-accordion">
           <details id="ios-sidestore">
-            <summary data-i18n="iosSideStoreTitle">Install with SideStore or AltStore (no PC needed to refresh)</summary>
+            <summary data-i18n="iosSideStoreTitle">Sign with SideStore or AltStore</summary>
             <div class="ios-details-body">
-              <p data-i18n="iosSideStoreIntro">Already use SideStore or AltStore on your iPhone (for example with LiveContainer or other sideloaded apps)? You can install Cockpit directly from the phone:</p>
+              <p data-i18n="iosSideStoreIntro">If you already use one of these tools, you can import the package from your device.</p>
               <ol>
                 <li data-i18n="iosSideStore1">Download Cockpit-iOS.ipa directly in Safari on your iPhone/iPad (it saves to the Files app).</li>
                 <li data-i18n="iosSideStore2">Open SideStore (or AltStore), go to My Apps, tap the + button, and select Cockpit-iOS.ipa.</li>
@@ -385,13 +651,13 @@
           </details>
 
           <details id="ios-safari">
-            <summary data-i18n="iosSafariTitle">Use Safari without installing an .ipa (Wi-Fi or 4G)</summary>
+            <summary data-i18n="iosSafariTitle">Connect in Safari over Wi-Fi or mobile data</summary>
             <div class="ios-details-body">
               <ol>
                 <li data-i18n="iosStepNetwork">Connect your iPhone or iPad and the computer to the same network. Keep the computer awake with Cockpit running.</li>
                 <li data-i18n="iosStepDesktop">On the computer, open Devices → This device. Generate a QR code if prompted, then expand Advanced network to find the Wi-Fi address.</li>
-                <li><span data-i18n="iosStepAddress">Open your computer’s Wi-Fi address in Safari, for example</span> <code>http://192.168.1.50:47823</code>.</li>
-                <li data-i18n="iosStepHome">For a Home Screen icon, tap Share → Add to Home Screen. Turn on Open as Web App if shown, tap Add, then open Cockpit from the new icon.</li>
+                <li><span data-i18n="iosStepAddress">In Safari, open the address shown on your computer. For example,</span> <code>http://192.168.1.50:47823</code>.</li>
+                <li data-i18n="iosStepHome">For quicker access, tap Share, then Add to Home Screen. If you see Open as Web App, turn it on. Tap Add and open the new icon.</li>
                 <li data-i18n="iosStepPair">Enter the 8-digit code shown on the computer and tap Pair. If the code has expired (120 seconds), generate a new one.</li>
               </ol>
               <p data-i18n="iosRelay">Away from home: in Devices → This device, select Enable 4G on the computer (managed relay with Cockpit Cloud/Pro or your own Cloudflare Worker), open the HTTPS link in Safari, and pair with a new code.</p>
@@ -402,10 +668,10 @@
           </details>
 
           <details id="ios-xcode">
-            <summary data-i18n="iosXcodeTitle">Build from source with Xcode on a Mac</summary>
+            <summary data-i18n="iosXcodeTitle">Build the iOS app with Xcode on a Mac</summary>
             <div class="ios-details-body">
               <ol>
-                <li><a class="text-link" data-i18n="iosXcodeDownload" href="https://github.com/M4QSZ/agent-orchestrator/archive/refs/heads/main.zip">Download the Cockpit source</a>. <span data-i18n="iosXcodeSetup">Unzip it. On your Mac, install Xcode and Homebrew. Run these commands in Terminal from the extracted folder.</span></li>
+                <li><a class="text-link" data-i18n="iosXcodeDownload" href="https://github.com/M4QSZ/agent-orchestrator/archive/refs/heads/main.zip">Download the source files</a>. <span data-i18n="iosXcodeSetup">Extract the files. Install Homebrew and Xcode on your Mac, then run these commands in Terminal from the project folder.</span></li>
                 <li><pre><code>brew install xcodegen
 cd ios
 xcodegen generate
@@ -420,22 +686,35 @@ open CockpitMobile.xcodeproj</code></pre></li>
     </section>
     <section class="section container" id="planes">
       <div class="overline">Cockpit</div>
-      <h2 data-i18n="plansTitle">Local is free. Cloud is optional.</h2>
-      <p data-i18n="plansIntro" class="lead">Bring your own accounts and API keys. Add managed 4G relay or Live Voice minutes when you need them.</p>
+      <h2 tabindex="-1" data-i18n="plansTitle">Choose how to connect</h2>
+      <p data-i18n="plansIntro" class="lead">Use Cockpit locally with your own accounts or API keys. Compare plans for managed remote access, notifications and Live Voice. These plans apply to Cockpit.</p>
       <div id="pricing-app"></div>
     </section>
   </main>
   <footer>
     <div class="container">
-      <p data-i18n="closing">Your work. Your tools. Your Cockpit.</p>
+      <p data-i18n="closing">Which app will you try first?</p>
       <div class="foot-row">
-        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="36" height="36" alt="">Cockpit</a>
+        <a class="brand" href="#top"><img src="/images/LogoCockpit.svg" width="36" height="36" alt="">Cockpit Suite</a>
+        <a href="#cockpit">Cockpit</a>
+        <a href="#cluster">Cluster</a>
+        <a href="#kepler">Kepler</a>
+        <a href="#tess">Tess</a>
         <a href="#updates" data-i18n="updates">What's new</a>
         <a href="#descargar" data-i18n="download">Download</a>
         <a href="https://github.com/M4QSZ/agent-orchestrator">GitHub <svg class="icon" aria-hidden="true"><use href="#up-icon"/></svg></a>
       </div>
     </div>
   </footer>
+  <dialog id="finder" aria-labelledby="finder-title">
+    <div class="modal-head">
+      <h2 id="finder-title" data-i18n="findFeature">Search features</h2>
+      <form method="dialog"><button data-label="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close-icon"/></svg></button></form>
+    </div>
+    <input type="search" aria-labelledby="finder-title" autocomplete="off" aria-controls="matches" autofocus>
+    <p id="match-count" role="status"></p>
+    <div id="matches"></div>
+  </dialog>
   <dialog id="viewer" aria-labelledby="view-name">
     <div class="modal-head"><h2 id="view-name" aria-live="polite"></h2>
       <div class="lang-switch" role="group" data-label="language" aria-label="Language">
@@ -486,6 +765,5 @@ open CockpitMobile.xcodeproj</code></pre></li>
       <button class="btn-secondary" type="button" data-i18n="retry">Try again</button>
     </div>
   </dialog>
-  <script type="module" src="/app.js"></script>
 </body>
 </html>

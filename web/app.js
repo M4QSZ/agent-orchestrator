@@ -54,9 +54,10 @@ function applyI18n(lang) {
   translatePage(lang);
   const cover = document.querySelector('meta[property="og:image"]');
   cover.content = new URL(capturePath("/images/cockpit-suite.jpg", lang), cover.content).href;
-  renderThemeSelectors();
-  if (document.querySelector(".theme-showcase").open) renderCaptureStage();
-  else {
+  if (document.querySelector(".theme-showcase").open) {
+    renderThemeSelectors();
+    renderCaptureStage();
+  } else {
     document.getElementById("desktop-frame").replaceChildren();
     document.getElementById("phone-frame").replaceChildren();
     document.getElementById("capture-status").textContent = "";
@@ -475,166 +476,254 @@ function setupTours() {
   window.addEventListener("scroll", syncGlass, { passive: true });
 }
 
-// Decorative scenes share the same motion settings and keep the links still.
-function setupUniverses(scene) {
-  const key = "cockpit_suite_universe";
-  const menu = scene.querySelector(".scene-menu");
-  const buttons = [...menu.querySelectorAll("[data-sky]")];
-  const trace = scene.querySelector(".trace");
-  const points = [[8,27],[19,32],[32,11],[43,16],[75,16],[82,28],[92,19],[94,52],
-    [89,59],[92,73],[79,78],[67,84],[55,81],[38,94],[34,77],[25,70],[18,77],[9,67],[10,48]];
-  function select(id, save) {
-    if (!buttons.some(button => button.dataset.sky === id)) id = "orbit";
-    scene.dataset.universe = id;
-    trace.classList.remove("active");
-    for (const button of buttons) {
-      button.setAttribute("aria-pressed", String(button.dataset.sky === id));
-    }
-    if (save) {
-      try { localStorage.setItem(key, id); } catch {}
-    }
-  }
-  let saved;
-  try { saved = localStorage.getItem(key); } catch {}
-  select(new URLSearchParams(location.search).get("sky") || saved, false);
-  for (const button of buttons) button.addEventListener("click", () => select(button.dataset.sky, true));
-  menu.hidden = false;
-  let pending = 0;
-  function connect(event) {
-    if (scene.dataset.universe !== "atlas" || !scene.classList.contains("moving")) return;
-    if (pending) cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => draw(event));
-  }
-  function draw(event) {
-    pending = 0;
-    if (scene.dataset.universe !== "atlas" || !scene.classList.contains("moving")) return;
-    const rect = trace.getBoundingClientRect();
-    const x = 100 * (event.clientX - rect.left) / rect.width;
-    const y = 100 * (event.clientY - rect.top) / rect.height;
-    const distance = ([u,v]) => (x-u)**2 + (y-v)**2;
+// Every scene has a permanent owner. Only visible scenes participate in a frame.
+function setupMotion() {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const fine = matchMedia("(hover: hover) and (pointer: fine)");
+  const controls = document.querySelectorAll(".motion-toggle");
+  const key = "cockpit_web_pause";
+  let paused = false;
+  try { paused = localStorage.getItem(key) === "1"; } catch {}
+  let frame = 0;
+  const visible = new Set();
+  const scenes = new Map();
+  const atlas = document.querySelector('[data-universe="atlas"]');
+  const trace = atlas.querySelector(".trace");
+  const line = trace.querySelector("path");
+  const star = trace.querySelector("circle");
+  // Same coordinates as the vertices in both atlas SVGs.
+  const points = [[3,395],[128,258],[304,304],[343,151],[500,101],[567,180],[687,149],[1160,6],[1210,158],[1130,194],[1310,270],[1480,185],[1530,290],[1630,279],[1365,300],[1501,504],[1417,570],[1478,701],[1260,749],[1207,677],[1075,807],[875,775],[764,953],[1,741],[151,643],[289,740],[399,669],[537,741],[605,900],[716,904],[206,339],[165,462],[306,541],[369,471],[377,387],[302,304]];
+
+  function drawTrace({ pointer, rect }) {
+    if (!pointer) return trace.classList.remove("active");
+    const x = pointer.x - rect.left, y = pointer.y - rect.top;
+    const w = rect.width, h = rect.height;
     let a, b, first = Infinity, second = Infinity;
-    for (const point of points) {
-      const d = distance(point);
+    for (const [u, v] of points) {
+      const px = u * w / 1600, py = v * h / 960;
+      const d = (x - px) ** 2 + (y - py) ** 2;
+      if (d >= second) continue;
       if (d < first) {
-        [a, b, first, second] = [point, a, d, first];
-      } else if (d < second) {
-        b = point;
+        [a, b, first, second] = [[px, py], a, d, first];
+      } else {
+        b = [px, py];
         second = d;
       }
     }
-    trace.querySelector("path").setAttribute("d", "M" + a + "L" + x + "," + y + "L" + b);
-    const star = trace.querySelector("circle");
+    trace.setAttribute("viewBox", [0, 0, w, h].join(" "));
+    line.setAttribute("d", "M" + a + "L" + x + "," + y + "L" + b);
     star.setAttribute("cx", x);
     star.setAttribute("cy", y);
     trace.classList.add("active");
   }
-  scene.addEventListener("pointermove", connect, {passive:true});
-  scene.addEventListener("pointerdown", connect, {passive:true});
-  scene.addEventListener("pointerleave", () => { cancelAnimationFrame(pending); trace.classList.remove("active"); });
-}
 
-
-// Write only to the composited layers that changed. The controls, typography
-// and other descendants never inherit frame-by-frame CSS variables.
-function setupMotion() {
-  const scene = document.querySelector(".universe");
-  setupUniverses(scene);
-  const control = scene.querySelector(".motion-toggle");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const fine = matchMedia("(hover: hover) and (pointer: fine)");
-  const key = "cockpit_web_pause";
-  let paused = false;
-  try { paused = localStorage.getItem(key) === "1"; } catch {}
-  let visible = true;
-  let running = false;
-  let frame = 0;
-  let targetX = 0, targetY = 0;
-  const layers = [
-    [".starfield", -.38, .15], [".polar", .66, .08], [".ringed", .9, -.055],
-    [".belt", 1.4, -.14], [".system", .68, 0], [".copper", .46, .045],
-  ].flatMap(([selector, depth, drift]) =>
-    Array.from(scene.querySelectorAll(selector), el => ({ el, depth, drift })));
   function paint() {
     frame = 0;
-    const scroll = Math.max(0, window.scrollY);
-    for (const layer of layers) {
-      const x = Math.round(targetX * layer.depth * 2) / 2;
-      const y = Math.round((targetY * layer.depth + scroll * layer.drift) * 2) / 2;
-      if (x === layer.x && y === layer.y) continue;
-      layer.x = x;
-      layer.y = y;
-      layer.el.style.transform = "translate3d(" + x + "px," + y + "px,0)";
+    // Read bounds together before touching styles. Never translate the title or the eclipse.
+    for (const view of visible) view.rect = view.scene.getBoundingClientRect();
+    for (const view of visible) {
+      const { scene, pointer, rect, layers } = view;
+      const scroll = Math.max(-500, Math.min(500, innerHeight / 2 - rect.top - rect.height / 2));
+      const dx = pointer ? ((pointer.x - rect.left) / rect.width - .5) * 26 : 0;
+      const dy = pointer ? ((pointer.y - rect.top) / rect.height - .5) * 18 : 0;
+      for (const layer of layers) {
+        const x = Math.round(dx * layer.depth);
+        const y = Math.round(dy * layer.depth + scroll * layer.drift);
+        if (x === layer.x && y === layer.y) continue;
+        layer.x = x;
+        layer.y = y;
+        layer.el.style.transform = "translate3d(" + x + "px," + y + "px,0)";
+      }
+      if (scene === atlas) drawTrace(view);
     }
   }
   function schedule() {
-    if (running && !frame) frame = requestAnimationFrame(paint);
-  }
-  function center() {
-    targetX = targetY = 0;
-    schedule();
+    if (visible.size && !frame) frame = requestAnimationFrame(paint);
   }
   function sync() {
-    const enabled = !paused && !reduced.matches;
-    running = enabled && visible && !document.hidden;
-    document.documentElement.classList.toggle("motion-enabled", enabled && !document.hidden);
-    scene.classList.toggle("moving", running);
-    control.hidden = reduced.matches;
-    control.dataset.label = paused ? "resume" : "pause";
-    control.setAttribute("aria-label", t(control.dataset.label));
-    if (running) schedule();
-    else {
-      cancelAnimationFrame(frame);
-      frame = 0;
+    const enabled = !paused && !reduced.matches && !document.hidden;
+    const running = enabled && !document.querySelector("dialog[open]");
+    document.documentElement.classList.toggle("motion-enabled", enabled);
+    visible.clear();
+    for (const view of scenes.values()) {
+      const active = running && view.inView;
+      view.scene.classList.toggle("moving", active);
+      if (active) visible.add(view);
+      else view.pointer = null;
       if (reduced.matches) {
-        targetX = targetY = 0;
-        for (const layer of layers) {
+        for (const layer of view.layers) {
           layer.el.style.removeProperty("transform");
           layer.x = layer.y = undefined;
         }
       }
     }
-  }
-  scene.addEventListener("pointermove", event => {
-    if (!running || !fine.matches || event.pointerType === "touch") return;
-    targetX = (event.clientX / innerWidth - .5) * 32;
-    targetY = (event.clientY / innerHeight - .5) * 22;
+    if (!atlas.classList.contains("moving")) trace.classList.remove("active");
+    for (const control of controls) {
+      control.hidden = reduced.matches;
+      control.dataset.label = paused ? "resume" : "pause";
+      control.setAttribute("aria-label", t(control.dataset.label));
+    }
+    if (!visible.size && frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
     schedule();
-  });
-  scene.addEventListener("pointerleave", center);
+  }
+  // The sticky bar covers the last part of the previous scene at an anchor.
+  // Edge contact alone also counts as intersection in the browser.
+  const header = document.getElementById("site-header");
+  let observer, barHeight;
+  function observeScenes() {
+    if (!("IntersectionObserver" in window) || barHeight === header.offsetHeight) return;
+    barHeight = header.offsetHeight;
+    observer?.disconnect();
+    observer = new IntersectionObserver((entries, source) => {
+      if (source !== observer) return;
+      for (const entry of entries) scenes.get(entry.target).inView = entry.isIntersecting;
+      sync();
+    }, { rootMargin: "-" + (barHeight + 1) + "px 0px -1px" });
+    for (const scene of scenes.keys()) observer.observe(scene);
+  }
+  for (const scene of document.querySelectorAll(".scene")) {
+    const layers = [
+      [".starfield", -.38, .046], [".polar", .66, .05], [".ringed", .9, -.055],
+      [".belt", 1.1, -.09], [".system", .62, 0], [".copper", .46, .04],
+      [".ember-disc, .ember-moons", -.65, .042],
+    ].flatMap(([selector, depth, drift]) =>
+      Array.from(scene.querySelectorAll(selector), el => ({ el, depth, drift })));
+    const view = { scene, layers, inView: !("IntersectionObserver" in window), pointer: null };
+    scenes.set(scene, view);
+    scene.addEventListener("pointermove", event => {
+      if (!visible.has(view) || !fine.matches || event.pointerType === "touch") return;
+      view.pointer = { x: event.clientX, y: event.clientY };
+      schedule();
+    }, { passive: true });
+    scene.addEventListener("pointerleave", () => { view.pointer = null; schedule(); });
+  }
+  for (const control of controls) {
+    control.addEventListener("click", () => {
+      paused = !paused;
+      try { localStorage.setItem(key, paused ? "1" : "0"); } catch {}
+      sync();
+    });
+  }
+  observeScenes();
+  if ("ResizeObserver" in window) new ResizeObserver(observeScenes).observe(header);
+  const modals = new MutationObserver(sync);
+  for (const dialog of document.querySelectorAll("dialog")) {
+    modals.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  }
   window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
   document.addEventListener("visibilitychange", sync);
   reduced.addEventListener("change", sync);
-  control.addEventListener("click", () => {
-    paused = !paused;
-    try { localStorage.setItem(key, paused ? "1" : "0"); } catch {}
-    sync();
-  });
   sync();
-  if (!("IntersectionObserver" in window)) return;
-  const view = new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    sync();
-  });
-  view.observe(scene);
+}
 
-  const reveal = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      reveal.unobserve(entry.target);
-      if (!paused && !reduced.matches) entry.target.classList.add("arrive");
-    }
-  }, { rootMargin: "0px 0px -4% 0px" });
-  for (const el of document.querySelectorAll(".product-head, .gallery, .upcoming article, .native, .updates, footer p")) {
-    reveal.observe(el);
+// Index the translated content on first use, including collapsed details.
+function setupFinder() {
+  const dialog = document.getElementById("finder");
+  const input = dialog.querySelector("input");
+  const list = document.getElementById("matches");
+  const status = document.getElementById("match-count");
+  const opener = document.querySelector(".search-trigger");
+  const normalize = value => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const label = item => item.querySelector("summary span, .feature-title, h2").textContent;
+  const items = [...document.querySelectorAll(".topic-grid details, .studios details, [data-shot], #descargar, #planes")];
+  let entries;
+
+  function reveal() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!items.includes(target)) return;
+    if (target.matches("details")) target.open = true;
+    if (target.matches("[data-shot]")) target.click();
+    const focus = target.querySelector("summary, h2") || target;
+    if (dialog.open) dialog.close();
+    focus.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
   }
+  function showMatches() {
+    const words = normalize(input.value).split(/\s+/).filter(Boolean);
+    const matches = entries.filter(entry => words.length
+      ? words.every(word => entry.index.includes(word))
+      : entry.suggested);
+    if (words.length) {
+      const score = entry => words.filter(word => normalize(entry.title).includes(word)).length;
+      matches.sort((a, b) => score(b) - score(a));
+    }
+    const links = matches.map(({ item, group, title }) => {
+      const link = document.createElement("a");
+      link.href = "#" + item.id;
+      const badge = document.createElement("span");
+      badge.textContent = group;
+      link.append(badge, title);
+      link.addEventListener("click", event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+        reveal();
+      });
+      return link;
+    });
+    list.replaceChildren(...links);
+    list.scrollTop = 0;
+    status.textContent = !words.length ? t("suggested") :
+      matches.length ? t("matches") + " " + matches.length : t("noMatches");
+  }
+
+  function open() {
+    if (document.querySelector("dialog[open]")) return;
+    entries = items.map(item => {
+      const section = item.closest(".product");
+      const group = section?.querySelector("h2").textContent || "Cockpit";
+      const title = label(item);
+      const body = item.querySelector("p, .feature-copy")?.textContent || "";
+      const context = item.id === "descargar" ? Object.values(t("platformNotes")).join(" ") : "";
+      const suggested = item.matches(".topic-grid details:first-child, #descargar, #planes");
+      return { item, group, title, suggested, index: normalize([group, title, body, context].join(" ")) };
+    });
+    input.value = "";
+    showMatches();
+    dialog.showModal();
+    input.focus();
+  }
+
+  opener.addEventListener("click", open);
+  input.addEventListener("input", showMatches);
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.target === input) {
+      event.preventDefault();
+      list.firstElementChild?.click();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (event.target === input) list.firstElementChild?.focus();
+      else if (list.contains(event.target)) {
+        const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
+        (next || input).focus();
+      }
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.altKey && !event.shiftKey) {
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      open();
+    }
+  });
+  window.addEventListener("hashchange", reveal);
+  if (location.hash) reveal();
 }
 
 function init() {
   const params = new URLSearchParams(location.search);
-  if (params.has("checkout") || params.has("claim") || location.hash === "#planes") {
+  function loadPlans() {
+    document.getElementById("plan-styles").media = "all";
     void import("./pricing.js");
+  }
+  if (params.has("checkout") || params.has("claim") || location.hash === "#planes") {
+    loadPlans();
   } else {
-    whenNear(document.getElementById("planes"), () => import("./pricing.js"), 1100);
+    whenNear(document.getElementById("planes"), loadPlans, 1100);
   }
   if (getIosGuideTarget()) void loadIosRelease();
   else whenNear(document.getElementById("descargar"), loadIosRelease, 850);
@@ -653,6 +742,7 @@ function init() {
   applyI18n(state.lang);
   setupTours();
   setupMotion();
+  setupFinder();
 
   const copyBtn = document.getElementById("copy-command");
   if (copyBtn) {
@@ -688,7 +778,10 @@ function init() {
   window.addEventListener("hashchange", openIosGuideFromHash);
   const themes = document.querySelector(".theme-showcase");
   themes.addEventListener("toggle", () => {
-    if (themes.open) renderCaptureStage();
+    if (themes.open) {
+      renderThemeSelectors();
+      renderCaptureStage();
+    }
   });
   if (themes.open) void loadRealThemeTokens();
   else themes.addEventListener("toggle", () => loadRealThemeTokens(), { once: true });

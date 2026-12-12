@@ -138,3 +138,88 @@ test("news uses the local release headings and date in both languages", () => {
   assert.match(I18N.es.ktNews, /reducir movimiento/);
   assert.match(I18N.en.ktNews, /Reduce Motion/);
 });
+
+test("the eclipse and each product have one fixed, independently pausable sky", () => {
+  const owned = [...page.matchAll(/<(?:section|div) class="scene (\w+)" data-universe="(\w+)"/g)];
+  assert.deepEqual(owned.map(m => m[2]), ["eclipse", "orbit", "aurora", "atlas", "ember"]);
+  for (const [app, sky] of Object.entries({ cockpit: "orbit", cluster: "aurora", kepler: "atlas", tess: "ember" })) {
+    assert.ok(page.includes('class="floating ' + app + '" href="#' + app + '"'));
+    const section = page.split('class="product" id="' + app + '"')[1].split("</section>")[0];
+    assert.ok(section.includes('data-universe="' + sky + '"'));
+    assert.ok(section.includes('id="' + app + '-features"'));
+    assert.equal((section.match(/class="motion-toggle"/g) || []).length, 1);
+  }
+  assert.doesNotMatch(page + read("./app.js"), /data-sky=|cockpit_suite_universe|scene-menu/);
+  assert.match(read("./app.js"), /prefers-reduced-motion: reduce/);
+  assert.ok(read("./images/eclipse.svg").includes('viewBox="-400 -300 2400 1600"'));
+  assert.match(css, /\.universe \.nebula\s*\{[^}]+inset: 50% auto auto 50%/);
+});
+
+test("feature links and localized product descriptions remain usable without opening a film", () => {
+  const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [, hash] of page.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(hash), hash);
+  const topics = [...page.matchAll(/<details id="((?:cockpit|cluster|kepler|tess|tools)-[^"]+)">[\s\S]*?<\/details>/g)];
+  assert.ok(topics.length >= 38);
+  for (const [block, id] of topics) {
+    const terms = [...block.matchAll(/data-i18n="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(terms.length, 2, id);
+    const key = terms[1];
+    assert.notEqual(I18N.en[key], I18N.es[key]);
+    assert.ok(block.includes(I18N.en[key].replaceAll("&", "&amp;")), id);
+  }
+  assert.equal((page.match(/<button id="[^"]+" type="button" data-shot/g) || []).length, 8);
+  assert.ok(page.includes('aria-controls="finder"'));
+  for (const lang of ["en", "es"]) {
+    assert.match(I18N[lang].tessScope, /terminal/);
+    assert.match(I18N[lang].keplerScope, /device|dispositivo/);
+    assert.match(I18N[lang].restricted, /private|privado/);
+  }
+});
+
+test("film scores differ by product and match between language and aspect variants", { skip: process.env.CHECK_SITE_ASSETS !== "1" }, () => {
+  // For our fast-start MP4s the AAC track is interleaved with the pictures.
+  // Read its sample table to compare only the encoded music, not the whole file.
+  function find(buffer, type) {
+    const children = [];
+    for (let pos = 0; pos + 8 <= buffer.length;) {
+      const size = buffer.readUInt32BE(pos);
+      assert.ok(size >= 8 && pos + size <= buffer.length);
+      if (buffer.toString("ascii", pos + 4, pos + 8) === type) children.push(buffer.subarray(pos + 8, pos + size));
+      pos += size;
+    }
+    return children;
+  }
+  function soundtrack(path) {
+    const file = readFileSync(url(path));
+    assert.ok(file.indexOf("moov") < file.indexOf("mdat"));
+    const tracks = find(find(file, "moov")[0], "trak").map(t => find(t, "mdia")[0]);
+    const audio = tracks.find(t => find(t, "hdlr")[0].toString("ascii", 8, 12) === "soun");
+    const table = find(find(audio, "minf")[0], "stbl")[0];
+    const offsets = find(table, "stco")[0], sizes = find(table, "stsz")[0], map = find(table, "stsc")[0];
+    const hash = createHash("sha256");
+    let sample = 0, entry = 0;
+    for (let i = 0; i < offsets.readUInt32BE(4); i++) {
+      if (entry + 1 < map.readUInt32BE(4) && map.readUInt32BE(20 + entry * 12) <= i + 1) entry++;
+      const start = offsets.readUInt32BE(8 + i * 4);
+      let length = 0;
+      for (let j = 0; j < map.readUInt32BE(12 + entry * 12); j++, sample++) {
+        length += sizes.readUInt32BE(4) || sizes.readUInt32BE(12 + sample * 4);
+      }
+      hash.update(file.subarray(start, start + length));
+    }
+    assert.equal(sample, sizes.readUInt32BE(8));
+    assert.ok(sample > 0);
+    return hash.digest("hex");
+  }
+  const scores = new Set();
+  for (const id of ["suite", "cockpit", "cluster"]) {
+    const variants = new Set();
+    for (const lang of ["en", "es"]) for (const format of ["16x9", "9x16"]) {
+      variants.add(soundtrack("." + demoMedia(id, lang, format).src));
+    }
+    assert.equal(variants.size, 1, id);
+    scores.add([...variants][0]);
+  }
+  assert.equal(scores.size, 3);
+});
