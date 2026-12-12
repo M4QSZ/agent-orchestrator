@@ -7,6 +7,7 @@ struct ChatView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var petTouched = false
+    @State private var playingThread: String?
     @State private var fullscreenImage: UIImage?
 
     var body: some View {
@@ -27,6 +28,15 @@ struct ChatView: View {
                 withAnimation(.easeOut(duration: 0.18)) {
                     proxy.scrollTo("chat-bottom", anchor: .bottom)
                 }
+            }
+        }
+        .overlay {
+            if !reduceMotion, !store.localAiMode, let thread = store.activeThread,
+               playingThread == thread.id, let encoded = thread.assistantIcon,
+               let data = Data(base64Encoded: encoded), let image = UIImage(data: data) {
+                ChatPet(image: image)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .fullScreenCover(isPresented: Binding(
@@ -120,6 +130,9 @@ struct ChatView: View {
                     let side: CGFloat = turns.isEmpty ? 96 : 44
                     Button {
                         petTouched = true
+                        if !reduceMotion {
+                            playingThread = playingThread == thread.id ? nil : thread.id
+                        }
                     } label: {
                         Image(uiImage: image).interpolation(.none).resizable()
                             .frame(width: side, height: side)
@@ -135,6 +148,8 @@ struct ChatView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Acariciar a \(name)")
+                    .accessibilityHint(reduceMotion ? "" : (playingThread == thread.id
+                        ? "Toca para detener el juego" : "Toca para jugar por los bordes del chat"))
                     .task(id: petTouched) {
                         guard petTouched else { return }
                         try? await Task.sleep(nanoseconds: 950_000_000)

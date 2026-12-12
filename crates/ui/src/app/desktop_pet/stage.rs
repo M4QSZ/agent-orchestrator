@@ -22,17 +22,10 @@ fn work_area(w: &Window, cx: &App) -> Bounds<Pixels> {
         .map(|d| d.visible_bounds())
         .unwrap_or_else(|| w.bounds())
 }
-fn inside(mut rect: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
-    rect.origin.x = rect.origin.x.clamp(
-        screen.left(),
-        (screen.right() - rect.size.width).max(screen.left()),
-    );
-    rect.origin.y = rect.origin.y.clamp(
-        screen.top(),
-        (screen.bottom() - rect.size.height).max(screen.top()),
-    );
-    rect
-}
+#[path = "motion.rs"]
+mod motion;
+use motion::{Motion, Play, inside};
+
 pub(super) fn options(w: &Window, cx: &App) -> WindowOptions {
     let area = work_area(w, cx);
     let bounds = Bounds::new(
@@ -59,14 +52,6 @@ pub(super) fn options(w: &Window, cx: &App) -> WindowOptions {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Motion {
-    #[default]
-    Rest,
-    Walk(f32),
-    Climb,
-    Fall(f32),
-}
 #[derive(Default)]
 pub(super) struct Stage {
     open: bool,
@@ -80,7 +65,10 @@ pub(super) struct Stage {
     gaze: usize,
     pressed: Option<Point<Pixels>>,
     reaction: Option<(&'static str, Instant)>,
-    motion: Motion,
+    play: Play,
+    awaiting_permission: bool,
+    blocked: bool,
+    dragging: bool,
 }
 impl Stage {
     pub(super) fn new() -> Self {
@@ -113,13 +101,20 @@ impl Stage {
         if let Some((pose, _)) = self.reaction {
             return pose;
         }
-        match self.motion {
-            Motion::Walk(_) => "walk",
-            Motion::Climb => "climb",
-            Motion::Fall(_) => "drag",
-            Motion::Rest if action == "idle" => LOOK[self.gaze],
-            Motion::Rest => action,
-        }
+        self.play.pose().unwrap_or(if action == "idle" {
+            LOOK[self.gaze]
+        } else {
+            action
+        })
+    }
+    fn free(&self) -> bool {
+        !self.open
+            && !self.paused
+            && !self.perched
+            && !self.awaiting_permission
+            && !self.blocked
+            && self.pressed.is_none()
+            && !self.dragging
     }
     // Keep the pet under the pointer even when the bubble opens against a screen edge.
     fn layout(
@@ -149,38 +144,6 @@ impl Stage {
         self.offset = (center - rect.left() - side / 2.).clamp(px(0.), width - side);
         rect
     }
-    fn step(&mut self, mut r: Bounds<Pixels>, a: Bounds<Pixels>, dt: f32) -> Bounds<Pixels> {
-        match self.motion {
-            Motion::Rest => return r,
-            Motion::Walk(v) => {
-                r.origin.x += px(v * dt);
-                if r.left() <= a.left() || r.right() >= a.right() {
-                    self.motion = Motion::Climb;
-                }
-            }
-            Motion::Climb => {
-                r.origin.y -= px(155. * dt);
-                if r.top() <= a.top() {
-                    r.origin.x += px(if r.left() <= a.left() { 16. } else { -16. });
-                    self.motion = Motion::Fall(0.);
-                }
-            }
-            Motion::Fall(v) => {
-                let v = v + 1450. * dt;
-                r.origin.y += px(v * dt);
-                self.motion = if r.bottom() >= a.bottom() && v >= 0. {
-                    if v > 190. {
-                        Motion::Fall(-v * 0.32)
-                    } else {
-                        Motion::Rest
-                    }
-                } else {
-                    Motion::Fall(v)
-                };
-            }
-        }
-        inside(r, a)
-    }
 }
 
 impl DesktopPet {
@@ -188,19 +151,46 @@ impl DesktopPet {
         cx.spawn_in(w, async move |weak, cx| {
             let mut delay = 120;
             let mut previous = None;
+            let mut drag_sample = None;
             let mut blocked_steps = 0;
             let mut last = Instant::now();
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(delay))
                     .await;
-                let dt = last.elapsed().as_secs_f32().min(0.06);
+                let dt = last.elapsed().as_secs_f32();
                 last = Instant::now();
                 let Ok(moving) = weak.update_in(cx, |this, w, cx| {
                     let s = &mut this.stage;
                     let mut changed = false;
                     if s.reaction.is_some_and(|(_, until)| Instant::now() >= until) {
                         s.reaction = None;
+                        changed = true;
+                    }
+                    if s.dragging {
+                        // A native drag can consume the mouse-up event. On compositors
+                        // without button state, wait for placement to settle.
+                        let pos = w.bounds().origin;
+                        let (prev, since) = drag_sample.get_or_insert((pos, Instant::now()));
+                        if *prev != pos {
+                            *prev = pos;
+                            *since = Instant::now();
+                        }
+                        if native::left_down()
+                            .unwrap_or_else(|| since.elapsed() < Duration::from_millis(220))
+                        {
+                            return true;
+                        }
+                        drag_sample = None;
+                        s.dragging = false;
+                        s.reaction = None;
+                        if s.open {
+                            let rect = s.layout(w.bounds(), work_area(w, cx), false, s.large);
+                            native::place(w, rect, cx);
+                            w.blur(cx);
+                            cx.notify();
+                            return true;
+                        }
                         changed = true;
                     }
                     // Follow only this app's own window. Never inspect other applications.
@@ -224,27 +214,35 @@ impl DesktopPet {
                             }
                         }
                     }
-                    let moving = s.motion != Motion::Rest;
-                    if moving {
+                    let mut moving = false;
+                    if s.free() {
                         let current = w.bounds();
-                        // Some compositors (notably Wayland) do not allow clients to
-                        // position surfaces. Stop the timer instead of walking forever.
-                        blocked_steps = if previous == Some(current.origin) {
-                            blocked_steps + 1
+                        // Stop retrying if a compositor forbids programmatic placement.
+                        if previous == Some(current.origin) {
+                            blocked_steps += 1;
                         } else {
-                            0
-                        };
-                        previous = Some(current.origin);
-                        if blocked_steps >= 24 {
-                            s.motion = Motion::Rest;
-                        } else {
-                            let next = s.step(current, work_area(w, cx), dt);
-                            native::place(w, next, cx);
+                            blocked_steps = 0;
                         }
-                        changed = true;
-                    } else if !s.paused {
+                        if blocked_steps >= 24 {
+                            s.play.rest();
+                            s.blocked = true;
+                            changed = true;
+                        } else {
+                            let before = s.play.pose();
+                            let next = s.play.step(current, work_area(w, cx), dt);
+                            moving = s.play.motion != Motion::Rest;
+                            changed |= before != s.play.pose();
+                            if next != current {
+                                native::place(w, next, cx);
+                            }
+                            previous = moving.then_some(current.origin);
+                        }
+                    }
+                    if !moving {
                         previous = None;
                         blocked_steps = 0;
+                    }
+                    if !moving && !s.paused {
                         let (x, y) = native::cursor(w);
                         let axis = |p: f32| {
                             if p < -20. {
@@ -270,7 +268,7 @@ impl DesktopPet {
                 }) else {
                     break;
                 };
-                delay = if moving { 32 } else { 135 };
+                delay = if moving { 20 } else { 120 };
             }
         })
         .detach();
@@ -291,7 +289,7 @@ impl DesktopPet {
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.stage;
         s.reaction = None;
-        s.motion = Motion::Rest;
+        s.play.rest();
         let large = s.large;
         match act {
             "pet" => s.react("pet"),
@@ -312,18 +310,19 @@ impl DesktopPet {
                 let mut r = s.layout(w.bounds(), a, false, large);
                 let left = r.center().x < a.center().x;
                 s.paused = false;
-                s.motion = match act {
-                    "walk" => Motion::Walk(if left { 126. } else { -126. }),
+                s.blocked = false;
+                match act {
+                    "walk" => s.play.motion = Motion::Walk(if left { 126. } else { -126. }),
                     "climb" => {
                         r.origin.x = if left {
                             a.left()
                         } else {
                             a.right() - r.size.width
                         };
-                        Motion::Climb
+                        s.play.climb(left, (r.top() - a.top()).as_f32());
                     }
-                    _ => Motion::Fall(-570.),
-                };
+                    _ => s.play.motion = Motion::Air { vx: 0., vy: -570. },
+                }
                 native::place(w, r, cx);
                 w.blur(cx);
             }
@@ -340,8 +339,9 @@ impl DesktopPet {
         pending: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if pending {
-            self.stage.motion = Motion::Rest;
+        self.stage.awaiting_permission = pending || action == "permission";
+        if self.stage.awaiting_permission && self.stage.play.motion != Motion::Rest {
+            self.stage.play.rest();
         }
         let s = &self.stage;
         let pose = s.pose(action);
@@ -356,7 +356,7 @@ impl DesktopPet {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.stage.pressed = Some(ev.position);
-                    this.stage.motion = Motion::Rest;
+                    this.stage.play.rest();
                     cx.notify();
                 }),
             )
@@ -367,6 +367,8 @@ impl DesktopPet {
                 {
                     this.stage.pressed = None;
                     this.stage.perched = false;
+                    this.stage.blocked = false;
+                    this.stage.dragging = true;
                     this.stage.react("drag");
                     cx.notify();
                     w.start_window_move();
@@ -387,7 +389,7 @@ impl DesktopPet {
                     }
                 }),
             )
-            .when_some(art::clip(&self.pet, pose, mono, true), |el, pic| {
+            .when_some(art::desktop_clip(&self.pet, pose, mono), |el, pic| {
                 el.child(img(pic).id(pose).size(side))
             });
         if !s.open {
@@ -581,7 +583,7 @@ impl DesktopPet {
 
 #[cfg(test)]
 mod tests {
-    use super::{Motion, SMALL, Stage, inside};
+    use super::{SMALL, Stage, inside};
     use gpui::{Bounds, point, px, size};
     #[test]
     fn reactions_preserve_real_permission_requests() {
@@ -607,20 +609,20 @@ mod tests {
         }
     }
     #[test]
-    fn walk_climb_and_bounce_stop_inside_bounds() {
-        let area = Bounds::new(point(px(0.), px(30.)), size(px(1200.), px(800.)));
-        let mut s = Stage {
-            motion: Motion::Walk(126.),
-            ..Default::default()
-        };
-        let mut r = Bounds::new(point(px(900.), px(734.)), size(px(SMALL), px(SMALL)));
-        let mut climbed = false;
-        for _ in 0..600 {
-            r = s.step(r, area, 0.032);
-            climbed |= s.motion == Motion::Climb;
-            assert_eq!(r, inside(r, area));
+    fn play_yields_to_user_interaction_and_permissions() {
+        assert!(Stage::new().free());
+        for field in 0..7 {
+            let mut s = Stage::new();
+            match field {
+                0 => s.open = true,
+                1 => s.paused = true,
+                2 => s.perched = true,
+                3 => s.pressed = Some(point(px(2.), px(2.))),
+                4 => s.dragging = true,
+                5 => s.awaiting_permission = true,
+                _ => s.blocked = true,
+            }
+            assert!(!s.free());
         }
-        assert!(climbed && s.motion == Motion::Rest);
-        assert_eq!(r.bottom(), area.bottom());
     }
 }

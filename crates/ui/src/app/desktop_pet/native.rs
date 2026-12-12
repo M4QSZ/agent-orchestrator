@@ -12,6 +12,12 @@ pub(super) fn place(window: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
         window.resize(rect.size);
     }
 }
+pub(super) fn left_down() -> Option<bool> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    return Some(os::left_down());
+    #[cfg(target_os = "linux")]
+    None
+}
 pub(super) fn cursor(window: &Window) -> (f32, f32) {
     os::cursor(window).unwrap_or_else(|| {
         let p = window.mouse_position();
@@ -111,6 +117,16 @@ mod os {
             .detach();
         true
     }
+    pub fn left_down() -> bool {
+        unsafe {
+            send!(
+                objc_getClass(c"NSEvent".as_ptr()),
+                c"pressedMouseButtons",
+                usize
+            ) & 1
+                != 0
+        }
+    }
     pub fn cursor(w: &Window) -> Option<(f32, f32)> {
         let p = panel(w)?;
         let pos = unsafe { send!(p, c"mouseLocationOutsideOfEventStream", Point) };
@@ -139,6 +155,7 @@ mod os {
             height: i32,
             flags: u32,
         ) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
         fn GetCursorPos(p: *mut Point) -> i32;
         fn ScreenToClient(h: isize, p: *mut Point) -> i32;
     }
@@ -172,6 +189,9 @@ mod os {
                 0x14,
             ) != 0
         }
+    }
+    pub fn left_down() -> bool {
+        unsafe { GetAsyncKeyState(1) < 0 }
     }
     pub fn cursor(w: &Window) -> Option<(f32, f32)> {
         let mut p = Point { x: 0, y: 0 };

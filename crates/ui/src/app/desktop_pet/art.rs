@@ -49,7 +49,7 @@ pub(crate) fn portrait(id: &str, mono: bool, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-type Clips = HashMap<(String, &'static str, bool, bool), Arc<RenderImage>>;
+type Clips = HashMap<(String, &'static str, bool, bool, bool), Arc<RenderImage>>;
 
 pub(super) fn clip(
     id: &str,
@@ -57,14 +57,34 @@ pub(super) fn clip(
     mono: bool,
     large: bool,
 ) -> Option<Arc<RenderImage>> {
+    cached_clip(id, action, mono, large, false)
+}
+
+pub(super) fn desktop_clip(id: &str, action: &'static str, mono: bool) -> Option<Arc<RenderImage>> {
+    cached_clip(id, action, mono, true, true)
+}
+
+fn cached_clip(
+    id: &str,
+    action: &'static str,
+    mono: bool,
+    large: bool,
+    grounded: bool,
+) -> Option<Arc<RenderImage>> {
     static CACHE: LazyLock<Mutex<Clips>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().ok()?;
-    let key = (id.to_owned(), action, mono, large);
+    let key = (id.to_owned(), action, mono, large, grounded);
     if let Some(image) = cache.get(&key) {
         return Some(image.clone());
     }
     let art = &ART["pets"][id];
     let sheet = decode(&art["atlas"])?;
+    let surface = action;
+    let action = match action {
+        "wall-left" | "wall-right" => "climb",
+        "ceiling" => "walk",
+        other => other,
+    };
     let gaze = action
         .strip_prefix("look-")
         .and_then(|n| n.parse::<usize>().ok());
@@ -96,9 +116,32 @@ pub(super) fn clip(
     } else {
         spec["frames"].as_u64()? as u32
     };
+    // Shift the entire clip together so animated feet retain their stride.
+    // Only the roaming pet touches an edge. Sidebar portraits stay centered.
+    let inset = if grounded {
+        (0..side)
+            .find(|gap| {
+                (0..side * count)
+                    .any(|x| sheet.get_pixel(x, (row as u32 + 1) * side - 1 - gap)[3] != 0)
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
     for col in 0..count {
         let mut pixels =
             image::imageops::crop_imm(&sheet, col * side, row as u32 * side, side, side).to_image();
+        if inset > 0 {
+            let mut aligned = image::RgbaImage::new(side, side);
+            image::imageops::overlay(&mut aligned, &pixels, 0, inset.into());
+            pixels = aligned;
+        }
+        pixels = match surface {
+            "wall-left" => image::imageops::rotate90(&pixels),
+            "wall-right" => image::imageops::rotate270(&pixels),
+            "ceiling" => image::imageops::rotate180(&pixels),
+            _ => pixels,
+        };
         for pixel in pixels.pixels_mut() {
             if mono {
                 let gray = ((54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32)
@@ -157,6 +200,31 @@ pub(super) fn clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn roaming_clips_touch_their_supporting_surface() {
+        for (pose, edge) in ["walk", "wall-left", "wall-right", "ceiling"]
+            .into_iter()
+            .zip(0..)
+        {
+            let clip = desktop_clip("rana", pose, false).unwrap();
+            let side = 192;
+            assert!(
+                (0..clip.frame_count()).any(|i| {
+                    let data = clip.as_bytes(i).unwrap();
+                    (0..side).any(|p| {
+                        let index = match edge {
+                            0 => (side - 1) * side + p,
+                            1 => p * side,
+                            2 => (p + 1) * side - 1,
+                            _ => p,
+                        };
+                        data[index * 4 + 3] > 0
+                    })
+                }),
+                "{pose}"
+            );
+        }
+    }
     #[test]
     fn portrait_edges_fade_without_fading_the_sprite() {
         let pic = clip("rana", "portrait", false, false).unwrap();
