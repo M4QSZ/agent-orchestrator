@@ -171,6 +171,49 @@ pub(super) fn clip_legacy_window(hwnd: isize, fullscreen: bool) {
     }
 }
 
+// A custom title bar may be created on a different UI thread. Use the
+// registered main HWND, never an enumerated call or assistant window.
+const WM_GETICON: u32 = 0x007f;
+const WM_SETICON: u32 = 0x0080;
+fn app_icon(hwnd: isize, kind: usize) -> isize {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> isize;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn LoadImageW(module: isize, id: *const u16, kind: u32, w: i32, h: i32, flags: u32) -> isize;
+    }
+    // ICON_BIG uses SM_CXICON / SM_CYICON. Both small variants use
+    // SM_CXSMICON / SM_CYSMICON. LR_SHARED keeps ownership with the module.
+    let (x, y) = if kind == 1 { (11, 12) } else { (49, 50) };
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        LoadImageW(
+            GetModuleHandleW(std::ptr::null()),
+            1usize as *const u16,
+            1,
+            GetSystemMetricsForDpi(x, dpi),
+            GetSystemMetricsForDpi(y, dpi),
+            0x8000,
+        )
+    }
+}
+
+fn set_app_icons(hwnd: isize) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    for kind in [0, 1] {
+        let image = app_icon(hwnd, kind);
+        if image != 0 {
+            unsafe { SendMessageW(hwnd, WM_SETICON, kind, image) };
+        }
+    }
+}
+
 pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
     // The subclass and its state are owned by the GPUI window's UI thread.
     unsafe {
@@ -196,6 +239,9 @@ pub(super) fn install_and_sync(hwnd: isize, is_fullscreen: bool) {
         let state = &*(data as *const FrameState);
         state.fullscreen.set(is_fullscreen);
         sync_frame_style(hwnd, is_fullscreen, freshly_installed);
+        if freshly_installed {
+            set_app_icons(hwnd);
+        }
     }
 }
 
@@ -352,6 +398,12 @@ unsafe extern "system" fn frame_proc(
         }
 
         let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+        if msg == WM_GETICON && result == 0 && wparam <= 2 {
+            return app_icon(hwnd, wparam);
+        }
+        if msg == WM_DPICHANGED {
+            set_app_icons(hwnd);
+        }
 
         if msg == WM_NCHITTEST
             && !(*state).fullscreen.get()
