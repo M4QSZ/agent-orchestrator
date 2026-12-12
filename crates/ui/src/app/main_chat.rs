@@ -270,17 +270,9 @@ impl AgentCockpitApp {
             } else {
                 crate::i18n::t("Persona paused", "Personaje pausado").to_string()
             }))
-            .child(h_flex().justify_center().flex_wrap().gap_2()
-                .child(Button::new("edit-assistant").small().outline()
-                    .label(crate::i18n::t("Customize", "Personalizar"))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_assistant_bot_modal(window, cx))))
-                .when(bot.pet_id.is_some() && bot.enabled, |row| row.child(
-                    Button::new("desktop-assistant").small().primary().icon(LucideIconName::Monitor)
-                        .label(crate::i18n::t("Open on desktop", "Abrir en el escritorio"))
-                        .on_click(cx.listener(|this, _, window, cx| this.show_saved_pet(window, cx))))))
             .child(h_flex().pt_2().gap_2().flex_wrap().justify_center()
                 .children(chips.into_iter().enumerate().map(|(i, (label, prompt))| {
-                    Button::new(("assistant-starter", i)).small().outline().label(label)
+                    Button::new(("assistant-starter", i)).small().outline().rounded(px(999.)).label(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.prompt_input.update(cx, |input, cx| {
                                 let draft = input.value();

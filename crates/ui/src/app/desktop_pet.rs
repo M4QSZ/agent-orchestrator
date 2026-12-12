@@ -242,46 +242,19 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(super) fn launch_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut config = self.bot_draft.clone();
-        config.name = self.bot_name_input.read(cx).value().trim().to_owned();
-        config.role_tagline = self.bot_tagline_input.read(cx).value().trim().to_owned();
-        config.persona_prompt = self.bot_persona_input.read(cx).value().trim().to_owned();
-        self.show_pet(config, window, cx);
-    }
-
+    // The sidebar belongs to the personal bot even while a project is in focus.
     pub(super) fn show_saved_pet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_pet(self.assistant_bot.clone(), window, cx);
-    }
-
-    fn show_pet(
-        &mut self,
-        mut config: orchestrator_runtime::assistant_bot::PersonalBotConfig,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pet) = config.pet_id.clone() else {
-            return;
-        };
-        let Some(thread) = self.active_thread else {
-            self.bot_notice = Some("Abre un chat primero.".into());
-            cx.notify();
-            return;
-        };
-        self.desktop_pets
-            .retain(|_, binding| binding.view.upgrade().is_some());
-        if !self
-            .active_thread_ref()
-            .is_some_and(|item| item.is_assistant_bot)
-        {
-            config.memory_notes.clear();
-        }
+        let config = &self.assistant_bot;
+        let Some(pet) = config.pet_id.clone() else { return };
         let Some(persona) = config.build_system_block() else {
             self.bot_notice = Some("Activa el personaje para vincularlo.".into());
             cx.notify();
             return;
         };
         let name = config.display_name().to_string();
+        let thread = self.ensure_single_personal_bot_thread();
+        self.save_workspace_snapshot();
+        self.desktop_pets.retain(|_, binding| binding.view.upgrade().is_some());
         if let Some(binding) = self.desktop_pets.get_mut(&thread) {
             binding.persona = persona;
             let _ = binding.view.update(cx, |view, cx| {

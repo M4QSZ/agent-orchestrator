@@ -2,6 +2,7 @@
 //! y soporte de arrastrar y soltar (chats dentro/fuera de proyectos y proyectos entre secciones).
 
 use super::*;
+use super::sidebar::{ICON_GAP, ICON_PAD, NAV_ICON, ROW_H};
 
 /// Vista flotante minimalista mientras se arrastra un chat en la barra lateral.
 pub(in crate::app) struct DraggedThreadPreview {
@@ -552,7 +553,7 @@ impl AgentCockpitApp {
                     .group(grp_name.clone())
                     .relative()
                     .h(px(26.))
-                    .px_3()
+                    .pl(px(ICON_PAD)).pr_3()
                     .rounded_full()
                     .items_center()
                     .justify_between()
@@ -604,14 +605,14 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_1()
+                            .gap(px(ICON_GAP))
                             .child(
                                 Icon::new(if is_collapsed {
                                     LucideIconName::ChevronRight
                                 } else {
                                     LucideIconName::ChevronDown
                                 })
-                                .size(px(11.))
+                                .size(px(NAV_ICON))
                                 .flex_shrink_0()
                                 .text_color(section_label_col),
                             )
@@ -739,7 +740,6 @@ impl AgentCockpitApp {
                     let sec_id_for_items = section.id.clone();
                     col.child(
                         v_flex()
-                            .pl(px(8.))
                             .gap(px(1.5))
                             .children(section_folders.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
                                 self.render_sidebar_project_folder(
@@ -854,8 +854,8 @@ impl AgentCockpitApp {
                     .id(("folder-grp", f_ix))
                     .group(grp_name.clone())
                     .relative()
-                    .h(px(29.))
-                    .pl_3()
+                    .h(px(ROW_H))
+                    .pl(px(ICON_PAD))
                     .pr(if is_folder_hovered { px(6.) } else { px(12.) })
                     .rounded_full()
                     .items_center()
@@ -933,7 +933,7 @@ impl AgentCockpitApp {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_2()
+                            .gap(px(ICON_GAP))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
@@ -978,7 +978,7 @@ impl AgentCockpitApp {
                                     } else {
                                         SIDEBAR_FOLDER_CLOSED_SVG
                                     })
-                                    .size(px(14.5))
+                                    .size(px(NAV_ICON))
                                     .flex_shrink_0()
                                     .text_color(folder_col)
                             })

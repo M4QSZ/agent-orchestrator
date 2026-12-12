@@ -173,7 +173,7 @@ impl AgentCockpitApp {
                                 ),
                         )
                     })
-                    .when(!is_tight, |row| {
+                    .when(!is_tight && (!personal || has_turns), |row| {
                         // Top header has a full-width safe scrim + feathered fade, so the
                         // breadcrumb can use available left header width cleanly without ever
                         // colliding with scrolled chat prose or right controls.
@@ -234,17 +234,6 @@ impl AgentCockpitApp {
                                         })
                                         .child(project_name)
                                 })
-                                .when(personal, |row| row.child(
-                                    Button::new("assistant-edit").xsmall().outline()
-                                        .icon(LucideIconName::Pencil)
-                                        .on_click(cx.listener(|this, _, window, cx| this.open_assistant_bot_modal(window, cx)))
-                                ))
-                                .when(personal && self.assistant_bot.enabled && self.assistant_bot.pet_id.is_some(), |row| row.child(
-                                    Button::new("assistant-desktop").xsmall().outline()
-                                        .icon(LucideIconName::Monitor)
-                                        .tooltip(crate::i18n::t("Open on desktop", "Abrir en el escritorio"))
-                                        .on_click(cx.listener(|this, _, window, cx| this.show_saved_pet(window, cx)))
-                                ))
                                 .when_some(
                                     if personal || hub_active || is_compact { None } else { active_chat_title },
                                     |row, title| {

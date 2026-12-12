@@ -2,6 +2,23 @@
 
 use super::*;
 
+// Match Cluster's 27px icon axis and 44px label axis with a 10px body inset.
+pub(super) const ICON_PAD: f32 = 10.;
+pub(super) const NAV_ICON: f32 = 14.;
+pub(super) const ICON_GAP: f32 = 10.;
+pub(super) const ROW_H: f32 = 30.;
+
+fn assistant_action(id: &'static str, icon: LucideIconName, tooltip: &'static str) -> Button {
+    Button::new(id)
+        .xsmall()
+        .ghost()
+        .size(px(22.))
+        .px_0()
+        .rounded(px(999.))
+        .icon(icon)
+        .tooltip(tooltip)
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_sidebar(
         &self,
@@ -373,15 +390,13 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_1()
                                     .h(px(46.))
-                                    .pl_1p5()
-                                    .pr_2()
+                                    .pl(px(4.))
+                                    .pr(px(5.))
                                     .rounded_full()
                                     .bg(if bot_active { pal.row_active } else { new_chat_pill_bg })
                                     .border_1()
                                     .border_color(pal.hairline)
                                     .when(has_pet, |d| d
-                                        // Match the 4px vertical inset of the 36px avatar in the 46px pill.
-                                        .pl(px(4.))
                                         .border_color(bot_accent.opacity(if bot_active { 1. } else { 0.65 })))
                                     .items_center()
                                     .justify_between()
@@ -443,37 +458,33 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .flex_shrink_0()
                                             .items_center()
-                                            .gap(px(1.))
+                                            .gap(px(2.))
                                             .child(
-                                                Button::new("sidebar-clear-personal-bot")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .icon(LucideIconName::RefreshCw)
-                                                    .tooltip(crate::i18n::tr(
-                                                        lang,
-                                                        "Clear assistant chat (keep memory)",
-                                                        "Vaciar chat del asistente (conserva memoria)",
-                                                    ))
+                                                assistant_action("sidebar-edit-personal-bot", LucideIconName::Pencil,
+                                                    crate::i18n::tr(lang, "Customize assistant", "Personalizar asistente"))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.open_assistant_bot_modal(window, cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                assistant_action("sidebar-clear-personal-bot", LucideIconName::RefreshCw,
+                                                    crate::i18n::tr(lang, "Reset chat (keep memory)", "Reiniciar chat (conservar memoria)"))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         cx.stop_propagation();
                                                         this.clear_personal_bot_chat(window, cx);
                                                     })),
                                             )
-                                            .child(
-                                                Button::new("sidebar-edit-personal-bot")
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .icon(LucideIconName::Pencil)
-                                                    .tooltip(crate::i18n::tr(
-                                                        lang,
-                                                        "Customize personal bot",
-                                                        "Personalizar asistente (nombre y personaje)",
-                                                    ))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.open_assistant_bot_modal(window, cx);
-                                                    })),
-                                            ),
+                                            .when(has_pet && self.assistant_bot.enabled, |actions| {
+                                                actions.child(
+                                                    assistant_action("sidebar-desktop-personal-bot", LucideIconName::Monitor,
+                                                        crate::i18n::tr(lang, "Show on desktop", "Mostrar en el escritorio"))
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            this.show_saved_pet(window, cx);
+                                                        })),
+                                                )
+                                            }),
                                     ),
                             )
                     })
@@ -490,7 +501,7 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_1()
                                     .h(px(34.))
-                                    .px_3()
+                                    .pl(px(ICON_PAD - 1.)).pr_3()
                                     .rounded_full()
                                     .bg(new_chat_pill_bg)
                                     .border_1()
@@ -504,17 +515,17 @@ impl AgentCockpitApp {
                                     .child(
                                         h_flex()
                                             .items_center()
-                                            .gap_2()
+                                            .gap(px(ICON_GAP))
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
-                                                    .size(px(22.))
+                                                    .size(px(NAV_ICON))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
                                                     .child(
                                                         Icon::new(LucideIconName::Plus)
-                                                            .size(px(14.5))
+                                                            .size(px(NAV_ICON))
                                                             .text_color(cx.theme().foreground),
                                                     ),
                                             )
@@ -549,7 +560,7 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_1()
                                     .h(px(30.))
-                                    .pl(px(13.))
+                                    .pl(px(ICON_PAD))
                                     .pr_3()
                                     .rounded_full()
                                     .items_center()
@@ -572,11 +583,11 @@ impl AgentCockpitApp {
                                             .flex_1()
                                             .min_w_0()
                                             .items_center()
-                                            .gap_2()
+                                            .gap(px(ICON_GAP))
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
-                                                    .size(px(22.))
+                                                    .size(px(NAV_ICON))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
@@ -597,7 +608,7 @@ impl AgentCockpitApp {
                                                             } else {
                                                                 todo_trash_modals::TODO_CHECK_ICON_SVG
                                                             })
-                                                            .size(px(14.5))
+                                                            .size(px(NAV_ICON))
                                                             .flex_shrink_0()
                                                             .text_color(todo_col)
                                                     }),
@@ -955,9 +966,9 @@ impl AgentCockpitApp {
                                                 .child(
                                                     h_flex()
                                                         .id("projects-section-header-drop")
-                                                        .pl_3()
+                                                        .pl(px(ICON_PAD + NAV_ICON + ICON_GAP))
                                                         .pr_2()
-                                                        .pb(px(1.))
+                                                        .h(px(26.))
                                                         .rounded_full()
                                                         .items_center()
                                                         .justify_between()
@@ -1117,11 +1128,11 @@ impl AgentCockpitApp {
                                                 .child(
                                                     h_flex()
                                                         .id("recents-section-toggle")
-                                                        .h(px(24.))
-                                                        .px_3()
+                                                        .h(px(26.))
+                                                        .px(px(ICON_PAD))
                                                         .rounded_full()
                                                         .items_center()
-                                                        .gap_1()
+                                                        .gap(px(ICON_GAP))
                                                         .cursor_pointer()
                                                         .hover(move |s| s.bg(row_hover_bg))
                                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1134,7 +1145,7 @@ impl AgentCockpitApp {
                                                             } else {
                                                                 LucideIconName::ChevronDown
                                                             })
-                                                            .size(px(11.))
+                                                            .size(px(NAV_ICON))
                                                             .flex_shrink_0()
                                                             .text_color(section_label_col),
                                                         )
@@ -1237,11 +1248,11 @@ impl AgentCockpitApp {
                                             .child(
                                                 h_flex()
                                                     .id("sidebar-more-toggle")
-                                                    .h(px(24.))
-                                                    .px_3()
+                                                    .h(px(26.))
+                                                    .px(px(ICON_PAD))
                                                     .rounded_full()
                                                     .items_center()
-                                                    .gap_1()
+                                                    .gap(px(ICON_GAP))
                                                     .cursor_pointer()
                                                     .hover(move |s| s.bg(row_hover_bg))
                                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1254,7 +1265,7 @@ impl AgentCockpitApp {
                                                         } else {
                                                             LucideIconName::ChevronRight
                                                         })
-                                                        .size(px(11.))
+                                                        .size(px(NAV_ICON))
                                                         .flex_shrink_0()
                                                         .text_color(section_label_col),
                                                     )
@@ -1276,8 +1287,8 @@ impl AgentCockpitApp {
                                                         .child(
                                                             h_flex()
                                                                 .id("sidebar-more-archived-row")
-                                                                .h(px(28.))
-                                                                .px_3()
+                                                                .h(px(ROW_H))
+                                                                .px(px(ICON_PAD))
                                                                 .rounded_full()
                                                                 .items_center()
                                                                 .justify_between()
@@ -1293,7 +1304,7 @@ impl AgentCockpitApp {
                                                                         .flex_1()
                                                                         .min_w_0()
                                                                         .items_center()
-                                                                        .gap_2()
+                                                                        .gap(px(ICON_GAP))
                                                                         .child(
                                                                             Icon::empty()
                                                                                 .data(if archived_open {
@@ -1368,8 +1379,8 @@ impl AgentCockpitApp {
                                                         .child(
                                                             h_flex()
                                                                 .id("sidebar-more-starred-row")
-                                                                .h(px(28.))
-                                                                .px_3()
+                                                                .h(px(ROW_H))
+                                                                .px(px(ICON_PAD))
                                                                 .rounded_full()
                                                                 .items_center()
                                                                 .justify_between()
@@ -1386,7 +1397,7 @@ impl AgentCockpitApp {
                                                                         .flex_1()
                                                                         .min_w_0()
                                                                         .items_center()
-                                                                        .gap_2()
+                                                                        .gap(px(ICON_GAP))
                                                                         .child(
                                                                             Icon::empty()
                                                                                 .data(if starred_count > 0 || self.active_modal == Some(ActiveModal::StarredOutputs) {
@@ -1421,8 +1432,8 @@ impl AgentCockpitApp {
                                                         .child(
                                                             h_flex()
                                                                 .id("sidebar-more-trash-row")
-                                                                .h(px(28.))
-                                                                .px_3()
+                                                                .h(px(ROW_H))
+                                                                .px(px(ICON_PAD))
                                                                 .rounded_full()
                                                                 .items_center()
                                                                 .justify_between()
@@ -1439,7 +1450,7 @@ impl AgentCockpitApp {
                                                                         .flex_1()
                                                                         .min_w_0()
                                                                         .items_center()
-                                                                        .gap_2()
+                                                                        .gap(px(ICON_GAP))
                                                                         .child(
                                                                             Icon::empty()
                                                                                 .data(if trash_count > 0 || self.active_modal == Some(ActiveModal::Trash) {

@@ -92,21 +92,21 @@ struct SidebarDrawerView: View {
                     .padding(.horizontal, 12)
                     .frame(height: 34)
                     .background(CockpitTheme.primaryBg)
-                    .cornerRadius(17)
+                    .clipShape(Capsule())
                 }
             }
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim)
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(CockpitTheme.dim).frame(width: 18, height: 18)
                 TextField("Buscar chats…", text: $query)
                     .font(.system(size: 14))
                     .foregroundColor(CockpitTheme.ink)
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(CockpitTheme.inputBg)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
-            .cornerRadius(10)
+            .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+            .clipShape(Capsule())
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -153,8 +153,8 @@ struct SidebarDrawerView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
                 .background(CockpitTheme.elevated)
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(CockpitTheme.border, lineWidth: 1))
-                .cornerRadius(11)
+                .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                .clipShape(Capsule())
             }
 
             Button {
@@ -216,8 +216,8 @@ struct SidebarDrawerView: View {
         Button {
             store.exitLocalAiMode()
         } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink)
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).foregroundColor(CockpitTheme.ink).frame(width: 18, height: 18)
                 Text(store.node != nil ? "Volver a mi PC" : "Salir de IA local")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(CockpitTheme.ink)
@@ -225,8 +225,8 @@ struct SidebarDrawerView: View {
             }
             .padding(10)
             .background(CockpitTheme.elevated)
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(CockpitTheme.border, lineWidth: 1))
-            .cornerRadius(11)
+            .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+            .clipShape(Capsule())
         }
         .padding(.bottom, 6)
 
@@ -274,8 +274,8 @@ struct SidebarDrawerView: View {
                 .padding(.trailing, 6)
                 .padding(.vertical, 8)
                 .background(isCur ? CockpitTheme.elevated : Color.clear)
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
-                .cornerRadius(11)
+                .overlay(Capsule().stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+                .clipShape(Capsule())
             }
         }
 
@@ -288,8 +288,8 @@ struct SidebarDrawerView: View {
                 store.openLocalAiKeySheet(openAfterSave: false)
             }
         } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "keyboard").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+            HStack(spacing: 8) {
+                Image(systemName: "keyboard").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
                 Text("Cambiar API key").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
                 Spacer()
             }
@@ -304,8 +304,8 @@ struct SidebarDrawerView: View {
                     store.showNodesSheet = true
                 }
             } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundColor(CockpitTheme.muted)
+                HStack(spacing: 8) {
+                    Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
                     Text("Conectar una PC").font(.system(size: 13)).foregroundColor(CockpitTheme.ink)
                     Spacer()
                 }
@@ -335,7 +335,7 @@ struct SidebarDrawerView: View {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(CockpitTheme.dim)
-                            .frame(width: 12)
+                            .frame(width: 18, height: 18)
                         CockpitDuotoneIcon(
                             glyph: .folder,
                             size: 14.5,
@@ -354,14 +354,14 @@ struct SidebarDrawerView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(CockpitTheme.elevated)
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitTheme.border, lineWidth: 1))
-                                .cornerRadius(8)
+                                .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                                .clipShape(Capsule())
                         }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
                     .background(isExpanded ? CockpitTheme.card : Color.clear)
-                    .cornerRadius(11)
+                    .clipShape(Capsule())
                 }
 
                 if isExpanded {
@@ -370,7 +370,7 @@ struct SidebarDrawerView: View {
                             store.startNewChat(project: item.name)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "plus").font(.system(size: 12)).foregroundColor(CockpitTheme.muted)
+                                Image(systemName: "plus").font(.system(size: 12)).foregroundColor(CockpitTheme.muted).frame(width: 18, height: 18)
                                 Text("Nuevo chat en \(item.name)")
                                     .font(.system(size: 13))
                                     .foregroundColor(CockpitTheme.muted)
@@ -409,8 +409,8 @@ struct SidebarDrawerView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 8)
                                     .background(ptCur ? CockpitTheme.elevated : Color.clear)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(ptCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
-                                    .cornerRadius(10)
+                                    .overlay(Capsule().stroke(ptCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+                                    .clipShape(Capsule())
                                 }
                             }
                         }
@@ -462,7 +462,7 @@ struct SidebarDrawerView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
                     .background(isCur ? CockpitTheme.elevated : Color.clear)
-                    .cornerRadius(11)
+                    .clipShape(Capsule())
                 }
             }
 
@@ -470,7 +470,7 @@ struct SidebarDrawerView: View {
                 store.openLocalAiChat()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "sparkles").font(.system(size: 13)).foregroundColor(CockpitTheme.accent)
+                    Image(systemName: "sparkles").font(.system(size: 13)).foregroundColor(CockpitTheme.accent).frame(width: 18, height: 18)
                     Text("IA en Teléfono (sin PC)")
                         .font(.system(size: 13))
                         .foregroundColor(CockpitTheme.ink)
@@ -479,7 +479,7 @@ struct SidebarDrawerView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
                 .background(store.localAiMode ? CockpitTheme.elevated : Color.clear)
-                .cornerRadius(11)
+                .clipShape(Capsule())
             }
         }
     }
@@ -513,8 +513,8 @@ struct SidebarDrawerView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
             .background(isCur ? CockpitTheme.elevated : Color.clear)
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
-            .cornerRadius(11)
+            .overlay(Capsule().stroke(isCur ? CockpitTheme.border : Color.clear, lineWidth: 1))
+            .clipShape(Capsule())
         }
     }
 
@@ -532,11 +532,11 @@ struct SidebarDrawerView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(CockpitTheme.elevated)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(CockpitTheme.border, lineWidth: 1))
-                    .cornerRadius(8)
+                    .overlay(Capsule().stroke(CockpitTheme.border, lineWidth: 1))
+                    .clipShape(Capsule())
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
     }
 }

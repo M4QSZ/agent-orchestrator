@@ -394,18 +394,6 @@ impl AgentCockpitApp {
                             })),
                     ),
             )
-            .when(self.bot_draft.pet_id.is_some(), |col| {
-                col.child(Button::new("bot-desktop").small().outline()
-                    .icon(LucideIconName::Monitor)
-                    .label(crate::i18n::tr(lang, "Open on desktop for this chat", "Abrir en el escritorio para este chat"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.active_thread.is_none() {
-                            this.save_assistant_bot_form(cx);
-                            this.open_or_create_personal_bot_chat(window, cx);
-                        }
-                        this.launch_pet(window, cx);
-                    })))
-            })
             // Name + Emoji + Tagline inputs
             .child(
                 h_flex()
@@ -572,23 +560,7 @@ impl AgentCockpitApp {
                 h_flex()
                     .pt_1()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        Button::new("bot-clear-chat-btn")
-                            .small()
-                            .outline()
-                            .icon(LucideIconName::RefreshCw)
-                            .label(crate::i18n::tr(
-                                lang,
-                                "Clear chat (keep memory)",
-                                "Vaciar chat (conservar memoria)",
-                            ))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save_assistant_bot_form(cx);
-                                this.clear_personal_bot_chat(window, cx);
-                            })),
-                    )
+                    .justify_end()
                     .child(
                         h_flex()
                             .items_center()
