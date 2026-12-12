@@ -472,7 +472,7 @@ impl AgentCockpitApp {
             || self
                 .right_panel_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(640));
-        let (_, _, audio_active_now) = if self.game_mode || panels_sliding {
+        let (_, _, audio_active_now) = if self.game_mode || panels_sliding || cx.reduce_motion() || !self.window_active {
             (
                 [0.0_f32; orchestrator_runtime::system_audio::BAND_COUNT],
                 0.0_f32,

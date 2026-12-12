@@ -13,10 +13,13 @@ struct Map {
 }
 impl Global for Map {}
 
-pub(crate) fn begin(w: &Window, cx: &mut App, unobstructed: bool) {
+pub(crate) fn begin(w: &Window, cx: &mut App, enabled: bool) {
+    if !enabled && cx.try_global::<Map>().is_none_or(|map| map.window.is_none()) {
+        return;
+    }
     let map = cx.default_global::<Map>();
-    // A modal covers the underlying board, including any cached card positions.
-    map.window = unobstructed.then(|| w.window_handle().window_id());
+    // Clear stale geometry when a modal opens or the last pet stops playing.
+    map.window = enabled.then(|| w.window_handle().window_id());
     map.edges.clear();
 }
 
@@ -34,18 +37,16 @@ fn visible(rect: Bounds<Pixels>, clip: Bounds<Pixels>) -> Option<Bounds<Pixels>>
     Some(edge)
 }
 
-pub(crate) fn edge(key: impl Hash) -> impl IntoElement {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    let id = hasher.finish() | LOCAL;
+pub(crate) fn edge(key: impl Hash + 'static) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, w, cx| {
-            if let Some(top) = visible(bounds, w.content_mask().bounds) {
-                let map = cx.default_global::<Map>();
-                if map.window == Some(w.window_handle().window_id()) {
-                    map.edges.push((id, top));
-                }
+            if cx.try_global::<Map>().and_then(|map| map.window) == Some(w.window_handle().window_id())
+                && let Some(top) = visible(bounds, w.content_mask().bounds)
+            {
+                let mut hasher = DefaultHasher::new();
+                key.hash(&mut hasher);
+                cx.global_mut::<Map>().edges.push((hasher.finish() | LOCAL, top));
             }
         },
     )
@@ -53,10 +54,10 @@ pub(crate) fn edge(key: impl Hash) -> impl IntoElement {
     .inset_0()
 }
 
-pub(crate) fn edges(w: &Window, cx: &App) -> Vec<Surface> {
+pub(crate) fn edges<'a>(w: &Window, cx: &'a App) -> &'a [Surface] {
     cx.try_global::<Map>()
         .filter(|m| m.window == Some(w.window_handle().window_id()))
-        .map(|m| m.edges.clone())
+        .map(|m| m.edges.as_slice())
         .unwrap_or_default()
 }
 

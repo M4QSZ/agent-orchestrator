@@ -17,6 +17,7 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
             | ActiveModal::BugReport
+            | ActiveModal::ChatRules
             | ActiveModal::Drafts
     )
 }
@@ -254,6 +255,10 @@ impl AgentCockpitApp {
                 LucideIconName::Sparkles,
                 crate::i18n::tr(lang, "What's new in Cockpit", "Novedades de Cockpit").into(),
             ),
+            ActiveModal::ChatRules => (
+                LucideIconName::Pin,
+                crate::i18n::tr(lang, "Chat rules", "Reglas del chat").into(),
+            ),
             ActiveModal::Drafts => (
                 LucideIconName::Pencil,
                 format!("{} ({})", crate::i18n::tr(lang, "Drafts", "Borradores"), self.draft_count()),
@@ -276,7 +281,10 @@ impl AgentCockpitApp {
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
         let compact_hub = show_hub_sidebar && self.last_viewport_w < HUB_INLINE_WIDTH;
         let menu_visible = compact_hub && self.compact_modal_menu_open;
-        let (modal_max_w, modal_max_h) = if modal == ActiveModal::Drafts {
+        let (modal_max_w, modal_max_h) = if modal == ActiveModal::ChatRules {
+            let rows = self.active_chat_pinned_rules().len().clamp(1, 5) as f32;
+            (540.0, 218.0 + rows * 52.0)
+        } else if modal == ActiveModal::Drafts {
             let rows = self.draft_count().clamp(1, 6) as f32;
             (620.0, 152.0 + 70.0 * rows)
         } else if show_hub_sidebar {
@@ -589,6 +597,7 @@ impl AgentCockpitApp {
                                         ActiveModal::Projects => {
                                             self.render_projects_modal(true, cx).into_any_element()
                                         }
+                                        ActiveModal::ChatRules => self.render_chat_rules(cx).into_any_element(),
                                         ActiveModal::ProjectSettings => {
                                             self.render_projects_modal(false, cx).into_any_element()
                                         }
@@ -995,6 +1004,7 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::Projects));
         assert!(is_menu_hub_modal(ActiveModal::TriageInbox));
         assert!(!is_menu_hub_modal(ActiveModal::ProjectSettings));
+        assert!(!is_menu_hub_modal(ActiveModal::ChatRules));
         assert!(!is_menu_hub_modal(ActiveModal::BugReport));
         assert!(!is_menu_hub_modal(ActiveModal::QuickSearch));
         assert!(!should_show_hub_sidebar(ActiveModal::Drafts, false));

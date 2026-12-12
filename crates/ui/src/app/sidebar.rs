@@ -6,7 +6,8 @@ pub(super) use crate::theme::controls::{
     ACTION_CENTER, ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H,
 };
 use crate::theme::controls::{
-    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, ROW_GAP, sidebar_pill,
+    HEADER_CTRL_SIZE as HEADER_SIZE, HEADER_HEIGHT, HEADER_INSET, PILL_ACTION_PAD, PILL_ICON_PAD,
+    PILL_GAP, ROW_GAP, sidebar_pill,
 };
 
 pub(super) fn sidebar_action(id: impl Into<gpui::ElementId>) -> Button {
@@ -30,7 +31,7 @@ impl AgentCockpitApp {
             .flex_shrink_0()
             .gap_1()
             .when(compact, |r| r.w(px(if count == 0 { side } else { side + 24. })).justify_center())
-            .when(!compact, |r| r.flex_1().pl(px(ICON_PAD - 1.)).pr_3().gap(px(ICON_GAP)))
+            .when(!compact, |r| r.flex_1().pl(px(PILL_ICON_PAD)).pr_3().gap(px(ICON_GAP)))
             .when(compact && self.active_modal.is_none(), |r| r.tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.modal_standalone = true;
@@ -385,14 +386,17 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .px(px(BODY_INSET))
-                            .pb_1p5()
+                            .pb(px(PILL_GAP))
                             .items_center()
                             .child(
                                 sidebar_pill(false)
                                     .id("new-chat-btn")
+                                    .role(gpui::Role::Button)
+                                    .tab_stop(true)
+                                    .aria_label(crate::i18n::tr(lang, "New chat", "Chat nuevo"))
                                     .child(crate::pet_surfaces::edge("new-chat-btn"))
                                     .flex_1()
-                                    .pl(px(ICON_PAD - 1.)).pr_3()
+                                    .pl(px(PILL_ICON_PAD)).pr_3()
                                     .justify_between()
                                     .gap_2()
                                     .cursor_pointer()
@@ -441,13 +445,14 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .px(px(BODY_INSET))
-                            .pb_1p5()
+                            .pb(px(PILL_GAP))
                             .child(
-                                crate::theme::controls::assistant_link(bot_active)
+                                sidebar_pill(bot_active)
                                     .id("sidebar-assistant-row")
                                     .child(crate::pet_surfaces::edge("sidebar-assistant-row"))
+                                    .flex_shrink_0()
                                     .gap(px(ROW_GAP))
-                                    .pr_0p5()
+                                    .pr(px(PILL_ACTION_PAD))
                                     .child(
                                         h_flex()
                                             .id("sidebar-personal-bot-btn")
@@ -456,12 +461,12 @@ impl AgentCockpitApp {
                                             .w_full()
                                             .flex_1()
                                             .h_full()
-                                            .pl(px(ICON_PAD - 1.))
+                                            .pl(px(PILL_ICON_PAD))
                                             .min_w_0()
                                             .rounded_full()
                                             .role(gpui::Role::Button)
                                             .tab_stop(true)
-                                            .focus_visible(move |s| s.bg(row_hover_bg))
+                                            .focus_visible(move |s| s.bg(pal.pill_active_bg))
                                             .items_center()
                                             .justify_between()
                                             .gap_2()

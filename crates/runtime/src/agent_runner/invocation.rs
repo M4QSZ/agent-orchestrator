@@ -292,8 +292,7 @@ fn prepare_expanded_prompt(
     // Re-inyección obligatoria al FINAL de CADA turno (sesión nueva, native_resume y subagentes):
     // zona de máxima atención para que la IA respete config del proyecto y reglas fijadas.
     let proj_cfg = crate::project_config::load_project_config(&spec.working_dir);
-    if is_fresh
-        && let Some(proj_block) = crate::project_config::format_project_harness_block(&proj_cfg)
+    if let Some(proj_block) = crate::project_config::format_project_harness_block(&proj_cfg)
     {
         expanded_prompt.push_str("\n\n");
         expanded_prompt.push_str(&proj_block);

@@ -14,7 +14,7 @@ impl AgentCockpitApp {
         let is_dark_trig = cx.theme().is_dark();
         let auto_mode = self.automatic_model();
         let cur_effort = self.current_effort();
-        let effort_tag = (!current.efforts.is_empty()).then(|| effort_label(cur_effort));
+        let effort_tag = (cur_effort.is_some() || !current.efforts.is_empty()).then(|| effort_label(cur_effort));
         let models_syncing = self.models_syncing;
         let discovered_count = self.discovered_models.len();
         let auto_dec = if auto_mode {
@@ -119,7 +119,7 @@ impl AgentCockpitApp {
                             ))
                             .child(
                                 div()
-                                    .max_w(px(if tight { 84. } else if compact { 112. } else { 155. }))
+                                    .max_w(px(if tight { 56. } else if compact { 112. } else { 155. }))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .truncate()
                                     .child(trigger_label),
@@ -134,7 +134,7 @@ impl AgentCockpitApp {
                                     )
                                 })
                             })
-                            .child(Icon::new(LucideIconName::ChevronDown).xsmall()),
+                            .when(!tight, |row| row.child(Icon::new(LucideIconName::ChevronDown).xsmall())),
                     ),
             )
             .content(move |_, _, pop_cx| {

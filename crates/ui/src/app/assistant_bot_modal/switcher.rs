@@ -25,14 +25,14 @@ impl AgentCockpitApp {
         };
         let pal = crate::theme::current_palette();
         let target = cx.entity();
-        let trigger = Button::new(("bot-switcher", slot)).ghost()
+        let trigger = Button::new(("bot-switcher", slot)).ghost().rounded_full()
             .h(px(ROW_H)).px_0()
             .when(icon_only, |b| b.size(px(ROW_H.max(32.))))
             .when(!icon_only, |b| b.w_full().pl(px(if slot == 0 { ICON_PAD - 1. } else { ICON_PAD })).pr_1())
             .when(active && slot != 0, |b| b.bg(pal.row_active))
             .accessibility_label(if slot == 0 { t("Assistant options", "Opciones del asistente").to_owned() } else { label.clone() })
             .tooltip(if slot == 0 { t("Assistant options", "Opciones del asistente").to_owned() } else { label })
-            .when(slot == 0, |b| b.size(px(26.)).icon(LucideIconName::ChevronDown))
+            .when(slot == 0, |b| b.size(px(crate::theme::controls::HEADER_CTRL_SIZE)).icon(LucideIconName::ChevronDown))
             .when(slot != 0, |b| b.child(h_flex().items_center().gap(px(ICON_GAP))
                 .when(!icon_only, |r| r.w_full().min_w_0())
                 .child(desktop_pet::icon(first.pet_id(), first.accent_rgb_u32(), NAV_ICON))
@@ -52,7 +52,7 @@ impl AgentCockpitApp {
                 let width = (window.viewport_size().width.as_f32() - 36.).clamp(180., 292.);
                 let button = |id: &'static str, index: usize, profile: u64, action: Action, tip: &'static str| {
                     let target = target.clone();
-                    Button::new((id, index)).xsmall().ghost().px_0().size(px(27.))
+                    Button::new((id, index)).xsmall().ghost().rounded_full().px_0().size(px(27.))
                         .accessibility_label(tip).tooltip(tip)
                         .on_click(menu.listener(move |pop, _, window, cx| {
                             pop.dismiss(window, cx);

@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## [0.2.94] - 2026-12-12
+
+- Match the assistant shortcut to the other sidebar buttons and pause embedded pet animation in inactive windows.
+- Pin rules directly from the chat composer. Each conversation keeps its own rules, including after a restart.
+- Keep project instructions in project settings and apply them to new and resumed chats.
+- Include all saved rules on each turn and report storage errors or limits before confirming a change.
+
 ## [0.2.93] - 2026-12-12
 
 - Group the 18 existing palettes into four collections and keep saved IDs on desktop, web, iOS and Android.

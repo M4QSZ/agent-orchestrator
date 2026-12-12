@@ -33,8 +33,8 @@ impl AgentCockpitApp {
         });
         let pin_rule_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
-                "E.g. Use realistic materials, never low poly",
-                "Ej. Usar materiales realistas, nunca low poly",
+                "Write a rule…",
+                "Escribe una regla…",
             ))
         });
         let _pin_rule_sub = cx.subscribe_in(
@@ -865,11 +865,10 @@ impl AgentCockpitApp {
             project_sections,
             collapsed_folders,
             composers,
-            new_chat_pinned_rules: Vec::new(),
+            pin_editor_owner: None,
             pin_rule_input,
             _pin_rule_sub,
-            pin_rule_scope_project: true,
-            suggested_pin_rule: None,
+            pin_rule_notice: None,
             project_modal_selected: None,
             project_verify_input,
             _project_verify_sub,

@@ -144,7 +144,7 @@ pub(super) fn tool_definitions_for_depth_full(allow_pc_control: bool, depth: u32
                         "description": "Default get (or set if any app setting field is provided). Use project_get/project_set for per-project defaults (.cockpit/project.json) and rule_list/rule_add/rule_remove/rule_clear to manage persistent rules autonomously."
                     },
                     "project_path": { "type": "string", "description": "Optional project directory for project_* or rule_* actions (defaults to current working directory)." },
-                    "scope": { "type": "string", "enum": ["project", "chat"], "description": "Scope for rule_add/rule_remove/rule_clear (default `project`, or `chat` for current thread only)." },
+                    "scope": { "type": "string", "enum": ["project", "chat"], "description": "Scope for rule_add/rule_remove/rule_clear. Defaults to current chat only. Specify project only for shared project rules." },
                     "rule": { "type": "string", "description": "Rule text to add (rule_add) or 1-based index/substring to remove (rule_remove)." },
                     "default_model": { "type": "string", "description": "For project_set: default model id/label (or empty string to inherit)." },
                     "default_effort": { "type": "string", "description": "For project_set: auto|low|medium|high|xhigh|max|ultra (or empty string to inherit)." },

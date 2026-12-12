@@ -27,7 +27,7 @@ pub(in crate::app) fn compute_responsive_layout(
     sidebar_open: bool,
     right_panel_open: bool,
 ) -> ResponsiveLayout {
-    let vp_w = vp_w.max(480.0);
+    let vp_w = vp_w.max(260.0);
     let proportional_sb_cap = if vp_w < 1060.0 {
         (vp_w * 0.28).clamp(SIDEBAR_MIN_W, 300.0)
     } else {
@@ -91,7 +91,11 @@ impl AgentCockpitApp {
 
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::pet_surfaces::begin(window, cx, self.active_modal.is_none());
+        let has_pet = self.desktop_pets.values().any(|b| b.view.upgrade().is_some());
+        #[cfg(target_os = "linux")]
+        let has_pet = has_pet || (!self.embedded_profiles.is_empty() && window.is_window_active());
+        let track_surfaces = has_pet && self.active_modal.is_none() && !cx.reduce_motion();
+        crate::pet_surfaces::begin(window, cx, track_surfaces);
         let render_start = std::time::Instant::now();
         self.sync_notices(cx);
         crate::thumb_cache::drain_gpu_drops(window);
@@ -112,8 +116,8 @@ impl Render for AgentCockpitApp {
                 cx,
             );
         }
-        if let Some(id) = self.composers.reload.take()
-            && self.composers.owner == drafts::Owner::Chat(id)
+        if let Some(owner) = self.composers.reload.take()
+            && self.composers.owner == owner
         {
             let draft = self.composers.text(&self.threads).to_owned();
             self.draft_was_empty = draft.trim().is_empty();
@@ -153,7 +157,7 @@ impl Render for AgentCockpitApp {
             7
         };
         let vp = window.viewport_size();
-        let vp_w = vp.width.as_f32().max(480.0);
+        let vp_w = vp.width.as_f32().max(260.0);
         let vp_h = vp.height.as_f32().max(320.0);
         // Auto-adapt sidebar visibility on window resize with hysteresis so dragging near the
         // breakpoint never flickers, while explicit user clicks always override auto-collapse.
@@ -194,14 +198,17 @@ impl Render for AgentCockpitApp {
             self.prev_active_modal = self.active_modal;
             self.prev_view_key = cur_view_key;
         } else {
-            let now = std::time::Instant::now();
+            // Do not keep invisible closing panels mounted for a spring that
+            // snaps to its resting frame with reduced motion.
+            let start = (!cx.reduce_motion() && window.is_window_active())
+                .then(std::time::Instant::now);
             if self.sidebar_open != self.prev_sidebar_open {
                 self.prev_sidebar_open = self.sidebar_open;
-                self.sidebar_anim_at = Some(now);
+                self.sidebar_anim_at = start;
             }
             if self.right_panel_open != self.prev_right_panel_open {
                 self.prev_right_panel_open = self.right_panel_open;
-                self.right_panel_anim_at = Some(now);
+                self.right_panel_anim_at = start;
             }
             if right_panel_mode != self.prev_right_panel_mode {
                 self.prev_right_panel_mode = right_panel_mode;
@@ -233,7 +240,7 @@ impl Render for AgentCockpitApp {
             if cur_view_key != self.prev_view_key {
                 self.prev_view_key = cur_view_key;
                 self.view_anim_seq = self.view_anim_seq.wrapping_add(1);
-                self.view_anim_at = Some(now);
+                self.view_anim_at = start;
             }
         }
         let sidebar_closing = !self.sidebar_open
@@ -431,7 +438,7 @@ impl Render for AgentCockpitApp {
             }
         }
 
-        let view_animating = self.view_anim_seq > 0
+        let view_animating = !cx.reduce_motion() && window.is_window_active() && self.view_anim_seq > 0
             && self
                 .view_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(620));
@@ -1346,6 +1353,16 @@ impl Render for AgentCockpitApp {
 #[cfg(test)]
 mod responsive_layout_tests {
     use super::*;
+
+    #[test]
+    fn phone_layout_uses_the_actual_width_for_composer_controls() {
+        for width in [320., 340., 390., 430.] {
+            let lay = compute_responsive_layout(width, 300., 380., true, false);
+            assert!(lay.sidebar_overlay);
+            assert_eq!(lay.chat_area_w, width);
+            assert!(lay.sidebar_w <= width - 48.);
+        }
+    }
 
     #[test]
     fn narrow_window_uses_overlay_sidebar_and_keeps_full_chat_width() {

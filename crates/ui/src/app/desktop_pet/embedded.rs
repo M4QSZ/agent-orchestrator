@@ -1,7 +1,7 @@
 //! Paint inside the host surface on native Wayland and mobile without stealing taps.
 use super::art;
 use gpui::*;
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
 
 #[path = "motion.rs"]
 mod motion;
@@ -12,6 +12,7 @@ mod ledges;
 pub(crate) struct Player {
     pets: Vec<Walker>,
     last: Option<Instant>,
+    wake: Option<(Instant, Task<()>)>,
 }
 #[derive(Default)]
 struct Walker {
@@ -25,11 +26,57 @@ impl Walker {
     fn sociable(&self) -> bool {
         self.hello.ready() && matches!(self.play.motion, motion::Motion::Rest | motion::Motion::Walk(_))
     }
+
+    fn resting(&self, area: Bounds<Pixels>) -> bool {
+        self.play.motion == motion::Motion::Rest && self.rect.bottom() == area.bottom()
+    }
+
+    fn redraw_delay(&self, area: Bounds<Pixels>) -> Duration {
+        let hold = if let Some(delay) = self.hello.remaining() {
+            delay
+        } else if self.resting(area) {
+            Duration::from_secs_f32(self.play.wait.max(0.))
+        } else {
+            // Includes the first frame, before a newly spawned pet starts falling.
+            return Duration::ZERO;
+        };
+        self.clock.frame_delay().map_or(hold, |frame| frame.min(hold))
+    }
 }
 
 impl Player {
+    pub(super) fn suspend(&mut self) {
+        self.wake = None;
+        self.last = None;
+    }
+
+    fn schedule(&mut self, delay: Duration, window: &Window, cx: &mut App) {
+        if delay.is_zero() {
+            self.wake = None;
+            window.request_animation_frame();
+            return;
+        }
+        let now = Instant::now();
+        let due = now + delay;
+        // Incidental host repaints must not extend a rest or stack timers.
+        if self.wake.as_ref().is_some_and(|(at, _)| *at > now && *at <= due + Duration::from_millis(1)) {
+            return;
+        }
+        let view = window.current_view();
+        self.wake = Some((due, cx.spawn(async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = cx.update(|cx| cx.notify(view));
+        })));
+    }
+
     fn advance(&mut self, count: usize, area: Bounds<Pixels>, reduced: bool, edges: &[crate::pet_surfaces::Surface]) {
-        let dt = self.last.replace(Instant::now()).map_or(0., |last| last.elapsed().as_secs_f32());
+        let dt = if reduced {
+            self.suspend();
+            0.
+        } else {
+            let now = Instant::now();
+            self.last.replace(now).map_or(0., |last| now.duration_since(last).as_secs_f32())
+        };
         let columns = (area.size.width.as_f32() / 52.).max(1.) as usize;
         self.pets.truncate(count);
         while self.pets.len() < count {
@@ -61,6 +108,11 @@ impl Player {
                 }
             }
             if !pet.hello.hold(&mut pet.play) {
+                // Physics caps integration at 150 ms. Count the rest of a long
+                // sleep against the idle countdown only, never against travel.
+                if pet.resting(area) && dt > 0.15 {
+                    pet.play.wait -= dt - 0.15;
+                }
                 pet.rect = pet.ledges.step(&mut pet.play, pet.rect, area, dt);
             }
         }
@@ -70,17 +122,35 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool)
     canvas(
         |_, _, _| (),
         move |area, _, window, cx| {
-            if area.size.width < px(52.) || area.size.height < px(52.) || ids.is_empty() { return; }
             let mut player = player.borrow_mut();
-            player.advance(ids.len(), area, cx.reduce_motion(), &crate::pet_surfaces::edges(window, cx));
-            for (pet,id) in player.pets.iter_mut().zip(&ids) {
-                let pose = pet.hello.pose().or_else(|| pet.play.pose()).unwrap_or("idle");
+            if area.size.width < px(52.) || area.size.height < px(52.) || ids.is_empty() || !window.is_visible() {
+                player.suspend();
+                return;
+            }
+            let reduced = cx.reduce_motion() || !window.is_window_active();
+            let edges = if reduced { &[][..] } else { crate::pet_surfaces::edges(window, cx) };
+            player.advance(ids.len(), area, reduced, edges);
+            let mut delay: Option<Duration> = None;
+            for (pet, id) in player.pets.iter_mut().zip(&ids) {
+                let pose = if reduced {
+                    "paused"
+                } else {
+                    pet.hello.pose().or_else(|| pet.play.pose()).unwrap_or("idle")
+                };
                 if let Some(image) = art::desktop_clip(id, pose, mono) {
-                    let frame = pet.clock.show(&image, cx.reduce_motion());
+                    let frame = pet.clock.show(&image, reduced);
                     let _ = window.paint_image(pet.rect, pet.rect, Default::default(), 0., image, frame, false);
+                    if !reduced && delay != Some(Duration::ZERO) {
+                        let next = pet.redraw_delay(area);
+                        delay = Some(delay.map_or(next, |old| old.min(next)));
+                    }
                 }
             }
-            if !cx.reduce_motion() { window.request_animation_frame(); }
+            if let Some(delay) = delay {
+                player.schedule(delay, window, cx);
+            } else {
+                player.suspend();
+            }
         },
     )
     .absolute()
@@ -92,18 +162,57 @@ pub(super) fn overlay(player: Rc<RefCell<Player>>, ids: Vec<String>, mono: bool)
 
 #[cfg(test)]
 mod tests {
-use super::Player;
-use gpui::{Bounds,point,px,size};
-#[test]
-fn keeps_separate_playback_for_identical_pets() {
-    let mut group = Player::default();
-    let area = Bounds::new(point(px(0.), px(0.)), size(px(380.), px(410.)));
-    group.advance(3, area, true, &[]);
-    assert_ne!(group.pets[0].rect, group.pets[1].rect);
-    group.advance(3, area, false, &[]);
-    assert_eq!(group.pets[0].hello.pose(), Some("greet-left"));
-    assert_eq!(group.pets[1].hello.pose(), Some("greet"));
-    group.advance(1, area, false, &[]);
-    assert_eq!(group.pets.len(), 1);
-}
+    use super::{Duration, Instant, Player, motion};
+    use gpui::{Bounds, Pixels, point, px, size};
+
+    fn area() -> Bounds<Pixels> {
+        Bounds::new(point(px(0.), px(0.)), size(px(380.), px(410.)))
+    }
+
+    #[test]
+    fn keeps_separate_playback_for_identical_pets() {
+        let mut group = Player::default();
+        let area = area();
+        group.advance(3, area, true, &[]);
+        assert_ne!(group.pets[0].rect, group.pets[1].rect);
+        group.advance(3, area, false, &[]);
+        assert_eq!(group.pets[0].hello.pose(), Some("greet-left"));
+        assert_eq!(group.pets[1].hello.pose(), Some("greet"));
+        for pet in &group.pets[..2] {
+            assert!(pet.redraw_delay(area) > Duration::ZERO);
+            assert!(pet.redraw_delay(area) <= Duration::from_millis(1100));
+        }
+        group.advance(1, area, false, &[]);
+        assert_eq!(group.pets.len(), 1);
+    }
+
+    #[test]
+    fn rest_sleeps_until_motion_and_does_not_slow_the_countdown() {
+        let mut group = Player::default();
+        let area = area();
+        group.advance(1, area, false, &[]);
+        let pet = &mut group.pets[0];
+        assert_eq!(pet.redraw_delay(area), Duration::ZERO);
+        pet.rect.origin = point(px(100.), area.bottom() - pet.rect.size.height);
+        assert_eq!(pet.redraw_delay(area), Duration::from_secs_f32(pet.play.wait));
+        group.last = Some(Instant::now() - Duration::from_secs(2));
+        group.advance(1, area, false, &[]);
+        assert_ne!(group.pets[0].play.motion, motion::Motion::Rest);
+        assert_eq!(group.pets[0].redraw_delay(area), Duration::ZERO);
+    }
+
+    #[test]
+    fn reduced_motion_skips_surfaces_greetings_and_elapsed_time() {
+        let mut group = Player::default();
+        let area = area();
+        group.advance(2, area, true, &[(1, area)]);
+        group.advance(2, area, false, &[]);
+        assert!(group.pets[0].hello.pose().is_some());
+        group.advance(2, area, true, &[(1, area)]);
+        assert!(group.last.is_none() && group.wake.is_none());
+        for pet in &group.pets {
+            assert!(pet.hello.pose().is_none() && pet.ledges.frames.is_empty());
+            assert_eq!(pet.rect.bottom(), area.bottom());
+        }
+    }
 }

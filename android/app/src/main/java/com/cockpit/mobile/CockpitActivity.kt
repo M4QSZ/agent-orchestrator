@@ -567,13 +567,18 @@ class CockpitActivity : Activity() {
 
         if (modeChanged) {
             sendBtn.animate().cancel()
+            if (!started || !sendBtn.isShown || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                sendBtn.scaleX = 1f
+                sendBtn.scaleY = 1f
+                return
+            }
             sendBtn.scaleX = 0.84f
             sendBtn.scaleY = 0.84f
             sendBtn.animate()
                 .scaleX(1f)
                 .scaleY(1f)
                 .setDuration(170L)
-                .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
                 .start()
         }
     }

@@ -67,7 +67,7 @@ internal fun CockpitActivity.openChatsDrawer() {
         )
         closeFullBtn.visibility = if (full) View.VISIBLE else View.GONE
         val lp = panel.layoutParams ?: return
-        if (!animate) {
+        if (!animate || !panel.isShown || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             lp.width = targetW
             panel.layoutParams = lp
             return
@@ -77,8 +77,11 @@ internal fun CockpitActivity.openChatsDrawer() {
             duration = 180L
             interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { anim ->
-                lp.width = anim.animatedValue as Int
-                panel.layoutParams = lp
+                val nextWidth = anim.animatedValue as Int
+                if (nextWidth != lp.width) {
+                    lp.width = nextWidth
+                    panel.layoutParams = lp
+                }
             }
             start()
         }
@@ -366,7 +369,11 @@ internal fun CockpitActivity.openChatsDrawer() {
             r.addView(View(this).apply {
                 background = circle(CockpitTheme.workingAmber)
                 visibility = if (running) View.VISIBLE else View.INVISIBLE
-            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(8) })
+            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                // Match the 16 dp assistant icon column plus its 8 dp gap.
+                leftMargin = dp(4)
+                rightMargin = dp(13)
+            })
             r.addView(text(title, 14, CockpitTheme.ink).apply {
                 if (isCur) typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1

@@ -13,7 +13,7 @@ pub(super) enum Motion {
 
 pub(super) struct Play {
     pub motion: Motion,
-    wait: f32,
+    pub(super) wait: f32,
     seed: u64,
 }
 
@@ -247,10 +247,16 @@ pub(super) struct Hello {
 }
 
 impl Hello {
+    pub fn remaining(&self) -> Option<std::time::Duration> {
+        let (at, _) = self.encounter?;
+        std::time::Duration::from_millis(1100)
+            .checked_sub(at.elapsed())
+            .filter(|delay| !delay.is_zero())
+    }
+
     pub fn pose(&self) -> Option<&'static str> {
-        self.encounter.and_then(|(at, right)| {
-            (at.elapsed().as_millis() < 1100).then_some(if right { "greet" } else { "greet-left" })
-        })
+        let (_, right) = self.encounter?;
+        self.remaining().map(|_| if right { "greet" } else { "greet-left" })
     }
 
     pub fn ready(&self) -> bool {

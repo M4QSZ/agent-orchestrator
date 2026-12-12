@@ -71,10 +71,11 @@ impl AgentCockpitApp {
                 forked.permission_profile = self.threads[src_ix].permission_profile;
                 forked.pinned_rules = self.threads[src_ix].pinned_rules.clone();
                 if !forked.pinned_rules.is_empty() {
-                    orchestrator_runtime::pinned_rules::save_thread_rules(
-                        &new_id.to_string(),
-                        &forked.pinned_rules,
-                    );
+                    if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
+                        &new_id.to_string(), &forked.pinned_rules,
+                    ) {
+                        self.attach_notice = Some(e);
+                    }
                 }
                 if keep == self.threads[src_ix].turns.len() {
                     forked.cli_sessions = self.threads[src_ix].cli_sessions.clone();

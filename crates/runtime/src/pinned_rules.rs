@@ -10,8 +10,7 @@ use crate::skills::app_data_dir;
 use crate::workspace_state::atomic_write_bytes;
 
 const MAX_RULES_PER_SCOPE: usize = 12;
-const MAX_RULE_CHARS: usize = 240;
-const MAX_BLOCK_CHARS: usize = 1_200;
+const MAX_RULE_CHARS: usize = 512;
 
 fn sanitize_thread_id(thread_id: &str) -> String {
     thread_id
@@ -23,13 +22,13 @@ fn sanitize_thread_id(thread_id: &str) -> String {
 
 pub fn thread_rules_path_in(base_dir: &Path, thread_id: &str) -> Option<PathBuf> {
     let clean = sanitize_thread_id(thread_id);
-    if clean.is_empty() {
+    if clean.is_empty() || clean != thread_id {
         return None;
     }
     Some(base_dir.join("pinned_rules").join(format!("{clean}.json")))
 }
 
-/// Normaliza una regla a una sola línea limpia (máx. 240 caracteres).
+/// Normaliza una regla a una sola línea limpia.
 pub fn normalize_rule(raw: &str) -> Option<String> {
     let collapsed = raw
         .replace(['\r', '\n', '\t'], " ")
@@ -43,8 +42,7 @@ pub fn normalize_rule(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let clipped: String = trimmed.chars().take(MAX_RULE_CHARS).collect();
-    Some(clipped.trim().to_string())
+    Some(trimmed.to_owned())
 }
 
 /// Deduplica y limita una lista de reglas conservando orden.
@@ -67,38 +65,78 @@ pub fn sanitize_rule_list(rules: &[String]) -> Vec<String> {
     out
 }
 
+/// Validate before changing the list. Never confirm a clipped or discarded rule.
+pub fn append_rule(rules: &mut Vec<String>, raw: &str) -> Result<bool, String> {
+    let clean = normalize_rule(raw).ok_or("La regla está vacía.")?;
+    if rules.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
+        return Ok(false);
+    }
+    if clean.chars().count() > MAX_RULE_CHARS {
+        return Err(format!("La regla supera los {MAX_RULE_CHARS} caracteres."));
+    }
+    if rules.len() >= MAX_RULES_PER_SCOPE {
+        return Err(format!(
+            "Ya hay {MAX_RULES_PER_SCOPE} reglas. Quita una antes de añadir otra."
+        ));
+    }
+    rules.push(clean);
+    Ok(true)
+}
+
+fn read_thread_rules_in(base_dir: &Path, thread_id: &str) -> Result<Option<Vec<String>>, String> {
+    let path = thread_rules_path_in(base_dir, thread_id).ok_or("No hay un chat válido.")?;
+    let raw = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("No se pudieron leer las reglas del chat. {e}")),
+    };
+    serde_json::from_slice::<Vec<String>>(&raw)
+        .map(|rules| Some(sanitize_rule_list(&rules)))
+        .map_err(|e| format!("Archivo de reglas del chat inválido. {e}"))
+}
+
 pub fn load_thread_rules_in(base_dir: &Path, thread_id: &str) -> Vec<String> {
-    let Some(path) = thread_rules_path_in(base_dir, thread_id) else {
-        return Vec::new();
-    };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    serde_json::from_str::<Vec<String>>(&raw)
-        .map(|v| sanitize_rule_list(&v))
+    read_thread_rules_in(base_dir, thread_id)
+        .ok()
+        .flatten()
         .unwrap_or_default()
 }
 
-pub fn save_thread_rules_in(base_dir: &Path, thread_id: &str, rules: &[String]) {
-    let Some(path) = thread_rules_path_in(base_dir, thread_id) else {
-        return;
-    };
-    let clean = sanitize_rule_list(rules);
-    if clean.is_empty() {
-        let _ = std::fs::remove_file(&path);
-        return;
+pub fn save_thread_rules_in(
+    base_dir: &Path,
+    thread_id: &str,
+    rules: &[String],
+) -> Result<(), String> {
+    let path = thread_rules_path_in(base_dir, thread_id).ok_or("No hay un chat válido.")?;
+    // An explicit [] wins over older workspace snapshots. Only permanent
+    // deletion of a conversation removes its rules file.
+    let bytes = serde_json::to_vec(&sanitize_rule_list(rules)).map_err(|e| e.to_string())?;
+    atomic_write_bytes(&path, &bytes)
+        .map_err(|e| format!("No se guardaron las reglas del chat. {e}"))
+}
+
+/// A settings change may reach disk before the desktop has refreshed its snapshot.
+pub fn restore_thread_rules_in(
+    base_dir: &Path,
+    thread_id: &str,
+    snapshot: &[String],
+) -> Result<Vec<String>, String> {
+    if let Some(current) = read_thread_rules_in(base_dir, thread_id)? {
+        return Ok(current);
     }
-    if let Ok(bytes) = serde_json::to_vec(&clean) {
-        let _ = atomic_write_bytes(&path, &bytes);
+    let rules = sanitize_rule_list(snapshot);
+    if !rules.is_empty() {
+        save_thread_rules_in(base_dir, thread_id, &rules)?;
     }
+    Ok(rules)
 }
 
 pub fn load_thread_rules(thread_id: &str) -> Vec<String> {
     load_thread_rules_in(&app_data_dir(), thread_id)
 }
 
-pub fn save_thread_rules(thread_id: &str, rules: &[String]) {
-    save_thread_rules_in(&app_data_dir(), thread_id, rules);
+pub fn save_thread_rules(thread_id: &str, rules: &[String]) -> Result<(), String> {
+    save_thread_rules_in(&app_data_dir(), thread_id, rules)
 }
 
 pub fn remove_thread_rules(thread_id: &str) {
@@ -109,19 +147,12 @@ pub fn remove_thread_rules(thread_id: &str) {
 
 /// Agrega una regla al chat (`pinned_rules/<thread_id>.json`). Devuelve `Ok(true)` si se agregó.
 pub fn add_thread_rule_in(base_dir: &Path, thread_id: &str, rule: &str) -> Result<bool, String> {
-    let Some(clean) = normalize_rule(rule) else {
-        return Err("La regla está vacía.".into());
-    };
-    if sanitize_thread_id(thread_id).is_empty() {
-        return Err("No hay thread_id activo para guardar regla de chat.".into());
+    let mut existing = read_thread_rules_in(base_dir, thread_id)?.unwrap_or_default();
+    let added = append_rule(&mut existing, rule)?;
+    if added {
+        save_thread_rules_in(base_dir, thread_id, &existing)?;
     }
-    let mut existing = load_thread_rules_in(base_dir, thread_id);
-    if existing.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
-        return Ok(false);
-    }
-    existing.push(clean);
-    save_thread_rules_in(base_dir, thread_id, &existing);
-    Ok(true)
+    Ok(added)
 }
 
 pub fn add_thread_rule(thread_id: &str, rule: &str) -> Result<bool, String> {
@@ -138,7 +169,7 @@ pub fn remove_thread_rule_in(
     if clean_sel.is_empty() || sanitize_thread_id(thread_id).is_empty() {
         return Ok(None);
     }
-    let mut existing = load_thread_rules_in(base_dir, thread_id);
+    let mut existing = read_thread_rules_in(base_dir, thread_id)?.unwrap_or_default();
     let removed = if let Ok(one_based) = clean_sel.parse::<usize>()
         && one_based >= 1
         && one_based <= existing.len()
@@ -149,11 +180,15 @@ pub fn remove_thread_rule_in(
         let pos = existing
             .iter()
             .position(|r| r.eq_ignore_ascii_case(clean_sel))
-            .or_else(|| existing.iter().position(|r| r.to_lowercase().contains(&low)));
+            .or_else(|| {
+                existing
+                    .iter()
+                    .position(|r| r.to_lowercase().contains(&low))
+            });
         pos.map(|ix| existing.remove(ix))
     };
     if removed.is_some() {
-        save_thread_rules_in(base_dir, thread_id, &existing);
+        save_thread_rules_in(base_dir, thread_id, &existing)?;
     }
     Ok(removed)
 }
@@ -163,16 +198,31 @@ pub fn remove_thread_rule(thread_id: &str, selector: &str) -> Result<Option<Stri
 }
 
 pub fn learned_rules_path(working_dir: &Path) -> PathBuf {
-    working_dir.join(".cockpit").join("rules").join("learned.md")
+    working_dir
+        .join(".cockpit")
+        .join("rules")
+        .join("learned.md")
 }
 
 /// Lee las reglas con viñeta (`- ...`) desde `.cockpit/rules/learned.md`.
 pub fn load_project_learned_rules(working_dir: &Path) -> Vec<String> {
-    let path = learned_rules_path(working_dir);
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    parse_learned_markdown(&raw)
+    read_project_rules(working_dir).unwrap_or_default()
+}
+
+fn read_project_rules(working_dir: &Path) -> Result<Vec<String>, String> {
+    match std::fs::read_to_string(learned_rules_path(working_dir)) {
+        Ok(raw) => Ok(parse_learned_markdown(&raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("No se pudieron leer las reglas del proyecto. {e}")),
+    }
+}
+
+fn remove_rules_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("No se pudieron borrar las reglas. {e}")),
+    }
 }
 
 fn parse_learned_markdown(raw: &str) -> Vec<String> {
@@ -202,10 +252,7 @@ fn parse_learned_markdown(raw: &str) -> Vec<String> {
 fn write_learned_markdown(working_dir: &Path, rules: &[String]) -> Result<(), String> {
     let path = learned_rules_path(working_dir);
     if rules.is_empty() {
-        if path.exists() {
-            let _ = std::fs::remove_file(&path);
-        }
-        return Ok(());
+        return remove_rules_file(&path);
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -224,25 +271,38 @@ fn write_learned_markdown(working_dir: &Path, rules: &[String]) -> Result<(), St
 
 /// Agrega una regla a `.cockpit/rules/learned.md`. Devuelve `Ok(true)` si se agregó, `Ok(false)` si ya existía.
 pub fn add_project_learned_rule(working_dir: &Path, rule: &str) -> Result<bool, String> {
-    let Some(clean) = normalize_rule(rule) else {
-        return Err("La regla está vacía.".into());
-    };
-    let mut existing = load_project_learned_rules(working_dir);
-    if existing.iter().any(|r| r.eq_ignore_ascii_case(&clean)) {
-        return Ok(false);
+    let mut existing = read_project_rules(working_dir)?;
+    let added = append_rule(&mut existing, rule)?;
+    if added {
+        write_learned_markdown(working_dir, &existing)?;
     }
-    existing.push(clean);
-    write_learned_markdown(working_dir, &existing)?;
-    Ok(true)
+    Ok(added)
+}
+
+pub fn clear_project_rules(working_dir: &Path) -> Result<usize, String> {
+    let existing = read_project_rules(working_dir)?;
+    if !existing.is_empty() {
+        write_learned_markdown(working_dir, &[])?;
+    }
+    Ok(existing.len())
+}
+
+pub fn clear_thread_rules(thread_id: &str) -> Result<usize, String> {
+    let existing = read_thread_rules_in(&app_data_dir(), thread_id)?.unwrap_or_default();
+    save_thread_rules(thread_id, &[])?;
+    Ok(existing.len())
 }
 
 /// Elimina una regla de `.cockpit/rules/learned.md` por índice 1-based o texto exacto/subcadena.
-pub fn remove_project_learned_rule(working_dir: &Path, selector: &str) -> Result<Option<String>, String> {
+pub fn remove_project_learned_rule(
+    working_dir: &Path,
+    selector: &str,
+) -> Result<Option<String>, String> {
     let clean_sel = selector.trim();
     if clean_sel.is_empty() {
         return Ok(None);
     }
-    let mut existing = load_project_learned_rules(working_dir);
+    let mut existing = read_project_rules(working_dir)?;
     let removed = if let Ok(one_based) = clean_sel.parse::<usize>()
         && one_based >= 1
         && one_based <= existing.len()
@@ -253,7 +313,11 @@ pub fn remove_project_learned_rule(working_dir: &Path, selector: &str) -> Result
         let pos = existing
             .iter()
             .position(|r| r.eq_ignore_ascii_case(clean_sel))
-            .or_else(|| existing.iter().position(|r| r.to_lowercase().contains(&low)));
+            .or_else(|| {
+                existing
+                    .iter()
+                    .position(|r| r.to_lowercase().contains(&low))
+            });
         pos.map(|ix| existing.remove(ix))
     };
     if removed.is_some() {
@@ -276,37 +340,13 @@ pub fn format_active_rules_block(
     if chat.is_empty() && proj.is_empty() {
         return None;
     }
-    let both = !chat.is_empty() && !proj.is_empty();
-    let mut out = String::from(
-        "[Reglas fijas activas — OBLIGATORIAS; gestionables vía `cockpit_settings(action:\"rule_add\"|\"rule_remove\")`]\n",
-    );
-    let mut count = 0usize;
-    for r in &chat {
-        let line = if both {
-            format!("- [chat] {r}\n")
-        } else {
-            format!("- {r}\n")
-        };
-        if out.len() + line.len() > MAX_BLOCK_CHARS || count >= 14 {
-            break;
+    // Both lists are already bounded at entry. A second byte budget used
+    // to silently drop later rules, especially when they contained accents.
+    let mut out = String::from("[Reglas fijas activas]");
+    for (scope, rules) in [("chat", chat), ("proyecto", proj)] {
+        for rule in rules {
+            out.push_str(&format!("\n- [{scope}] {rule}"));
         }
-        out.push_str(&line);
-        count += 1;
-    }
-    for r in &proj {
-        let line = if both {
-            format!("- [proyecto] {r}\n")
-        } else {
-            format!("- {r}\n")
-        };
-        if out.len() + line.len() > MAX_BLOCK_CHARS || count >= 14 {
-            break;
-        }
-        out.push_str(&line);
-        count += 1;
-    }
-    while out.ends_with('\n') {
-        out.pop();
     }
     Some(out)
 }
@@ -382,7 +422,11 @@ pub fn detect_rule_candidate(prompt: &str, existing_rules: &[String]) -> Option<
             continue;
         }
         let has_contrast = contrast_negations.iter().any(|t| lower.contains(t))
-            || ((lower.contains(" y no ") || lower.contains(", no ") || lower.contains(" en vez de ") || lower.contains(" en lugar de ") || lower.contains(" instead of "))
+            || ((lower.contains(" y no ")
+                || lower.contains(", no ")
+                || lower.contains(" en vez de ")
+                || lower.contains(" en lugar de ")
+                || lower.contains(" instead of "))
                 && preference_anchors.iter().any(|a| lower.contains(a)));
         if !has_strong && !has_contrast {
             continue;
@@ -446,11 +490,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrips_thread_rules_and_removes_file_when_empty() {
-        let dir = std::env::temp_dir().join(format!(
-            "cockpit_pinned_rules_test_{}",
-            std::process::id()
-        ));
+    fn roundtrips_thread_rules_and_keeps_explicit_clear() {
+        let dir =
+            std::env::temp_dir().join(format!("cockpit_pinned_rules_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let tid = "thread-abc-123";
         save_thread_rules_in(
@@ -461,7 +503,8 @@ mod tests {
                 "usar materiales realistas, nunca low poly".into(),
                 "Responder en español técnico".into(),
             ],
-        );
+        )
+        .unwrap();
         let loaded = load_thread_rules_in(&dir, tid);
         assert_eq!(
             loaded,
@@ -470,9 +513,13 @@ mod tests {
                 "Responder en español técnico".to_string()
             ]
         );
-        save_thread_rules_in(&dir, tid, &[]);
+        save_thread_rules_in(&dir, tid, &[]).unwrap();
         assert!(load_thread_rules_in(&dir, tid).is_empty());
-        assert!(!thread_rules_path_in(&dir, tid).unwrap().exists());
+        assert!(
+            restore_thread_rules_in(&dir, tid, &loaded)
+                .unwrap()
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -515,10 +562,8 @@ mod tests {
 
     #[test]
     fn project_learned_rules_add_load_remove() {
-        let dir = std::env::temp_dir().join(format!(
-            "cockpit_learned_rules_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("cockpit_learned_rules_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(add_project_learned_rule(&dir, "Usar materiales PBR").unwrap());
         assert!(!add_project_learned_rule(&dir, "usar materiales pbr").unwrap());
@@ -531,5 +576,72 @@ mod tests {
             vec!["Nunca usar low poly".to_string()]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rules_are_isolated_and_latest_explicit_state_wins_on_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let project = root.join("one");
+        let snapshot = vec!["Solo A".to_string()];
+        assert_eq!(
+            restore_thread_rules_in(root, "a", &snapshot).unwrap(),
+            snapshot
+        );
+        add_thread_rule_in(root, "a", "Nueva").unwrap();
+        add_thread_rule_in(root, "b", "Solo B").unwrap();
+        add_project_learned_rule(&project, "Compartida").unwrap();
+        assert_eq!(
+            restore_thread_rules_in(root, "a", &snapshot).unwrap(),
+            ["Solo A", "Nueva"]
+        );
+        assert_eq!(load_thread_rules_in(root, "b"), ["Solo B"]);
+        assert!(load_project_learned_rules(&root.join("two")).is_empty());
+        assert!(thread_rules_path_in(root, "../a").is_none());
+        remove_thread_rule_in(root, "a", "1").unwrap();
+        remove_thread_rule_in(root, "a", "Nueva").unwrap();
+        assert!(
+            restore_thread_rules_in(root, "a", &snapshot)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(load_project_learned_rules(&project), ["Compartida"]);
+        assert_eq!(load_thread_rules_in(root, "b"), ["Solo B"]);
+    }
+
+    #[test]
+    fn includes_every_accepted_rule_and_rejects_overflow_without_truncating() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = "ñ".repeat(MAX_RULE_CHARS - 8);
+        for i in 1..=MAX_RULES_PER_SCOPE {
+            assert!(add_thread_rule_in(root, "abc", &format!("{prefix} c{i}")).unwrap());
+            assert!(add_project_learned_rule(root, &format!("{prefix} p{i}")).unwrap());
+        }
+        assert!(add_thread_rule_in(root, "abc", "Una más").is_err());
+        assert!(add_project_learned_rule(root, "Otra").is_err());
+        assert!(add_thread_rule_in(root, "b", &"a".repeat(MAX_RULE_CHARS + 1)).is_err());
+        assert!(load_thread_rules_in(root, "b").is_empty());
+        let chat = load_thread_rules_in(root, "abc");
+        let project = load_project_learned_rules(root);
+        let block = format_active_rules_block(&chat, &project).unwrap();
+        assert_eq!(block.lines().count(), 1 + 2 * MAX_RULES_PER_SCOPE);
+        for rule in chat.iter().chain(&project) {
+            assert!(block.ends_with(rule) || block.contains(&format!("{rule}\n")));
+        }
+    }
+
+    #[test]
+    fn failed_read_or_write_does_not_report_a_saved_rule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = thread_rules_path_in(root, "abc").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "broken").unwrap();
+        assert!(add_thread_rule_in(root, "abc", "Nueva").is_err());
+        assert!(restore_thread_rules_in(root, "abc", &["Anterior".into()]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
+        assert!(add_thread_rule_in(&path, "def", "Nueva").is_err());
+        assert!(add_thread_rule_in(root, "", "Nueva").is_err());
     }
 }

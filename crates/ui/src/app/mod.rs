@@ -85,6 +85,7 @@ mod compare_blind;
 mod composer;
 mod composer_banners;
 mod composer_popovers;
+mod chat_rules;
 mod continuity;
 mod continuity_live;
 mod continuity_queue;

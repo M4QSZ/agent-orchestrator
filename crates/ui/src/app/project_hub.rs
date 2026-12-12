@@ -797,12 +797,11 @@ impl AgentCockpitApp {
                             .gap_y_1p5()
                             .child({
                                 let hub_compact = chat_area_width < 560.0;
-                                let hub_tight = chat_area_width < 460.0;
+                                let hub_tight = chat_area_width < 520.0;
                                 h_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .when(!hub_compact, |r| r.flex_wrap())
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(if hub_compact { px(2.) } else { px(6.) })
                                     .child(self.render_model_popover(
@@ -814,6 +813,7 @@ impl AgentCockpitApp {
                                     ))
                                     .child(self.render_permissions_popover(hub_tight, cx))
                                     .child(self.render_skills_popover(hub_tight, cx))
+                                    .child(self.render_chat_rules_button(hub_tight, cx))
                                     .into_any_element()
                             })
                             .child(
@@ -1272,7 +1272,7 @@ impl AgentCockpitApp {
                                     .text_size(px(13.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(crate::i18n::tr(lang, "Instructions", "Instrucciones")),
+                                    .child(crate::i18n::tr(lang, "Project instructions", "Instrucciones del proyecto")),
                             )
                             .child(
                                 Button::new("hub-edit-instr-btn")

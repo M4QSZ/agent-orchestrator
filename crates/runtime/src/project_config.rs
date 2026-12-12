@@ -80,7 +80,7 @@ pub struct ProjectConfig {
     /// Comando personalizado de verificación Stop-Gate (ej. `cargo test -p app`, `npm run check`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_command: Option<String>,
-    /// Instrucciones breves del proyecto inyectadas en el harness al iniciar sesión.
+    /// Instrucciones breves del proyecto aplicadas en cada turno.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_instructions: Option<String>,
 }

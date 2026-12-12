@@ -24,7 +24,7 @@ struct ChatView: View {
                 .padding(.vertical, 10)
             }
             .onChange(of: scrollFingerprint) { _ in
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                     proxy.scrollTo("chat-bottom", anchor: .bottom)
                 }
             }

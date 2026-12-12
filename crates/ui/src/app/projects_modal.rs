@@ -1,6 +1,6 @@
 //! Modal dedicado de Configuración por Proyecto (`Proyectos`) accesible desde el menú inferior.
 //!
-//! Centraliza reglas persistentes (`.cockpit/rules/learned.md` + chat activo), defaults del
+//! Centraliza reglas persistentes (`.cockpit/rules/learned.md`), defaults del
 //! proyecto (`.cockpit/project.json`: permisos, modelo, esfuerzo, Caveman, MCP ligero),
 //! puentes MCP específicos del repo, comando de verificación Stop-Gate e instrucciones/hooks.
 
@@ -49,7 +49,6 @@ impl AgentCockpitApp {
             })
             .unwrap_or_else(|| self.working_dir.clone());
 
-        self.pin_rule_scope_project = !is_general_chat_dir(&selected);
         self.select_project_in_modal(selected, window, cx);
         self.active_modal = Some(ActiveModal::Projects);
         cx.notify();
@@ -63,7 +62,6 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pin_rule_scope_project = !is_general_chat_dir(&target);
         self.select_project_in_modal(target, window, cx);
         self.active_modal = Some(ActiveModal::ProjectSettings);
         cx.notify();
@@ -79,9 +77,9 @@ impl AgentCockpitApp {
         let verify_val = cfg.verify_command.clone().unwrap_or_default();
         let instr_val = cfg.custom_instructions.clone().unwrap_or_default();
         self.project_modal_selected = Some(dir.clone());
-        if is_general_chat_dir(&dir) {
-            self.pin_rule_scope_project = false;
-        }
+        self.pin_rule_notice = None;
+        self.pin_editor_owner = None;
+        self.pin_rule_input.update(cx, |i, cx| i.set_value("", window, cx));
         self.project_verify_input
             .update(cx, |i, cx| i.set_value(verify_val, window, cx));
         self.project_instr_input
@@ -184,7 +182,6 @@ impl AgentCockpitApp {
         let surface = modal_surface_bg(is_dark);
         let row_hover = pal.row_hover;
         let lang = self.ui_language;
-        let danger = gpui::rgb_to_hsla(if is_dark { rgb(0xf87171) } else { rgb(0xdc2626) });
         let ok_col = gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) });
 
         let selected_dir = self.current_modal_project_dir();
@@ -228,16 +225,10 @@ impl AgentCockpitApp {
         } else {
             Vec::new()
         };
-        let chat_rules = if is_active_project {
-            self.active_chat_pinned_rules()
-        } else {
-            Vec::new()
-        };
         let current_model_now = self.current_model();
         let current_model_id = current_model_now.id.clone();
         let current_model_label = compact_model_label(current_model_now.kind, &current_model_now.label);
 
-        let scope_project = self.pin_rule_scope_project && is_real_project;
 
         // Puentes candidatos: globales activos + populares de proyecto + ya configurados en el proyecto.
         let mut bridge_ids: Vec<String> = Vec::new();
@@ -580,240 +571,16 @@ impl AgentCockpitApp {
                                     }),
                             ),
                     )
-                    // ── SECCIÓN 1: REGLAS DEL PROYECTO Y DEL CHAT ────────────────
-                    .child(
-                        section_card()
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(
-                                        v_flex()
-                                            .gap(px(1.))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(crate::i18n::tr(
-                                                        lang,
-                                                        "Persistent rules (injected on every turn)",
-                                                        "Reglas fijas (se inyectan en cada turno)",
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .text_color(muted)
-                                                    .child(".cockpit/rules/learned.md · /learn · /pin"),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .when(is_real_project, |r| {
-                                                r.child(
-                                                    pill_btn(
-                                                        "proj-rule-scope-project".into(),
-                                                        crate::i18n::tr(lang, "Project", "Proyecto").into(),
-                                                        scope_project,
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.pin_rule_scope_project = true;
-                                                        cx.notify();
-                                                    })),
-                                                )
-                                            })
-                                            .when(is_active_project, |r| {
-                                                r.child(
-                                                    pill_btn(
-                                                        "proj-rule-scope-chat".into(),
-                                                        crate::i18n::tr(lang, "Active chat", "Chat activo").into(),
-                                                        !scope_project,
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.pin_rule_scope_project = false;
-                                                        cx.notify();
-                                                    })),
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(Input::new(&self.pin_rule_input).small()),
-                                    )
-                                    .child(
-                                        Button::new("proj-rule-add-btn")
-                                            .small()
-                                            .primary()
-                                            .label(crate::i18n::tr(lang, "Add", "Añadir"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_pin_rule_input(window, cx);
-                                            })),
-                                    ),
-                            )
-                            .when(proj_rules.is_empty() && chat_rules.is_empty(), |c| {
-                                c.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(muted)
-                                        .child(crate::i18n::tr(
-                                            lang,
-                                            "No rules yet. Add one here or ask the AI in chat (e.g. \"from now on always use…\").",
-                                            "Sin reglas aún. Añade una aquí o pídeselo a la IA en el chat (ej. «de ahora en adelante usa siempre…»).",
-                                        )),
-                                )
-                            })
-                            .when(!proj_rules.is_empty(), |c| {
-                                c.child(
-                                    v_flex()
-                                        .w_full()
-                                        .gap(px(2.))
-                                        .children(proj_rules.iter().enumerate().map(|(ix, rule)| {
-                                            h_flex()
-                                                .id(("proj-modal-rule", ix))
-                                                .w_full()
-                                                .px_2()
-                                                .py(px(5.))
-                                                .rounded(crate::theme::radius::control())
-                                                .items_start()
-                                                .gap_2()
-                                                .hover(move |s| s.bg(row_hover))
-                                                .child(
-                                                    Icon::new(LucideIconName::FolderOpen)
-                                                        .size(px(11.))
-                                                        .text_color(muted),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .text_xs()
-                                                        .text_color(fg)
-                                                        .whitespace_normal()
-                                                        .child(rule.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(("proj-modal-rm-rule", ix))
-                                                        .flex_shrink_0()
-                                                        .size(px(20.))
-                                                        .rounded(crate::theme::radius::compact())
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .cursor_pointer()
-                                                        .text_xs()
-                                                        .text_color(muted)
-                                                        .hover(move |s| s.text_color(danger))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.remove_project_learned_rule_at(ix, cx);
-                                                        }))
-                                                        .child("×"),
-                                                )
-                                        })),
-                                )
-                            })
-                            .when(!chat_rules.is_empty(), |c| {
-                                c.child(div().w_full().h(px(1.)).bg(pal.hairline))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(menu_section_header(
-                                                crate::i18n::tr(lang, "ACTIVE CHAT ONLY (/pin)", "SOLO CHAT ACTIVO (/pin)"),
-                                                muted,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .id("proj-modal-clear-chat-rules")
-                                                    .cursor_pointer()
-                                                    .text_size(px(10.5))
-                                                    .text_color(muted)
-                                                    .hover(move |s| s.text_color(danger))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        let _ = this.clear_pinned_rules(cx);
-                                                    }))
-                                                    .child(crate::i18n::tr(lang, "Clear chat rules", "Limpiar chat")),
-                                            ),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .w_full()
-                                            .gap(px(2.))
-                                            .children(chat_rules.iter().enumerate().map(|(ix, rule)| {
-                                                h_flex()
-                                                    .id(("proj-modal-chat-rule", ix))
-                                                    .w_full()
-                                                    .px_2()
-                                                    .py(px(5.))
-                                                    .rounded(crate::theme::radius::control())
-                                                    .items_start()
-                                                    .gap_2()
-                                                    .hover(move |s| s.bg(row_hover))
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .text_xs()
-                                                            .text_color(fg)
-                                                            .whitespace_normal()
-                                                            .child(rule.clone()),
-                                                    )
-                                                    .when(is_real_project, |r| {
-                                                        r.child(
-                                                            div()
-                                                                .id(("proj-modal-promote", ix))
-                                                                .flex_shrink_0()
-                                                                .px_1p5()
-                                                                .py(px(2.))
-                                                                .rounded(crate::theme::radius::compact())
-                                                                .cursor_pointer()
-                                                                .text_size(px(10.))
-                                                                .text_color(muted)
-                                                                .hover(move |s| {
-                                                                    s.bg(pal.pill_bg).text_color(fg)
-                                                                })
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    this.promote_pinned_rule_to_project(ix, cx);
-                                                                }))
-                                                                .child("↑ Proyecto"),
-                                                        )
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .id(("proj-modal-rm-chat-rule", ix))
-                                                            .flex_shrink_0()
-                                                            .size(px(20.))
-                                                            .rounded(crate::theme::radius::compact())
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .cursor_pointer()
-                                                            .text_xs()
-                                                            .text_color(muted)
-                                                            .hover(move |s| s.text_color(danger))
-                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                let _ = this.remove_pinned_rule_at(ix, cx);
-                                                            }))
-                                                            .child("×"),
-                                                    )
-                                            })),
-                                    )
-                            }),
-                    )
+                    .when(is_real_project, |col| {
+                        col.child(section_card()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(fg)
+                                .child(crate::i18n::tr(lang, "Project rules", "Reglas del proyecto")))
+                            .child(div().text_xs().text_color(muted).whitespace_normal()
+                                .child(crate::i18n::tr(lang,
+                                    "Applies to every chat in this project. Use the pin in a chat to set rules just for it.",
+                                    "Se aplican a todos los chats del proyecto. Usa la chincheta del chat para fijar reglas solo allí.")))
+                            .child(self.render_rule_editor(&proj_rules, true, cx)))
+                    })
                     // ── SECCIÓN 2: DEFAULTS DEL PROYECTO ─────────────────────────
                     .when(is_real_project, |col| {
                         let perm_now = cfg.permission_profile.as_deref();
@@ -1236,8 +1003,8 @@ impl AgentCockpitApp {
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
-                                                    "Project instructions (injected in harness)",
-                                                    "Instrucciones breves del proyecto (inyectadas en el harness)",
+                                                    "Instructions for all project chats",
+                                                    "Instrucciones para todos los chats del proyecto",
                                                 )),
                                         )
                                         .child(

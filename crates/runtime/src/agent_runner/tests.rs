@@ -645,3 +645,36 @@ fn permission_profiles_produce_distinct_flags_across_agy_claude_and_codex() {
     assert!(!codex_args.iter().any(|a| a.contains("pc_act.approval_mode")));
     assert!(!codex_args.iter().any(|a| a.contains("pc_run_command_queued.approval_mode")));
 }
+
+#[test]
+fn chat_and_project_rules_on_fresh_resumed_and_delegated_turns() {
+    use crate::pinned_rules as rules;
+    use crate::project_config::{ProjectConfig, save_project_config};
+    let dir = tempfile::tempdir().unwrap();
+    let id = orchestrator_core::AgentId::new().to_string();
+    let mut spec = AgentLaunchSpec::new(AgentKind::CodexCli, "hola", dir.path().to_owned());
+    spec.lean_mcp = true;
+    spec.env.push(("COCKPIT_THREAD_ID".into(), id.clone()));
+    rules::add_thread_rule(&id, "solo-alfa-123").unwrap();
+    rules::add_project_learned_rule(dir.path(), "equipo-456").unwrap();
+    let mut cfg = ProjectConfig::default();
+    cfg.custom_instructions = Some("instrucciones-789".into());
+    save_project_config(dir.path(), &cfg).unwrap();
+    let prompt = |s: &AgentLaunchSpec| build_headless_invocation(s).unwrap().1.join(" ");
+    for mode in 0..3 {
+        if mode == 1 { spec.resume_id = Some("resumed".into()); }
+        if mode == 2 {
+            spec.resume_id = None;
+            spec.env.push(("COCKPIT_DELEGATE_DEPTH".into(), "1".into()));
+        }
+        let args = prompt(&spec);
+        for rule in ["solo-alfa-123", "equipo-456", "instrucciones-789"] {
+            assert_eq!(args.matches(rule).count(), 1, "mode {mode}, rule {rule}");
+        }
+    }
+    spec.env[0].1 = orchestrator_core::AgentId::new().to_string();
+    let other = prompt(&spec);
+    rules::remove_thread_rules(&id);
+    assert!(!other.contains("solo-alfa-123"));
+    assert!(other.contains("equipo-456"));
+}

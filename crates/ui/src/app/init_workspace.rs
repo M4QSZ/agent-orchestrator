@@ -277,7 +277,9 @@ pub(in crate::app) fn restore_saved_workspace(
                     archived_at: st.archived_at,
                     trashed_at: st.trashed_at,
                     is_assistant_bot: st.is_assistant_bot,
-                    pinned_rules: st.pinned_rules,
+                    pinned_rules: orchestrator_runtime::pinned_rules::restore_thread_rules_in(
+                        &skills::app_data_dir(), &tid.to_string(), &st.pinned_rules,
+                    ).unwrap_or(st.pinned_rules),
                     worktree: st.worktree,
                     needs_attention: restored_attention,
                     attention_dismissed_turns: None,
@@ -288,12 +290,6 @@ pub(in crate::app) fn restore_saved_workspace(
                     epoch_base_sha: st.epoch_base_sha,
                     anchor_refresh_in_flight: false,
                 };
-                if !restored.pinned_rules.is_empty() {
-                    orchestrator_runtime::pinned_rules::save_thread_rules(
-                        &restored.id.to_string(),
-                        &restored.pinned_rules,
-                    );
-                }
                 // Lazy & async image indexing: never run thousands of blocking NTFS stat()
                 // calls on the main UI thread during startup when chats have hundreds/thousands of images.
                 threads.push(restored);

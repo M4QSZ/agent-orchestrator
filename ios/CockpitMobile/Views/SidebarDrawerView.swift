@@ -6,6 +6,7 @@ import UIKit
 /// - En modo IA local: salir a PC/inicio, lista multi-chat persistente con búsqueda y borrado, Cambiar API key.
 /// - En modo PC: fijados, carpetas expandibles, recientes, equipos, selector de 18 apariencias y Sencillo/Programador.
 struct SidebarDrawerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
     @State private var draftsOpen = false
     @State private var query = ""
@@ -59,7 +60,7 @@ struct SidebarDrawerView: View {
                     .foregroundColor(CockpitTheme.ink)
                 Spacer()
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
                         expandedFull.toggle()
                     }
                 } label: {
@@ -230,17 +231,17 @@ struct SidebarDrawerView: View {
         .sheet(item: $editor) { target in
             MobilePetEditor(target: target).environmentObject(store)
         }
-        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: expandedFull)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: expandedFull)
         .gesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
                     let dx = value.translation.width
                     if dx > 42 && !expandedFull {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
                             expandedFull = true
                         }
                     } else if dx < -42 && expandedFull {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)) {
                             expandedFull = false
                         }
                     } else if dx < -64 && !expandedFull {

@@ -11,7 +11,7 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let compact = chat_area_w < 560.0;
-        let tight = chat_area_w < 460.0;
+        let tight = chat_area_w < 520.0;
         let model = self.current_model();
         let dot = kind_accent(model.kind, is_dark);
         let active_th = self.active_thread_ref();
@@ -657,13 +657,13 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .when(!compact, |r| r.flex_wrap())
+                            .flex_wrap()
                             .items_center()
                             .gap(if compact { px(2.) } else { px(6.) })
                             .child(self.render_model_popover(&model, dot, compact, tight, cx))
                             .child(self.render_permissions_popover(tight, cx))
                             .child(self.render_skills_popover(tight, cx))
+                            .child(self.render_chat_rules_button(tight, cx))
                             .into_any_element(),
                     )
                     .child(

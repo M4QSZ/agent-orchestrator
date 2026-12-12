@@ -294,6 +294,7 @@ struct AiControlsSheetView: View {
 }
 
 private struct PillSliderView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let headerTitle: String
     let stops: [(title: String, desc: String)]
     @Binding var selectedIndex: Int
@@ -323,7 +324,7 @@ private struct PillSliderView: View {
                         .fill(CockpitTheme.activeBg)
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(CockpitTheme.hairlineStrong, lineWidth: 1))
                         .frame(width: fillWidth)
-                        .animation(.easeOut(duration: 0.14), value: safeIdx)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: safeIdx)
 
                     HStack(spacing: 0) {
                         ForEach(Array(stops.enumerated()), id: \.offset) { idx, stop in

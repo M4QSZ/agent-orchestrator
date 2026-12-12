@@ -17,11 +17,12 @@ pub(crate) struct Playback {
     clip: Option<(Arc<RenderImage>, Instant)>,
     frame_ends: Vec<u128>,
     frame: usize,
+    next: Duration,
 }
 
 impl Playback {
     pub(crate) fn show(&mut self, pic: &Arc<RenderImage>, reduced: bool) -> usize {
-        if reduced {
+        if reduced || pic.frame_count() < 2 {
             self.clip = None;
             self.frame = 0;
         } else if self.clip.as_ref().is_none_or(|(old, _)| old.id != pic.id) {
@@ -35,6 +36,7 @@ impl Playback {
             }
             self.clip = Some((pic.clone(), Instant::now()));
             self.frame = 0;
+            self.next = Duration::from_millis(self.frame_ends[0] as u64);
         } else {
             self.tick();
         }
@@ -42,11 +44,22 @@ impl Playback {
     }
 
     pub(crate) fn tick(&mut self) -> bool {
+        // Most movement ticks, including the long open-eyed hold, reuse the
+        // current frame. Look up a new index only after crossing its boundary.
+        if self.frame_delay() != Some(Duration::ZERO) {
+            return false;
+        }
         let Some((_, start)) = &self.clip else { return false };
-        if self.frame_ends.len() < 2 { return false; }
-        let elapsed = start.elapsed().as_millis() % self.frame_ends.last().unwrap();
-        let frame = self.frame_ends.partition_point(|end| *end <= elapsed);
+        let elapsed = start.elapsed().as_millis();
+        let phase = elapsed % self.frame_ends.last().unwrap();
+        let frame = self.frame_ends.partition_point(|end| *end <= phase);
+        self.next = Duration::from_millis((elapsed - phase + self.frame_ends[frame]) as u64);
         std::mem::replace(&mut self.frame, frame) != frame
+    }
+
+    /// A stationary pet only needs a repaint at an actual frame boundary.
+    pub(crate) fn frame_delay(&self) -> Option<Duration> {
+        self.clip.as_ref().map(|(_, start)| self.next.saturating_sub(start.elapsed()))
     }
 }
 
@@ -296,6 +309,23 @@ mod tests {
             assert_eq!(clock.frame, 1);
             assert_eq!(clock.show(&clip, true), 0);
             assert!(!clock.tick());
+            assert_eq!(clock.frame_delay(), None);
+        }
+    }
+
+    #[test]
+    fn stationary_playback_waits_for_the_next_visible_change() {
+        for id in ["rana", "simple:4:1:f56ba8"] {
+            let idle = desktop_clip(id, "idle", false).unwrap();
+            let paused = desktop_clip(id, "paused", false).unwrap();
+            let mut clock = Playback::default();
+            assert_eq!(clock.frame_delay(), None);
+            clock.show(&idle, false);
+            assert!(clock.frame_delay().unwrap() > Duration::from_secs(1));
+            clock.show(&paused, false);
+            assert_eq!(clock.frame_delay(), None);
+            clock.show(&idle, true);
+            assert_eq!(clock.frame_delay(), None);
         }
     }
     #[test]

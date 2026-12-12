@@ -24,6 +24,8 @@ impl Owner {
 struct Index {
     chats: BTreeMap<String, String>,
     projects: BTreeMap<PathBuf, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending_rules: BTreeMap<PathBuf, Vec<String>>,
 }
 
 impl Index {
@@ -70,8 +72,9 @@ impl Index {
 
 pub(super) struct Composers {
     pub(super) owner: Owner,
-    pub(super) reload: Option<ThreadId>,
+    pub(super) reload: Option<Owner>,
     pub(super) projects: BTreeMap<PathBuf, String>,
+    pub(super) pending_rules: BTreeMap<PathBuf, Vec<String>>,
     pub(super) files: HashMap<PathBuf, Vec<AttachmentItem>>,
     written: Arc<Mutex<u64>>,
     revision: u64,
@@ -85,10 +88,12 @@ impl Composers {
         pending: String,
     ) -> Self {
         let owner = Owner::at(active, dir);
-        let projects = if let Some(index) = std::fs::read(Index::path())
+        let mut pending_rules = BTreeMap::new();
+        let projects = if let Some(mut index) = std::fs::read(Index::path())
             .ok()
             .and_then(|data| serde_json::from_slice::<Index>(&data).ok())
         {
+            pending_rules = std::mem::take(&mut index.pending_rules);
             index.restore(threads)
         } else {
             let mut projects = BTreeMap::new();
@@ -122,6 +127,7 @@ impl Composers {
             owner,
             reload: None,
             projects,
+            pending_rules,
             files: HashMap::new(),
             written: Default::default(),
             revision: 0,
@@ -148,8 +154,31 @@ impl AgentCockpitApp {
                 .map(|t| (t.id.to_string(), t.draft_text.clone()))
                 .collect(),
             projects: self.composers.projects.clone(),
+            pending_rules: self.composers.pending_rules.clone(),
         }
     }
+    // A pin is an explicit save, so wait for the same revision barrier as a close.
+    pub(super) fn set_draft_rules(&mut self, dir: &Path, rules: Vec<String>) -> Result<(), String> {
+        let mut index = self.draft_index();
+        if rules.is_empty() {
+            index.pending_rules.remove(dir);
+        } else {
+            index.pending_rules.insert(dir.to_owned(), rules.clone());
+        }
+        self.composers.revision += 1;
+        index.write(
+            &Index::path(),
+            self.composers.revision,
+            &self.composers.written,
+        )?;
+        if rules.is_empty() {
+            self.composers.pending_rules.remove(dir);
+        } else {
+            self.composers.pending_rules.insert(dir.to_owned(), rules);
+        }
+        Ok(())
+    }
+
     pub(super) fn flush_draft_index(&self, live: &str) {
         let mut index = self.draft_index();
         index.set(&self.composers.owner, live.to_owned());
@@ -225,16 +254,27 @@ impl AgentCockpitApp {
         }));
     }
 
+    fn new_chat_drafts(&self) -> impl Iterator<Item = (&PathBuf, &String)> {
+        let pending = &self.composers.pending_rules;
+        let projects = &self.composers.projects;
+        projects
+            .iter()
+            .chain(pending.iter().filter_map(move |(dir, rules)| {
+                if projects.contains_key(dir) {
+                    return None;
+                }
+                Some((dir, rules.first()?))
+            }))
+    }
+
     pub(super) fn draft_count(&self) -> usize {
         self.threads
             .iter()
             .filter(|t| !t.is_trashed() && !t.draft_text.trim().is_empty())
             .count()
             + self
-                .composers
-                .projects
-                .keys()
-                .filter(|p| {
+                .new_chat_drafts()
+                .filter(|(p, _)| {
                     !self
                         .trashed_projects
                         .iter()
@@ -258,7 +298,7 @@ impl AgentCockpitApp {
             }
             rows.push((Owner::Chat(th.id), title, &th.working_dir, &th.draft_text));
         }
-        for (dir, text) in &self.composers.projects {
+        for (dir, text) in self.new_chat_drafts() {
             if self
                 .trashed_projects
                 .iter()
@@ -406,5 +446,26 @@ mod tests {
         assert!(threads[1].draft_text.is_empty());
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[Path::new("A")], "A");
+    }
+
+    #[test]
+    fn pending_pins_belong_to_one_draft_even_after_restart() {
+        let mut index: Index = serde_json::from_str(r#"{"chats":{},"projects":{}}"#).unwrap();
+        assert!(index.pending_rules.is_empty());
+        index
+            .pending_rules
+            .insert("A".into(), vec!["Solo A".into()]);
+        index
+            .pending_rules
+            .insert("B".into(), vec!["Solo B".into()]);
+        index.set(&Owner::New("A".into()), String::new());
+        let mut saved: Index =
+            serde_json::from_slice(&serde_json::to_vec(&index).unwrap()).unwrap();
+        assert_eq!(
+            saved.pending_rules.remove(Path::new("A")).unwrap(),
+            ["Solo A"]
+        );
+        assert!(!saved.pending_rules.contains_key(Path::new("A")));
+        assert_eq!(saved.pending_rules[Path::new("B")], ["Solo B"]);
     }
 }

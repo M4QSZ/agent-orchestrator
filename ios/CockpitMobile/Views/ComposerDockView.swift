@@ -11,6 +11,7 @@ import UIKit
 ///   - Caja vacía + Voz en Vivo activa -> Onda animada en color de estado (toca para colgar)
 ///   - Caja vacía + en reposo -> Onda de Voz en Vivo (toca para hablar en vivo, mantén para ajustes)
 struct ComposerDockView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
     @ObservedObject var voice: VoiceDictationManager
     @ObservedObject var liveVoice: LiveVoiceManager
@@ -150,7 +151,7 @@ struct ComposerDockView: View {
                             .clipShape(Circle())
                             .scaleEffect(voice.isRecording ? (1.0 + 0.08 * voice.audioLevel) : 1.0)
                     }
-                    .animation(.easeOut(duration: 0.12), value: voice.audioLevel)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: voice.audioLevel)
                     .accessibilityLabel(voice.isRecording ? "Detener dictado" : "Dictar por voz")
 
                     if showSteer {
@@ -190,10 +191,10 @@ struct ComposerDockView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .background(CockpitTheme.dockBg)
-        .animation(.spring(response: 0.28, dampingFraction: 0.80), value: liveVoice.hasHud)
-        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)
-        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: adaptiveMode)
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showSteer)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80), value: liveVoice.hasHud)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: voice.isRecording)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78), value: adaptiveMode)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: showSteer)
         .onChange(of: voice.errorMessage) { err in
             if let err { store.statusBanner = err }
         }

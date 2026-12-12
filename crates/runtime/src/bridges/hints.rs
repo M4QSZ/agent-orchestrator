@@ -354,7 +354,7 @@ pub fn cockpit_self_config_hint(prompt: &str) -> Option<String> {
         return None;
     }
     Some(
-        "[Cockpit Self-Config] Use cockpit_settings to apply requested persistent preferences: get/set, project_get/project_set or rule_list/rule_add/rule_remove/rule_clear for project/chat."
+        "[Cockpit Self-Config] Use cockpit_settings to apply requested persistent preferences: get/set, project_get/project_set or rule_list/rule_add/rule_remove/rule_clear. Use scope=chat for this conversation, scope=project only for shared project rules."
             .to_string(),
     )
 }

@@ -49,7 +49,7 @@ struct ContentView: View {
                 if store.showDrawer {
                     Color.black.opacity(0.60)
                         .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = false } }
+                        .onTapGesture { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = false } }
                     SidebarDrawerView()
                         .transition(.move(edge: .leading))
                 }
@@ -76,8 +76,8 @@ struct ContentView: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.2), value: store.showDrawer)
-        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.showDrawer)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.toastMessage)
         .sheet(isPresented: $store.showNodesSheet) {
             NodesSheetView().environmentObject(store)
         }
@@ -155,7 +155,7 @@ struct ContentView: View {
     private func topBar(isLandscape: Bool) -> some View {
         HStack(spacing: 6) {
             Button {
-                withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 19, weight: .medium))
@@ -176,7 +176,7 @@ struct ContentView: View {
                     if store.proMode && store.node != nil && !store.localAiMode {
                         store.showUsageSheet = true
                     } else {
-                        withAnimation(.easeOut(duration: 0.2)) { store.showDrawer = true }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.showDrawer = true }
                     }
                 } label: {
                     VStack(spacing: 1) {

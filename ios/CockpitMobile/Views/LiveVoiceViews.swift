@@ -3,6 +3,7 @@ import UIKit
 
 /// Icono vectorial de 5 barras de Voz en Vivo en paridad exacta con Desktop y Android (`LIVE_VOICE_WAVE`).
 struct LiveVoiceWaveformView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let color: Color
     let active: Bool
     let level: CGFloat
@@ -21,12 +22,13 @@ struct LiveVoiceWaveformView: View {
             }
         }
         .frame(width: 18, height: 18)
-        .animation(.easeOut(duration: 0.12), value: level)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level)
     }
 }
 
 /// Barra inline minimalista sobre el compositor mientras el dictado nativo está escuchando.
 struct DictationStripView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var voice: VoiceDictationManager
 
     private let multipliers: [CGFloat] = [0.55, 1.0, 0.78, 0.45]
@@ -54,7 +56,7 @@ struct DictationStripView: View {
                 }
             }
             .frame(height: 16)
-            .animation(.easeOut(duration: 0.10), value: voice.audioLevel)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: voice.audioLevel)
 
             Button {
                 voice.stopRecording()
@@ -79,6 +81,7 @@ struct DictationStripView: View {
 
 /// Panel acoplado de Voz en Vivo sobre el compositor en paridad 1:1 con Desktop y Android.
 struct LiveVoiceHudView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: CockpitStore
     @ObservedObject var liveVoice: LiveVoiceManager
 
@@ -139,7 +142,7 @@ struct LiveVoiceHudView: View {
                     }
                 }
                 .frame(height: 16)
-                .animation(.easeOut(duration: 0.12), value: liveVoice.audioLevel)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: liveVoice.audioLevel)
 
                 Text("Cockpit")
                     .font(.system(size: 13, weight: .bold))
@@ -213,7 +216,7 @@ struct LiveVoiceHudView: View {
                     }
 
                     Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.82)) {
                             liveVoice.toggleCollapsed()
                         }
                     } label: {

@@ -42,12 +42,25 @@ impl AgentCockpitApp {
             );
             thread.worktree = thread_wt;
             thread.permission_profile = self.access;
-            thread.pinned_rules = std::mem::take(&mut self.new_chat_pinned_rules);
-            if !thread.pinned_rules.is_empty() {
-                orchestrator_runtime::pinned_rules::save_thread_rules(
-                    &id.to_string(),
-                    &thread.pinned_rules,
-                );
+            // Only a new composer owns pending pins. Remote/queued turns with
+            // an explicit target must never consume another draft's rules.
+            if target_thread.is_none()
+                && let Some(rules) = self.composers.pending_rules.get(&self.working_dir).cloned()
+            {
+                let dir = self.working_dir.clone();
+                let stored = orchestrator_runtime::pinned_rules::save_thread_rules(&id.to_string(), &rules)
+                    .and_then(|_| self.set_draft_rules(&dir, Vec::new()));
+                if let Err(e) = stored {
+                    orchestrator_runtime::pinned_rules::remove_thread_rules(&id.to_string());
+                    self.attach_notice = Some(e);
+                    self.composers.reload = Some(drafts::Owner::New(dir.clone()));
+                    self.composers.projects.insert(dir, user_prompt);
+                    self.attachments = staged_attachments;
+                    self.schedule_draft_write(true, cx);
+                    cx.notify();
+                    return;
+                }
+                thread.pinned_rules = rules;
             }
             thread.model_selection = Some(SavedModelSelection {
                 kind: model.kind,
@@ -70,13 +83,14 @@ impl AgentCockpitApp {
         };
         self.threads[t_ix].auto_resume_at = None;
         self.threads[t_ix].auto_resume_prompt = None;
-        if !self.threads[t_ix].pinned_rules.is_empty() {
-            orchestrator_runtime::pinned_rules::save_thread_rules(
-                &thread_id.to_string(),
-                &self.threads[t_ix].pinned_rules,
-            );
+        // MCP may have updated the on-disk file since our last desktop tick.
+        // Never replay stale cached rules over it when dispatching a turn.
+        let thread = &mut self.threads[t_ix];
+        if let Ok(latest) = orchestrator_runtime::pinned_rules::restore_thread_rules_in(
+            &skills::app_data_dir(), &thread_id.to_string(), &thread.pinned_rules,
+        ) {
+            thread.pinned_rules = latest;
         }
-        self.suggested_pin_rule = None;
         if !user_prompt.trim_start().starts_with("[Stop-Gate") {
             self.turn_verify_auto_retries.remove(&thread_id);
             let proj_str = self.threads[t_ix].working_dir.to_string_lossy().to_string();

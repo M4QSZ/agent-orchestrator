@@ -61,6 +61,10 @@ pub(crate) const ICON_GAP: f32 = 10.;
 pub(crate) const LABEL_X: f32 = ACTION_CENTER + NAV_ICON / 2. + ICON_GAP;
 pub(crate) const ROW_H: f32 = 30.;
 pub(crate) const PILL_H: f32 = 34.;
+pub(crate) const PILL_GAP: f32 = 6.;
+// Account for the one-pixel border on both sides of a sidebar pill.
+pub(crate) const PILL_ICON_PAD: f32 = ICON_PAD - 1.;
+pub(crate) const PILL_ACTION_PAD: f32 = inset(HEADER_CTRL_SIZE) - 1.;
 pub(crate) const ROW_GAP: f32 = 2.;
 pub(crate) const CAPTION: f32 = 11.;
 pub(crate) const MENU_ROW: f32 = 36.;
@@ -68,19 +72,7 @@ pub(crate) const MENU_ICON: f32 = 16.;
 pub(crate) const MENU_GAP: f32 = 10.;
 pub(crate) const PICKER_H: f32 = 44.;
 
-/// The assistant is a quiet navigation link below the primary action.
-pub(crate) fn assistant_link(active: bool) -> gpui::Div {
-    use gpui::{InteractiveElement as _, Styled as _, px};
-    let pal = super::current_palette();
-    gpui_kit::component::h_flex()
-        .w_full().min_w_0().h(px(ROW_H + 2.)).items_center()
-        .rounded(super::radius::control())
-        .border_1().border_color(gpui::transparent_black())
-        .bg(if active { pal.row_active } else { gpui::rgba(0) })
-        .hover(move |s| s.bg(pal.row_hover))
-}
-
-/// Primary action and drafts shortcut share one line.
+/// Primary action, drafts shortcut and assistant share the same geometry and hover.
 /// Its one-pixel border counts towards the icon and action column insets.
 pub(crate) fn sidebar_pill(active: bool) -> gpui::Div {
     use gpui::{InteractiveElement as _, Styled as _, px};
@@ -108,6 +100,30 @@ pub(crate) const fn label_gap(size: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_pills_keep_the_same_height_radius_and_columns_when_selected() {
+        use gpui::{Styled as _, div, px};
+
+        let height = 34.;
+        let mut expected = div().h(px(height)).rounded_full();
+        for active in [false, true] {
+            let mut pill = sidebar_pill(active);
+            assert_eq!(pill.style().size.height, expected.style().size.height);
+            let corners = &pill.style().corner_radii;
+            let round = &expected.style().corner_radii;
+            assert_eq!(corners.top_left, round.top_left);
+            assert_eq!(corners.top_right, round.top_right);
+            assert_eq!(corners.bottom_left, round.bottom_left);
+            assert_eq!(corners.bottom_right, round.bottom_right);
+        }
+        assert_eq!(PILL_GAP, 6.);
+        assert!(HEADER_CTRL_SIZE <= height - 2.);
+        let icon = BODY_INSET + 1. + PILL_ICON_PAD;
+        assert_eq!(icon + NAV_ICON / 2., ACTION_CENTER);
+        assert_eq!(icon + NAV_ICON + ICON_GAP, LABEL_X);
+        assert_eq!(BODY_INSET + 1. + PILL_ACTION_PAD + HEADER_CTRL_SIZE / 2., ACTION_CENTER);
+    }
 
     #[test]
     fn sidebar_columns_stay_symmetric() {

@@ -301,6 +301,15 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         .filter(|s| !s.is_empty())
         .unwrap_or(if has_setter { "set" } else { "get" });
 
+    let chat_scope = match args.get("scope") {
+        None => true,
+        Some(v) if v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("chat")) => true,
+        Some(v) if v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("project")) => false,
+        _ if matches!(action, "rule_add" | "rule_remove" | "rule_clear") =>
+            return err_text("Invalid rule scope. Use chat or project.".into()),
+        _ => false,
+    };
+
     match action {
         "list_themes" => {
             let rows: Vec<Vec<String>> = app_settings::THEME_PRESETS
@@ -669,8 +678,7 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             let Some(rule) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
                 return err_text("Missing required `rule` text.".into());
             };
-            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("project");
-            let res = if scope.eq_ignore_ascii_case("chat") {
+            let res = if chat_scope {
                 let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
                 crate::pinned_rules::add_thread_rule(&tid, rule).map(|added| (added, "chat"))
             } else {
@@ -693,23 +701,12 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             let Some(sel) = args.get("rule").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
                 return err_text("Missing required `rule` selector (index or text).".into());
             };
-            let scope = args.get("scope").and_then(Value::as_str);
-            let dir = resolve_project_dir(args);
-            let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
-            let removed = match scope {
-                Some(s) if s.eq_ignore_ascii_case("chat") => {
-                    crate::pinned_rules::remove_thread_rule(&tid, sel).map(|r| (r, "chat"))
-                }
-                Some(_) => {
-                    crate::pinned_rules::remove_project_learned_rule(&dir, sel).map(|r| (r, "project"))
-                }
-                None => {
-                    match crate::pinned_rules::remove_thread_rule(&tid, sel) {
-                        Ok(Some(r)) => Ok((Some(r), "chat")),
-                        _ => crate::pinned_rules::remove_project_learned_rule(&dir, sel)
-                            .map(|r| (r, "project")),
-                    }
-                }
+            let removed = if chat_scope {
+                let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
+                crate::pinned_rules::remove_thread_rule(&tid, sel).map(|r| (r, "chat"))
+            } else {
+                crate::pinned_rules::remove_project_learned_rule(&resolve_project_dir(args), sel)
+                    .map(|r| (r, "project"))
             };
             match removed {
                 Ok((Some(text), sc)) => {
@@ -724,29 +721,21 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             }
         }
         "rule_clear" => {
-            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("chat");
-            if scope.eq_ignore_ascii_case("project") {
-                let dir = resolve_project_dir(args);
-                let existing = crate::pinned_rules::load_project_learned_rules(&dir);
-                let count = existing.len();
-                for _ in 0..count {
-                    let _ = crate::pinned_rules::remove_project_learned_rule(&dir, "1");
-                }
-                let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
-                    reload_rules: Some(true),
-                    ..Default::default()
-                });
-                ok_text(format!("Cleared {count} project rules."))
-            } else {
+            let (scope, count) = if chat_scope {
                 let tid = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
-                let count = crate::pinned_rules::load_thread_rules(&tid).len();
-                crate::pinned_rules::remove_thread_rules(&tid);
-                let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
-                    reload_rules: Some(true),
-                    ..Default::default()
-                });
-                ok_text(format!("Cleared {count} chat rules."))
-            }
+                ("chat", crate::pinned_rules::clear_thread_rules(&tid))
+            } else {
+                ("project", crate::pinned_rules::clear_project_rules(&resolve_project_dir(args)))
+            };
+            let count = match count {
+                Ok(count) => count,
+                Err(e) => return err_text(e),
+            };
+            let _ = app_settings::enqueue_patch(&app_settings::AppSettingsPatch {
+                reload_rules: Some(true),
+                ..Default::default()
+            });
+            ok_text(format!("Cleared {count} {scope} rules."))
         }
         other => err_text(format!(
             "Unknown action `{other}` (use get | set | list_themes | project_get | project_set | rule_list | rule_add | rule_remove | rule_clear)"

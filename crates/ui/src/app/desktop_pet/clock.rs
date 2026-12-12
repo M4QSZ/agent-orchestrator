@@ -3,12 +3,12 @@ use super::*;
 
 // Use the actual display for motion, including when the window crosses screens.
 // A stalled compositor must not turn background idle time into a busy loop.
-pub(super) fn cadence(hint_ms: u64, refresh: Option<Duration>) -> Duration {
+pub(super) fn cadence(hint_ms: u64, refresh: impl FnOnce() -> Option<Duration>) -> Duration {
     let hint = Duration::from_millis(hint_ms);
     if hint_ms != 16 {
         return hint;
     }
-    refresh.filter(|interval| !interval.is_zero()).unwrap_or(hint)
+    refresh().filter(|interval| !interval.is_zero()).unwrap_or(hint)
         .clamp(Duration::from_millis(1), Duration::from_millis(50))
 }
 
@@ -68,7 +68,7 @@ impl DesktopPet {
                             if let Ok(Some((host, edges))) = cx.update_window(this.main, |_, main, cx| {
                                 (main.is_visible() && main.display(cx).map(|d| d.id()) == display).then(|| {
                                     let id = windows::Screen::for_window(main, cx).map_or(0, |s| s.pet);
-                                    ((id, main.bounds()), crate::pet_surfaces::edges(main, cx))
+                                    ((id, main.bounds()), crate::pet_surfaces::edges(main, cx).to_vec())
                                 })
                             }) {
                                 crate::pet_surfaces::merge(&mut frames, host, edges);
@@ -107,7 +107,6 @@ impl DesktopPet {
                 let dt = last.elapsed().as_secs_f32();
                 last = Instant::now();
                 let Ok(next_delay) = weak.update_in(cx, |this, w, cx| {
-                    let refresh = w.refresh_interval(cx);
                     let s = &mut this.stage;
                     if last >= next_stack_check {
                         native::maintain(w);
@@ -123,7 +122,7 @@ impl DesktopPet {
                         if resize_ticks == 4 {
                             native::place(w, super::sprite_bounds(w.bounds(), s.side()), cx);
                         }
-                        return cadence(16, refresh);
+                        return cadence(16, || w.refresh_interval(cx));
                     }
                     let reduced = cx.reduce_motion();
                     let walking = matches!(s.play.motion, Motion::Walk(_))
@@ -160,7 +159,7 @@ impl DesktopPet {
                                 if r.origin != pos { native::place(w, r, cx); }
                             }
                             if changed { cx.notify(); }
-                            return cadence(16, refresh);
+                            return cadence(16, || w.refresh_interval(cx));
                         }
                         drag_sample = None;
                         s.release_drag(last, reduced);
@@ -174,13 +173,13 @@ impl DesktopPet {
                             native::place(w, rect, cx);
                             w.blur(cx);
                             cx.notify();
-                            return cadence(16, refresh);
+                            return cadence(16, || w.refresh_interval(cx));
                         }
                         if released.origin != pos {
                             let rect = inside(released, work_area(w, cx));
                             native::place(w, rect, cx);
                             cx.notify();
-                            return cadence(16, refresh);
+                            return cadence(16, || w.refresh_interval(cx));
                         }
                         changed = true;
                     }
@@ -315,7 +314,7 @@ impl DesktopPet {
                     }
                     // Stationary reactions still tick Playback. Only physical
                     // movement or a pointer gesture needs the fast timer.
-                    cadence(s.tick_delay(moving, greeting, reduced), refresh)
+                    cadence(s.tick_delay(moving, greeting, reduced), || w.refresh_interval(cx))
                 }) else {
                     break;
                 };

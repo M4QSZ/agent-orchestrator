@@ -165,8 +165,8 @@ impl AgentCockpitApp {
         let prompt_ph = crate::i18n::tr(self.ui_language, "Write a message…", "Escribe un mensaje…");
         let pin_ph = crate::i18n::tr(
             self.ui_language,
-            "E.g. Use realistic materials, never low poly",
-            "Ej. Usar materiales realistas, nunca low poly",
+            "Write a rule…",
+            "Escribe una regla…",
         );
         let task_fields = [&self.todo_title_input, &self.project_hub_todo_input, &self.chat_todo_input];
         for (field, hint) in task_fields.into_iter().zip(Self::task_placeholders(self.ui_language)) {

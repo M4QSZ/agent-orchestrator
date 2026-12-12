@@ -429,10 +429,11 @@ impl AgentCockpitApp {
             },
         );
         if !pinned_rules.is_empty() {
-            orchestrator_runtime::pinned_rules::save_thread_rules(
-                &new_tid.to_string(),
-                &pinned_rules,
-            );
+            if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
+                &new_tid.to_string(), &pinned_rules,
+            ) {
+                self.attach_notice = Some(e);
+            }
         }
         self.switch_to_thread(new_tid, window, cx);
         self.save_workspace_snapshot();

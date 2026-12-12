@@ -4,7 +4,7 @@ use orchestrator_runtime::approvals::{ApprovalDecision, PendingApproval};
 
 use crate::i18n::t;
 mod art;
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) mod embedded;
 mod native;
 mod stage;

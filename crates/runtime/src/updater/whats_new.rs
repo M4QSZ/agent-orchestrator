@@ -282,6 +282,31 @@ const V0_2_5_ITEMS: &[ReleaseHighlight] = &[
 
 pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
     ReleaseNotesEntry {
+        version: "0.2.94",
+        date: "2026-12-12",
+        headline_es: "Reglas por chat",
+        headline_en: "Chat rules",
+        items: &[ReleaseHighlight {
+            badge_es: "Barra lateral", badge_en: "Sidebar",
+            title_es: "Accesos alineados",
+            title_en: "Aligned shortcuts",
+            detail_es: "El botón del asistente comparte forma y resaltado con Chat nuevo y Borradores. Las animaciones respetan la opción de reducir movimiento.",
+            detail_en: "The assistant uses the same shape and hover as New chat and Drafts. Animations respect reduced motion.",
+        }, ReleaseHighlight {
+            badge_es: "Chat", badge_en: "Chat",
+            title_es: "Fija reglas para una conversación",
+            title_en: "Pin rules to a conversation",
+            detail_es: "Usa la chincheta junto al editor. Las reglas se guardan con el borrador y siguen activas al volver al chat.",
+            detail_en: "Use the pin beside the message box. Rules stay with your draft and remain active when you return to the chat.",
+        }, ReleaseHighlight {
+            badge_es: "Proyecto", badge_en: "Project",
+            title_es: "Instrucciones compartidas",
+            title_en: "Shared instructions",
+            detail_es: "Las instrucciones y reglas del proyecto se aplican a todos sus chats, incluso al retomar una conversación.",
+            detail_en: "Project instructions and rules apply to every chat in the project, including conversations you resume.",
+        }],
+    },
+    ReleaseNotesEntry {
         version: "0.2.93",
         date: "2026-12-12",
         headline_es: "Barra lateral, mascotas y temas",

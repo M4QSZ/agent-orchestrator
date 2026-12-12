@@ -99,10 +99,11 @@ impl AgentCockpitApp {
             anchor_refresh_in_flight: false,
         };
         if !forked.pinned_rules.is_empty() {
-            orchestrator_runtime::pinned_rules::save_thread_rules(
-                &fork_id.to_string(),
-                &forked.pinned_rules,
-            );
+            if let Err(e) = orchestrator_runtime::pinned_rules::save_thread_rules(
+                &fork_id.to_string(), &forked.pinned_rules,
+            ) {
+                self.attach_notice = Some(e);
+            }
         }
         self.threads.insert(orig_ix + 1, forked);
         self.split_thread = Some(orig_id);
@@ -468,7 +469,7 @@ impl AgentCockpitApp {
                                 1.0,
                             ),
                         );
-                        let animate_dock_settle = has_turns
+                        let animate_dock_settle = !cx.reduce_motion() && self.window_active && has_turns
                             && active.is_some_and(|thread| thread.turns.len() <= 2)
                             && self
                                 .composer_dock_anim_at

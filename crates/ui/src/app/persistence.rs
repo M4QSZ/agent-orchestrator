@@ -415,7 +415,6 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn store_current_draft_before_switch(&mut self, cx: &mut Context<Self>) {
-        self.suggested_pin_rule = None;
         self.update_draft_text(self.prompt_input.read(cx).value().to_string(), cx);
         let files = std::mem::take(&mut self.attachments);
         match &self.composers.owner {

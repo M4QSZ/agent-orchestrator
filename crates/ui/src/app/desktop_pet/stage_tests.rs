@@ -103,9 +103,12 @@ fn tracks_high_refresh_only_while_moving() {
     use super::clock::cadence;
     use std::time::Duration;
     let fast = Some(Duration::from_micros(8333));
-    assert_eq!(cadence(16, fast), fast.unwrap());
-    assert_eq!(cadence(16, None), Duration::from_millis(16));
-    assert_eq!(cadence(60, fast), Duration::from_millis(60));
+    assert_eq!(cadence(16, || fast), fast.unwrap());
+    assert_eq!(cadence(16, || None), Duration::from_millis(16));
+    for hint in [32, 60, 120] {
+        let delay = cadence(hint, || panic!("stationary pets must not query display refresh"));
+        assert_eq!(delay, Duration::from_millis(hint));
+    }
 }
 
 #[test]
