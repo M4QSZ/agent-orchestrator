@@ -286,7 +286,7 @@ impl AgentCockpitApp {
                 self.prompt_opt_notice = None;
             }
             Err(e) => {
-                self.prompt_opt_notice = Some(format!("No se pudo enviar corrección en vivo: {e}"));
+                self.prompt_opt_notice = Some(crate::i18n::format_text!("Could not send the live correction. {e}", "No se pudo enviar corrección en vivo: {e}"));
             }
         }
         cx.notify();

@@ -5,7 +5,7 @@ use super::*;
 impl AgentCockpitApp {
     pub(in crate::app) fn add_code_quote(&mut self, spec: &str, cx: &mut Context<Self>) {
         let Some((file, start, end)) = attachments::parse_quote_spec(spec) else {
-            self.attach_notice = Some("Formato inválido. Usa /citar archivo:L10-L25".into());
+            self.attach_notice = Some(crate::i18n::t("Invalid format. Use /citar file:L10-L25", "Formato inválido. Usa /citar archivo:L10-L25").into());
             cx.notify();
             return;
         };
@@ -20,7 +20,8 @@ impl AgentCockpitApp {
                         && q.start_line == quote.start_line
                         && q.end_line == quote.end_line
                 }) {
-                    self.attach_notice = Some(format!(
+                    self.attach_notice = Some(crate::i18n::format_text!(
+                        "Quote added · {} (~{} tok · #{})",
                         "Cita añadida: {} (~{} tok · #{})",
                         quote.label(),
                         quote.estimated_tokens(),
@@ -28,7 +29,7 @@ impl AgentCockpitApp {
                     ));
                     self.code_quotes.push(quote);
                 } else {
-                    self.attach_notice = Some(format!("Cita ya adjunta: {}", quote.label()));
+                    self.attach_notice = Some(crate::i18n::format_text!("Quote already attached · {}", "Cita ya adjunta: {}", quote.label()));
                 }
             }
             Err(err) => {
@@ -54,7 +55,7 @@ impl AgentCockpitApp {
         ) {
             Ok(fresh) => {
                 self.code_quotes[index] = fresh;
-                self.attach_notice = Some(format!("Cita actualizada: {}", old.label()));
+                self.attach_notice = Some(crate::i18n::format_text!("Quote updated · {}", "Cita actualizada: {}", old.label()));
             }
             Err(err) => {
                 self.attach_notice = Some(err);
@@ -65,19 +66,19 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn rollback_and_edit_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.active_thread_ref() else {
-            self.attach_notice = Some("No hay un chat activo para deshacer.".into());
+            self.attach_notice = Some(crate::i18n::t("No active chat to undo.", "No hay un chat activo para deshacer.").into());
             cx.notify();
             return;
         };
         let tid = thread.id;
         let dir = thread.working_dir.clone();
         if self.threads.iter().any(|t| t.working_dir == dir && t.is_running()) {
-            self.attach_notice = Some("Espera a que termine el turno actual antes de deshacer.".into());
+            self.attach_notice = Some(crate::i18n::t("Wait for the current turn to finish before undoing.", "Espera a que termine el turno actual antes de deshacer.").into());
             cx.notify();
             return;
         }
         let Some(last_user_ix) = thread.turns.iter().rposition(|t| t.is_user) else {
-            self.attach_notice = Some("No hay un turno de usuario para recuperar.".into());
+            self.attach_notice = Some(crate::i18n::t("No user message to recover.", "No hay un turno de usuario para recuperar.").into());
             cx.notify();
             return;
         };
@@ -106,7 +107,7 @@ impl AgentCockpitApp {
         let has_cp = orchestrator_runtime::checkpoints::has_pending(&thread_key);
 
         if has_cp {
-            self.attach_notice = Some("Restaurando checkpoint Git y recuperando prompt…".into());
+            self.attach_notice = Some(crate::i18n::t("Restoring the Git checkpoint and recovering the prompt…", "Restaurando checkpoint Git y recuperando prompt…").into());
             cx.notify();
             let window_handle = window.window_handle();
             cx.spawn(async move |weak, cx| {
@@ -151,11 +152,11 @@ impl AgentCockpitApp {
                                     i.focus(window, cx);
                                 });
                                 this.attachments = recovered_attachments.clone();
-                                this.attach_notice = Some(format!("Deshecho y listo para editar · {msg}"));
+                                this.attach_notice = Some(crate::i18n::format_text!("Undone and ready to edit · {msg}", "Deshecho y listo para editar · {msg}"));
                                 this.save_workspace_snapshot();
                             }
                             Err(err) => {
-                                this.attach_notice = Some(format!("No se restauró checkpoint: {err}"));
+                                this.attach_notice = Some(crate::i18n::format_text!("Could not restore the checkpoint. {err}", "No se restauró checkpoint: {err}"));
                             }
                         }
                         cx.notify();
@@ -203,7 +204,7 @@ impl AgentCockpitApp {
                 i.focus(window, cx);
             });
             self.attachments = recovered_attachments;
-            self.attach_notice = Some("Turno revertido al borrador (sin cambios Git pendientes).".into());
+            self.attach_notice = Some(crate::i18n::t("Restored the message to drafts. No pending Git changes.", "Turno revertido al borrador (sin cambios Git pendientes).").into());
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -485,7 +486,7 @@ impl AgentCockpitApp {
             });
             self.draft_was_empty = true;
             let peer_label = peer.label.clone();
-            self.prompt_opt_notice = Some(format!("Modo Juego: enviando tarea a {peer_label}…"));
+            self.prompt_opt_notice = Some(crate::i18n::format_text!("Game mode · Sending task to {peer_label}…", "Modo Juego: enviando tarea a {peer_label}…"));
             cx.notify();
             cx.spawn(async move |weak, cx| {
                 let res = cx
@@ -526,8 +527,9 @@ impl AgentCockpitApp {
                 }
             }
             if !newly_stale.is_empty() {
-                self.attach_notice = Some(format!(
-                    "⚠ Cambió en disco antes de enviar: {} — pulsa Actualizar en el chip o reenvía para confirmar.",
+                self.attach_notice = Some(crate::i18n::format_text!(
+                    "⚠ {} changed on disk. Click Refresh on the chip or send again to confirm.",
+                    "⚠ {} cambió en disco. Pulsa Actualizar en el chip o reenvía para confirmar.",
                     newly_stale.join(", ")
                 ));
                 cx.notify();
@@ -550,7 +552,7 @@ impl AgentCockpitApp {
                     t.working_dir = gen_dir;
                 }
             } else {
-                self.attach_notice = Some("Abre una carpeta de proyecto con el botón Proyecto antes de enviar.".into());
+                self.attach_notice = Some(crate::i18n::t("Open a project folder with the Project button before sending.", "Abre una carpeta de proyecto con el botón Proyecto antes de enviar.").into());
                 cx.notify();
                 return;
             }

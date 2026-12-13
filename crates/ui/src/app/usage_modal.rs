@@ -415,7 +415,7 @@ impl AgentCockpitApp {
                                                                 turns: u.turns,
                                                             }))
                                                             .collect();
-                                                        this.account_notice = Some(format!("Historial depurado ({n} modelos recalculados)."));
+                                                        this.account_notice = Some(crate::i18n::format_text!("History cleared. Recalculated results for {n} models.", "Historial depurado ({n} modelos recalculados)."));
                                                         cx.notify();
                                                     }
                                                 })),

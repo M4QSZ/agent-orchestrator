@@ -174,7 +174,8 @@ impl AgentCockpitApp {
                                         this.peers.label_input.update(cx, |input, cx| {
                                             input.set_value(clean_label.clone(), window, cx)
                                         });
-                                        this.peers.notice = Some(format!(
+                                        this.peers.notice = Some(crate::i18n::format_text!(
+                                            "Wi-Fi device selected ({clean_label}). Enter the 8-digit code and click Pair.",
                                             "Equipo Wi-Fi seleccionado ({clean_label}). Escribe el código de 8 dígitos y pulsa Emparejar."
                                         ));
                                         cx.notify();

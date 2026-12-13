@@ -222,18 +222,18 @@ impl AgentCockpitApp {
         let label = self.peers.label_input.read(cx).value().to_string();
         let Some(origin) = remote_client::normalize_origin(&origin) else {
             self.peers.notice = Some(
-                "La dirección debe ser IP Wi-Fi local (http://192.168.1.50:47823) o Relay HTTPS (https://...workers.dev/n/...).".into(),
+                crate::i18n::t("Use a local Wi-Fi IP address (http://192.168.1.50:47823) or an HTTPS relay (https://...workers.dev/n/...).", "La dirección debe ser IP Wi-Fi local (http://192.168.1.50:47823) o Relay HTTPS (https://...workers.dev/n/...).").into(),
             );
             cx.notify();
             return;
         };
         if remote_client::normalize_otp(&otp).is_none() {
-            self.peers.notice = Some("El código debe tener 8 dígitos.".into());
+            self.peers.notice = Some(crate::i18n::t("The code must contain 8 digits.", "El código debe tener 8 dígitos.").into());
             cx.notify();
             return;
         }
         self.peers.busy = true;
-        self.peers.notice = Some("Emparejando…".into());
+        self.peers.notice = Some(crate::i18n::t("Pairing…", "Emparejando…").into());
         self.peers
             .otp_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -248,9 +248,9 @@ impl AgentCockpitApp {
                         this.peers.peers.retain(|p| p.origin != peer.origin);
                         this.peers.peers.push(peer);
                         this.peers.notice = Some(match remote_client::save_peers(&this.peers.peers) {
-                            Ok(()) if trusted => "Emparejado como equipo de confianza: puedes elegir permisos.".into(),
-                            Ok(()) => "Emparejado (solo lectura). Para elegir permisos, empareja con «Equipo de confianza: Sí» en el otro equipo.".into(),
-                            Err(error) => format!("Emparejado, pero no se pudo guardar: {error}"),
+                            Ok(()) if trusted => crate::i18n::t("Paired as a trusted device. You can choose permissions.", "Emparejado como equipo de confianza: puedes elegir permisos.").into(),
+                            Ok(()) => crate::i18n::t("Paired with read-only access. To choose permissions, enable Trusted device on the other computer and pair again.", "Emparejado (solo lectura). Para elegir permisos, empareja con «Equipo de confianza: Sí» en el otro equipo.").into(),
+                            Err(error) => crate::i18n::format_text!("Paired, but could not save the device. {error}", "Emparejado, pero no se pudo guardar: {error}"),
                         });
                         this.open_equipos(EquiposTab::Peer(id), cx);
                     }
@@ -265,7 +265,7 @@ impl AgentCockpitApp {
         self.peers.peers.retain(|p| p.id != id);
         self.peers.live.remove(id);
         self.peers.notice = Some(match remote_client::save_peers(&self.peers.peers) {
-            Ok(()) => "Equipo quitado de la lista. Para invalidar su token, usa «Revocar dispositivos» en ese equipo.".into(),
+            Ok(()) => crate::i18n::t("Device removed from the list. Use Revoke devices on that computer to invalidate its token.", "Equipo quitado de la lista. Para invalidar su token, usa «Revocar dispositivos» en ese equipo.").into(),
             Err(error) => error,
         });
         self.peers.tab = EquiposTab::Local;
@@ -290,7 +290,7 @@ impl AgentCockpitApp {
             },
             _ => {
                 let Some(project) = self.peers.project.clone() else {
-                    self.peers.notice = Some("Elige el proyecto del equipo remoto para el chat nuevo.".into());
+                    self.peers.notice = Some(crate::i18n::t("Choose a project on the remote computer for the new chat.", "Elige el proyecto del equipo remoto para el chat nuevo.").into());
                     cx.notify();
                     return;
                 };
@@ -299,7 +299,7 @@ impl AgentCockpitApp {
         };
         let profile = peer.trusted.then_some(self.peers.profile);
         self.peers.busy = true;
-        self.peers.notice = Some("Enviando…".into());
+        self.peers.notice = Some(crate::i18n::t("Sending…", "Enviando…").into());
         self.peers
             .prompt_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -313,14 +313,14 @@ impl AgentCockpitApp {
                         this.peers.thread = Some(thread.to_string());
                         this.peers.new_chat = false;
                         this.peers.notice = Some(
-                            "Enviado. El equipo remoto lo ejecutará en cuanto el chat esté libre.".into(),
+                            crate::i18n::t("Sent. The remote computer will run it when the chat is free.", "Enviado. El equipo remoto lo ejecutará en cuanto el chat esté libre.").into(),
                         );
                         this.refresh_peer_state(&id, cx);
                     }
                     Err(error) => {
                         // Conserva el texto en el portapapeles al haberse limpiado el campo optimistamente.
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(restore));
-                        this.peers.notice = Some(format!("{error} (tu texto quedó copiado en el portapapeles)"));
+                        this.peers.notice = Some(crate::i18n::format_text!("{error} (your text was copied to the clipboard)", "{error} (tu texto quedó copiado en el portapapeles)"));
                     }
                 }
             },
@@ -333,7 +333,7 @@ impl AgentCockpitApp {
             return;
         };
         let local_threads = self.build_workspace_snapshot().threads;
-        self.peers.notice = Some(format!("Sincronizando chats con {}…", peer.label));
+        self.peers.notice = Some(crate::i18n::format_text!("Syncing chats with {}…", "Sincronizando chats con {}…", peer.label));
         cx.notify();
         self.peer_job(
             move || {
@@ -345,16 +345,17 @@ impl AgentCockpitApp {
                 Ok(incoming) => {
                     let report = this.merge_saved_threads_into_ui(incoming, cx);
                     let push_note = match pushed {
-                        Ok(n) => format!("espejados {n} chats hacia {label}"),
-                        Err(_) => format!("pull OK desde {label}"),
+                        Ok(n) => crate::i18n::format_text!("copied {n} chats to {label}", "espejados {n} chats hacia {label}"),
+                        Err(_) => crate::i18n::format_text!("received chats from {label}", "pull OK desde {label}"),
                     };
-                    this.peers.notice = Some(format!(
+                    this.peers.notice = Some(crate::i18n::format_text!(
+                        "Sync complete ({push_note}) · {} new chats, {} updated (+{} turns).",
                         "Sync listo ({push_note}): +{} chat(s) nuevos, {} actualizados (+{} turnos).",
                         report.added_threads, report.updated_threads, report.added_turns
                     ));
                 }
                 Err(err) => {
-                    this.peers.notice = Some(format!("Error sincronizando con {label}: {err}"));
+                    this.peers.notice = Some(crate::i18n::format_text!("Could not sync with {label}. {err}", "Error sincronizando con {label}: {err}"));
                 }
             },
             cx,
@@ -369,12 +370,12 @@ impl AgentCockpitApp {
         else {
             return;
         };
-        self.peers.notice = Some("Deteniendo…".into());
+        self.peers.notice = Some(crate::i18n::t("Stopping…", "Deteniendo…").into());
         self.peer_job(
             move || remote_client::stop(&peer, &thread),
             move |this, result, cx| {
                 this.peers.notice = Some(match result {
-                    Ok(()) => "Parada enviada.".into(),
+                    Ok(()) => crate::i18n::t("Stop request sent.", "Parada enviada.").into(),
                     Err(error) => error,
                 });
                 this.refresh_peer_state(&id, cx);

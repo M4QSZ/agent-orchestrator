@@ -84,7 +84,7 @@ impl AgentCockpitApp {
             orchestrator_runtime::diagnostics::queue_recovery(agent_id, &diag);
         }
         if let Err(error) = orchestrator_runtime::diagnostics::append(&diag) {
-            self.bug_notice = Some(format!("No se pudo guardar el diagnóstico: {error}"));
+            self.bug_notice = Some(crate::i18n::format_text!("Could not save the diagnostic report. {error}", "No se pudo guardar el diagnóstico: {error}"));
         }
         let id = self.alloc_turn_id();
         self.bug_logs.insert(0, BugReportEntry { id, kind: Some(kind), diag });
@@ -385,7 +385,7 @@ impl AgentCockpitApp {
         if !self.begin_account_action(kind) {
             return;
         }
-        self.account_notice = Some("Comprobando sesión y cuota…".into());
+        self.account_notice = Some(crate::i18n::t("Checking session and quota…", "Comprobando sesión y cuota…").into());
         cx.notify();
         self.refresh_account_telemetry_inner(kind, true, false, true, cx);
     }
@@ -419,7 +419,8 @@ impl AgentCockpitApp {
                 self.account_list[kind_slot(kind)] = accounts::list_profiles(kind);
                 self.account_choice[kind_slot(kind)] = Some(name.clone());
                 let proxy = self.vpn_proxy().map(str::to_string);
-                self.account_notice = Some(format!(
+                self.account_notice = Some(crate::i18n::format_text!(
+                    "Created {name}. Opening sign-in in your browser…",
                     "{name} creada. Abriendo autenticación en el navegador…"
                 ));
                 let task = cx.background_spawn(async move {
@@ -684,7 +685,7 @@ impl AgentCockpitApp {
         }
         let profile = self.account_choice[kind_slot(kind)].clone();
         let proxy = self.vpn_proxy().map(str::to_string);
-        self.account_notice = Some("Cerrando sesión…".into());
+        self.account_notice = Some(crate::i18n::t("Signing out…", "Cerrando sesión…").into());
         cx.notify();
         let task = cx.background_spawn(async move {
             accounts::logout_account(kind, profile.as_deref(), proxy.as_deref())

@@ -222,7 +222,7 @@ impl AgentCockpitApp {
                     append_live_transcript(&self.live_voice.output_transcript, &txt, 2400);
             }
             LiveVoiceEvent::ToolDispatched { summary, .. } => {
-                self.live_voice.notice = Some(format!("Enviado a Cockpit: {summary}"));
+                self.live_voice.notice = Some(crate::i18n::format_text!("Sent to Cockpit. {summary}", "Enviado a Cockpit: {summary}"));
             }
             LiveVoiceEvent::Notice(msg) => self.live_voice.notice = Some(msg),
             LiveVoiceEvent::Error(err) => {

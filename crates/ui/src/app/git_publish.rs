@@ -26,7 +26,7 @@ impl AgentCockpitApp {
             .map(|t| t.working_dir.clone())
             .unwrap_or_else(|| self.working_dir.clone());
         self.git_publish_busy = true;
-        self.git_publish_notice = Some("Analizando estado Git…".into());
+        self.git_publish_notice = Some(crate::i18n::t("Checking Git status…", "Analizando estado Git…").into());
         cx.notify();
         let win_handle = window.window_handle();
         cx.spawn(async move |weak, cx| {
@@ -351,7 +351,7 @@ impl AgentCockpitApp {
                                                 let msg = this.git_publish_title.read(cx).value().to_string();
                                                 let d = dir_commit.clone();
                                                 this.git_publish_busy = true;
-                                                this.git_publish_notice = Some("Creando commit…".into());
+                                                this.git_publish_notice = Some(crate::i18n::t("Creating commit…", "Creando commit…").into());
                                                 cx.notify();
                                                 let wh = window.window_handle();
                                                 cx.spawn(async move |weak, cx| {
@@ -387,7 +387,7 @@ impl AgentCockpitApp {
                                                 let msg = this.git_publish_title.read(cx).value().to_string();
                                                 let d = dir_push.clone();
                                                 this.git_publish_busy = true;
-                                                this.git_publish_notice = Some("Haciendo commit y push…".into());
+                                                this.git_publish_notice = Some(crate::i18n::t("Committing and pushing…", "Haciendo commit y push…").into());
                                                 cx.notify();
                                                 let wh = window.window_handle();
                                                 cx.spawn(async move |weak, cx| {
@@ -426,7 +426,7 @@ impl AgentCockpitApp {
                                                 let d = dir_pr.clone();
                                                 let is_draft = this.git_publish_draft_pr;
                                                 this.git_publish_busy = true;
-                                                this.git_publish_notice = Some("Publicando rama y creando PR con gh…".into());
+                                                this.git_publish_notice = Some(crate::i18n::t("Publishing the branch and opening a pull request with gh…", "Publicando rama y creando PR con gh…").into());
                                                 cx.notify();
                                                 cx.spawn(async move |weak, cx| {
                                                     let res = cx.background_executor().spawn(async move {
@@ -441,7 +441,7 @@ impl AgentCockpitApp {
                                                     let _ = weak.update(cx, |this, cx| {
                                                         this.git_publish_busy = false;
                                                         this.git_publish_notice = Some(match res {
-                                                            Ok(url) => format!("PR publicado: {url}"),
+                                                            Ok(url) => crate::i18n::format_text!("Pull request published · {url}", "PR publicado: {url}"),
                                                             Err(e) => e,
                                                         });
                                                         cx.notify();

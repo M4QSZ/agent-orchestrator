@@ -61,7 +61,7 @@ impl AgentCockpitApp {
         match bridges::remove_custom_bridge(id) {
             Ok(_) => {
                 self.custom_bridges = bridges::load_custom_bridges();
-                self.bridge_notice = Some("Conexión eliminada".into());
+                self.bridge_notice = Some(crate::i18n::t("Connection removed", "Conexión eliminada").into());
             }
             Err(e) => self.bridge_notice = Some(e),
         }
@@ -73,7 +73,7 @@ impl AgentCockpitApp {
         let cmd_or_url = self.new_bridge_cmd.read(cx).value().trim().to_string();
         let args_str = self.new_bridge_args.read(cx).value().trim().to_string();
         if name.is_empty() || cmd_or_url.is_empty() {
-            self.bridge_notice = Some("Escribe un nombre y un comando o URL MCP".into());
+            self.bridge_notice = Some(crate::i18n::t("Enter a name and an MCP command or URL", "Escribe un nombre y un comando o URL MCP").into());
             cx.notify();
             return;
         }
@@ -102,7 +102,7 @@ impl AgentCockpitApp {
                 self.new_bridge_name.update(cx, |i, cx| i.set_value("", window, cx));
                 self.new_bridge_cmd.update(cx, |i, cx| i.set_value("", window, cx));
                 self.new_bridge_args.update(cx, |i, cx| i.set_value("", window, cx));
-                self.bridge_notice = Some(format!("Conexión `{name}` guardada y activada."));
+                self.bridge_notice = Some(crate::i18n::format_text!("Connection `{name}` saved and enabled.", "Conexión `{name}` guardada y activada."));
             }
             Err(e) => self.bridge_notice = Some(e),
         }
@@ -111,7 +111,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn sync_bridges_to_antigravity(&mut self, cx: &mut Context<Self>) {
         let pc = self.pc_control;
-        self.bridge_notice = Some("Sincronizando puentes con Antigravity CLI…".into());
+        self.bridge_notice = Some(crate::i18n::t("Syncing bridges with Antigravity CLI…", "Sincronizando puentes con Antigravity CLI…").into());
         cx.notify();
         let task = cx.background_spawn(async move { bridges::sync_to_antigravity(pc) });
         cx.spawn(async move |weak_self, cx| {
@@ -127,7 +127,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn install_blender_addon_action(&mut self, cx: &mut Context<Self>) {
-        self.bridge_notice = Some("Instalando add-on oficial de Blender MCP…".into());
+        self.bridge_notice = Some(crate::i18n::t("Installing the official Blender MCP add-on…", "Instalando add-on oficial de Blender MCP…").into());
         cx.notify();
         let task = cx.background_spawn(async move { bridges::install_blender_addon() });
         cx.spawn(async move |weak_self, cx| {
@@ -143,7 +143,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn launch_chrome_work_action(&mut self, cx: &mut Context<Self>) {
-        self.bridge_notice = Some("Abriendo Chrome Trabajo (perfil persistente sin popups)…".into());
+        self.bridge_notice = Some(crate::i18n::t("Opening Chrome Trabajo with a persistent profile and no pop-ups…", "Abriendo Chrome Trabajo (perfil persistente sin popups)…").into());
         cx.notify();
         let task = cx.background_spawn(async move { bridges::launch_chrome_work_profile() });
         cx.spawn(async move |weak_self, cx| {
@@ -159,7 +159,7 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn launch_scarlet_action(&mut self, cx: &mut Context<Self>) {
-        self.bridge_notice = Some("Comprobando / abriendo Scarlet (Video IA)…".into());
+        self.bridge_notice = Some(crate::i18n::t("Checking and opening Scarlet (AI video)…", "Comprobando / abriendo Scarlet (Video IA)…").into());
         cx.notify();
         let task = cx.background_spawn(async move { bridges::launch_scarlet_app() });
         cx.spawn(async move |weak_self, cx| {

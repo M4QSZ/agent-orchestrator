@@ -349,7 +349,7 @@ impl AgentCockpitApp {
             return;
         }
         let Some(studio_id) = self.roblox_explorer.active_studio().map(|s| s.id.clone()) else {
-            self.roblox_explorer.error = Some("Conecta Roblox Studio antes de buscar.".into());
+            self.roblox_explorer.error = Some(crate::i18n::t("Connect Roblox Studio before searching.", "Conecta Roblox Studio antes de buscar.").into());
             cx.notify();
             return;
         };
@@ -444,7 +444,7 @@ impl AgentCockpitApp {
                 match res {
                     Ok(info) => {
                         this.roblox_explorer.notice =
-                            Some(format!("Editado ($0): {prop} = {}", value_raw.trim()));
+                            Some(crate::i18n::format_text!("Edited ($0) · {prop} = {}", "Editado ($0): {prop} = {}", value_raw.trim()));
                         this.roblox_explorer.inspected = Some(info);
                         if prop == "Name" {
                             this.roblox_explorer.children_cache.clear();
@@ -555,7 +555,7 @@ impl AgentCockpitApp {
             return;
         }
         let Some(studio_id) = self.roblox_explorer.active_studio().map(|s| s.id.clone()) else {
-            self.roblox_explorer.error = Some("Conecta Roblox Studio antes de ejecutar UI Audit.".into());
+            self.roblox_explorer.error = Some(crate::i18n::t("Connect Roblox Studio before running UI Audit.", "Conecta Roblox Studio antes de ejecutar UI Audit.").into());
             cx.notify();
             return;
         };
@@ -580,7 +580,8 @@ impl AgentCockpitApp {
                     Ok(rep) => {
                         let errs = rep.issues.iter().filter(|i| i.severity == "error").count();
                         let warns = rep.issues.len().saturating_sub(errs);
-                        this.roblox_explorer.notice = Some(format!(
+                        this.roblox_explorer.notice = Some(crate::i18n::format_text!(
+                            "UI Audit ($0 · {}) · {} errors, {} warnings in {} GuiObjects",
                             "UI Audit ($0 · {}): {} err, {} warn en {} GuiObjects",
                             rep.datamodel, errs, warns, rep.elements_scanned
                         ));
@@ -618,7 +619,7 @@ impl AgentCockpitApp {
             };
             let label = item.short_label();
             self.roblox_explorer.watchlist.push(item);
-            self.roblox_explorer.notice = Some(format!("Fijado en Watchlist [{dm}]: {label}"));
+            self.roblox_explorer.notice = Some(crate::i18n::format_text!("Pinned to Watchlist [{dm}] · {label}", "Fijado en Watchlist [{dm}]: {label}"));
         }
         self.roblox_explorer.watchlist_open = true;
         self.roblox_explorer_refresh_watchlist(cx);
@@ -684,7 +685,7 @@ impl AgentCockpitApp {
             return;
         }
         let Some(studio_id) = self.roblox_explorer.active_studio().map(|s| s.id.clone()) else {
-            self.roblox_explorer.error = Some("Conecta Roblox Studio para refrescar Watchlist.".into());
+            self.roblox_explorer.error = Some(crate::i18n::t("Connect Roblox Studio to refresh the Watchlist.", "Conecta Roblox Studio para refrescar Watchlist.").into());
             cx.notify();
             return;
         };
@@ -844,7 +845,7 @@ impl AgentCockpitApp {
             input.focus(window, cx);
         });
         let short_label: String = clean.lines().next().unwrap_or(clean).chars().take(58).collect();
-        self.roblox_explorer.notice = Some(format!("Insertado: {short_label}"));
+        self.roblox_explorer.notice = Some(crate::i18n::format_text!("Inserted · {short_label}", "Insertado: {short_label}"));
         self.on_prompt_draft_changed(cx);
         cx.notify();
     }

@@ -69,6 +69,18 @@ pub(crate) fn t(en: &'static str, es: &'static str) -> &'static str {
     tr(current(), en, es)
 }
 
+/// Both templates are checked by the compiler. Only the selected branch
+/// evaluates the arguments. Like t(), English comes first.
+macro_rules! format_text {
+    ($en:literal, $es:literal $(, $arg:expr)* $(,)?) => {
+        match $crate::i18n::current() {
+            $crate::i18n::UiLanguage::En => format!($en $(, $arg)*),
+            $crate::i18n::UiLanguage::Es => format!($es $(, $arg)*),
+        }
+    };
+}
+pub(crate) use format_text;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,9 +92,18 @@ mod tests {
         assert_eq!(UiLanguage::from_code("es"), UiLanguage::Es);
         assert_eq!(tr(UiLanguage::En, "Settings", "Ajustes"), "Settings");
         assert_eq!(tr(UiLanguage::Es, "Settings", "Ajustes"), "Ajustes");
+        let name = "Equipo Ñ";
+        let mut calls = 0;
+        let mut notice = || format_text!("Added {} to {name}", "Se añadió {} a {name}", {
+            calls += 1;
+            "QA"
+        });
         set_current(UiLanguage::En);
+        assert_eq!(notice(), "Added QA to Equipo Ñ");
         assert_eq!(t("Copy", "Copiar"), "Copy");
         set_current(UiLanguage::Es);
+        assert_eq!(notice(), "Se añadió QA a Equipo Ñ");
+        assert_eq!(calls, 2);
         assert_eq!(t("Copy", "Copiar"), "Copiar");
     }
 }

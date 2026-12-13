@@ -154,7 +154,8 @@ impl AgentCockpitApp {
                 this.new_chat_model = Some(pinned);
                 let after = this.discovered_models.len();
                 if this.active_modal == Some(ActiveModal::Models) {
-                    this.model_notice = Some(format!(
+                    this.model_notice = Some(crate::i18n::format_text!(
+                        "Synced available models. Your CLIs now offer {after} models (AGY/Codex/Claude/OpenCode).",
                         "Modelos live sincronizados: {after} disponibles en tus CLIs (AGY/Codex/Claude/OpenCode).",
                     ));
                 } else if after != before {
@@ -171,7 +172,7 @@ impl AgentCockpitApp {
             return;
         }
         self.bench_running = true;
-        self.bench_notice = Some("Ejecutando comparativa real en tus motores conectados…".into());
+        self.bench_notice = Some(crate::i18n::t("Running a comparison on your connected engines…", "Ejecutando comparativa real en tus motores conectados…").into());
         cx.notify();
 
         let cwd = self.working_dir.clone();
@@ -239,7 +240,8 @@ impl AgentCockpitApp {
                 this.bench_running = false;
                 let ok_count = outcomes.iter().filter(|o| o.passed).count();
                 let total = outcomes.len();
-                this.bench_notice = Some(format!(
+                this.bench_notice = Some(crate::i18n::format_text!(
+                    "Comparison complete · {ok_count}/{total} passed · Saved to benchmarks.json",
                     "Comparativa real completada: {ok_count}/{total} aprobados · Guardado en benchmarks.json"
                 ));
                 this.bench_outcomes = outcomes;

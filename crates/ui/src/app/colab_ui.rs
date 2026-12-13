@@ -172,7 +172,7 @@ impl AgentCockpitApp {
                     }
                     Err(e) => {
                         this.colab_status = colab_runner::cached_status_snapshot();
-                        this.colab_notice = Some(format!("Colab error: {e}"));
+                        this.colab_notice = Some(crate::i18n::format_text!("Colab error. {e}", "Colab error: {e}"));
                         if announce_in_chat {
                             let err_msg = if crate::i18n::current() == crate::i18n::UiLanguage::En {
                                 format!("Could not start Colab LLM: {e}")

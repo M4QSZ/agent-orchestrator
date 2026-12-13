@@ -366,7 +366,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                             this.colab_status = snap;
                             this.custom_models = models::load_custom_models();
                             this.colab_notice = Some(
-                                "Auto-stop ejecutado tras inactividad en Google Colab (0.00 CU/hr)."
+                                crate::i18n::t("Google Colab stopped automatically after inactivity (0.00 CU/hr).", "Auto-stop ejecutado tras inactividad en Google Colab (0.00 CU/hr).")
                                     .into(),
                             );
                             true

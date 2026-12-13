@@ -105,7 +105,7 @@ impl AgentCockpitApp {
                             *item = copy;
                         }
                     }
-                    Ok(None) => this.attach_notice = Some("La imagen ya tiene 1600 px o menos.".into()),
+                    Ok(None) => this.attach_notice = Some(crate::i18n::t("The image is already 1600 px or smaller.", "La imagen ya tiene 1600 px o menos.").into()),
                     Err(error) => this.attach_notice = Some(error),
                 }
                 cx.notify();
@@ -118,7 +118,7 @@ impl AgentCockpitApp {
         let raw_label = self.new_model_label.read(cx).value().trim().to_string();
         let hint = self.new_model_hint.read(cx).value().trim().to_string();
         if id.is_empty() {
-            self.model_notice = Some("Escribe el ID exacto del modelo".into());
+            self.model_notice = Some(crate::i18n::t("Enter the exact model ID", "Escribe el ID exacto del modelo").into());
             cx.notify();
             return;
         }
@@ -149,7 +149,7 @@ impl AgentCockpitApp {
                 {
                     self.set_model_selection(Some(ix), false, None);
                 }
-                self.model_notice = Some(format!("Modelo `{label}` añadido y seleccionado."));
+                self.model_notice = Some(crate::i18n::format_text!("Model `{label}` added and selected.", "Modelo `{label}` añadido y seleccionado."));
             }
             Err(e) => self.model_notice = Some(e),
         }
@@ -160,7 +160,7 @@ impl AgentCockpitApp {
         match models::remove_custom_model(kind, &id) {
             Ok(_) => {
                 self.custom_models = models::load_custom_models();
-                self.model_notice = Some(format!("Modelo `{id}` eliminado."));
+                self.model_notice = Some(crate::i18n::format_text!("Model `{id}` removed.", "Modelo `{id}` eliminado."));
             }
             Err(e) => self.model_notice = Some(e),
         }
@@ -172,7 +172,7 @@ impl AgentCockpitApp {
         let desc = self.new_skill_desc.read(cx).value().trim().to_string();
         let body = self.new_skill_body.read(cx).value().trim().to_string();
         if name.is_empty() || body.is_empty() {
-            self.skill_notice = Some("Escribe un nombre y las instrucciones de la skill".into());
+            self.skill_notice = Some(crate::i18n::t("Enter a name and instructions for the skill", "Escribe un nombre y las instrucciones de la skill").into());
             cx.notify();
             return;
         }
@@ -183,7 +183,7 @@ impl AgentCockpitApp {
                 self.new_skill_name.update(cx, |i, cx| i.set_value("", window, cx));
                 self.new_skill_desc.update(cx, |i, cx| i.set_value("", window, cx));
                 self.new_skill_body.update(cx, |i, cx| i.set_value("", window, cx));
-                self.skill_notice = Some(format!("Skill `/{slug}` creada y lista para usar."));
+                self.skill_notice = Some(crate::i18n::format_text!("Skill `/{slug}` created and ready to use.", "Skill `/{slug}` creada y lista para usar."));
             }
             Err(e) => self.skill_notice = Some(e),
         }
@@ -376,7 +376,7 @@ impl AgentCockpitApp {
                 .find(|b| b.id == id)
                 .is_some_and(bridges::needs_input);
             if required && value.trim().is_empty() {
-                self.bridge_notice = Some("Introduce un valor primero".into());
+                self.bridge_notice = Some(crate::i18n::t("Enter a value first", "Introduce un valor primero").into());
             } else {
                 let s = self.bridge_state.entry(id.to_string()).or_default();
                 s.value = value.trim().to_string();
@@ -385,7 +385,7 @@ impl AgentCockpitApp {
                 self.bridge_edit = None;
                 self.bridge_input = None;
                 if self.bridge_notice.is_none() {
-                    self.bridge_notice = Some("Guardado y activado".into());
+                    self.bridge_notice = Some(crate::i18n::t("Saved and enabled", "Guardado y activado").into());
                 }
             }
         }

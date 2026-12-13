@@ -508,7 +508,7 @@ impl AgentCockpitApp {
                     },
                 );
                 orchestrator_runtime::relay_bridge::stop_tunnel();
-                self.remote_notice = Some("Relay 4G desactivado (solo Wi-Fi LAN).".into());
+                self.remote_notice = Some(crate::i18n::t("4G relay disabled (local Wi-Fi only).", "Relay 4G desactivado (solo Wi-Fi LAN).").into());
             } else if val.starts_with("https://") || val.starts_with("http://") {
                 let clean = val.trim_end_matches('/').to_string();
                 let res = orchestrator_runtime::relay_bridge::save_config(
@@ -524,13 +524,14 @@ impl AgentCockpitApp {
                 let pub_url = orchestrator_runtime::relay_bridge::public_relay_origin()
                     .unwrap_or(clean);
                 self.remote_notice = Some(match res {
-                    Ok(()) => format!("Relay 4G activo (sin apps externas): {pub_url}"),
-                    Err(e) => format!("Error guardando relay: {e}"),
+                    Ok(()) => crate::i18n::format_text!("4G relay active without external apps · {pub_url}", "Relay 4G activo (sin apps externas): {pub_url}"),
+                    Err(e) => crate::i18n::format_text!("Could not save the relay. {e}", "Error guardando relay: {e}"),
                 });
             } else {
                 let cur = orchestrator_runtime::relay_bridge::public_relay_origin()
-                    .unwrap_or_else(|| "no configurado".into());
-                self.remote_notice = Some(format!(
+                    .unwrap_or_else(|| crate::i18n::t("not configured", "no configurado").into());
+                self.remote_notice = Some(crate::i18n::format_text!(
+                    "Current 4G relay · {cur}. Use `/remote relay https://tu-worker.workers.dev` or `/remote relay off`.",
                     "Relay 4G actual: {cur}. Usa `/remote relay https://tu-worker.workers.dev` o `/remote relay off`."
                 ));
             }

@@ -112,6 +112,17 @@ fn long_message_preview_stops_at_unicode_and_line_boundaries() {
 #[test]
 fn attach_notice_distinguishes_info_from_errors() {
     use super::composer_banners::is_attach_notice_error;
+    for error in [
+        "No active chat to undo.",
+        "No user message to recover.",
+        "Wait for the current turn to finish before undoing.",
+        "Open a project folder with the Project button before sending.",
+        "Could not restore the checkpoint. QA",
+    ] {
+        assert!(is_attach_notice_error(error));
+    }
+    assert!(!is_attach_notice_error("Quote added · src/main.rs"));
+    assert!(!is_attach_notice_error("Undone and ready to edit · QA"));
     assert!(!is_attach_notice_error(
         "Texto largo adjuntado como .txt para evitar lag."
     ));

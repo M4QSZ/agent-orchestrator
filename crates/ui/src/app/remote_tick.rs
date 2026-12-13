@@ -559,7 +559,8 @@ impl AgentCockpitApp {
                 Action::Steer { thread, text } => {
                     self.push_steer_chat_bubble(thread, text.clone(), Vec::new(), true, cx);
                     if self.active_thread == Some(thread) {
-                        self.prompt_opt_notice = Some(format!(
+                        self.prompt_opt_notice = Some(crate::i18n::format_text!(
+                            "Remote guidance added to the chat. {}",
                             "Guiar remoto puesto en el chat: {}",
                             clip_chars(&text, 90)
                         ));
