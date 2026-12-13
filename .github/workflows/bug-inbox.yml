@@ -23,5 +23,10 @@ jobs:
           token=$(curl -fsS --max-time 20 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=cockpit-inbox-${CHALLENGE}" | jq -er .value)
           echo "::add-mask::$token"
+          # Show only the public workflow identity and token lifetime for troubleshooting.
+          printf '%s' "$token" | python3 -c '
+          import sys,json,base64
+          c=json.loads(base64.urlsafe_b64decode(sys.stdin.read().split(".")[1]+"==="))
+          print({k:c.get(k) for k in ["iss","repository_id","repository","workflow_ref","ref","event_name","run_attempt","actor_id","iat","exp","nbf"]})'
           curl -fsS --max-time 20 -X POST -H "Authorization: Bearer $token" \
             https://cockpit-bug-inbox.maqzdev.workers.dev/v1/authorize
